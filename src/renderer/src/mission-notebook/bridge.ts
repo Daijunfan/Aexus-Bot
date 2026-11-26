@@ -1,4 +1,4 @@
-import packageInfo from '../../../../package.json';
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.58.1';
 import type { NativeAPI } from '../../../shared/mission-notebook/types';
 import type { ApiResponse } from '../../../shared/mission-notebook/core/protocol';
 import { applyWorkspaceDelta } from '../../../shared/mission-notebook/core/stateDelta';
@@ -39,25 +39,70 @@ export function installMissionNotebookBridge() {
   const pendingHost = new Map<string, PendingRpc>();
 
   const resourceFields = new Set(['url', 'href', 'icon', 'cover', 'emoji', 'result']);
-  const translate = (value: any, incoming: boolean, key = ''): any => {
-    if (typeof value === 'string') {
-      if (!resourceFields.has(key)) return value;
-      if (incoming && value.startsWith('asset://local/')) {
-        return assetPrefix + value.slice(14).split('/').map(encodeURIComponent).join('/');
+  const serializedAssetPattern = /"(url|href|icon|cover|emoji|result)":"asset:\/\/local\/((?:[^"\\]|\\.)*)"/g;
+  const translateIncomingJsonString = (json: string): string => {
+    if (!json.includes('asset://local/')) return json;
+    return json.replace(serializedAssetPattern, (_match, field: string, tail: string) => {
+      const raw = tail.includes('\\') ? (JSON.parse(`"${tail}"`) as string) : tail;
+      const next = assetPrefix + raw.split('/').map(encodeURIComponent).join('/');
+      return `"${field}":${JSON.stringify(next)}`;
+    });
+  };
+  const translateIncomingInPlace = (value: any): any => {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) translateIncomingInPlace(value[i]);
+      return value;
+    }
+    for (const key of Object.keys(value)) {
+      const entry = value[key];
+      if (typeof entry === 'string') {
+        if (resourceFields.has(key) && entry.startsWith('asset://local/')) {
+          value[key] = assetPrefix + entry.slice(14).split('/').map(encodeURIComponent).join('/');
+        }
+      } else if (entry && typeof entry === 'object') {
+        translateIncomingInPlace(entry);
       }
-      if (!incoming && value.startsWith(assetPrefix)) {
+    }
+    return value;
+  };
+  const translateOutgoing = (value: any, key = ''): any => {
+    if (typeof value === 'string') {
+      if (resourceFields.has(key) && value.startsWith(assetPrefix)) {
         return 'asset://local/' + value.slice(assetPrefix.length).split('/').map(decodeURIComponent).join('/');
       }
       return value;
     }
-    if (Array.isArray(value)) return value.map((v) => translate(v, incoming, key));
+    if (Array.isArray(value)) {
+      let changed = false;
+      const copy = value.map((item) => {
+        const next = translateOutgoing(item, key);
+        if (next !== item) changed = true;
+        return next;
+      });
+      return changed ? copy : value;
+    }
     if (value && typeof value === 'object') {
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, translate(v, incoming, k)]));
+      let changed: Record<string, any> | undefined;
+      for (const k of Object.keys(value)) {
+        const prev = value[k];
+        const next = translateOutgoing(prev, k);
+        if (next !== prev) {
+          if (!changed) changed = { ...(value as Record<string, any>) };
+          changed[k] = next;
+        }
+      }
+      return changed || value;
     }
     return value;
   };
 
-  const rpc = (method: string, methodParams: Record<string, any> = {}, id: string = crypto.randomUUID()): Promise<ApiResponse> =>
+  const rpc = (
+    method: string,
+    methodParams: Record<string, any> = {},
+    id: string = crypto.randomUUID(),
+    stateMode: 'delta' | 'full' | 'none' = 'delta',
+  ): Promise<ApiResponse> =>
     new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         if (pendingRpc.delete(id)) {
@@ -90,8 +135,8 @@ export function installMissionNotebookBridge() {
           type: 'rpc',
           id,
           method,
-          params: translate(methodParams, false),
-          stateMode: 'delta',
+          params: translateOutgoing(methodParams),
+          stateMode,
         },
         '*',
       );
@@ -126,16 +171,23 @@ export function installMissionNotebookBridge() {
     listeners.state.forEach((fn) => fn({ ...event, workspace: latest.workspace, revision: latest.revision }));
   };
 
-  let refreshing: Promise<any> | undefined;
-  const refresh = () =>
-    (refreshing ||= (async () => {
-      const response = await rpc('workspace.get');
+  let bootstrapping: Promise<{ workspace: any; dataPath: string; revision: number }> | undefined;
+  const bootstrap = () =>
+    (bootstrapping ||= (async () => {
+      const response = await rpc('ui.bootstrap', {}, crypto.randomUUID(), 'none');
       if (response.error) throw new Error(response.error.message);
-      publish({ type: 'state', workspace: response.result, revision: response.revision });
-      return latest;
+      const parsed = JSON.parse(translateIncomingJsonString(String(response.result))) as {
+        workspace: any;
+        dataPath: string;
+        revision: number;
+      };
+      publish({ type: 'state', workspace: parsed.workspace, revision: parsed.revision ?? response.revision });
+      return parsed;
     })().finally(() => {
-      refreshing = undefined;
+      bootstrapping = undefined;
     }));
+
+  const refresh = () => bootstrap().then(() => latest);
 
   const apply = async (event: any) => {
     let workspace = applyWorkspaceDelta(latest?.workspace, event.delta);
@@ -169,9 +221,15 @@ export function installMissionNotebookBridge() {
   };
 
   const receive = (rawEvent: any) => {
-    const event = translate(rawEvent, true);
+    const event = translateIncomingInPlace(rawEvent);
     if (event?.type === 'state') publish(event);
-    else if (event?.type === 'delta') void apply(event).catch(() => {});
+    else if (event?.type === 'delta') {
+      if (bootstrapping) {
+        void bootstrapping.then(() => apply(event)).catch(() => {});
+      } else if (latest?.workspace) {
+        void apply(event).catch(() => {});
+      }
+    }
     else if (event?.type === 'ui') listeners.ui.forEach((fn) => fn(event));
     else if (event?.type === 'agent') listeners.agent.forEach((fn) => fn(event));
   };
@@ -193,17 +251,14 @@ export function installMissionNotebookBridge() {
       } else {
         const envelope = data.response || {};
         pending.resolve(
-          translate(
-            {
-              jsonrpc: '2.0',
-              id: data.id,
-              result: envelope.result ?? envelope,
-              revision: envelope.revision,
-              ...(envelope.delta ? { delta: envelope.delta } : {}),
-              ...(envelope.workspace ? { workspace: envelope.workspace } : {}),
-            },
-            true,
-          ),
+          translateIncomingInPlace({
+            jsonrpc: '2.0',
+            id: data.id,
+            result: envelope.result ?? envelope,
+            revision: envelope.revision,
+            ...(envelope.delta ? { delta: envelope.delta } : {}),
+            ...(envelope.workspace ? { workspace: envelope.workspace } : {}),
+          }),
         );
       }
       return;
@@ -267,16 +322,17 @@ export function installMissionNotebookBridge() {
     (printSnapshotPromise ||= (async () => {
       const res = await fetch(`agents-media://notebook-print/${encodeURIComponent(printJobId!)}/snapshot`);
       if (!res.ok) throw new Error(`打印快照读取失败 (${res.status})`);
-      const raw = await res.json();
+      const rawText = await res.text();
+      const raw = JSON.parse(translateIncomingJsonString(rawText));
       return {
-        workspace: translate(raw.workspace, true),
+        workspace: raw.workspace,
         dataPath: raw.dataPath,
-        version: raw.version || packageInfo.version,
+        version: raw.version || APP_VERSION,
       };
     })());
 
   window.native = {
-    ...(printMode ? { printMode: true } : {}),
+    ...(printMode ? { printMode: true } : { startupContent: 'page' as const }),
     rendererReady: async () => {
       if (printMode) return;
       await call('ui.register').catch(() => {});
@@ -308,8 +364,8 @@ export function installMissionNotebookBridge() {
     load: printMode
       ? loadPrintSnapshot
       : async () => {
-          const [state, info] = await Promise.all([refresh(), call('fs.info')]);
-          return { workspace: state.workspace, dataPath: info.root, version: packageInfo.version };
+          const snap = await bootstrap();
+          return { workspace: snap.workspace, dataPath: snap.dataPath, version: APP_VERSION };
         },
     save: printMode
       ? async () => Date.now()
@@ -345,10 +401,10 @@ export function installMissionNotebookBridge() {
     chooseImports: async () => [],
     importFiles: async () => [],
     exportBackup: async () => {
-      throw new Error('请直接备份 ~/AgentsCompany/mission-notebook 目录');
+      throw new Error('请直接备份 ~/.aexus-bot/mission-notebook 目录');
     },
     importBackup: async () => {
-      throw new Error('请直接恢复 ~/AgentsCompany/mission-notebook 目录');
+      throw new Error('请直接恢复 ~/.aexus-bot/mission-notebook 目录');
     },
     revealData: async () => {},
     versions: (pageId) => call('history.list', { pageId }),

@@ -1,11 +1,13 @@
 import {AppSelect} from '../components/AppSelect';
 import { isSelectProperty, isReadOnlyProperty } from '../../../../shared/mission-notebook/database/propertySchema';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, Sigma } from 'lucide-react';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import { AllSelection } from '@tiptap/pm/state';
 import { schema, editorDictionary, saveAsset } from '../components/Editor';
+import { AppearanceTheme } from '../appearance';
+import { mt, useI18n } from '../i18nCatalog';
 import { EditorPageContext } from '../content/SyncedBlock';
 import { useWorkspace } from '../store';
 import { IconButton, Popover, MenuItem, PageIcon } from '../ui';
@@ -20,6 +22,26 @@ import type { ActionStep } from '../../../../shared/mission-notebook/actions/typ
 import type { JsonBlock, Property } from '../../../../shared/mission-notebook/types';
 import { PeoplePicker } from '../database/PeoplePicker';
 import { FilesPicker } from '../database/FilesPicker';
+
+const ACTION_TYPE_LABELS: Record<string, [string, string]> = {
+  set: ['Edit page properties', '修改页面属性'],
+  create: ['Create database page', '新建数据库页面'],
+  edit: ['Edit filtered pages', '修改筛选出的页面'],
+  insert: ['Insert content blocks', '插入内容块'],
+  notify: ['Send local notification', '发送本地通知'],
+  reminder: ['Add page reminder', '添加页面提醒'],
+  variable: ['Define variable', '定义变量'],
+  open: ['Open page', '打开页面'],
+  trash: ['Move to trash', '移到回收站'],
+  agent: ['Dispatch AI employee', '派发 AI 员工执行'],
+  mission: ['Create persistent Mission', '创建持续督办目标'],
+  schedule: ['Create schedule / event workflow', '创建定时/事件工作流'],
+};
+
+function actionTypeLabel(type: string, fallback: string): string {
+  const pair = ACTION_TYPE_LABELS[type];
+  return pair ? mt(pair[0], pair[1]) : fallback;
+}
 
 const initialValue = (column?: Property) =>
   column?.type === 'checkbox'
@@ -40,6 +62,7 @@ function RelationValue({
   onChange: (value: string[]) => void;
   label: string;
 }) {
+  useI18n();
   const { workspace } = useWorkspace();
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState('');
@@ -60,14 +83,14 @@ function RelationValue({
         }}
       >
         {selected.length
-          ? selected.map((id) => records.find((page) => page.id === id)?.title || '已移除页面').join('、')
-          : '选择关联页面…'}
+          ? selected.map((id) => records.find((page) => page.id === id)?.title || mt('Removed page', '已移除页面')).join(mt(', ', '、'))
+          : mt('Choose linked pages…', '选择关联页面…')}
       </button>
       {picker && (
         <Popover {...picker} width={310} onClose={() => setPicker(null)}>
           <input
             className="menu-search"
-            placeholder="搜索关联页面…"
+            placeholder={mt('Search linked pages…', '搜索关联页面…')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -88,7 +111,7 @@ function RelationValue({
                   )
                 }
               >
-                {page.title || '无标题'}
+                {page.title || mt('Untitled', '无标题')}
               </MenuItem>
             ))}
           <div className="menu-divider" />
@@ -98,7 +121,7 @@ function RelationValue({
               setPicker(null);
             }}
           >
-            清空关联
+            {mt('Clear links', '清空关联')}
           </MenuItem>
         </Popover>
       )}
@@ -118,11 +141,12 @@ function ValueEditor({
   label: string;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  useI18n();
   const formula = !!value && typeof value === 'object' && !Array.isArray(value) && 'formula' in value;
   return (
     <div className="action-value">
       <IconButton
-        label={`切换${label}的公式`}
+        label={mt(`Toggle formula for ${label}`, `切换${label}的公式`)}
         active={formula}
         onClick={() => onChange(formula ? initialValue(column) : { formula: '' })}
       >
@@ -130,9 +154,9 @@ function ValueEditor({
       </IconButton>
       {formula ? (
         <textarea
-          aria-label={`${label}公式`}
+          aria-label={mt(`${label} formula`, `${label}公式`)}
           rows={2}
-          placeholder='例如 prop("次数") + 1'
+          placeholder={mt('e.g. prop("Count") + 1', '例如 prop("次数") + 1')}
           value={String((value as any).formula)}
           onChange={(event) => onChange({ formula: event.target.value })}
         />
@@ -157,7 +181,7 @@ function ValueEditor({
           value={String(value || '')}
           onChange={(event) => onChange(event.target.value)}
         >
-          <option value="">空</option>
+          <option value="">{mt('Empty', '空')}</option>
           {column.options?.map((option) => (
             <option key={option} value={option}>
               {option}
@@ -175,7 +199,7 @@ function ValueEditor({
                 ? JSON.stringify(value)
                 : String(value ?? '')
           }
-          placeholder={column?.type === 'multiSelect' ? '选项，用逗号分隔' : '输入内容'}
+          placeholder={column?.type === 'multiSelect' ? mt('Options, separated by commas', '选项，用逗号分隔') : mt('Enter a value', '输入内容')}
           onChange={(event) =>
             onChange(
               column?.type === 'number'
@@ -206,7 +230,7 @@ function DraftBlocks({
 }) {
   const editor = useCreateBlockNote({
     schema,
-    dictionary: editorDictionary,
+    dictionary: editorDictionary(),
     initialContent: blocks.length ? (blocks as any) : undefined,
     uploadFile: saveAsset,
   });
@@ -243,6 +267,7 @@ function Assignments({
   onChange: (step: ActionStep) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  useI18n();
   const keys = [
     ...(step.title === undefined ? [] : ['title']),
     ...new Set([...Object.keys(step.values || {}), ...Object.keys(step.operations || {})]),
@@ -264,27 +289,27 @@ function Assignments({
         return (
           <div className="action-assignment" key={id}>
             <div>
-              <strong>{id === 'title' ? '名称' : column?.name || `已移除：${id}`}</strong>
+              <strong>{id === 'title' ? mt('Name', '名称') : column?.name || mt(`Removed: ${id}`, `已移除：${id}`)}</strong>
               {id !== 'title' && step.type !== 'create' && (
                 <AppSelect
-                  aria-label="属性动作"
+                  aria-label={mt('Property action', '属性动作')}
                   value={operation}
                   onChange={(event) =>
                     onChange({ ...step, operations: { ...step.operations, [id]: event.target.value as any } })
                   }
                 >
-                  <option value="set">设为</option>
-                  <option value="clear">清空</option>
-                  {column?.type === 'checkbox' && <option value="toggle">切换</option>}
+                  <option value="set">{mt('Set to', '设为')}</option>
+                  <option value="clear">{mt('Clear', '清空')}</option>
+                  {column?.type === 'checkbox' && <option value="toggle">{mt('Toggle', '切换')}</option>}
                   {['relation', 'multiSelect', 'person', 'files'].includes(column?.type || '') && (
                     <>
-                      <option value="add">追加</option>
-                      <option value="remove">移除</option>
+                      <option value="add">{mt('Append', '追加')}</option>
+                      <option value="remove">{mt('Remove', '移除')}</option>
                     </>
                   )}
                 </AppSelect>
               )}
-              <IconButton label="移除此属性动作" onClick={() => remove(id)}>
+              <IconButton label={mt('Remove this property action', '移除此属性动作')} onClick={() => remove(id)}>
                 <Trash2 size={13} />
               </IconButton>
             </div>
@@ -292,7 +317,7 @@ function Assignments({
               <ValueEditor
                 onBusyChange={onBusyChange}
                 column={column}
-                label={`${id === 'title' ? '名称' : column?.name || id}动作值`}
+                label={id === 'title' ? mt('Name action value', '名称动作值') : mt(`${column?.name || id} action value`, `${column?.name || id}动作值`)}
                 value={id === 'title' ? step.title : step.values?.[id]}
                 onChange={(value) =>
                   onChange(
@@ -308,7 +333,7 @@ function Assignments({
       })}
       <AppSelect
         className="action-add-property"
-        aria-label="添加属性动作"
+        aria-label={mt('Add property action', '添加属性动作')}
         value=""
         onChange={(event) => {
           const id = event.target.value;
@@ -326,8 +351,8 @@ function Assignments({
             );
         }}
       >
-        <option value="">＋ 选择要设置的属性</option>
-        {!keys.includes('title') && <option value="title">名称</option>}
+        <option value="">{mt('+ Choose a property to set', '＋ 选择要设置的属性')}</option>
+        {!keys.includes('title') && <option value="title">{mt('Name', '名称')}</option>}
         {columns
           .filter((column) => !keys.includes(column.id) && !isReadOnlyProperty(column))
           .map((column) => (
@@ -355,7 +380,7 @@ function initialActionStep(stepId: string, nextType: ActionStep['type'], default
       target: 'current',
       deliveryMode: 'direct',
       grantPageAccess: 'read',
-      prompt: '请处理当前页面「{{title}}」（pageId={{pageId}}）。',
+      prompt: mt('Please work on the current page "{{title}}" (pageId={{pageId}}).', '请处理当前页面「{{title}}」（pageId={{pageId}}）。'),
     };
   }
   if (nextType === 'mission') {
@@ -368,7 +393,10 @@ function initialActionStep(stepId: string, nextType: ActionStep['type'], default
       grantPageAccess: 'read',
       employeeIds: [],
       title: '{{title}}',
-      prompt: '持续跟进当前页面「{{title}}」（pageId={{pageId}}）目标并交付验收结果。',
+      prompt: mt(
+        'Keep following up on the goal of the current page "{{title}}" (pageId={{pageId}}) and deliver the accepted result.',
+        '持续跟进当前页面「{{title}}」（pageId={{pageId}}）目标并交付验收结果。',
+      ),
     };
   }
   if (nextType === 'schedule') {
@@ -379,8 +407,8 @@ function initialActionStep(stepId: string, nextType: ActionStep['type'], default
       scheduleKind: 'interval',
       everySeconds: 3600,
       grantPageAccess: 'read',
-      title: '{{title}} · 自动工作流',
-      prompt: '定期检查页面「{{title}}」（pageId={{pageId}}）并执行工作流。',
+      title: mt('{{title}} · Automated workflow', '{{title}} · 自动工作流'),
+      prompt: mt('Periodically check the page "{{title}}" (pageId={{pageId}}) and run the workflow.', '定期检查页面「{{title}}」（pageId={{pageId}}）并执行工作流。'),
     };
   }
   return { id: stepId, type: nextType };
@@ -401,6 +429,7 @@ export function ActionEditor({
   automatic?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  useI18n();
   const { workspace, api } = useWorkspace();
   const pages = workspace!.pages.filter((page) => !page.trashedAt),
     source = pages.find((page) => page.id === pageId);
@@ -419,7 +448,7 @@ export function ActionEditor({
       active = false;
     };
   }, []);
-  const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const theme = useContext(AppearanceTheme);
   const databases = pages.filter((page) => page.database && !isInternalPage(page, workspace!.pages));
   const update = (id: string, next: ActionStep) =>
     onChange(steps.map((step) => (step.id === id ? next : step)));
@@ -447,7 +476,7 @@ export function ActionEditor({
             <header>
               <span>{index + 1}</span>
               <AppSelect
-                aria-label="动作类型"
+                aria-label={mt('Action type', '动作类型')}
                 value={step.type}
                 onChange={(event) =>
                   update(step.id, initialActionStep(step.id, event.target.value as ActionStep['type'], databaseId || databases[0]?.id))
@@ -457,12 +486,12 @@ export function ActionEditor({
                   .filter(([type]) => !automatic || type !== 'open')
                   .map(([type, name]) => (
                     <option key={type} value={type}>
-                      {name}
+                      {actionTypeLabel(type, name)}
                     </option>
                   ))}
               </AppSelect>
               <IconButton
-                label="上移动作"
+                label={mt('Move action up', '上移动作')}
                 disabled={!index}
                 onClick={() => {
                   const next = [...steps];
@@ -473,7 +502,7 @@ export function ActionEditor({
                 <ArrowUp size={13} />
               </IconButton>
               <IconButton
-                label="下移动作"
+                label={mt('Move action down', '下移动作')}
                 disabled={index === steps.length - 1}
                 onClick={() => {
                   const next = [...steps];
@@ -484,7 +513,7 @@ export function ActionEditor({
                 <ArrowDown size={13} />
               </IconButton>
               <IconButton
-                label="删除动作"
+                label={mt('Delete action', '删除动作')}
                 onClick={() => onChange(steps.filter((value) => value.id !== step.id))}
               >
                 <Trash2 size={13} />
@@ -492,19 +521,19 @@ export function ActionEditor({
             </header>
             {targetPicker && (
               <label className="action-field">
-                目标页面
+                {mt('Target page', '目标页面')}
                 <AppSelect
-                  aria-label="动作目标页面"
+                  aria-label={mt('Action target page', '动作目标页面')}
                   value={step.target || 'current'}
                   onChange={(event) => update(step.id, { ...step, target: event.target.value })}
                 >
-                  <option value="current">当前页面 / 触发页面</option>
-                  {previousCreate && <option value="created">此前新建的页面</option>}
+                  <option value="current">{mt('Current page / trigger page', '当前页面 / 触发页面')}</option>
+                  {previousCreate && <option value="created">{mt('Previously created page', '此前新建的页面')}</option>}
                   {pages
                     .filter((page) => !isInternalPage(page, workspace!.pages))
                     .map((page) => (
                       <option key={page.id} value={page.id}>
-                        {page.title || '无标题'}
+                        {page.title || mt('Untitled', '无标题')}
                       </option>
                     ))}
                 </AppSelect>
@@ -512,18 +541,18 @@ export function ActionEditor({
             )}
             {['create', 'edit'].includes(step.type) && (
               <label className="action-field">
-                目标数据库
+                {mt('Target database', '目标数据库')}
                 <AppSelect
-                  aria-label="动作目标数据库"
+                  aria-label={mt('Action target database', '动作目标数据库')}
                   value={step.databaseId || ''}
                   onChange={(event) =>
                     update(step.id, { ...step, databaseId: event.target.value, values: {}, operations: {} })
                   }
                 >
-                  <option value="">选择数据库…</option>
+                  <option value="">{mt('Choose a database…', '选择数据库…')}</option>
                   {databases.map((page) => (
                     <option key={page.id} value={page.id}>
-                      {page.title || '无标题'}
+                      {page.title || mt('Untitled', '无标题')}
                     </option>
                   ))}
                 </AppSelect>
@@ -531,21 +560,21 @@ export function ActionEditor({
             )}
             {step.type === 'create' && (
               <label className="action-field">
-                页面模板
+                {mt('Page template', '页面模板')}
                 <AppSelect
-                  aria-label="动作页面模板"
+                  aria-label={mt('Action page template', '动作页面模板')}
                   value={step.templateId || ''}
                   onChange={(event) =>
                     update(step.id, { ...step, templateId: event.target.value || undefined })
                   }
                 >
-                  <option value="">使用数据库默认模板</option>
-                  <option value="none">空白页面</option>
+                  <option value="">{mt('Use the database default template', '使用数据库默认模板')}</option>
+                  <option value="none">{mt('Blank page', '空白页面')}</option>
                   {pages
                     .filter((page) => page.templateFor === step.databaseId)
                     .map((page) => (
                       <option key={page.id} value={page.id}>
-                        {page.title || '无标题模板'}
+                        {page.title || mt('Untitled template', '无标题模板')}
                       </option>
                     ))}
                 </AppSelect>
@@ -553,17 +582,17 @@ export function ActionEditor({
             )}
             {step.type === 'edit' && owner?.database && (
               <details className="action-filter">
-                <summary>筛选要修改的页面</summary>
+                <summary>{mt('Filter the pages to modify', '筛选要修改的页面')}</summary>
                 <FilterEditor
                   database={owner.database}
                   group={step.filters || emptyFilters()}
                   onChange={(filters) => update(step.id, { ...step, filters })}
                 />
                 <label className="action-field">
-                  可选公式条件
+                  {mt('Optional formula condition', '可选公式条件')}
                   <input
-                    aria-label="动作筛选公式"
-                    placeholder='current.prop("项目") == trigger.prop("项目")'
+                    aria-label={mt('Action filter formula', '动作筛选公式')}
+                    placeholder={mt('current.prop("Project") == trigger.prop("Project")', 'current.prop("项目") == trigger.prop("项目")')}
                     value={step.filterFormula || ''}
                     onChange={(event) => update(step.id, { ...step, filterFormula: event.target.value })}
                   />
@@ -581,15 +610,15 @@ export function ActionEditor({
             {step.type === 'variable' && (
               <>
                 <label className="action-field">
-                  变量名
+                  {mt('Variable name', '变量名')}
                   <input
-                    aria-label="动作变量名"
+                    aria-label={mt('Action variable name', '动作变量名')}
                     value={step.name || ''}
                     onChange={(event) => update(step.id, { ...step, name: event.target.value })}
                   />
                 </label>
                 <ValueEditor
-                  label="变量值"
+                  label={mt('Variable value', '变量值')}
                   value={step.value}
                   onChange={(value) => update(step.id, { ...step, value })}
                 />
@@ -597,9 +626,9 @@ export function ActionEditor({
             )}
             {(step.type === 'notify' || step.type === 'reminder') && (
               <>
-                <label className="action-field">内容</label>
+                <label className="action-field">{mt('Content', '内容')}</label>
                 <ValueEditor
-                  label="通知内容"
+                  label={mt('Notification content', '通知内容')}
                   value={step.text}
                   onChange={(text) => update(step.id, { ...step, text })}
                 />
@@ -607,9 +636,9 @@ export function ActionEditor({
             )}
             {step.type === 'reminder' && (
               <>
-                <label className="action-field">提醒时刻（ISO 时间或公式）</label>
+                <label className="action-field">{mt('Reminder time (ISO time or formula)', '提醒时刻（ISO 时间或公式）')}</label>
                 <ValueEditor
-                  label="提醒时刻"
+                  label={mt('Reminder time', '提醒时刻')}
                   value={step.at}
                   onChange={(at) => update(step.id, { ...step, at })}
                 />
@@ -617,15 +646,15 @@ export function ActionEditor({
             )}
             {step.type === 'open' && (
               <label className="action-field">
-                打开方式
+                {mt('Open mode', '打开方式')}
                 <AppSelect
-                  aria-label="动作打开方式"
+                  aria-label={mt('Action open mode', '动作打开方式')}
                   value={step.mode || 'full'}
                   onChange={(event) => update(step.id, { ...step, mode: event.target.value as any })}
                 >
-                  <option value="full">完整页面</option>
-                  <option value="side">侧边预览</option>
-                  <option value="center">居中预览</option>
+                  <option value="full">{mt('Full page', '完整页面')}</option>
+                  <option value="side">{mt('Side preview', '侧边预览')}</option>
+                  <option value="center">{mt('Center preview', '居中预览')}</option>
                 </AppSelect>
               </label>
             )}
@@ -633,14 +662,14 @@ export function ActionEditor({
               <>
                 <div className="action-insert-controls">
                   <AppSelect
-                    aria-label="插入内容位置"
+                    aria-label={mt('Insert content position', '插入内容位置')}
                     value={step.position || 'end'}
                     onChange={(event) => update(step.id, { ...step, position: event.target.value as any })}
                   >
-                    <option value="end">页面底部</option>
-                    <option value="start">页面顶部</option>
-                    <option value="beforeButton">按钮之前</option>
-                    <option value="afterButton">按钮之后</option>
+                    <option value="end">{mt('Bottom of page', '页面底部')}</option>
+                    <option value="start">{mt('Top of page', '页面顶部')}</option>
+                    <option value="beforeButton">{mt('Before the button', '按钮之前')}</option>
+                    <option value="afterButton">{mt('After the button', '按钮之后')}</option>
                   </AppSelect>
                   <button
                     type="button"
@@ -649,7 +678,7 @@ export function ActionEditor({
                       if (jsonId === step.id) {
                         try {
                           const blocks = JSON.parse(json);
-                          if (!Array.isArray(blocks)) throw Error('需要块数组');
+                          if (!Array.isArray(blocks)) throw Error(mt('An array of blocks is required', '需要块数组'));
                           update(step.id, { ...step, blocks });
                           setJsonId(null);
                           setJsonError('');
@@ -662,13 +691,13 @@ export function ActionEditor({
                       }
                     }}
                   >
-                    {jsonId === step.id ? '应用 JSON' : '编辑 JSON'}
+                    {jsonId === step.id ? mt('Apply JSON', '应用 JSON') : mt('Edit JSON', '编辑 JSON')}
                   </button>
                 </div>
                 {jsonId === step.id ? (
                   <textarea
                     className="action-json"
-                    aria-label="插入块 JSON"
+                    aria-label={mt('Inserted block JSON', '插入块 JSON')}
                     rows={7}
                     value={json}
                     onChange={(event) => setJson(event.target.value)}
@@ -687,13 +716,13 @@ export function ActionEditor({
             {step.type === 'agent' && (
               <>
                 <label className="action-field">
-                  执行员工
+                  {mt('Employee', '执行员工')}
                   <AppSelect
-                    aria-label="执行员工"
+                    aria-label={mt('Employee', '执行员工')}
                     value={step.employeeId || ''}
                     onChange={(event) => update(step.id, { ...step, employeeId: event.target.value })}
                   >
-                    <option value="">选择 AI 员工…</option>
+                    <option value="">{mt('Choose an AI employee…', '选择 AI 员工…')}</option>
                     {employees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.title} ({emp.engine})
@@ -702,32 +731,32 @@ export function ActionEditor({
                   </AppSelect>
                 </label>
                 <label className="action-field">
-                  派发方式
+                  {mt('Dispatch mode', '派发方式')}
                   <AppSelect
-                    aria-label="派发方式"
+                    aria-label={mt('Dispatch mode', '派发方式')}
                     value={step.deliveryMode || 'direct'}
                     onChange={(event) => update(step.id, { ...step, deliveryMode: event.target.value as any })}
                   >
-                    <option value="direct">私聊消息 (direct.send)</option>
-                    <option value="session">原生工作会话 (session.send)</option>
+                    <option value="direct">{mt('Direct message (direct.send)', '私聊消息 (direct.send)')}</option>
+                    <option value="session">{mt('Native work session (session.send)', '原生工作会话 (session.send)')}</option>
                   </AppSelect>
                 </label>
                 <label className="action-field">
-                  自动授予目标页面权限
+                  {mt('Automatically grant access to the target page', '自动授予目标页面权限')}
                   <AppSelect
-                    aria-label="页面访问授权"
+                    aria-label={mt('Page access grant', '页面访问授权')}
                     value={step.grantPageAccess || 'read'}
                     onChange={(event) => update(step.id, { ...step, grantPageAccess: event.target.value as any })}
                   >
-                    <option value="none">不自动授权</option>
-                    <option value="read">只读当前页 (read)</option>
-                    <option value="write">读写当前页 (write)</option>
-                    <option value="create">读写与新建子页 (create)</option>
+                    <option value="none">{mt('Do not grant automatically', '不自动授权')}</option>
+                    <option value="read">{mt('Read the current page (read)', '只读当前页 (read)')}</option>
+                    <option value="write">{mt('Read and write the current page (write)', '读写当前页 (write)')}</option>
+                    <option value="create">{mt('Read, write and create subpages (create)', '读写与新建子页 (create)')}</option>
                   </AppSelect>
                 </label>
-                <label className="action-field">发送指令（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）</label>
+                <label className="action-field">{mt('Instruction (supports {"{{title}}"} / {"{{pageId}}"} or formulas)', '发送指令（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）')}</label>
                 <ValueEditor
-                  label="派发指令"
+                  label={mt('Dispatch prompt', '派发指令')}
                   value={step.prompt ?? ''}
                   onChange={(prompt) => update(step.id, { ...step, prompt })}
                 />
@@ -735,17 +764,17 @@ export function ActionEditor({
             )}
             {step.type === 'mission' && (
               <>
-                <label className="action-field">目标名称</label>
+                <label className="action-field">{mt('Goal name', '目标名称')}</label>
                 <ValueEditor
-                  label="目标名称"
+                  label={mt('Goal name', '目标名称')}
                   value={step.title ?? ''}
                   onChange={(title) => update(step.id, { ...step, title })}
                 />
                 <div className="action-field">
-                  <span>负责人列表（可多选）</span>
+                  <span>{mt('Owners (multiple allowed)', '负责人列表（可多选）')}</span>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
                     {employees.length === 0 ? (
-                      <small className="muted">暂无可用员工</small>
+                      <small className="muted">{mt('No employees available', '暂无可用员工')}</small>
                     ) : (
                       employees.map((emp) => {
                         const checked = (step.employeeIds || []).includes(emp.id);
@@ -772,44 +801,53 @@ export function ActionEditor({
                   </div>
                 </div>
                 <label className="action-field">
-                  督办模式
+                  {mt('Supervision mode', '督办模式')}
                   <AppSelect
-                    aria-label="督办模式"
+                    aria-label={mt('Supervision mode', '督办模式')}
                     value={step.missionType || 'supervised'}
                     onChange={(event) => update(step.id, { ...step, missionType: event.target.value as any })}
                   >
-                    <option value="supervised">持续督办 (Secretary + 执行员工)</option>
-                    <option value="independent">独立目标 (仅提醒执行员工)</option>
+                    <option value="supervised">{mt('Continuous supervision (Secretary + employee)', '持续督办 (Secretary + 执行员工)')}</option>
+                    <option value="independent">{mt('Independent goal (remind the employee only)', '独立目标 (仅提醒执行员工)')}</option>
                   </AppSelect>
                 </label>
                 <label className="action-field">
-                  提醒周期（秒）
+                  {mt('Reminder interval (seconds)', '提醒周期（秒）')}
                   <input
-                    aria-label="提醒周期（秒）"
+                    aria-label={mt('Reminder interval (seconds)', '提醒周期（秒）')}
                     type="number"
                     min={10}
                     value={step.reminderSeconds ?? 1800}
                     onChange={(event) =>
-                      update(step.id, { ...step, reminderSeconds: Math.max(10, Number(event.target.value) || 1800) })
+                      update(step.id, {
+                        ...step,
+                        reminderSeconds: event.target.value === '' ? 0 : Number(event.target.value),
+                      })
+                    }
+                    onBlur={(event) =>
+                      update(step.id, {
+                        ...step,
+                        reminderSeconds: Math.max(10, Number(event.target.value) || 1800),
+                      })
                     }
                   />
                 </label>
                 <label className="action-field">
-                  自动授予目标页面权限
+                  {mt('Automatically grant access to the target page', '自动授予目标页面权限')}
                   <AppSelect
-                    aria-label="页面访问授权"
+                    aria-label={mt('Page access grant', '页面访问授权')}
                     value={step.grantPageAccess || 'read'}
                     onChange={(event) => update(step.id, { ...step, grantPageAccess: event.target.value as any })}
                   >
-                    <option value="none">不自动授权</option>
-                    <option value="read">只读当前页 (read)</option>
-                    <option value="write">读写当前页 (write)</option>
-                    <option value="create">读写与新建子页 (create)</option>
+                    <option value="none">{mt('Do not grant automatically', '不自动授权')}</option>
+                    <option value="read">{mt('Read the current page (read)', '只读当前页 (read)')}</option>
+                    <option value="write">{mt('Read and write the current page (write)', '读写当前页 (write)')}</option>
+                    <option value="create">{mt('Read, write and create subpages (create)', '读写与新建子页 (create)')}</option>
                   </AppSelect>
                 </label>
-                <label className="action-field">目标说明（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）</label>
+                <label className="action-field">{mt('Goal description (supports {"{{title}}"} / {"{{pageId}}"} or formulas)', '目标说明（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）')}</label>
                 <ValueEditor
-                  label="目标说明"
+                  label={mt('Goal description', '目标说明')}
                   value={step.prompt ?? ''}
                   onChange={(prompt) => update(step.id, { ...step, prompt })}
                 />
@@ -817,20 +855,20 @@ export function ActionEditor({
             )}
             {step.type === 'schedule' && (
               <>
-                <label className="action-field">工作流名称</label>
+                <label className="action-field">{mt('Workflow name', '工作流名称')}</label>
                 <ValueEditor
-                  label="工作流名称"
+                  label={mt('Workflow name', '工作流名称')}
                   value={step.title ?? ''}
                   onChange={(title) => update(step.id, { ...step, title })}
                 />
                 <label className="action-field">
-                  执行员工
+                  {mt('Employee', '执行员工')}
                   <AppSelect
-                    aria-label="执行员工"
+                    aria-label={mt('Employee', '执行员工')}
                     value={step.employeeId || ''}
                     onChange={(event) => update(step.id, { ...step, employeeId: event.target.value })}
                   >
-                    <option value="">选择 AI 员工…</option>
+                    <option value="">{mt('Choose an AI employee…', '选择 AI 员工…')}</option>
                     {employees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.title} ({emp.engine})
@@ -839,23 +877,23 @@ export function ActionEditor({
                   </AppSelect>
                 </label>
                 <label className="action-field">
-                  触发周期
+                  {mt('Trigger cadence', '触发周期')}
                   <AppSelect
-                    aria-label="触发周期"
+                    aria-label={mt('Trigger cadence', '触发周期')}
                     value={step.scheduleKind || 'interval'}
                     onChange={(event) => update(step.id, { ...step, scheduleKind: event.target.value as any })}
                   >
-                    <option value="once">单次定时 (once)</option>
-                    <option value="interval">固定间隔 (interval)</option>
-                    <option value="weekly">每周计划 (weekly)</option>
-                    <option value="event">事件触发 (event)</option>
+                    <option value="once">{mt('One-time (once)', '单次定时 (once)')}</option>
+                    <option value="interval">{mt('Fixed interval (interval)', '固定间隔 (interval)')}</option>
+                    <option value="weekly">{mt('Weekly plan (weekly)', '每周计划 (weekly)')}</option>
+                    <option value="event">{mt('Event trigger (event)', '事件触发 (event)')}</option>
                   </AppSelect>
                 </label>
                 {(step.scheduleKind || 'interval') === 'once' && (
                   <>
-                    <label className="action-field">执行时刻（ISO 时间或公式）</label>
+                    <label className="action-field">{mt('Run time (ISO time or formula)', '执行时刻（ISO 时间或公式）')}</label>
                     <ValueEditor
-                      label="执行时刻"
+                      label={mt('Run time', '执行时刻')}
                       value={step.scheduleAt ?? ''}
                       onChange={(scheduleAt) => update(step.id, { ...step, scheduleAt })}
                     />
@@ -863,14 +901,23 @@ export function ActionEditor({
                 )}
                 {(step.scheduleKind || 'interval') === 'interval' && (
                   <label className="action-field">
-                    间隔分钟数
+                    {mt('Interval in minutes', '间隔分钟数')}
                     <input
-                      aria-label="间隔分钟数"
+                      aria-label={mt('Interval in minutes', '间隔分钟数')}
                       type="number"
                       min={1}
-                      value={Math.max(1, Math.round((step.everySeconds ?? 3600) / 60))}
+                      value={step.everySeconds === undefined ? 60 : Math.round(step.everySeconds / 60)}
                       onChange={(event) =>
-                        update(step.id, { ...step, everySeconds: Math.max(1, Number(event.target.value) || 60) * 60 })
+                        update(step.id, {
+                          ...step,
+                          everySeconds: (event.target.value === '' ? 0 : Number(event.target.value)) * 60,
+                        })
+                      }
+                      onBlur={(event) =>
+                        update(step.id, {
+                          ...step,
+                          everySeconds: Math.max(1, Number(event.target.value) || 60) * 60,
+                        })
                       }
                     />
                   </label>
@@ -878,9 +925,9 @@ export function ActionEditor({
                 {step.scheduleKind === 'weekly' && (
                   <>
                     <label className="action-field">
-                      每日时间 (HH:MM)
+                      {mt('Daily time (HH:MM)', '每日时间 (HH:MM)')}
                       <input
-                        aria-label="每日时间"
+                        aria-label={mt('Daily time', '每日时间')}
                         type="text"
                         placeholder="09:00"
                         value={step.weeklyTime || '09:00'}
@@ -888,11 +935,13 @@ export function ActionEditor({
                       />
                     </label>
                     <div className="action-field">
-                      <span>执行星期</span>
+                      <span>{mt('Weekdays', '执行星期')}</span>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                         {[1, 2, 3, 4, 5, 6, 7].map((day) => {
                           const days = step.weeklyDays?.length ? step.weeklyDays : [1];
                           const checked = days.includes(day);
+                          const weekdayEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][day - 1];
+                          const weekdayZh = ['一', '二', '三', '四', '五', '六', '日'][day - 1];
                           return (
                             <label key={day} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 12 }}>
                               <input
@@ -905,7 +954,7 @@ export function ActionEditor({
                                   update(step.id, { ...step, weeklyDays: next.length ? next : [1] });
                                 }}
                               />
-                              周{['一', '二', '三', '四', '五', '六', '日'][day - 1]}
+                              {mt(weekdayEn, `周${weekdayZh}`)}
                             </label>
                           );
                         })}
@@ -914,36 +963,88 @@ export function ActionEditor({
                   </>
                 )}
                 {step.scheduleKind === 'event' && (
-                  <label className="action-field">
-                    监听事件
-                    <AppSelect
-                      aria-label="监听事件"
-                      value={step.eventName || 'signal'}
-                      onChange={(event) => update(step.id, { ...step, eventName: event.target.value as any })}
-                    >
-                      <option value="signal">手动/外部信号 (signal)</option>
-                      <option value="channel.posted">频道新内容 (channel.posted)</option>
-                      <option value="message.received">收到新消息 (message.received)</option>
-                      <option value="session.completed">会话完成 (session.completed)</option>
-                    </AppSelect>
-                  </label>
+                  <>
+                    <label className="action-field">
+                      {mt('Listen for event', '监听事件')}
+                      <AppSelect
+                        aria-label={mt('Listen for event', '监听事件')}
+                        value={step.eventName || 'signal'}
+                        onChange={(event) => update(step.id, { ...step, eventName: event.target.value as any })}
+                      >
+                        <option value="signal">{mt('Manual / external signal (signal)', '手动/外部信号 (signal)')}</option>
+                        <option value="channel.posted">{mt('New channel content (channel.posted)', '频道新内容 (channel.posted)')}</option>
+                        <option value="message.received">{mt('New message received (message.received)', '收到新消息 (message.received)')}</option>
+                        <option value="session.completed">{mt('Session completed (session.completed)', '会话完成 (session.completed)')}</option>
+                        <option value="monitor.output">{mt('Monitor output (monitor.output)', '监控输出 (monitor.output)')}</option>
+                        <option value="monitor.exited">{mt('Monitor exited (monitor.exited)', '监控退出 (monitor.exited)')}</option>
+                      </AppSelect>
+                    </label>
+                    {step.eventName === 'channel.posted' && (
+                      <label className="action-field">
+                        {mt('Channel ID (required)', '频道 ID（必填）')}
+                        <input
+                          aria-label={mt('Channel ID', '频道 ID')}
+                          type="text"
+                          placeholder="channel-id"
+                          value={step.eventChannelId || ''}
+                          onChange={(event) => update(step.id, { ...step, eventChannelId: event.target.value })}
+                        />
+                      </label>
+                    )}
+                    {step.eventName === 'message.received' && (
+                      <label className="action-field">
+                        {mt('Conversation (employee:ID or group:ID)', '会话标识（employee:ID 或 group:ID）')}
+                        <input
+                          aria-label={mt('Event conversation', '监听会话')}
+                          type="text"
+                          placeholder="group:..."
+                          value={step.eventConversation || ''}
+                          onChange={(event) => update(step.id, { ...step, eventConversation: event.target.value })}
+                        />
+                      </label>
+                    )}
+                    {step.eventName === 'session.completed' && (
+                      <label className="action-field">
+                        {mt('Watched Employee ID (required)', '监听员工 ID（必填）')}
+                        <input
+                          aria-label={mt('Watched Employee ID', '监听员工 ID')}
+                          type="text"
+                          placeholder="employee-id"
+                          value={step.eventEmployeeId || ''}
+                          onChange={(event) => update(step.id, { ...step, eventEmployeeId: event.target.value })}
+                        />
+                      </label>
+                    )}
+                    {(step.eventName === 'monitor.output' || step.eventName === 'monitor.exited') && (
+                      <label className="action-field">
+                        {mt('Monitor ID (required)', '监控器 ID（必填）')}
+                        <input
+                          aria-label={mt('Monitor ID', '监控器 ID')}
+                          type="text"
+                          placeholder="monitor-id"
+                          value={step.eventMonitorId || ''}
+                          onChange={(event) => update(step.id, { ...step, eventMonitorId: event.target.value })}
+                        />
+                      </label>
+                    )}
+                  </>
                 )}
                 <label className="action-field">
-                  自动授予目标页面权限
+                  {mt('Automatically grant access to the target page', '自动授予目标页面权限')}
                   <AppSelect
-                    aria-label="页面访问授权"
+                    aria-label={mt('Page access grant', '页面访问授权')}
                     value={step.grantPageAccess || 'read'}
                     onChange={(event) => update(step.id, { ...step, grantPageAccess: event.target.value as any })}
                   >
-                    <option value="none">不自动授权</option>
-                    <option value="read">只读当前页 (read)</option>
-                    <option value="write">读写当前页 (write)</option>
-                    <option value="create">读写与新建子页 (create)</option>
+                    <option value="none">{mt('Do not grant automatically', '不自动授权')}</option>
+                    <option value="read">{mt('Read the current page (read)', '只读当前页 (read)')}</option>
+                    <option value="write">{mt('Read and write the current page (write)', '读写当前页 (write)')}</option>
+                    <option value="create">{mt('Read, write and create subpages (create)', '读写与新建子页 (create)')}</option>
                   </AppSelect>
                 </label>
-                <label className="action-field">定时任务指令（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）</label>
+                <label className="action-field">{mt('Schedule instruction (supports {"{{title}}"} / {"{{pageId}}"} or formulas)', '定时任务指令（支持 {"{{title}}"} / {"{{pageId}}"} 或公式）')}</label>
                 <ValueEditor
-                  label="定时任务指令"
+                  label={mt('Schedule instruction', '定时任务指令')}
                   value={step.prompt ?? ''}
                   onChange={(prompt) => update(step.id, { ...step, prompt })}
                 />
@@ -958,34 +1059,35 @@ export function ActionEditor({
         onClick={() => onChange([...steps, { id: crypto.randomUUID(), type: 'set', values: {} }])}
       >
         <Plus size={15} />
-        添加动作
+        {mt('Add action', '添加动作')}
       </button>
       <p className="action-hint">
-        公式可使用 prop("属性")、trigger、current、created、triggerTime，以及前面定义的变量。
+        {mt('Formulas can use prop("Property"), trigger, current, created, triggerTime, and variables defined above.', '公式可使用 prop("属性")、trigger、current、created、triggerTime，以及前面定义的变量。')}
       </p>
     </div>
   );
 }
 export function ActionPreview({ preview }: { preview: any }) {
+  useI18n();
   const { workspace } = useWorkspace();
   const format = (value: any) =>
     isDateValue(value)
       ? dateText(value)
       : Array.isArray(value)
-        ? value.join('、')
+        ? value.join(mt(', ', '、'))
         : value === undefined || value === null || value === ''
-          ? '空'
+          ? mt('Empty', '空')
           : typeof value === 'boolean'
             ? value
-              ? '已勾选'
-              : '未勾选'
+              ? mt('Checked', '已勾选')
+              : mt('Unchecked', '未勾选')
             : String(value);
   const messages = (preview.changes?.meta?.after?.inbox || []).filter(
     (item: any) => !(preview.changes?.meta?.before?.inbox || []).some((old: any) => old.id === item.id),
   );
   return (
     <div className="action-preview">
-      <strong>将影响 {preview.changes?.pages?.length || 0} 个页面</strong>
+      <strong>{mt(`Will affect ${preview.changes?.pages?.length || 0} page(s)`, `将影响 ${preview.changes?.pages?.length || 0} 个页面`)}</strong>
       {preview.changes?.pages?.map((change: any) => {
         const page = change.after || change.before,
           columns = workspace!.pages.find((owner) => owner.id === page.parentId)?.database?.columns || [];
@@ -999,17 +1101,17 @@ export function ActionPreview({ preview }: { preview: any }) {
           <div key={change.id}>
             <span>
               {!change.before
-                ? '新建'
+                ? mt('Created', '新建')
                 : !change.after || (change.after.trashedAt && !change.before?.trashedAt)
-                  ? '移除'
-                  : '修改'}
+                  ? mt('Removed', '移除')
+                  : mt('Changed', '修改')}
             </span>
-            <b>{page.title || '无标题'}</b>
+            <b>{page.title || mt('Untitled', '无标题')}</b>
             {Object.entries(change.after?.values || {})
               .filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(change.before?.values?.[id]))
               .map(([id, value]) => (
                 <small key={id}>
-                  {columns.find((column) => column.id === id)?.name || id}：
+                  {columns.find((column) => column.id === id)?.name || id}{mt(': ', '：')}
                   {format(change.before?.values?.[id])} → {format(value)}
                 </small>
               ))}
@@ -1022,33 +1124,35 @@ export function ActionPreview({ preview }: { preview: any }) {
         );
       })}
       {messages.map((item: any) => (
-        <p key={item.id}>通知：{item.text}</p>
+        <p key={item.id}>{mt('Notification: ', '通知：')}{item.text}</p>
       ))}
       {preview.effects?.map((effect: any, index: number) => {
         if (effect.type === 'agent_dispatch') {
           return (
             <p key={index}>
-              派发 AI 员工 <b>{effect.employeeId}</b>（{effect.deliveryMode === 'session' ? '工作会话' : '私聊'} · 授权 {effect.grantPageAccess}）：{effect.prompt.slice(0, 120)}
+              {mt('Dispatch AI employee', '派发 AI 员工')} <b>{effect.employeeId}</b>
+              {mt(` (${effect.deliveryMode === 'session' ? 'work session' : 'direct message'} · access ${effect.grantPageAccess}): `, `（${effect.deliveryMode === 'session' ? '工作会话' : '私聊'} · 授权 ${effect.grantPageAccess}）：`)}
+              {effect.prompt.slice(0, 120)}
             </p>
           );
         }
         if (effect.type === 'mission_create') {
           return (
             <p key={index}>
-              创建督办目标「<b>{effect.name}</b>」（{effect.missionType} · {effect.employeeIds.join(', ')}）
+              {mt('Create Mission "', '创建督办目标「')}<b>{effect.name}</b>{mt(`" (${effect.missionType} · ${effect.employeeIds.join(', ')})`, `」（${effect.missionType} · ${effect.employeeIds.join(', ')}）`)}
             </p>
           );
         }
         if (effect.type === 'schedule_create') {
           return (
             <p key={index}>
-              创建定时工作流「<b>{effect.name}</b>」（{effect.scheduleKind} · {effect.employeeId}）
+              {mt('Create schedule workflow "', '创建定时工作流「')}<b>{effect.name}</b>{mt(`" (${effect.scheduleKind} · ${effect.employeeId})`, `」（${effect.scheduleKind} · ${effect.employeeId}）`)}
             </p>
           );
         }
         return (
           <p key={index}>
-            打开：
+            {mt('Open: ', '打开：')}
             {preview.changes?.pages?.find((change: any) => change.id === effect.pageId)?.after?.title ||
               workspace!.pages.find((page) => page.id === effect.pageId)?.title ||
               effect.pageId}

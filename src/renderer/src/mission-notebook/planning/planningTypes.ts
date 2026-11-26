@@ -1,5 +1,6 @@
 import type { Mission } from '../../../../shared/missions';
 import type { ScheduledJob, ScheduleEvent } from '../../../../shared/scheduler';
+import { missionLocale, mt } from '../i18nCatalog';
 
 export type TaskEmployee = {
   id: string;
@@ -72,7 +73,20 @@ export function mergeTagsWithPageBinding(rawTags: string, pageId?: string | null
   return out.slice(0, 20);
 }
 
-const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const WEEKDAY_NAMES_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAY_NAMES_ZH = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+function weekdayName(day: number): string {
+  return mt(WEEKDAY_NAMES_EN[day - 1] || String(day), WEEKDAY_NAMES_ZH[day - 1] || String(day));
+}
+
+function intervalLabel(value: number, unitEn: string, unitZh: string): string {
+  return mt(`every ${value} ${unitEn}${value === 1 ? '' : 's'}`, `每 ${value} ${unitZh}`);
+}
+
+function everyLabel(value: number, unitEn: string, unitZh: string): string {
+  return mt(`Every ${value} ${unitEn}${value === 1 ? '' : 's'}`, `每隔 ${value} ${unitZh}`);
+}
 
 export function scheduleRuleCategory(job: ScheduledJob): 'once' | 'repeat' | 'event' {
   if (job.rule.kind === 'once') return 'once';
@@ -83,50 +97,54 @@ export function scheduleRuleCategory(job: ScheduledJob): 'once' | 'repeat' | 'ev
 export function formatScheduleRule(job: ScheduledJob): string {
   const r = job.rule;
   if (r.kind === 'once') {
-    return `单次定时 · ${formatShortDate(r.at)}`;
+    return mt(`One-time · ${formatShortDate(r.at)}`, `单次定时 · ${formatShortDate(r.at)}`);
   }
   if (r.kind === 'interval') {
     const n = r.everySeconds;
-    if (n % 86400 === 0) return `每隔 ${n / 86400} 天`;
-    if (n % 3600 === 0) return `每隔 ${n / 3600} 小时`;
-    if (n % 60 === 0) return `每隔 ${n / 60} 分钟`;
-    return `每隔 ${n} 秒`;
+    if (n % 86400 === 0) return everyLabel(n / 86400, 'day', '天');
+    if (n % 3600 === 0) return everyLabel(n / 3600, 'hour', '小时');
+    if (n % 60 === 0) return everyLabel(n / 60, 'minute', '分钟');
+    return everyLabel(n, 'second', '秒');
   }
   if (r.kind === 'monthly') {
-    return `每月 ${r.day === 'last' ? '最后一天' : `${r.day} 日`} ${r.time}`;
+    const day = r.day === 'last' ? mt('the last day', '最后一天') : mt(`day ${r.day}`, `${r.day} 日`);
+    return mt(`Monthly on ${day} at ${r.time}`, `每月 ${day} ${r.time}`);
   }
   if (r.kind === 'weekly') {
-    if (r.days.length === 7) return `每天 ${r.time}`;
-    return `每${r.days.map((d) => WEEKDAY_NAMES[d - 1] || d).join('、')} ${r.time}`;
+    if (r.days.length === 7) return mt(`Every day at ${r.time}`, `每天 ${r.time}`);
+    const days = r.days.map(weekdayName).join(mt(', ', '、'));
+    return mt(`Every ${days} at ${r.time}`, `每${days} ${r.time}`);
   }
   const eventLabels: Record<ScheduleEvent['type'], string> = {
-    signal: '信号触发 (API Signal)',
-    'channel.posted': '频道新帖触发',
-    'message.received': '收到新消息触发',
-    'session.completed': '员工会话完成触发',
-    'monitor.output': '脚本监控输出触发',
-    'monitor.exited': '脚本监控退出触发',
+    signal: mt('API signal', '信号触发 (API Signal)'),
+    'channel.posted': mt('New channel post', '频道新帖触发'),
+    'news.arrived': mt('Real-time news event', '实时新闻事件触发'),
+    'message.received': mt('New message received', '收到新消息触发'),
+    'session.completed': mt('Employee session completed', '员工会话完成触发'),
+    'monitor.output': mt('Script monitor output', '脚本监控输出触发'),
+    'monitor.exited': mt('Script monitor exited', '脚本监控退出触发'),
   };
-  return `${eventLabels[r.event] || r.event}${r.cooldownSeconds ? ` · 冷却 ${r.cooldownSeconds}s` : ''}`;
+  return `${eventLabels[r.event] || r.event}${r.cooldownSeconds ? mt(` · cooldown ${r.cooldownSeconds}s`, ` · 冷却 ${r.cooldownSeconds}s`) : ''}`;
 }
 
 export function formatMissionRule(mission: Mission): string {
   const sec = mission.reminderSeconds;
-  const intervalLabel =
+  const interval =
     sec % 86400 === 0
-      ? `每 ${sec / 86400} 天`
+      ? intervalLabel(sec / 86400, 'day', '天')
       : sec % 3600 === 0
-        ? `每 ${sec / 3600} 小时`
+        ? intervalLabel(sec / 3600, 'hour', '小时')
         : sec % 60 === 0
-          ? `每 ${sec / 60} 分钟`
-          : `每 ${sec} 秒`;
-  return `${mission.type === 'supervised' ? '秘书督办' : '独立执行'} · ${intervalLabel}提醒直到完成`;
+          ? intervalLabel(sec / 60, 'minute', '分钟')
+          : intervalLabel(sec, 'second', '秒');
+  const mode = mission.type === 'supervised' ? mt('Secretary supervision', '秘书督办') : mt('Independent execution', '独立执行');
+  return mt(`${mode} · reminded ${interval} until done`, `${mode} · ${interval}提醒直到完成`);
 }
 
 export function formatShortDate(iso?: string | null, timeZone?: string): string {
   if (!iso) return '—';
   try {
-    return new Date(iso).toLocaleString('zh-CN', {
+    return new Date(iso).toLocaleString(missionLocale(), {
       ...(timeZone ? { timeZone } : {}),
       month: 'numeric',
       day: 'numeric',
@@ -144,34 +162,51 @@ export function scheduleStatusBadge(job: ScheduledJob): {
 } {
   if (!job.enabled) {
     if (job.disabledReason === 'employee_removed' || job.disabledReason === 'authorization_revoked') {
-      return { label: '授权失效', tone: 'warning' };
+      return { label: mt('Authorization expired', '授权失效'), tone: 'warning' };
     }
-    return { label: '已暂停', tone: 'paused' };
+    return { label: mt('Paused', '已暂停'), tone: 'paused' };
   }
-  if (job.rule.kind === 'event') return { label: '等待事件', tone: 'event' };
-  if (job.rule.kind === 'once' && !job.nextAt) return { label: '已完成', tone: 'completed' };
+  if (job.rule.kind === 'event') return { label: mt('Waiting for event', '等待事件'), tone: 'event' };
+  if (job.rule.kind === 'once' && !job.nextAt) return { label: mt('Completed', '已完成'), tone: 'completed' };
   if (job.maxOccurrences && (job.occurrences ?? 0) >= job.maxOccurrences) {
-    return { label: '已达次数上限', tone: 'completed' };
+    return { label: mt('Occurrence limit reached', '已达次数上限'), tone: 'completed' };
   }
-  return { label: '已排期', tone: 'scheduled' };
+  return { label: mt('Scheduled', '已排期'), tone: 'scheduled' };
 }
 
 export function missionStatusBadge(mission: Mission): {
   label: string;
-  tone: 'scheduled' | 'completed' | 'warning';
+  tone: 'scheduled' | 'paused' | 'completed' | 'warning';
 } {
-  if (mission.status === 'succeeded') return { label: '已完成', tone: 'completed' };
-  if (mission.status === 'failed' || mission.deliveryError) {
-    return { label: '需处理', tone: 'warning' };
+  if (mission.status === 'succeeded') return { label: mt('Completed', '已完成'), tone: 'completed' };
+  if (mission.status === 'cancelled') return { label: mt('Stopped', '已终止'), tone: 'paused' };
+  if (mission.status === 'paused') {
+    if (mission.pauseReason === 'circuit_breaker') {
+      return { label: mt('Auto-paused (3× no progress)', '已熔断暂停'), tone: 'warning' };
+    }
+    return { label: mt('Paused', '已暂停'), tone: 'paused' };
   }
-  return { label: '督办中', tone: 'scheduled' };
+  if (mission.status === 'failed' || mission.deliveryError) {
+    return { label: mt('Needs attention', '需处理'), tone: 'warning' };
+  }
+  if (mission.archivedAt) return { label: mt('Archived (paused)', '已归档停表'), tone: 'paused' };
+  return { label: mt('Supervised', '督办中'), tone: 'scheduled' };
 }
 
+/** Getters keep priority labels in the currently selected interface language. */
 export const PRIORITY_LABELS: Record<'low' | 'normal' | 'high' | 'urgent', string> = {
-  low: '低',
-  normal: '普通',
-  high: '高',
-  urgent: '紧急',
+  get low() {
+    return mt('Low', '低');
+  },
+  get normal() {
+    return mt('Normal', '普通');
+  },
+  get high() {
+    return mt('High', '高');
+  },
+  get urgent() {
+    return mt('Urgent', '紧急');
+  },
 };
 
 export async function grantPageAccessForEmployees(
@@ -194,7 +229,10 @@ export async function grantPageAccessForEmployees(
     resourcesResp = await hostCall('notebook.resources');
     resources = Array.isArray(resourcesResp?.resources) ? resourcesResp.resources : [];
     if (!resources.some((r) => r.id === pageId)) {
-      return '任务已保存；新页面正在同步到本地索引，稍后可在右上角“授权”中确认员工权限。';
+      return mt(
+        'Task saved. The new page is syncing to the local index; confirm employee access from "Access" in the top-right shortly.',
+        '任务已保存；新页面正在同步到本地索引，稍后可在右上角“授权”中确认员工权限。',
+      );
     }
   }
 
@@ -247,7 +285,11 @@ export function buildPageContextPrompt(
   pageTitle: string,
 ): string {
   const clean = prompt.trim();
-  const marker = `[Mission 页面上下文 · Page ID: ${pageId}]`;
+  const marker = mt(`[Mission page context · Page ID: ${pageId}]`, `[Mission 页面上下文 · Page ID: ${pageId}]`);
   if (!pageId || clean.includes(pageId)) return clean;
-  return `${clean}\n\n${marker}\n请结合 Mission 笔记本页面「${pageTitle || '无标题'}」(pageId: ${pageId}) 开展工作，必要时使用 notebook 工具读取最新内容并将执行结果或关键记录补充写入该页面。`;
+  const title = pageTitle || mt('Untitled', '无标题');
+  return `${clean}\n\n${marker}\n${mt(
+    `Work on the Mission notebook page "${title}" (pageId: ${pageId}). Use the notebook tools to read the latest content when needed, and write the execution result or key notes back to that page.`,
+    `请结合 Mission 笔记本页面「${title}」(pageId: ${pageId}) 开展工作，必要时使用 notebook 工具读取最新内容并将执行结果或关键记录补充写入该页面。`,
+  )}`;
 }

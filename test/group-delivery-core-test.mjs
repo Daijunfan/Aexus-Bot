@@ -13,11 +13,11 @@ assert.equal(effectiveChatMute({mutes:{all:200,a:300}},'a',100),300)
 assert.equal(effectiveChatMute({mutes:{all:200,a:300}},'a',300),undefined)
 assert.equal(effectiveChatMute({mutes:{all:null,a:300}},'a',100),null)
 assert.equal(effectiveChatMute({mutes:{all:200,a:null}},'a',100),null)
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-group-delivery-'))),entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-group-delivery-'))),entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let f
 try{
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  f=await fixtureCore({},entry)
  const rpc=async(cmd,args={},token=null)=>{const result=await f.request(token,cmd,args);assert.ok(result.ok,result.error);return result.data}
  const deny=async(cmd,args,token=null,pattern)=>{const result=await f.request(token,cmd,args);assert.equal(result.ok,false,cmd+' must reject');if(pattern)assert.match(result.error,pattern)}
@@ -32,7 +32,7 @@ try{
  const visible=async(id,employee,key)=>{const result=await rpc('chat.post',{id:group.id,replyTo:id,text:'Received; I will handle my part.',clientMessageId:key},tokens.get(employee));releaseAck(employee);return result}
  const complete=id=>f.until(async()=>{const current=await message(id);if(current.deliveries.some(item=>['failed','interrupted'].includes(item.status)))throw Error('Routed fixture failed: '+JSON.stringify(current.deliveries));return current.deliveries.every(item=>item.status==='completed')},'routed work completes')
  // A genuine pre-upgrade persisted record remains nonrouting on retry; new post calls do notify.
- await f.stop();const legacy={id:'gm_'+randomUUID(),sequence:1,createdAt:Date.now(),author:{kind:'operator'},authorName:'You',text:'Legacy reference',kind:'message',mentions:[],deliveries:[],clientMessageId:'legacy-note',fingerprint:createHash('sha256').update(JSON.stringify(['Legacy reference',[],'message',null,null])).digest('hex')};fs.writeFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'),JSON.stringify([legacy]));await f.start()
+ await f.stop();const legacy={id:'gm_'+randomUUID(),sequence:1,createdAt:Date.now(),author:{kind:'operator'},authorName:'You',text:'Legacy reference',kind:'message',mentions:[],deliveries:[],clientMessageId:'legacy-note',fingerprint:createHash('sha256').update(JSON.stringify(['Legacy reference',[],'message',null,null])).digest('hex')};fs.writeFileSync(path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'),JSON.stringify([legacy]));await f.start()
  assert.deepEqual(await rpc('chat.send',{id:group.id,text:legacy.text,clientMessageId:'legacy-note'}),legacy,'old records are never retroactively dispatched')
  const plain=await rpc('chat.post',{id:group.id,kind:'message',text:'A published reference for everyone',clientMessageId:'public-note'});assert.deepEqual(plain.deliveries.map(value=>[value.employeeId,value.mode]),[[a.id,'awareness'],[b.id,'awareness']]);await complete(plain.id)
  for(const employee of [a,b]){

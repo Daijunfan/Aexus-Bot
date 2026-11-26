@@ -14,7 +14,7 @@ import {EmployeeInitializationError} from './initialization-state'
 import {credentialActive} from './agent-access'
 import {requestContext,operatorContext,withCaller} from './request-context'
 export {requestContext,operatorContext,withCaller} from './request-context'
-import {COMMANDS} from '../shared/api-registry'
+import {COMMANDS,COMMAND_BY_NAME} from '../shared/api-registry'
 import {API_REVISION} from './api-contract'
 import {RETIRED_APIS} from '../shared/api-effects'
 import {assertManagementKind,hasGlobalRole,type Delegation,type RequestContext,type PrincipalRef} from '../shared/management'
@@ -28,10 +28,10 @@ import {readApiDocument} from './api-documents'
 import {catalog as chatCatalog,messages as chatMessages} from './chat-group-store'
 
 type DelegationValidator=(delegation:Delegation,target:string)=>void
-const delegationValidators:Partial<Record<'missionNotice'|'questionReply'|'engineeringNotice',DelegationValidator>>={}
+const delegationValidators:Partial<Record<'missionNotice'|'questionReply',DelegationValidator>>={}
 /** Stateful services register their policy without making authorization import execution services. */
-export function registerDelegationValidator(kind:'missionNotice'|'questionReply'|'engineeringNotice',validate:DelegationValidator){delegationValidators[kind]=validate}
-function validateNotice(kind:'missionNotice'|'questionReply'|'engineeringNotice',delegation:Delegation,target:string){const validate=delegationValidators[kind];if(!validate)throw Error('Delegation validation is unavailable: '+kind);validate(delegation,target)}
+export function registerDelegationValidator(kind:'missionNotice'|'questionReply',validate:DelegationValidator){delegationValidators[kind]=validate}
+function validateNotice(kind:'missionNotice'|'questionReply',delegation:Delegation,target:string){const validate=delegationValidators[kind];if(!validate)throw Error('Delegation validation is unavailable: '+kind);validate(delegation,target)}
 
 export const isGlobal=(principal:PrincipalRef)=>principal.kind==='operator'||hasGlobalRole(undefined,employeeIndex().get(principal.employeeId))
 export function canReadHostCredentials(id:string,principal=requestContext().principal){
@@ -58,7 +58,6 @@ export function delegationFor(targetId:string,context=requestContext()):Delegati
 export function validateDelegation(delegation:Delegation|undefined,targetId:string){
   if(!delegation)return // Old persisted user schedules retain operator ownership.
   const context={principal:delegation.requestedBy,requestId:delegation.requestId,credentialHash:delegation.credentialHash}
-  if(delegation.engineeringNotice){authorize('engineering.get',{},undefined,context);validateNotice('engineeringNotice',delegation,targetId);return}
   if(delegation.missionNotice){authorize('mission.get',{},undefined,context);validateNotice('missionNotice',delegation,targetId);return}
   if(delegation.questionReply){authorize('question.get',{},undefined,context);validateNotice('questionReply',delegation,targetId);return}
   if(delegation.groupRetry){
@@ -93,11 +92,11 @@ export function validateDelegation(delegation:Delegation|undefined,targetId:stri
   if(delegation.globalGrantId&&(delegation.requestedBy.kind!=='agent'||readStore().access?.globalGrants?.[delegation.requestedBy.employeeId]!==delegation.globalGrantId))throw Error('Global delegation grant revoked')
 }
 /** Visual geometry has its own scope; it never grants task or filesystem control. */
-const USER_ONLY_APIS=new Set([...COMMANDS.filter(command=>(command.name.startsWith('messenger.')||command.name.startsWith('channel.')&&!CHANNEL_POST_TRIGGER_APIS.has(command.name)&&!['channel.fetch-text','channel.fetch-images','channel.search','channel.sources','channel.source-info','channel.source-order','channel.list','channel.get','channel.context','channel.history','channel.timeline','channel.post','channel.image','channel.message-post','channel.publish','channel.media-put'].includes(command.name))).map(command=>command.name),'library.overview','library.search','reader.access','reader.open','reader.close','host.access','notebook.access','notebook.asset','plugin.access','plugin.open','plugin.view','plugin.windows','plugin.place','plugin.mode','plugin.dismiss','plugin.close','plugin.install','chat.edit','chat.acknowledge',"system.directories","engine.list","engine.providers","engine.check","engine.configure","engine.install-plan","engine.install","engine.install-status","engine.cancel-install","engine.login","engine.login-status","engine.cancel-login","transfer.upload-begin","transfer.upload-chunk","transfer.upload-commit","transfer.upload-abort","transfer.download-save","transfer.download-info","transfer.download-chunk",'auth.agent-token','auth.revoke','management.global','session.acknowledge','ui.click','ui.type','ui.drag','ui.wheel'])
-const HUMAN_ONLY_APIS=new Set(['notebook.asset','conversation.download-local','channel.publish','channel.media-put','channel.aggregate','ui.dom','ui.text','ui.screenshot','channel.save','channel.export','messenger.message','messenger.state','workspace.reveal','assets.naming','assets.info','assets.preview','assets.browse','assets.tree','assets.children','assets.locate','assets.search','assets.file','channel.file-download','transfer.upload-begin','transfer.upload-chunk','transfer.upload-commit','transfer.upload-abort','transfer.download-save','transfer.download-info','transfer.download-chunk','auth.agent-token','auth.revoke','session.acknowledge','chat.acknowledge','channel.acknowledge','chat.edit','messenger.profile','messenger.profile-image','messenger.forward','messenger.forward-draft','messenger.forward-status','messenger.reference','messenger.media-open','messenger.media-info','messenger.media-read','messenger.media-close','ui.click','ui.type','ui.drag','ui.wheel'])
+const USER_ONLY_APIS=new Set([...COMMANDS.filter(command=>(command.name.startsWith('messenger.')||command.name.startsWith('channel.')&&!CHANNEL_POST_TRIGGER_APIS.has(command.name)&&!['channel.fetch-text','channel.fetch-images','channel.search','channel.sources','channel.source-info','channel.source-order','channel.list','channel.get','channel.context','channel.history','channel.timeline','channel.post','channel.image','channel.message-post','channel.publish','channel.media-put','channel.archive-media'].includes(command.name))).map(command=>command.name),'library.overview','library.search','storage.scan','storage.approve','storage.execute-clean','team.radar','governance.matrix','governance.recycle','notion.config','reader.access','reader.open','reader.close','host.access','notebook.access','notebook.asset','plugin.access','plugin.open','plugin.view','plugin.windows','plugin.place','plugin.mode','plugin.dismiss','plugin.close','plugin.install','chat.edit','chat.acknowledge',"system.directories","engine.list","engine.providers","engine.check","engine.configure","engine.install-plan","engine.install","engine.install-status","engine.cancel-install","engine.login","engine.login-status","engine.cancel-login","transfer.upload-begin","transfer.upload-chunk","transfer.upload-commit","transfer.upload-abort","transfer.download-save","transfer.download-info","transfer.download-chunk",'auth.agent-token','auth.revoke','management.global','session.acknowledge','ui.click','ui.type','ui.drag','ui.wheel'])
+const HUMAN_ONLY_APIS=new Set(['notebook.asset','conversation.download-local','channel.publish','channel.media-put','channel.aggregate','ui.dom','ui.text','ui.screenshot','channel.save','channel.export','channel.download','messenger.message','messenger.state','workspace.reveal','assets.naming','assets.info','assets.preview','assets.browse','assets.tree','assets.children','assets.locate','assets.search','assets.file','channel.file-download','transfer.upload-begin','transfer.upload-chunk','transfer.upload-commit','transfer.upload-abort','transfer.download-save','transfer.download-info','transfer.download-chunk','auth.agent-token','auth.revoke','session.acknowledge','chat.acknowledge','channel.acknowledge','chat.edit','messenger.profile','messenger.profile-image','messenger.forward','messenger.forward-draft','messenger.forward-status','messenger.reference','messenger.media-open','messenger.media-info','messenger.media-read','messenger.media-close','ui.click','ui.type','ui.drag','ui.wheel'])
 const humanOnly=(command:string)=>HUMAN_ONLY_APIS.has(command)||command.startsWith('messenger.upload-')
 function authorizeAccess(command:string,args:Record<string,any>={},targetId?:string,context=requestContext()){
-  const policy=COMMANDS.find(c=>c.name===command);if(!policy)throw Error('Unknown API command')
+  const policy=COMMAND_BY_NAME.get(command);if(!policy)throw Error('Unknown API command')
   const principal=context.principal
   if(principal.kind==='agent'&&context.credentialHash&&!credentialActive(principal.employeeId,context.credentialHash))throw Error('Agent credential revoked')
   const caller=callerEmployee(principal)
@@ -110,6 +109,7 @@ function authorizeAccess(command:string,args:Record<string,any>={},targetId?:str
   }
   if(principal.kind==='operator')return
   if(command==='question.answer')throw Error('Only the real user may answer a saved question; Secretary cannot impersonate the user')
+  if(command==='storage.approve')throw Error('Only the real user may approve or deny sensitive storage cleanup requests; Secretary cannot impersonate the user')
   if(command==='auth.agent-token')throw Error('Only the user may issue another Agent identity; Secretary uses its own authenticated identity')
   if(['direct.send','direct.history','direct.send-status'].includes(command)){const bot=chatCatalog().groups.find(g=>g.id===args.employee&&g.bot);if(bot){if(!isAppAdministrator(principal)&&!bot.memberIds.includes(caller!.id))throw Error('External Worker access required');return}}
   if(['chat.update','chat.mute','chat.delete'].includes(command)){requireConversation('group:'+args.id,command==='chat.delete'?'owner':'admin',principal);return}
@@ -161,7 +161,7 @@ export function allowedCommands(context=requestContext(),store=readStore(),all=f
   const principal=context.principal,card=principal.kind==='agent'?store.sessions.find(c=>c.id===principal.employeeId&&!c.deleting):undefined
   if(principal.kind==='agent'&&!card)return []
   if(all)return COMMANDS
-  return COMMANDS.filter(command=>!Object.hasOwn(RETIRED_APIS,command.name)).filter(command=>principal.kind==='operator'||!['auth.agent-token','question.answer'].includes(command.name)&&(!!rolePolicy(card?.managementRole).appAdministrator||!humanOnly(command.name)&&!USER_ONLY_APIS.has(command.name)&&!command.name.startsWith('ui.')&&roleAllows(card?.managementRole,command.permission)))
+  return COMMANDS.filter(command=>!Object.hasOwn(RETIRED_APIS,command.name)).filter(command=>principal.kind==='operator'||!['auth.agent-token','question.answer','storage.approve'].includes(command.name)&&(!!rolePolicy(card?.managementRole).appAdministrator||!humanOnly(command.name)&&!USER_ONLY_APIS.has(command.name)&&!command.name.startsWith('ui.')&&roleAllows(card?.managementRole,command.permission)))
 }
 export function apiDocumentation(context=requestContext(),store=readStore(),document?:string){
   if(context.principal.kind==='agent'&&!store.sessions.some(card=>card.id===(context.principal as {employeeId:string}).employeeId&&!card.deleting))throw Error('Unknown employee for API documentation')

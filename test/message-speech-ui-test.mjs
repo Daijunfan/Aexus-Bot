@@ -6,7 +6,7 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/message-speech/ui')),require=createRequire(import.meta.url),f=await fixtureCore();fs.mkdirSync(out,{recursive:true});let app,page
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/message-speech/ui')),require=createRequire(import.meta.url),f=await fixtureCore();fs.mkdirSync(out,{recursive:true});let app,page
 try{
  await f.cli('group','add','Speech rendering');const card=await f.create('Mira','Speech rendering'),at=Date.now(),token=await f.token(card.id)
  fs.writeFileSync(path.join(card.cwd,'result.txt'),'Published attachment content')
@@ -17,8 +17,8 @@ try{
   {role:'notice',id:'notice',text:'HIDDEN_SYSTEM_NOTICE',tone:'info'},
   {role:'assistant',id:'a-json',createdAt:at+3,blocks:[{kind:'text',text:'{"command":"chat.post","text":"This is quoted speech, not publication"}'}]}
  ]
- const dir=path.join(f.env.AGENTS_COMPANY_HOME,'transcripts');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,card.id+'.json'),JSON.stringify(original))
- const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1280',AGENTS_COMPANY_HEIGHT:'900'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP
+ const dir=path.join(f.env.AEXUS_BOT_HOME,'transcripts');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,card.id+'.json'),JSON.stringify(original))
+ const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1280',AEXUS_BOT_HEIGHT:'900'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.setDefaultTimeout(15000);await page.emulateMedia({reducedMotion:'no-preference'})
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await page.locator('.agent-board').waitFor();await call('settings.set',{language:'en',theme:'white'})

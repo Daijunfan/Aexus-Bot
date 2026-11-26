@@ -333,7 +333,7 @@ state is required by these suites. See MESSAGE_PARITY.md and the corresponding a
 
 
 Before formal group/channel work, the same native session performs a short internal reading
-turn. The employee explicitly calls the bound `agents_company_discussion_post` native tool or
+turn. The employee explicitly calls the bound `aexus_bot_discussion_post` native tool or
 authenticated post API; ordinary text, JSON, thoughts and final output are never publication
 or read-confirmation requests. Missing or rejected acknowledgments and interruption cannot
 release work. The normal queue remains available, with a

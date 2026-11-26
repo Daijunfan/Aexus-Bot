@@ -1,9 +1,13 @@
 import { useState } from 'react';
+import { interfaceLanguage, useI18n } from '../../i18n';
 import { Plus, Settings2, UserRound, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { Popover, MenuItem, IconButton } from '../ui';
 import { workspacePeople } from '../../../../shared/mission-notebook/database/propertySchema';
 import type { PersonValue } from '../../../../shared/mission-notebook/types';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+
 export function PersonBadge({ person }: { person: PersonValue }) {
   return (
     <span className="person-badge">
@@ -25,7 +29,8 @@ export function PeoplePicker({
   disabled?: boolean;
   single?: boolean;
 }) {
-  const { workspace, command, api, notify } = useWorkspace();
+  useI18n();
+  const { workspace, api, notify } = useWorkspace();
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null),
     [query, setQuery] = useState(''),
     [managing, setManaging] = useState(false),
@@ -34,16 +39,17 @@ export function PeoplePicker({
     [email, setEmail] = useState('');
   const selected = Array.isArray(value) ? (value as PersonValue[]) : [],
     people = workspacePeople(workspace!);
+  const matches = people.filter((person) =>
+    `${person.name} ${person.email}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+  );
   const edit = (person?: PersonValue) => {
     setEditing(person?.id || 'new');
     setName(person?.name || query);
     setEmail(person?.email || '');
   };
-  const invoke = (method: string, params: Record<string, unknown>) =>
-    window.native ? api(method, params) : Promise.resolve(command(method, params));
   const save = async () => {
     try {
-      const person = (await invoke(editing === 'new' ? 'person.create' : 'person.update', {
+      const person = (await api(editing === 'new' ? 'person.create' : 'person.update', {
         id: editing,
         name,
         email,
@@ -74,34 +80,35 @@ export function PeoplePicker({
           selected.map((person) => <PersonBadge key={person.id} person={person} />)
         ) : (
           <span className="property-empty">
-            <UserRound size={14} /> 空
+            <UserRound size={14} /> {mt('Empty', '空')}
           </span>
         )}
       </button>
       {picker && (
-        <Popover {...picker} width={320} className="people-picker" onClose={() => setPicker(null)}>
+        <Popover {...picker} width={320} className="people-picker" role="dialog"
+          label={mt('Choose people', '选择人员')} onClose={() => setPicker(null)}>
           {editing ? (
             <div className="person-editor">
-              <strong>{editing === 'new' ? '添加本地人员' : '编辑本地人员'}</strong>
+              <strong>{editing === 'new' ? mt('Add local person', '添加本地人员') : mt('Edit local person', '编辑本地人员')}</strong>
               <input
-                aria-label="人员姓名"
-                placeholder="姓名"
+                aria-label={mt('Person name', '人员姓名')}
+                placeholder={mt('Name', '姓名')}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
               <input
-                aria-label="人员邮箱"
-                placeholder="邮箱（可选）"
+                aria-label={mt('Person email', '人员邮箱')}
+                placeholder={mt('Email (optional)', '邮箱（可选）')}
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setEditing(null)}>
-                  返回
+                  {mt('Back', '返回')}
                 </button>
                 <button type="button" className="primary-button" disabled={!name.trim()} onClick={save}>
-                  保存人员
+                  {mt('Save person', '保存人员')}
                 </button>
               </div>
             </div>
@@ -109,14 +116,11 @@ export function PeoplePicker({
             <>
               <input
                 className="menu-search"
-                placeholder="搜索人员…"
+                placeholder={mt('Search people…', '搜索人员…')}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
-              {people
-                .filter((person) =>
-                  `${person.name} ${person.email}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-                )
+              {matches
                 .map((person) => (
                   <div className="person-choice" key={person.id}>
                     <MenuItem
@@ -137,10 +141,10 @@ export function PeoplePicker({
                     </MenuItem>
                     {managing && person.id !== 'local' && (
                       <IconButton
-                        label={`移除人员 ${person.name}`}
+                        label={mt(`Remove person ${person.name}`, `移除人员 ${person.name}`)}
                         onClick={() => {
                           try {
-                            void invoke('person.delete', { id: person.id }).catch((error) =>
+                            void api('person.delete', { id: person.id }).catch((error) =>
                               notify(String(error)),
                             );
                           } catch (error) {
@@ -153,14 +157,19 @@ export function PeoplePicker({
                     )}
                   </div>
                 ))}
+              {!matches.length && (
+                <p className="muted" role="status">
+                  {mt('No matching people', '没有匹配的人员')}
+                </p>
+              )}
               <MenuItem icon={<Plus size={14} />} onClick={() => edit()}>
-                添加本地人员
+                {mt('Add local person', '添加本地人员')}
               </MenuItem>
               <div className="menu-divider" />
               <MenuItem icon={<Settings2 size={14} />} onClick={() => setManaging(!managing)}>
-                {managing ? '返回选择' : '管理人员'}
+                {managing ? mt('Back to selection', '返回选择') : mt('Manage people', '管理人员')}
               </MenuItem>
-              <small className="person-local-hint">仅用于本机笔记署名和任务分配。</small>
+              <small className="person-local-hint">{mt('Used only for local note attribution and task assignment.', '仅用于本机笔记署名和任务分配。')}</small>
             </>
           )}
         </Popover>

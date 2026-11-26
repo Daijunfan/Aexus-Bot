@@ -1,6 +1,7 @@
 /* Character artwork already supplies its silhouette. Keep UI plates out of every portrait. */
-.message-avatar,.message-list-avatar,.message-author-avatar:has(.employee-portrait),.message-user-avatar:has(.employee-portrait),.board-engine-avatar,.board-roster-engine,.engine-avatar{background:transparent!important;border:0!important;box-shadow:none!important}
-.message-list-avatar{isolation:isolate;overflow:hidden;border-radius:0!important}
+.message-avatar,.message-list-avatar,.message-author-avatar:has(.employee-portrait),.message-user-avatar:not([data-user-avatar=image]):not([data-user-avatar=default]),.board-engine-avatar,.board-roster-engine,.engine-avatar{background:transparent!important;border:0!important;box-shadow:none!important}
+.message-list-avatar{isolation:isolate;border-radius:0!important}
+.message-list-avatar:not([data-avatar-playing=true]){overflow:hidden}
 .message-list-avatar>.message-avatar{width:100%;height:100%;border-radius:0!important}
 .message-list-avatar>.message-avatar-live{visibility:visible}
 .message-list-avatar[data-avatar-playing=true]>.portrait-image{visibility:hidden}
@@ -16,7 +17,6 @@
 .worker-conversation-empty>span{background:transparent;border:0;box-shadow:none}
 
 .group-avatar:is(.group-portrait-single,.group-portrait-grid){background:transparent!important;border:0!important;box-shadow:none!important}
-.message-list-heading>.message-profile-open:has(.employee-portrait){background:transparent!important;border:0!important;box-shadow:none!important}
 
 /* Official artwork owns its silhouette; source photos keep the platform's native shape. */
 :root .channel-avatar{border:0;box-shadow:none;padding:0}
@@ -48,6 +48,7 @@
 :root [data-platform=linkedin] .channel-author-avatar{border-radius:18%}
 :root :is(.channel-author-avatar,.channel-profile-avatar,.channel-profile-picture):has(>.channel-avatar){background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible}
 :root .channel-source-avatar:has(>.channel-avatar[data-avatar-kind=brand]){border-radius:0;overflow:visible}
-:root :is(.message-user-avatar,.message-former-avatar):not(:has(.employee-portrait)){border-radius:50%}
+:root .message-user-avatar:is([data-user-avatar=image],[data-user-avatar=default]),:root .message-former-avatar{border-radius:50%}
 .message-sidebar .message-list-heading>.message-profile-open{border:0;border-radius:50%;background:transparent}
 .group-avatar:not(.group-portrait-single):not(.group-portrait-grid):not(.bot-group-avatar){border-radius:50%}
+html[data-window-hidden=true] *,html[data-window-hidden=true] :before,html[data-window-hidden=true] :after{animation-play-state:paused!important}

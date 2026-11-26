@@ -42,11 +42,12 @@ async function packageDeck(store,document,p={}){
       for(const comment of c.comments||[]){if(comment.deletedAt)continue;let html=comment.text?'<hr>'+rich(comment.text):'';if(comment.mediaBytes){const filename=add(comment.mediaBytes,comment.media.extension);html+=comment.media.kind==='audio'?`<br>[sound:${filename}]`:`<br><img src="${filename}">`;}const side=comment.reviewSide||'back';if(side==='front'||side==='both'||c.reviewFaces?.frontMode==='card'&&!c.review?.cloze)front+=html;if(side==='back'||side==='both')back+=html;}
       for(const [side,ink] of [['front',c.reviewFaces?.frontInk],['back',c.reviewFaces?.ink]]){if(!ink?.length)continue;const canvas=require('@napi-rs/canvas').createCanvas(800,400),ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,800,400);for(const s of ink)require('./export-render.cjs').stroke(ctx,s,800,400);const html=`<br><img src="${add(await canvas.encode('png'),'png')}">`;if(side==='front')front+=html;else back+=html;}
       const readerLink=`margin-reader://card/${document.id}/${c.id}`;
-      const values=[front,back,escapeHtml(source),`<a href="${readerLink}">${readerLink}</a>`];
-      const noteId=now+index,guid=digest(`${document.id}/${c.id}${c.exportVariantId&&c.exportVariantId!=='default'?'/'+c.exportVariantId:''}`).slice(0,20),tags=[...(c.tags||[]),...(c.favorite?['marked']:[])].map(t=>t.replace(/\s+/g,'_'));
+      const cleanAnkiField=v=>String(v||'').replace(/[\x00\x1f]+/g,' ');
+      const values=[front,back,escapeHtml(source),`<a href="${readerLink}">${readerLink}</a>`].map(cleanAnkiField);
+      const noteId=now+index,guid=digest(`${document.id}/${c.id}${c.exportVariantId&&c.exportVariantId!=='default'?'/'+c.exportVariantId:''}`).slice(0,20),tags=[...(c.tags||[]),...(c.favorite?['marked']:[])].map(t=>String(t).replace(/[\s\x00\x1f]+/g,'_')).filter(Boolean);
       const modified=Math.max(seconds,Math.floor(Date.parse(c.updatedAt||document.updatedAt)/1000)||seconds);
       const checksum=parseInt(createHash('sha1').update(front.replace(/<[^>]*>/g,'')).digest('hex').slice(0,8),16);
-      noteInsert.run(noteId,guid,mid,modified,-1,' '+tags.join(' ')+' ',values.join('\x1f'),c.title,checksum,0,'');
+      noteInsert.run(noteId,guid,mid,modified,-1,' '+tags.join(' ')+' ',values.join('\x1f'),cleanAnkiField(c.title),checksum,0,'');
       cardInsert.run(noteId,noteId,did,0,seconds,-1,0,0,index+1,0,2500,0,0,0,0,0,0,'');
     }
     db.close();zip.file('collection.anki2',await fs.readFile(temporary));zip.file('media',JSON.stringify(media));

@@ -8,32 +8,32 @@ import {build} from 'esbuild'
 import {execFileSync} from 'node:child_process'
 
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-documents-')),home=path.join(temp,'home'),resources=path.join(temp,'resources'),plugins=path.join(temp,'plugins'),entry=path.join(temp,'documents.cjs')
-const keys=['AGENTS_COMPANY_HOME','AGENTS_COMPANY_PACKAGE_ROOT','AGENTS_COMPANY_BUILTIN_PLUGINS','AGENTS_COMPANY_PLUGIN_DIRS'],previous=Object.fromEntries(keys.map(key=>[key,process.env[key]])),checks=[]
+const keys=['AEXUS_BOT_HOME','AEXUS_BOT_PACKAGE_ROOT','AEXUS_BOT_BUILTIN_PLUGINS','AEXUS_BOT_PLUGIN_DIRS'],previous=Object.fromEntries(keys.map(key=>[key,process.env[key]])),checks=[]
 try{
- fs.mkdirSync(resources);fs.mkdirSync(plugins);fs.writeFileSync(path.join(resources,'package.json'),'{"name":"agents-company"}')
+ fs.mkdirSync(resources);fs.mkdirSync(plugins);fs.writeFileSync(path.join(resources,'package.json'),'{"name":"aexus-bot"}')
  for(const file of JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).build.files.filter(file=>typeof file==='string'&&file.endsWith('.md')&&!file.includes('*'))){fs.mkdirSync(path.dirname(path.join(resources,file)),{recursive:true});fs.copyFileSync(path.join(root,file),path.join(resources,file))}
  for(const file of ['resources/library-reader/API.md','resources/library-reader/schema.json']){fs.mkdirSync(path.dirname(path.join(resources,file)),{recursive:true});fs.copyFileSync(path.join(root,file),path.join(resources,file))}
  const makePlugin=(id,version)=>{
   const directory=path.join(plugins,id);fs.mkdirSync(directory,{recursive:true})
-  const api=`---\nschema: agents-company.cli/v1\nplugin: ${id}\n---\n# ${id} ${version}\n\n${['Purpose','Workspace','Quick start','Commands','Files','Errors','Compatibility'].map(title=>'## '+title+'\n\nFixture '+title+'\n').join('\n')}`
+  const api=`---\nschema: aexus-bot.cli/v1\nplugin: ${id}\n---\n# ${id} ${version}\n\n${['Purpose','Workspace','Quick start','Commands','Files','Errors','Compatibility'].map(title=>'## '+title+'\n\nFixture '+title+'\n').join('\n')}`
   fs.writeFileSync(path.join(directory,'API.md'),api)
   fs.writeFileSync(path.join(directory,'schema.json'),JSON.stringify({schemaVersion:1,pluginId:id,version,commands:[{method:'fixture.read',description:'Read a fixture record',agentAccess:'workspace',options:[{name:'record-id',type:'string',required:true}],examples:['fixture.read --record-id chosen']},{method:'fixture.write',description:'Write a fixture record.\n'+'A long description. '.repeat(30),agentAccess:'workspace',options:[{name:'private-body-parameter',type:'string'}]}]}))
   fs.writeFileSync(path.join(directory,'runtime.cjs'),`require('node:fs').writeFileSync(${JSON.stringify(path.join(temp,'runtime-started'))},'must not start');throw Error('Docs must not load runtime')`)
   for(const file of ['cli.cjs','index.html'])fs.writeFileSync(path.join(directory,file),'fixture')
-  fs.writeFileSync(path.join(directory,'agents-company.plugin.json'),JSON.stringify({schemaVersion:1,id,name:id==='fixture-docs'?'Fixture Docs':'Fixture Notes',version,runtime:'runtime.cjs',cli:'cli.cjs',renderer:'index.html',documentation:'API.md',schema:'schema.json'}))
+  fs.writeFileSync(path.join(directory,'aexus-bot.plugin.json'),JSON.stringify({schemaVersion:1,id,name:id==='fixture-docs'?'Fixture Docs':'Fixture Notes',version,runtime:'runtime.cjs',cli:'cli.cjs',renderer:'index.html',documentation:'API.md',schema:'schema.json'}))
   return {directory,api}
  }
  const first=makePlugin('fixture-docs','1.0.0');makePlugin('fixture-notes','2.0.0')
- Object.assign(process.env,{AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PACKAGE_ROOT:resources,AGENTS_COMPANY_BUILTIN_PLUGINS:plugins,AGENTS_COMPANY_PLUGIN_DIRS:''})
+ Object.assign(process.env,{AEXUS_BOT_HOME:home,AEXUS_BOT_PACKAGE_ROOT:resources,AEXUS_BOT_BUILTIN_PLUGINS:plugins,AEXUS_BOT_PLUGIN_DIRS:''})
  await build({entryPoints:[path.join(root,'src/main/api-documents.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',logLevel:'silent'})
  const {ensureApiDocuments,readApiDocument}=createRequire(import.meta.url)(entry),catalogRoot=ensureApiDocuments(),index=readApiDocument()
  assert.equal(catalogRoot,path.join(home,'api-docs'));assert.equal(index.document,'index');assert.equal(index.path,path.join(catalogRoot,'README.md'));assert.equal(index.catalogRoot,catalogRoot)
- assert.ok(index.markdown.length<5000,'Default index stays small');assert.equal(index.markdown.includes('| Team |'),false);assert.ok(index.markdown.indexOf('| Library |')>=0);assert.ok(index.markdown.indexOf('| Library |')<index.markdown.indexOf('| Message |'));assert.ok(index.markdown.indexOf('| Message |')<index.markdown.indexOf('| Mission |'));assert.ok(index.markdown.indexOf('| Mission |')<index.markdown.indexOf('## 已安装插件'))
- assert.match(index.markdown,/Mission 超级笔记本用 `notebook\.resources`.*Library 精读与云主机/);assert.match(index.markdown,/reader\.resources/);assert.match(index.markdown,/host\.resources/);assert.match(index.markdown,/describe` 查询 Core/);assert.doesNotMatch(index.markdown,/### card\.create|全部 CLI 命令索引/)
+ assert.ok(index.markdown.length<5000,'Default index stays small');assert.equal(index.markdown.includes('| Team |'),false);assert.equal(index.markdown.includes('core/engineering'),false);assert.ok(index.markdown.indexOf('| Library |')>=0);assert.ok(index.markdown.indexOf('| Library |')<index.markdown.indexOf('| Bots |'));assert.ok(index.markdown.indexOf('| Bots |')<index.markdown.indexOf('| Mission |'));assert.ok(index.markdown.indexOf('| Mission |')<index.markdown.indexOf('## 已安装插件'))
+ assert.match(index.markdown,/Mission 笔记本用 `notebook\.resources`.*Library 的 Aexus Study 与云主机/);assert.match(index.markdown,/reader\.resources/);assert.match(index.markdown,/host\.resources/);assert.match(index.markdown,/describe` 查询 Core/);assert.doesNotMatch(index.markdown,/### card\.create|全部 CLI 命令索引/)
  assert.match(index.markdown,/core\/reader\/command\/METHOD/);assert.match(index.markdown,/plugin\/ID\/index/);assert.match(index.markdown,/plugin\.resources/);assert.match(index.markdown,/core\/library/);assert.match(index.markdown,/core\/mission-notebook/);assert.match(index.markdown,/core\/agent-context/);assert.ok(Buffer.byteLength(index.markdown)<3600)
- const parsed=JSON.parse(execFileSync(process.execPath,[path.join(root,'bin/agents'),'plugin','call','fixture-docs','page.create','--employee','fixture-employee','--params','{"title":"..."}','--json'],{env:{...process.env,AGENTS_COMPANY_PARSE_ONLY:'1'},encoding:'utf8'}))
+ const parsed=JSON.parse(execFileSync(process.execPath,[path.join(root,'bin/agents'),'plugin','call','fixture-docs','page.create','--employee','fixture-employee','--params','{"title":"..."}','--json'],{env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'}))
  assert.equal(parsed.cmd,'plugin.call');assert.equal(parsed.args.employee,'fixture-employee');assert.equal(parsed.args.method,'page.create');assert.deepEqual(parsed.args.params,{title:'...'})
- const notebookParsed=JSON.parse(execFileSync(process.execPath,[path.join(root,'bin/agents'),'notebook','call','page.create','--params','{"title":"..."}','--json'],{env:{...process.env,AGENTS_COMPANY_PARSE_ONLY:'1'},encoding:'utf8'}))
+ const notebookParsed=JSON.parse(execFileSync(process.execPath,[path.join(root,'bin/agents'),'notebook','call','page.create','--params','{"title":"..."}','--json'],{env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'}))
  assert.equal(notebookParsed.cmd,'notebook.call');assert.equal(notebookParsed.args.method,'page.create');assert.deepEqual(notebookParsed.args.params,{title:'...'})
  checks.push('Short default index separates Message and Mission Core views from installed plugins without injecting the full command catalogue')
  for(const [id,file] of [['api','API.md'],['permissions','PERMISSIONS.md'],['plan','PLAN.md'],['library','docs/LIBRARY.md'],['scheduler','SCHEDULER.md'],['architecture','ARCHITECTURE.md'],['mission-notebook','docs/MISSION_NOTEBOOK.md'],['conversation-workspaces','docs/CONVERSATION_WORKSPACES.md'],['conversation-controls','docs/CONVERSATION_CONTROLS.md'],['message-collaboration','docs/MESSAGE_COLLABORATION.md'],['secretary-api','docs/SECRETARY_API_PARITY.md']]){
@@ -43,7 +43,7 @@ try{
  assert.deepEqual(fs.readdirSync(home),['api-docs']);checks.push('Core packaged resources and validated installed plugin API/schema are exact public copies; no runtime or workspace side effects')
  const methods=readApiDocument('plugin/fixture-docs/index'),single=readApiDocument('plugin/fixture-docs/command/fixture.read'),schema=readApiDocument('plugin/fixture-docs/schema'),readerMethods=readApiDocument('core/reader/index'),readerSingle=readApiDocument('core/reader/command/document.list')
  assert.match(index.markdown,/plugin\/fixture-docs\/index/);assert.match(index.markdown,/plugin\/ID\/index/);assert.match(methods.markdown,/`fixture.read`/);assert.match(methods.markdown,/`fixture.write`/);assert.ok(methods.markdown.split('\n').find(line=>line.startsWith('- `fixture.write`')).length<190);assert.doesNotMatch(methods.markdown,/private-body-parameter|record-id/)
- assert.match(readerMethods.markdown,/`document\.list`/);assert.equal(JSON.parse(readerSingle.markdown).method,'document.list');assert.match(readApiDocument('core/library').markdown,/Study Reader/)
+ assert.match(readerMethods.markdown,/`document\.list`/);assert.equal(JSON.parse(readerSingle.markdown).method,'document.list');assert.match(readApiDocument('core/library').markdown,/Aexus Study/)
  assert.deepEqual(JSON.parse(single.markdown),JSON.parse(schema.markdown).commands[0]);assert.equal(single.document,'plugin/fixture-docs/command/fixture.read');assert.equal(single.path,schema.path);assert.deepEqual(fs.readdirSync(path.dirname(schema.path)).sort(),['API.md','README.md','schema.json']);assert.equal(fs.existsSync(path.join(temp,'runtime-started')),false)
  assert.throws(()=>readApiDocument('plugin/fixture-docs/command/not.real'),/Unknown plugin command: fixture-docs\/not.real/)
  assert.throws(()=>readApiDocument('core/reader/command/not.real'),/Unknown Study Reader command: not\.real/)
@@ -52,7 +52,7 @@ try{
  fs.appendFileSync(path.join(resources,'PLAN.md'),'\nFixture current-release update.\n');assert.match(readApiDocument('core/plan').markdown,/Fixture current-release update/)
  const updated=makePlugin('fixture-docs','1.0.1');assert.equal(readApiDocument('plugin/fixture-docs/api').markdown,updated.api);assert.match(readApiDocument().markdown,/fixture-docs`, 1\.0\.1/)
  assert.equal(fs.statSync(corePath).mtimeMs,old.getTime());checks.push('Unchanged bytes preserve files; Core and plugin source updates refresh the same stable IDs and paths')
- for(const id of ['../API.md','core/../../sessions.json','plugin/fixture-docs/runtime','unknown'])assert.throws(()=>readApiDocument(id),/Unknown API document/)
+ for(const id of ['../API.md','core/../../sessions.json','core/engineering','plugin/fixture-docs/runtime','unknown'])assert.throws(()=>readApiDocument(id),/Unknown API document/)
  fs.rmSync(path.join(plugins,'fixture-notes'),{recursive:true});assert.throws(()=>readApiDocument('plugin/fixture-notes/api'),/Unknown API document/);assert.ok(!readApiDocument().markdown.includes('fixture-notes'))
  checks.push('Only catalogued document IDs resolve; runtime/private paths and removed plugins cannot be read through the API')
  // Warm caches must follow file identity, not just a plugin's advertised version.

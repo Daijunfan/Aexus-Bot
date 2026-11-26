@@ -33,7 +33,7 @@ export function attachPluginDesktop(main:()=>BrowserWindow|undefined,hidden:bool
       const parent=main(),display=parent?screen.getDisplayMatching(parent.getBounds()):screen.getPrimaryDisplay(),area=display.workArea
       const width=Math.min(1000,area.width-64),height=Math.min(780,area.height-64),origin=parent?.getBounds()??area
       const bounds=state.bounds??{width,height,x:Math.max(area.x,Math.min(origin.x+origin.width+24,area.x+area.width-width-24)),y:Math.max(area.y,Math.min(origin.y+48,area.y+area.height-height-24))}
-      const win=new BrowserWindow({...bounds,minWidth:480,minHeight:360,show:false,title:state.name,backgroundColor:'#ffffff',webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,offscreen:process.env.AGENTS_COMPANY_OFFSCREEN==='1',backgroundThrottling:false}})
+      const win=new BrowserWindow({...bounds,minWidth:480,minHeight:360,show:false,title:state.name,backgroundColor:'#ffffff',webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false,offscreen:process.env.AEXUS_BOT_OFFSCREEN==='1',backgroundThrottling:false}})
       const record:Record={win,state,ready:false,allowClose:false};records.set(state.id,record)
       win.webContents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//.test(url))void openExternalUrl(url);return {action:'deny'}})
       win.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==new URL(state.url).origin){event.preventDefault();if(/^https?:\/\//.test(url))void openExternalUrl(url)}})

@@ -6,7 +6,7 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/message-time/source-ui')),require=createRequire(import.meta.url),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/message-time/source-ui')),require=createRequire(import.meta.url),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});let f,app
 try{
  f=await fixtureCore({TZ:'UTC'})
@@ -17,7 +17,7 @@ try{
  await f.until(async()=>!(await f.status(employee.id)).busy,'idle')
  const source=await rpc('channel.source-add',{plugin:'telegram',locator:'time_fixture',name:'Publication clock'}),posts={}
  const cases={original:'2026-11-05T04:04:08.000Z',midnight:'2026-11-05T16:00:08.000Z',dstBefore:'2026-03-08T06:59:00.000Z',dstAfter:'2026-03-08T07:00:00.000Z',year:'2025-12-31T16:00:00.000Z'}
- await f.stop();const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+ await f.stop();const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));await page.locator('.infinite-canvas').waitFor()
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),cdp=await page.context().newCDPSession(page)
  const timezone=async(zone,language='en')=>{await cdp.send('Emulation.setTimezoneOverride',{timezoneId:zone});await call('settings.set',{language:language==='en'?'zh-CN':'en'});await call('settings.set',{language})}

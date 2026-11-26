@@ -5,8 +5,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-channels-core-')),entry=path.join(temp,'channels.cjs'),home=path.join(temp,'state'),require=createRequire(import.meta.url),before=process.env.AGENTS_COMPANY_HOME,realNow=Date.now
-process.env.AGENTS_COMPANY_HOME=home
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-channels-core-')),entry=path.join(temp,'channels.cjs'),home=path.join(temp,'state'),require=createRequire(import.meta.url),before=process.env.AEXUS_BOT_HOME,realNow=Date.now
+process.env.AEXUS_BOT_HOME=home
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core,now=realNow()
 try{
@@ -83,4 +83,4 @@ try{
  }
  assert.ok(events.some(e=>e.kind==='posts'));assert.ok(events.some(e=>e.kind==='sources'))
  console.log('PASS source routing/identity, collector scope/revocation, image ownership, publish dedupe/update, SQL paging/search, local saved-media retention, expiry/deletion replay protection, role-independent nonmember channel discovery and unchanged management denials')
-}finally{Date.now=realNow;core?.closeChannels();if(before===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=before;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{Date.now=realNow;core?.closeChannels();if(before===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=before;fs.rmSync(temp,{recursive:true,force:true})}

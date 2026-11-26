@@ -7,20 +7,20 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/group-avatar-grid/'+mode)
+const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/group-avatar-grid/'+mode)
 fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'verification.json'),{force:true})
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,app,browser,page;const checks=[],errors=[],measurements=[]
 try{
- f=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ f=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  const core=async(cmd,args={})=>{const value=await f.request(null,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
  await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}},messageWallpaper:{palette:'theme',pattern:'telegram'}});await core('group.add',{name:'Studio'})
  const cards=[],avatars=(await core('avatar.list')).slice(0,5).map(item=>item.id);assert.equal(avatars.length,5)
  for(const [index,name] of ['Mira','Rowan','Lin','Aster','Jules'].entries()){const card=await f.create(name,'Studio');await core('card.avatar',{id:card.id,avatar:avatars[index]});cards.push(card)}
  for(const session of await core('session.status'))if(session.sessionId)await core('session.close',{id:session.sessionId})
  let group=await core('chat.create',{name:'Team portraits',members:cards.map(card=>card.id)})
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.company-navigation')).toBeVisible()
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),shot=async name=>page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'})
  await rpc('view.open',{kind:'messages',chatId:group.id})

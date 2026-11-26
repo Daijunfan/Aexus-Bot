@@ -302,6 +302,57 @@
   {
     "args": [
       "mission",
+      "pause",
+      "--id",
+      "mission-1",
+      "--expected-revision",
+      "2"
+    ],
+    "expected": {
+      "cmd": "mission.pause",
+      "args": {
+        "id": "mission-1",
+        "expectedRevision": 2
+      }
+    }
+  },
+  {
+    "args": [
+      "mission",
+      "resume",
+      "--id",
+      "mission-1",
+      "--expected-revision",
+      "3"
+    ],
+    "expected": {
+      "cmd": "mission.resume",
+      "args": {
+        "id": "mission-1",
+        "expectedRevision": 3
+      }
+    }
+  },
+  {
+    "args": [
+      "mission",
+      "stop",
+      "--id",
+      "mission-1",
+      "--expected-revision",
+      "4"
+    ],
+    "expected": {
+      "cmd": "mission.stop",
+      "args": {
+        "id": "mission-1",
+        "expectedRevision": 4
+      }
+    }
+  },
+  {
+    "args": [
+      "mission",
       "reopen",
       "--id",
       "mission-1",

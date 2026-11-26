@@ -5,9 +5,9 @@ import {createRequire} from 'node:module'
 import assert from 'node:assert/strict'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),f=await fixtureCore(),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/creation-forms');fs.mkdirSync(out,{recursive:true});await f.stop()
-const env={...f.env,AGENTS_COMPANY_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
-const application=process.env.AGENTS_COMPANY_TEST_APP,app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env}),page=await app.firstWindow(),errors=[];page.on('pageerror',error=>errors.push(error.message))
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),f=await fixtureCore(),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/creation-forms');fs.mkdirSync(out,{recursive:true});await f.stop()
+const env={...f.env,AEXUS_BOT_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
+const application=process.env.AEXUS_BOT_TEST_APP,app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env}),page=await app.firstWindow(),errors=[];page.on('pageerror',error=>errors.push(error.message))
 const cli=(...args)=>f.cli(...args)
 try{
   // Message view opens directly; Team navigation and canvas/team forms are absent.
@@ -28,7 +28,7 @@ try{
   await expect(dialog.locator('.employee-form .avatar-options')).toHaveCount(0)
   await expect(dialog.locator('.employee-advanced-settings')).not.toHaveAttribute('open','')
   await expect(dialog.locator('.employee-form .random-appearance')).toBeVisible()
-  await expect(dialog.locator('.workspace-unified-root code')).toHaveText(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES)
+  await expect(dialog.locator('.workspace-unified-root code')).toHaveText(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES)
 
   // Local unified folder vs Cloud host toggle + live path preview.
   const locationGroup=dialog.getByRole('group',{name:'Workspace location',exact:true})
@@ -39,11 +39,11 @@ try{
   await expect(locationGroup.getByRole('button',{name:'Local unified folder',exact:true})).toHaveAttribute('aria-pressed','true')
 
   await dialog.locator('input[name="title"]').fill('Compact employee')
-  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'compact-employee'))
+  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'compact-employee'))
   await dialog.locator('input[name="folderName"]').fill('custom-compact')
-  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'custom-compact'))
+  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'custom-compact'))
   await dialog.locator('input[name="folderName"]').fill('')
-  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'compact-employee'))
+  await expect(dialog.locator('[data-default-cwd]')).toHaveText(path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'compact-employee'))
 
   await dialog.locator('.appearance-actions button[aria-expanded]').click()
   const picker=page.getByRole('dialog',{name:'Choose character',exact:true});await expect(picker).toBeVisible();await picker.locator('[data-character=rocky]').click();await picker.getByRole('button',{name:'Use character',exact:true}).click();await expect(picker).toHaveCount(0)
@@ -55,7 +55,7 @@ try{
   assert.ok(compact,'Created employee saved in Store')
   assert.equal(compact.avatar,'rocky');assert.equal(compact.managementRole??'employee','employee')
   assert.equal(compact.kind??'worker','worker')
-  assert.equal(compact.cwd,path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'custom-compact'))
+  assert.equal(compact.cwd,path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'custom-compact'))
   await expect.poll(async()=>(await cli('session','status','--employee',compact.id))[0].initialization.status).toBe('ready')
   await page.screenshot({path:path.join(out,'message-created-employee.png'),animations:'disabled'})
 

@@ -21,7 +21,7 @@ fs.writeFileSync(path.join(bin,'ssh-keyscan'),'#!/bin/sh\nprintf \'fixture ssh-e
 // Two legacy Teams on the same host migrate to one registry record without SSH.
 fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({groups:['Legacy A','Legacy B'],sessions:[],rooms:{},teamRoots:{'Legacy A':remote,'Legacy B':path.join(remote,'nested')},teamSettings:Object.fromEntries(['Legacy A','Legacy B'].map((name,i)=>[name,{mode:'cloud',remote:{host:'legacy',os:'linux',directory:i?path.join(remote,'nested'):remote}}]))}))
 const fixture=path.join(bin,'codex-fixture');fs.writeFileSync(fixture,'#!/usr/bin/env node\nprocess.stdin.resume()\n',{mode:0o755})
-const env={...process.env,CODEX_BIN:nativeFixture(fixture),AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),PATH:bin+':'+process.env.PATH}
+const env={...process.env,CODEX_BIN:nativeFixture(fixture),AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),PATH:bin+':'+process.env.PATH}
 let daemon,ended
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:35000})).stdout);assert.ok(r.ok,r.error);return r.data}
 try{
@@ -53,14 +53,14 @@ try{
  await cli('host','remove',offline.id)
  await cli('group','add','Cloud Managers','--mode','work','--plugin','cloud-hosts')
  const manager=await cli('card','create','--title','Operator','--group','Cloud Managers')
- const docs=path.join(manager.cwd,'.agents-company/plugins/cloud-hosts/API.md'),launcher=path.join(manager.cwd,'.agents-company/bin/cloud-hosts')
- assert.ok(fs.readFileSync(docs,'utf8').includes('hosts.credentials'));assert.ok(fs.readFileSync(path.join(manager.cwd,'.agents-company/README.md'),'utf8').includes('Work workspace CLI guide'))
+ const docs=path.join(manager.cwd,'.aexus-bot/plugins/cloud-hosts/API.md'),launcher=path.join(manager.cwd,'.aexus-bot/bin/cloud-hosts')
+ assert.ok(fs.readFileSync(docs,'utf8').includes('hosts.credentials'));assert.ok(fs.readFileSync(path.join(manager.cwd,'.aexus-bot/README.md'),'utf8').includes('Work workspace CLI guide'))
  const credential=await cli('auth','agent-token',manager.id)
  await cli('management','global',manager.id,'on')
  await cli('session','open',manager.id)
- assert.ok(fs.existsSync(path.join(manager.cwd,'.agents-company/ipc/cloud-hosts',manager.id,'host.json')))
- assert.ok(fs.readFileSync(path.join(manager.cwd,'.agents-company/README.md'),'utf8').includes('shared application resources'))
- const fromEmployee=JSON.parse((await run(launcher,['hosts.list'],{cwd:manager.cwd,env:{...env,AGENTS_COMPANY_TOKEN_FILE:credential.file,AGENTS_COMPANY_PLUGIN_RPC:path.join(manager.cwd,'.agents-company/ipc/cloud-hosts',manager.id),AGENTS_COMPANY_HOME:path.join(temp,'inaccessible-service')},timeout:10000})).stdout)
+ assert.ok(fs.existsSync(path.join(manager.cwd,'.aexus-bot/ipc/cloud-hosts',manager.id,'host.json')))
+ assert.ok(fs.readFileSync(path.join(manager.cwd,'.aexus-bot/README.md'),'utf8').includes('shared application resources'))
+ const fromEmployee=JSON.parse((await run(launcher,['hosts.list'],{cwd:manager.cwd,env:{...env,AEXUS_BOT_TOKEN_FILE:credential.file,AEXUS_BOT_PLUGIN_RPC:path.join(manager.cwd,'.aexus-bot/ipc/cloud-hosts',manager.id),AEXUS_BOT_HOME:path.join(temp,'inaccessible-service')},timeout:10000})).stdout)
  assert.ok(fromEmployee.result.some(h=>h.id===host.id))
  const reply=await cli('plugin','call','cloud-hosts','hosts.get','--employee',manager.id,'--params',JSON.stringify({id:host.id}));assert.equal(reply.name,'Renamed host')
  await cli('host','update',host.id,'--data','{"password":""}');assert.equal((await cli('host','get',host.id)).hasPassword,false)

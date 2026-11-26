@@ -107,7 +107,7 @@ try{
  await rpc(st,'direct.acknowledge',{employee:a.id,messageId:newer.id});summary=await inbox(a.id);assert.equal(summary.unread,false);assert.equal(summary.readSequence,ah[5].directSequence)
  // Restart preserves identities, media and private data without replaying work.
  await f.until(async()=>(await f.cli('session','status')).every(item=>!item.busy),'all work settled')
- const ledgerFile=path.join(f.env.AGENTS_COMPANY_HOME,'direct',a.id+'.json'),ledgerBefore=fs.readFileSync(ledgerFile,'utf8');assert.ok(JSON.parse(ledgerBefore).entries.every(entry=>!Object.hasOwn(entry,'imageNames')),'Image names are a read projection, not a ledger migration')
+ const ledgerFile=path.join(f.env.AEXUS_BOT_HOME,'direct',a.id+'.json'),ledgerBefore=fs.readFileSync(ledgerFile,'utf8');assert.ok(JSON.parse(ledgerBefore).entries.every(entry=>!Object.hasOwn(entry,'imageNames')),'Image names are a read projection, not a ledger migration')
  const finalA=await rpc(null,'direct.history',{employee:a.id,limit:500}),finalB=await rpc(null,'direct.history',{employee:b.id,limit:500}),transcriptCount=(await f.cli('session','transcript',a.id)).items.length
  assert.equal(fs.readFileSync(ledgerFile,'utf8'),ledgerBefore,'Projecting original image names does not rewrite the immutable ledger')
  await f.stop();await f.start()
@@ -116,6 +116,6 @@ try{
  assert.equal((await rpc(null,'transfer.download-info',{from:{employee:a.id,path:fileRef}})).bytes,infoBefore.bytes)
  assert.deepEqual(identities(await f.cli('session','list')),originalIdentities);assert.equal(fs.readFileSync(path.join(a.cwd,'identity-keep.txt'),'utf8'),'original workspace file');for(const reference of [imageRef,userImageRef]){assert.equal(Buffer.from((await rpc(null,'workspace.image',{employee:a.id,path:reference})).data,'base64').equals(png),true);assert.equal((await rpc(null,'transfer.download-info',{from:{employee:a.id,path:reference}})).name,'photo.png')}
  const report={test:'direct-messages-core',status:'passed',employees:5,cases:['native-and-group-isolation','explicit-user-input','agent-media-identity','auth-and-management-bounds','secretary-manage-without-spoof','idempotent-and-concurrent-posts','immutable-attachments','original-image-names-with-opaque-paths','user-and-assistant-name-projections','identity-preserved','cursor-and-stale-ack','restart-preserves-data'],fixture:{imageBytes:png.length,fileBytes:infoBefore.bytes}}
- const artifact=process.env.AGENTS_COMPANY_TEST_ARTIFACTS?path.join(process.env.AGENTS_COMPANY_TEST_ARTIFACTS,'core-result.json'):path.join(f.root,'artifacts','explicit-private-messages','core-result.json');fs.mkdirSync(path.dirname(artifact),{recursive:true});fs.writeFileSync(artifact,JSON.stringify(report,null,2))
+ const artifact=process.env.AEXUS_BOT_TEST_ARTIFACTS?path.join(process.env.AEXUS_BOT_TEST_ARTIFACTS,'core-result.json'):path.join(f.root,'artifacts','explicit-private-messages','core-result.json');fs.mkdirSync(path.dirname(artifact),{recursive:true});fs.writeFileSync(artifact,JSON.stringify(report,null,2))
  console.log('PASS direct messages Core: native/group isolation, explicit user input with auto-enqueue, own-identity agent media, auth/spoof/Manager bounds, Secretary management, concurrent idempotency, immutable @direct copies, cursor/stale ack, restart preservation')
 }finally{await f.close()}

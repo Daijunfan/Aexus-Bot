@@ -22,6 +22,10 @@ export const CustomEmojiSpec = createInlineContentSpec(
       dom.contentEditable = 'false';
       dom.dataset.miniEmoji = props.id;
       dom.dataset.miniEmojiName = props.name;
+      // Keep documents readable if the referenced image is gone.
+      image.addEventListener('error', () => {
+        dom.replaceChildren(document.createTextNode(`:${props.name || 'emoji'}:`));
+      });
       dom.append(image);
       return { dom };
     },

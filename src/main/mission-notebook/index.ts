@@ -1,21 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { APP_HOME } from '../../shared/protocol';
 import type { RequestContext } from '../../shared/management';
 import type { PluginGrant, PluginResource } from '../../shared/plugin-access';
 import { atomicJson, readJson } from '../atomic-file';
-import { isAppAdministrator, operatorContext, requestContext, requireAppAdministrator } from '../authorization';
-import { readStore } from '../store';
+import { dispatchCoreRequest } from '../core/dispatch/port';
+import { emitCoreEvent } from '../core-events';
+import { isAppAdministrator, operatorContext, requestContext, requireAppAdministrator, withCaller } from '../authorization';
+import { readStoreReadOnly } from '../store';
+import type { ScheduledJob } from '../../shared/scheduler';
+import {
+  canCascadeDeleteScheduleForNotebook,
+  cascadeDeleteScheduleForNotebook,
+  registerExternalScheduleDeleteListener,
+  restoreScheduleFromNotebookSnapshot,
+} from '../scheduler/service';
+import {
+  canCascadeDeleteMissionForNotebook,
+  cascadeDeleteMissionForNotebook,
+  registerExternalMissionDeleteListener,
+  restoreMissionFromNotebookSnapshot,
+  type SavedMissionSnapshot,
+} from '../missions';
 import { assistantCommands } from '../../shared/mission-notebook/core/assistantCommands';
 import { agentGuide } from '../../shared/mission-notebook/core/agentGuide';
 import { commands } from '../../shared/mission-notebook/core/catalog';
 import { CommandError } from '../../shared/mission-notebook/core/errors';
 import type { ActionEffect } from '../../shared/mission-notebook/actions/types';
+import type { ServiceEvent } from '../../shared/mission-notebook/core/protocol';
+import { workspaceDelta } from '../../shared/mission-notebook/core/stateDelta';
+import { extractPageTaskRefs, parseTaskRefValue } from '../../shared/mission-notebook/taskRefs';
+import type { Page, Workspace } from '../../shared/mission-notebook/types';
 import { requestAssistant } from './assistant';
 import { mimeType } from './files';
 import { withinFolder } from './folder';
-import type { PageScope } from './pageAccess';
+import { pageRights, assertLockedPagesRespected, type PageScope } from './pageAccess';
 import { DataService } from './service';
 import { assetPath, atomicWrite, folderDataDirectory } from './storage';
 
@@ -26,7 +47,10 @@ const INTERNAL_HOST_METHODS = new Set([
   'workspace.init',
   'workspace.patch',
   'status',
+  'ui.bootstrap',
   'ui.register',
+  'page.blocks',
+  'page.backlinks',
   'page.open',
   'ui.command',
   'scheduler.run',
@@ -59,8 +83,269 @@ const INTERNAL_HOST_METHODS = new Set([
 
 let runtime: { home: string; root: string; service: DataService } | null = null;
 let initializing: Promise<DataService> | null = null;
-let activeEffectContext: RequestContext | undefined;
+const notebookEffectContext = new AsyncLocalStorage<RequestContext>();
 let emitNotebookEvent: (channel: string, payload: unknown) => void = () => {};
+
+type TrashedTaskSnapshot =
+  | { kind: 'schedule'; snapshot: ScheduledJob }
+  | { kind: 'mission'; snapshot: SavedMissionSnapshot };
+
+const MAX_TRASHED_TASK_SNAPSHOTS = 500;
+const trashedTaskSnapshots = new Map<string, TrashedTaskSnapshot>();
+let trashedSnapshotsHome: string | null = null;
+let trashedSnapshotsLoaded = false;
+
+function trashedTaskSnapshotsFile(home = APP_HOME): string {
+  return path.join(folderDataDirectory(missionNotebookRoot(home)), 'trashed-task-snapshots.json');
+}
+
+function ensureTrashedTaskSnapshotsLoaded(home = APP_HOME): void {
+  if (trashedSnapshotsLoaded && trashedSnapshotsHome === home) return;
+  trashedTaskSnapshots.clear();
+  trashedSnapshotsHome = home;
+  trashedSnapshotsLoaded = true;
+  const file = trashedTaskSnapshotsFile(home);
+  if (!fs.existsSync(file)) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      version?: number;
+      snapshots?: Record<string, TrashedTaskSnapshot>;
+    };
+    if (raw?.version === 1 && raw.snapshots && typeof raw.snapshots === 'object') {
+      for (const [ref, entry] of Object.entries(raw.snapshots)) {
+        if (
+          parseTaskRefValue(ref) &&
+          entry &&
+          (entry.kind === 'schedule' || entry.kind === 'mission') &&
+          entry.snapshot &&
+          typeof entry.snapshot === 'object'
+        ) {
+          trashedTaskSnapshots.set(ref, entry);
+        }
+      }
+    }
+  } catch {
+    /* Preserve clean startup if snapshot cache is corrupted. */
+  }
+}
+
+function persistTrashedTaskSnapshots(home = APP_HOME): void {
+  try {
+    const file = trashedTaskSnapshotsFile(home);
+    if (!trashedTaskSnapshots.size) {
+      if (fs.existsSync(file)) fs.rmSync(file, { force: true });
+      return;
+    }
+    atomicJson(
+      file,
+      {
+        version: 1,
+        snapshots: Object.fromEntries(trashedTaskSnapshots.entries()),
+      },
+      true,
+    );
+  } catch (err) {
+    console.error('[mission-notebook task snapshots]', err instanceof Error ? err.message : err);
+  }
+}
+
+function rememberTrashedTaskSnapshot(ref: string, entry: TrashedTaskSnapshot): void {
+  ensureTrashedTaskSnapshotsLoaded();
+  if (trashedTaskSnapshots.has(ref)) trashedTaskSnapshots.delete(ref);
+  trashedTaskSnapshots.set(ref, entry);
+  while (trashedTaskSnapshots.size > MAX_TRASHED_TASK_SNAPSHOTS) {
+    const oldest = trashedTaskSnapshots.keys().next().value;
+    if (!oldest) break;
+    trashedTaskSnapshots.delete(oldest);
+  }
+}
+
+function pruneOrphanedTrashedSnapshots(workspace: Workspace | null): boolean {
+  if (!trashedTaskSnapshots.size) return false;
+  const stillReferenced = new Set<string>();
+  for (const page of workspace?.pages ?? []) {
+    for (const parsed of extractPageTaskRefs(page)) {
+      stillReferenced.add(parsed.ref);
+    }
+  }
+  let changed = false;
+  for (const ref of [...trashedTaskSnapshots.keys()]) {
+    if (!stillReferenced.has(ref)) {
+      trashedTaskSnapshots.delete(ref);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+const activeTaskRefsCache = new WeakMap<Workspace, Set<string>>();
+
+function collectActiveTaskRefs(workspace: Workspace | null): Set<string> {
+  if (!workspace?.pages?.length) return new Set<string>();
+  const cached = activeTaskRefsCache.get(workspace);
+  if (cached) return cached;
+  const refs = new Set<string>();
+  let byId: Map<string, Page> | undefined;
+
+  const isChainActive = (start: Page): boolean => {
+    byId ??= new Map<string, Page>(workspace.pages.map((p) => [p.id, p]));
+    const seen = new Set<string>();
+    let cur: Page | undefined = start;
+    while (cur) {
+      if (cur.trashedAt) return false;
+      if (!cur.parentId) return true;
+      if (seen.has(cur.id)) return false;
+      seen.add(cur.id);
+      cur = byId.get(cur.parentId);
+      if (!cur) return false;
+    }
+    return true;
+  };
+
+  for (const page of workspace.pages) {
+    const refsOnPage = extractPageTaskRefs(page);
+    if (refsOnPage.length && isChainActive(page)) {
+      for (const parsed of refsOnPage) refs.add(parsed.ref);
+    }
+  }
+  activeTaskRefsCache.set(workspace, refs);
+  return refs;
+}
+
+function currentLifecycleCallerContext(): RequestContext {
+  const scoped = notebookEffectContext.getStore();
+  if (scoped) return scoped;
+  try {
+    return requestContext();
+  } catch {
+    return operatorContext();
+  }
+}
+
+function authorizeWorkspaceTaskRemoval(previous: Workspace | null, next: Workspace): void {
+  if (!previous) return;
+  const beforeRefs = collectActiveTaskRefs(previous);
+  if (!beforeRefs.size) return;
+  const afterRefs = collectActiveTaskRefs(next);
+  const removed = [...beforeRefs].filter((ref) => !afterRefs.has(ref));
+  if (!removed.length) return;
+
+  const ctx = currentLifecycleCallerContext();
+  withCaller(ctx, () => {
+    for (const ref of removed) {
+      const parsed = parseTaskRefValue(ref);
+      if (!parsed) continue;
+      if (parsed.kind === 'schedule' && !canCascadeDeleteScheduleForNotebook(parsed.id)) {
+        throw new CommandError('FORBIDDEN', '当前身份无权删除该页面关联的定时任务，或调度器暂不可用');
+      }
+      if (parsed.kind === 'mission' && !canCascadeDeleteMissionForNotebook(parsed.id)) {
+        throw new CommandError('FORBIDDEN', '当前身份无权删除该页面关联的持续督办任务，或督办服务暂不可用');
+      }
+    }
+  });
+}
+
+function reconcileWorkspaceTaskLifecycle(previous: Workspace | null, next: Workspace): void | Promise<void> {
+  if (!previous) return;
+  ensureTrashedTaskSnapshotsLoaded();
+  const beforeRefs = collectActiveTaskRefs(previous);
+  const afterRefs = collectActiveTaskRefs(next);
+  const removed = [...beforeRefs].filter((ref) => !afterRefs.has(ref));
+  const restored = [...afterRefs].filter((ref) => !beforeRefs.has(ref) && trashedTaskSnapshots.has(ref));
+  if (!removed.length && !restored.length) {
+    if (pruneOrphanedTrashedSnapshots(next)) persistTrashedTaskSnapshots();
+    return;
+  }
+
+  const ctx = currentLifecycleCallerContext();
+  const home = APP_HOME;
+  return withCaller(ctx, async () => {
+    let snapshotsChanged = false;
+    for (const ref of removed) {
+      const parsed = parseTaskRefValue(ref);
+      if (!parsed) continue;
+      if (parsed.kind === 'schedule') {
+        const snap = await cascadeDeleteScheduleForNotebook(parsed.id);
+        if (snap) {
+          rememberTrashedTaskSnapshot(ref, { kind: 'schedule', snapshot: snap });
+          snapshotsChanged = true;
+        }
+      } else {
+        const snap = cascadeDeleteMissionForNotebook(parsed.id);
+        if (snap) {
+          rememberTrashedTaskSnapshot(ref, { kind: 'mission', snapshot: snap });
+          snapshotsChanged = true;
+        }
+      }
+    }
+
+    for (const ref of restored) {
+      const entry = trashedTaskSnapshots.get(ref);
+      if (!entry) continue;
+      if (entry.kind === 'schedule') {
+        const job = restoreScheduleFromNotebookSnapshot(entry.snapshot);
+        if (job) {
+          trashedTaskSnapshots.delete(ref);
+          snapshotsChanged = true;
+        }
+      } else {
+        const mission = restoreMissionFromNotebookSnapshot(entry.snapshot);
+        if (mission) {
+          trashedTaskSnapshots.delete(ref);
+          snapshotsChanged = true;
+        }
+      }
+    }
+
+    if (pruneOrphanedTrashedSnapshots(next)) snapshotsChanged = true;
+    if (snapshotsChanged) persistTrashedTaskSnapshots(home);
+  });
+}
+
+function cleanupNotebookRowsForExternallyDeletedRefs(deletedRefs: string[]): void {
+  if (!deletedRefs.length) return;
+  ensureTrashedTaskSnapshotsLoaded();
+  let snapshotsChanged = false;
+  for (const ref of deletedRefs) {
+    if (trashedTaskSnapshots.delete(ref)) snapshotsChanged = true;
+  }
+  if (snapshotsChanged) persistTrashedTaskSnapshots();
+  if (!runtime?.service.workspace) return;
+  const targetSet = new Set(deletedRefs);
+  const ws = runtime.service.workspace;
+  const matchingPageIds = ws.pages
+    .filter((p) => !p.trashedAt && !p.locked && extractPageTaskRefs(p).some((r) => targetSet.has(r.ref)))
+    .map((p) => p.id);
+  if (!matchingPageIds.length) return;
+
+  const svc = runtime.service;
+  void withCaller(operatorContext(), async () => {
+    try {
+      await svc.request({
+        jsonrpc: '2.0',
+        id: randomUUID(),
+        method: 'batch',
+        params: {
+          operations: matchingPageIds.map((pageId) => ({
+            method: 'page.trash',
+            params: { pageId },
+          })),
+        },
+        stateMode: 'none',
+      });
+    } catch {
+      /* Row may already be trashed concurrently by renderer. */
+    }
+  });
+}
+
+registerExternalScheduleDeleteListener((ids) => {
+  cleanupNotebookRowsForExternallyDeletedRefs(ids.map((id) => `schedule:${id}`));
+});
+
+registerExternalMissionDeleteListener((id) => {
+  cleanupNotebookRowsForExternallyDeletedRefs([`mission:${id}`]);
+});
 
 export function setNotebookEmitter(fn: (channel: string, payload: unknown) => void): void {
   emitNotebookEvent = fn;
@@ -88,9 +373,11 @@ function migrateLegacyWorkspace(home: string, root: string): void {
         throw error;
       }
     }
-    const legacyMeta = path.join(root, '.agents-company');
-    if (fs.existsSync(legacyMeta)) {
-      fs.rmSync(legacyMeta, { recursive: true, force: true });
+    for (const dirName of ['.agents-company', '.aexus-bot']) {
+      const legacyMeta = path.join(root, dirName);
+      if (fs.existsSync(legacyMeta)) {
+        fs.rmSync(legacyMeta, { recursive: true, force: true });
+      }
     }
   }
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -146,7 +433,7 @@ function readAccessState(home = APP_HOME): AccessState {
 
 function grantResourceRights(employeeId: string, resourceId: string, level: 'none' | 'read' | 'write' | 'create'): void {
   if (!employeeId || !resourceId || level === 'none') return;
-  const people = readStore().sessions.filter((card) => !card.deleting);
+  const people = readStoreReadOnly().sessions.filter((card) => !card.deleting);
   const employee = people.find((card) => card.id === employeeId);
   if (!employee || employee.managementRole === 'secretary') return;
   const state = readAccessState();
@@ -183,18 +470,18 @@ async function dispatchWorkflowEffects(effects: ActionEffect[]): Promise<void> {
   if (!effects.length) return;
   const external = effects.filter((effect) => effect.type !== 'open');
   if (!external.length) return;
-  const { handleRequest } = await import('../server');
-  const ctx = activeEffectContext ?? operatorContext();
+  const ctx = currentLifecycleCallerContext();
+  const canGrantAccess = isAppAdministrator(ctx.principal);
 
   for (const effect of external) {
     if (effect.type === 'agent_dispatch') {
-      if (effect.grantPageAccess !== 'none') {
+      if (canGrantAccess && effect.grantPageAccess !== 'none') {
         grantResourceRights(effect.employeeId, effect.pageId, effect.grantPageAccess);
       }
       if (effect.deliveryMode === 'session') {
-        await handleRequest({ cmd: 'session.send', args: { id: effect.employeeId, text: effect.prompt } }, ctx);
+        await dispatchCoreRequest({ cmd: 'session.send', args: { employee: effect.employeeId, text: effect.prompt } }, ctx);
       } else {
-        await handleRequest(
+        await dispatchCoreRequest(
           { cmd: 'direct.send', args: { employee: effect.employeeId, text: effect.prompt, mode: 'enqueue' } },
           ctx,
         );
@@ -203,15 +490,15 @@ async function dispatchWorkflowEffects(effects: ActionEffect[]): Promise<void> {
     }
 
     if (effect.type === 'mission_create') {
-      if (effect.grantPageAccess !== 'none') {
+      if (canGrantAccess && effect.grantPageAccess !== 'none') {
         for (const employeeId of effect.employeeIds) {
           grantResourceRights(employeeId, effect.pageId, effect.grantPageAccess);
         }
       }
-      const store = readStore();
+      const store = readStoreReadOnly();
       const secretary = store.sessions.find((c) => !c.deleting && c.managementRole === 'secretary');
       const useSupervised = effect.missionType === 'supervised' && !!secretary;
-      await handleRequest(
+      await dispatchCoreRequest(
         {
           cmd: 'mission.create',
           args: {
@@ -231,7 +518,7 @@ async function dispatchWorkflowEffects(effects: ActionEffect[]): Promise<void> {
     }
 
     if (effect.type === 'schedule_create') {
-      if (effect.grantPageAccess !== 'none') {
+      if (canGrantAccess && effect.grantPageAccess !== 'none') {
         grantResourceRights(effect.employeeId, effect.pageId, effect.grantPageAccess);
       }
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
@@ -257,16 +544,55 @@ async function dispatchWorkflowEffects(effects: ActionEffect[]): Promise<void> {
         const allowedEvents = new Set([
           'signal',
           'channel.posted',
+          'news.arrived',
           'message.received',
           'session.completed',
           'monitor.output',
           'monitor.exited',
         ]);
-        const event = allowedEvents.has(effect.eventName || '') ? effect.eventName : 'signal';
-        rule = { kind: 'event', event };
+        const event = allowedEvents.has(effect.eventName || '') ? effect.eventName! : 'signal';
+        const eventRule: Record<string, unknown> = { kind: 'event', event };
+        const rawChannelId = typeof effect.eventChannelId === 'string' ? effect.eventChannelId.trim() : '';
+        const rawConversation = typeof effect.eventConversation === 'string' ? effect.eventConversation.trim() : '';
+        const rawEmployeeId = typeof effect.eventEmployeeId === 'string' ? effect.eventEmployeeId.trim() : '';
+        const rawMonitorId = typeof effect.eventMonitorId === 'string' ? effect.eventMonitorId.trim() : '';
+        if (event === 'channel.posted') {
+          if (!rawChannelId) {
+            throw new Error('channel.posted event schedule requires eventChannelId');
+          }
+          eventRule.channelId = rawChannelId;
+        } else if (event === 'news.arrived') {
+          if (rawChannelId) {
+            const channelIds = [...new Set(rawChannelId.split(',').map((id) => id.trim()).filter(Boolean))];
+            if (channelIds.length) eventRule.channelIds = channelIds;
+          }
+        } else if (event === 'message.received') {
+          if (!rawConversation) {
+            throw new Error('message.received event schedule requires eventConversation (group:ID or employee:ID)');
+          }
+          eventRule.conversation = rawConversation;
+        } else if (event === 'session.completed') {
+          const watchedEmployeeId = rawEmployeeId || effect.employeeId;
+          if (!watchedEmployeeId) {
+            throw new Error('session.completed event schedule requires eventEmployeeId');
+          }
+          eventRule.employeeId = watchedEmployeeId;
+        } else if (event === 'monitor.output' || event === 'monitor.exited') {
+          if (!rawMonitorId) {
+            throw new Error(`${event} event schedule requires eventMonitorId`);
+          }
+          eventRule.monitorId = rawMonitorId;
+        }
+        if (effect.eventCooldownSeconds !== undefined && effect.eventCooldownSeconds !== null) {
+          const cooldown = Number(effect.eventCooldownSeconds);
+          if (Number.isInteger(cooldown) && cooldown >= 0 && cooldown <= 86400) {
+            eventRule.cooldownSeconds = cooldown;
+          }
+        }
+        rule = eventRule;
       }
 
-      await handleRequest(
+      await dispatchCoreRequest(
         {
           cmd: 'schedule.create',
           args: {
@@ -295,35 +621,103 @@ async function ensureService(): Promise<DataService> {
     }
     migrateLegacyWorkspace(APP_HOME, root);
     const dataDir = folderDataDirectory(root);
-    const service = new DataService(dataDir, root, (effects) => dispatchWorkflowEffects(effects));
+    const service = new DataService(
+      dataDir,
+      root,
+      (effects) => dispatchWorkflowEffects(effects),
+      {
+        beforeCommit: (previous, next, req) => {
+          const caller = currentLifecycleCallerContext().principal;
+          assertLockedPagesRespected(previous, next, {
+            allowHumanUnlock:
+              caller.kind === 'operator' &&
+              req?.client !== 'scheduler' &&
+              !req?.client?.startsWith('employee:') &&
+              !req?.agentToken &&
+              !['button.run', 'automation.run', 'scheduler.run', 'repeat.run', 'action.failure'].includes(req?.method ?? ''),
+            method: req?.method,
+          });
+          authorizeWorkspaceTaskRemoval(previous, next);
+        },
+        afterCommit: (previous, next) => reconcileWorkspaceTaskLifecycle(previous, next),
+      },
+    );
+    let pendingBroadcast: {
+      count: number;
+      base?: Workspace;
+      forceState: boolean;
+      resolution?: { id: string; patchId: string; strategy: 'local' | 'remote' };
+      latestEvent: Extract<ServiceEvent, { type: 'state' | 'delta' }>;
+    } | null = null;
     service.subscribe((event) => {
-      emitNotebookEvent('notebook:changed', event);
+      if (event.type !== 'state' && event.type !== 'delta') {
+        emitNotebookEvent('notebook:changed', event);
+        return;
+      }
+      if (!pendingBroadcast) {
+        pendingBroadcast = {
+          count: 1,
+          base: event.type === 'delta' ? service.lastDeltaBase : undefined,
+          forceState: event.type === 'state' || Boolean(event.resolution),
+          ...(event.resolution ? { resolution: event.resolution } : {}),
+          latestEvent: event,
+        };
+        queueMicrotask(() => {
+          const batch = pendingBroadcast;
+          pendingBroadcast = null;
+          if (!batch) return;
+          if (batch.count === 1) {
+            emitNotebookEvent('notebook:changed', batch.latestEvent);
+            return;
+          }
+          if (!batch.forceState && batch.base && service.workspace) {
+            const coalescedDelta = workspaceDelta(batch.base, service.workspace);
+            emitNotebookEvent('notebook:changed', {
+              type: 'delta',
+              delta: coalescedDelta,
+              revision: service.revision,
+              ...(batch.latestEvent.requestId ? { requestId: batch.latestEvent.requestId } : {}),
+              ...(batch.latestEvent.method ? { method: batch.latestEvent.method } : {}),
+            });
+            return;
+          }
+          emitNotebookEvent('notebook:changed', {
+            type: 'state',
+            workspace: service.workspace,
+            revision: service.revision,
+            ...(batch.resolution ? { resolution: batch.resolution } : {}),
+            ...(batch.latestEvent.requestId ? { requestId: batch.latestEvent.requestId } : {}),
+            ...(batch.latestEvent.method ? { method: batch.latestEvent.method } : {}),
+          });
+        });
+      } else {
+        pendingBroadcast.count++;
+        if (event.type === 'state' || event.resolution) pendingBroadcast.forceState = true;
+        if (event.resolution) pendingBroadcast.resolution = event.resolution;
+        pendingBroadcast.latestEvent = event;
+      }
     });
-    const syncReply = await service.request({
-      jsonrpc: '2.0',
-      id: randomUUID(),
-      method: 'fs.sync',
-      params: {},
-      stateMode: 'none',
-    });
-    if (syncReply.error && !service.workspace) {
-      await service.request({
+    if (!service.workspace) {
+      const syncReply = await service.request({
         jsonrpc: '2.0',
         id: randomUUID(),
-        method: 'workspace.init',
-        params: { name: 'Mission' },
+        method: 'fs.sync',
+        params: {},
         stateMode: 'none',
       });
-    } else if (!service.workspace) {
-      await service.request({
-        jsonrpc: '2.0',
-        id: randomUUID(),
-        method: 'workspace.init',
-        params: { name: 'Mission' },
-        stateMode: 'none',
-      });
+      if (syncReply.error || !service.workspace) {
+        await service.request({
+          jsonrpc: '2.0',
+          id: randomUUID(),
+          method: 'workspace.init',
+          params: { name: 'Mission' },
+          stateMode: 'none',
+        });
+      }
     }
     service.startScheduler();
+    ensureTrashedTaskSnapshotsLoaded(APP_HOME);
+    if (pruneOrphanedTrashedSnapshots(service.workspace)) persistTrashedTaskSnapshots(APP_HOME);
     runtime = { home: APP_HOME, root, service };
     return service;
   })();
@@ -338,7 +732,7 @@ function notebookScope(employeeId: string): PageScope {
   const state = readAccessState();
   return {
     employeeId,
-    employeeName: readStore().sessions.find((c) => c.id === employeeId)?.title,
+    employeeName: readStoreReadOnly().sessions.find((c) => c.id === employeeId)?.title,
     grants: state.grants
       .filter((g) => g.employeeId === employeeId)
       .map(({ employeeId: _id, ...rights }) => rights),
@@ -450,14 +844,18 @@ export async function notebookResources() {
   }
   if (principal.kind !== 'agent') return { root: missionNotebookRoot(), revision: state.revision, resources: [] };
   const scope = notebookScope(principal.employeeId);
+  scope.rootId = service.folder?.index.files['index.mininotion.json']?.id;
+  const workspace = service.workspace;
   const byId = new Map(all.map((r) => [r.id, r]));
-  const rightsFor = (id: string) =>
-    scope.grants.find((g) => g.resourceId === id) ??
-    (byId.get(id)?.inheritFrom ? scope.grants.find((g) => g.resourceId === byId.get(id)!.inheritFrom) : undefined) ?? {
-      read: false,
-      write: false,
-      create: false,
-    };
+  const rightsFor = (id: string) => {
+    const resolved = workspace
+      ? pageRights(workspace, scope, id)
+      : (scope.grants.find((g) => g.resourceId === id) ??
+        (byId.get(id)?.inheritFrom ? scope.grants.find((g) => g.resourceId === byId.get(id)!.inheritFrom) : undefined));
+    return resolved
+      ? { read: resolved.read, write: resolved.write, create: resolved.create }
+      : { read: false, write: false, create: false };
+  };
   return {
     root: missionNotebookRoot(),
     revision: state.revision,
@@ -477,7 +875,7 @@ export async function notebookAccess(args: {
   requireAppAdministrator();
   const { resources } = await notebookResources();
   const entry = readAccessState();
-  const people = readStore().sessions.filter((p) => !p.deleting);
+  const people = readStoreReadOnly().sessions.filter((p) => !p.deleting);
 
   if (args.employees !== undefined || args.updates !== undefined) {
     if (args.expectedRevision !== entry.revision) {
@@ -538,6 +936,7 @@ export async function notebookAccess(args: {
     entry.grants = grants;
     entry.revision++;
     atomicJson(accessFile(), entry, true);
+    emitCoreEvent({ channel: 'access:changed', payload: { target: 'notebook' } });
   }
 
   return {
@@ -566,74 +965,77 @@ export async function notebookCall(
 
   if (assistantCommands.some((c) => c.method === method)) {
     if (!admin) throw new Error('Only the user or Secretary may use Mission Notebook AI assistant commands');
-    const { handleRequest } = await import('../server');
     const result = await requestAssistant(
-      (req) => handleRequest({ cmd: req.cmd, args: req.args }, context),
+      (req) => dispatchCoreRequest({ cmd: req.cmd, args: req.args }, context),
       method,
       params,
     );
     return options.raw ? { result } : result;
   }
 
-  const prevContext = activeEffectContext;
-  activeEffectContext = context;
-  try {
-    if (admin) {
-      const resolvedClient =
-        options.client ?? (options.raw || method === 'ui.register' ? `gui-${context.clientId ?? 'desktop'}` : undefined);
+  return await notebookEffectContext.run(context, () =>
+    withCaller(context, async () => {
+      if (admin) {
+        const resolvedClient =
+          context.principal.kind !== 'operator'
+            ? `employee:${context.principal.kind === 'agent' ? context.principal.employeeId : 'agent'}`
+            : options.client && !options.client.startsWith('employee:') && options.client !== 'scheduler'
+              ? options.client
+              : options.raw || method === 'ui.register' || method === 'ui.bootstrap'
+                ? `gui-${context.clientId ?? 'desktop'}`
+                : undefined;
+        const reply = await service.request({
+          jsonrpc: '2.0',
+          id: randomUUID(),
+          method,
+          params,
+          stateMode: options.stateMode ?? (options.raw ? 'delta' : 'none'),
+          ...(resolvedClient ? { client: resolvedClient } : {}),
+        });
+        if (reply.error) {
+          const err = new Error(reply.error.message);
+          (err as any).code = reply.error.code;
+          throw err;
+        }
+        if (options.raw) {
+          return {
+            result: reply.result,
+            revision: reply.revision,
+            ...(reply.delta ? { delta: reply.delta } : {}),
+            ...(reply.workspace ? { workspace: reply.workspace } : {}),
+          };
+        }
+        return reply.result;
+      }
+
+      if (context.principal.kind !== 'agent') {
+        throw new Error('Unauthorized Mission Notebook access');
+      }
+      const scope = notebookScope(context.principal.employeeId);
       const reply = await service.request({
         jsonrpc: '2.0',
         id: randomUUID(),
-        method,
-        params,
-        stateMode: options.stateMode ?? (options.raw ? 'delta' : 'none'),
-        ...(resolvedClient ? { client: resolvedClient } : {}),
+        method: 'host.execute',
+        params: { scope, method, params },
+        stateMode: 'none',
       });
       if (reply.error) {
         const err = new Error(reply.error.message);
         (err as any).code = reply.error.code;
         throw err;
       }
-      if (options.raw) {
-        return {
-          result: reply.result,
-          revision: reply.revision,
-          ...(reply.delta ? { delta: reply.delta } : {}),
-          ...(reply.workspace ? { workspace: reply.workspace } : {}),
-        };
+      const payload = reply.result as { data: unknown; created?: { id: string; parentId: string }[] };
+      if (payload.created?.length) {
+        grantCreatedResources(context.principal.employeeId, payload.created);
       }
-      return reply.result;
-    }
-
-    if (context.principal.kind !== 'agent') {
-      throw new Error('Unauthorized Mission Notebook access');
-    }
-    const scope = notebookScope(context.principal.employeeId);
-    const reply = await service.request({
-      jsonrpc: '2.0',
-      id: randomUUID(),
-      method: 'host.execute',
-      params: { scope, method, params },
-      stateMode: 'none',
-    });
-    if (reply.error) {
-      const err = new Error(reply.error.message);
-      (err as any).code = reply.error.code;
-      throw err;
-    }
-    const payload = reply.result as { data: unknown; created?: { id: string; parentId: string }[] };
-    if (payload.created?.length) {
-      grantCreatedResources(context.principal.employeeId, payload.created);
-    }
-    return payload.data;
-  } finally {
-    activeEffectContext = prevContext;
-  }
+      return payload.data;
+    }),
+  );
 }
 
 export async function readMissionNotebookAsset(relPath: string): Promise<{ path: string; bytes: Buffer; mimeType: string }> {
   await ensureService();
-  const root = fs.realpathSync(missionNotebookRoot());
+  const root = await fs.promises.realpath(missionNotebookRoot());
   const dataDir = folderDataDirectory(root);
   const clean = relPath.replace(/^\/+/, '');
   let target: string | undefined;
@@ -646,19 +1048,46 @@ export async function readMissionNotebookAsset(relPath: string): Promise<{ path:
   } else {
     throw new Error('Unknown Mission Notebook asset namespace');
   }
-  const real = fs.realpathSync(target);
+  const real = await fs.promises.realpath(target);
   if (real !== root && !real.startsWith(root + path.sep)) {
     throw new Error('Mission Notebook asset escapes workspace');
   }
-  if (!fs.statSync(real).isFile()) {
+  const st = await fs.promises.stat(real);
+  if (!st.isFile()) {
     throw new Error('Mission Notebook asset is not a file');
   }
-  return { path: real, bytes: fs.readFileSync(real), mimeType: mimeType(real) };
+  return { path: real, bytes: await fs.promises.readFile(real), mimeType: mimeType(real) };
 }
 
 export { mimeType as missionNotebookMimeType, setNotebookPdfRenderer } from './files';
 
+let warmupTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function warmMissionNotebook(): void {
+  if (warmupTimer) clearTimeout(warmupTimer);
+  const targetHome = APP_HOME;
+  warmupTimer = setTimeout(() => {
+    warmupTimer = null;
+    if (APP_HOME !== targetHome) return;
+    const manifest = path.join(folderDataDirectory(missionNotebookRoot()), 'workspace-manifest.json');
+    if (!fs.existsSync(manifest)) return;
+    void ensureService()
+      .then((service) => {
+        service.serializedBootstrap(true);
+      })
+      .catch(() => {});
+  }, 400);
+  warmupTimer.unref();
+}
+
 export function closeMissionNotebook(): void {
+  if (warmupTimer) {
+    clearTimeout(warmupTimer);
+    warmupTimer = null;
+  }
+  trashedTaskSnapshots.clear();
+  trashedSnapshotsHome = null;
+  trashedSnapshotsLoaded = false;
   if (runtime) {
     runtime.service.stopScheduler();
     runtime = null;

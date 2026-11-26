@@ -71,6 +71,21 @@ export function mergeChanges(
   if (same(before, current) || same(after, current)) return after;
   if (path.endsWith('.updatedAt') && typeof after === 'number' && typeof current === 'number')
     return Math.max(after, current);
+  // Concurrent trash of the same page (e.g., UI trash + external Core schedule deletion) is idempotent.
+  if (
+    path.endsWith('.trashedAt') &&
+    (before === absent || before === null || before === undefined) &&
+    typeof after === 'number' &&
+    typeof current === 'number'
+  )
+    return Math.min(after, current);
+  if (
+    path.endsWith('.trashGroupId') &&
+    (before === absent || before === null || before === undefined) &&
+    typeof after === 'string' &&
+    typeof current === 'string'
+  )
+    return current;
   if (['workspace.activePageId', 'workspace.expanded', 'workspace.recent'].includes(path)) return after;
   if (object(before) && object(after) && object(current)) {
     const keys = new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(current)]);
@@ -91,6 +106,16 @@ export function mergeChanges(
     const hasIds = (values: unknown[]) =>
       values.every((value) => object(value) && typeof value.id === 'string');
     if (hasIds(before) && hasIds(after) && hasIds(current)) {
+      const isBlankParagraph = (block: unknown): boolean => {
+        if (!object(block) || block.type !== 'paragraph') return false;
+        const c = block.content;
+        if (c === undefined || c === '') return true;
+        if (Array.isArray(c)) {
+          return c.every((part) => object(part) && (!part.text || String(part.text).length === 0));
+        }
+        return false;
+      };
+      const isBlocksArray = path === 'page.blocks' || path.endsWith('.blocks');
       const map = (values: Record<string, unknown>[]) =>
         new Map(values.map((value) => [String(value.id), value]));
       const a = map(before),
@@ -98,17 +123,37 @@ export function mergeChanges(
         c = map(current);
       const ids = new Set([...a.keys(), ...b.keys(), ...c.keys()]);
       const merged = new Map<string, unknown>();
+      let preservedPlaceholderId: string | undefined;
       for (const id of ids) {
+        const av = a.get(id) ?? absent;
+        const bv = b.get(id) ?? absent;
+        const cv = c.get(id) ?? absent;
+        if (isBlocksArray && a.size === 1 && av !== absent && isBlankParagraph(av)) {
+          if (bv !== absent && cv === absent && !same(av, bv) && c.size > 0) {
+            merged.set(id, bv);
+            preservedPlaceholderId = id;
+            continue;
+          }
+          if (cv !== absent && bv === absent && !same(av, cv) && b.size > 0) {
+            merged.set(id, cv);
+            preservedPlaceholderId = id;
+            continue;
+          }
+        }
         const value = mergeChanges(
-          a.get(id) ?? absent,
-          b.get(id) ?? absent,
-          c.get(id) ?? absent,
+          av,
+          bv,
+          cv,
           `${path}[${id}]`,
           force,
         );
         if (value !== absent) merged.set(id, value);
       }
-      return mergeOrder([...a.keys()], [...b.keys()], [...c.keys()], force, path)
+      const orderedIds = mergeOrder([...a.keys()], [...b.keys()], [...c.keys()], force, path);
+      if (preservedPlaceholderId && !orderedIds.includes(preservedPlaceholderId)) {
+        orderedIds.unshift(preservedPlaceholderId);
+      }
+      return orderedIds
         .filter((id) => merged.has(id))
         .map((id) => merged.get(id));
     }
@@ -116,25 +161,37 @@ export function mergeChanges(
   return conflict(path, before, after, current, force);
 }
 
+const sameStringArray = (a: string[], b: string[]) =>
+  a === b || (a.length === b.length && a.every((val, idx) => val === b[idx]));
+
 export function diffWorkspace(before: Workspace, after: Workspace, id = crypto.randomUUID()): WorkspacePatch {
   // Domain updates are immutable. Compare identities before serializing; copy
   // only changed values into the durable patch, never the entire notebook.
   const base = before,
     next = after;
-  const oldPages = new Map(base.pages.map((page) => [page.id, page]));
-  const newPages = new Map(next.pages.map((page) => [page.id, page]));
-  const changes = [...new Set([...oldPages.keys(), ...newPages.keys()])].flatMap((id) => {
-    const a = oldPages.get(id) || null,
-      b = newPages.get(id) || null;
-    return same(a, b) ? [] : [{ id, before: a ? json(a) : null, after: b ? json(b) : null }];
-  });
+  let changes: { id: string; before: Page | null; after: Page | null }[] = [];
+  let orderChanged = false;
+  let oldOrder: string[] = [];
+  let newOrder: string[] = [];
+
+  if (base.pages !== next.pages) {
+    const oldPages = new Map(base.pages.map((page) => [page.id, page]));
+    const newPages = new Map(next.pages.map((page) => [page.id, page]));
+    changes = [...new Set([...oldPages.keys(), ...newPages.keys()])].flatMap((pageId) => {
+      const a = oldPages.get(pageId) || null,
+        b = newPages.get(pageId) || null;
+      return same(a, b) ? [] : [{ id: pageId, before: a ? json(a) : null, after: b ? json(b) : null }];
+    });
+    oldOrder = base.pages.map((page) => page.id);
+    newOrder = next.pages.map((page) => page.id);
+    orderChanged = !sameStringArray(oldOrder, newOrder);
+  }
+
   const metadata = (workspace: Workspace) =>
     Object.fromEntries(Object.entries(workspace).filter(([key, value]) => key !== 'pages' && key !== 'revision' && value !== undefined));
   const a = metadata(base),
     b = metadata(next);
   const keys = Object.keys({ ...a, ...b }).filter((key) => !same(a[key], b[key]));
-  const oldOrder = base.pages.map((page) => page.id),
-    newOrder = next.pages.map((page) => page.id);
   return {
     id,
     pages: changes,
@@ -150,7 +207,7 @@ export function diffWorkspace(before: Workspace, after: Workspace, id = crypto.r
           },
         }
       : {}),
-    ...(!same(oldOrder, newOrder) ? { order: { before: oldOrder, after: newOrder } } : {}),
+    ...(orderChanged ? { order: { before: oldOrder, after: newOrder } } : {}),
   };
 }
 

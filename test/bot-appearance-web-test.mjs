@@ -13,12 +13,12 @@ const issues=new Map()
 const source=http.createServer(async(req,res)=>{try{let text='';for await(const b of req)text+=b;const q=JSON.parse(text),a=q.args;let result;if(q.method==='list')result=bots.filter(b=>b.provider===a.provider);else if(q.method==='status')result={issue:issues.get(a.binding.remoteId)??null,checkedAt:Date.now()};else if(q.method==='messages')result=history.get(a.binding.remoteId);else if(q.method==='send'){history.get(a.binding.remoteId).push({id:a.requestId,requestId:a.requestId,cursor:a.requestId,revision:a.requestId,role:'user',text:a.text,createdAt:Date.now(),files:[]});result={id:a.requestId,accepted:true}}else throw Error('Unexpected appearance fixture method');res.setHeader('content-type','application/json');res.end(JSON.stringify(result))}catch(e){res.statusCode=400;res.end(JSON.stringify({error:e.message}))}});await new Promise(r=>source.listen(0,'127.0.0.1',r))
 let f,browser
 try{
- f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port),AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+source.address().port})
- const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/dot-native/web');fs.mkdirSync(out,{recursive:true})
+ f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port),AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+source.address().port})
+ const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/dot-native/web');fs.mkdirSync(out,{recursive:true})
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data}
  await rpc('settings.set',{language:'en'});await rpc('bot.sync');const list=await rpc('bot.list'),dot=list.find(b=>b.bot.provider==='dots'),grok=list.find(b=>b.bot.provider==='grok')
  browser=await chromium.launch({headless:true,...(!fs.existsSync(chromium.executablePath())?{channel:'chrome'}:{})});const page=await browser.newPage({viewport:{width:1350,height:1000},reducedMotion:'no-preference'});page.on('pageerror',e=>errors.push(e.message))
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await page.locator('.company-navigation').waitFor()
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await page.locator('.company-navigation').waitFor()
  await page.locator('.company-navigation').getByRole('button',{name:'Message',exact:true}).click();await page.locator(`.message-contact[data-chat="${grok.id}"]`).click()
  await expect(page.locator('.bot-header-avatar .grok-native-avatar svg')).toBeVisible()
  const idlePixels=await page.locator('.bot-header-avatar .grok-native-avatar').screenshot(),{data:pixels,info}=await sharp(idlePixels).removeAlpha().raw().toBuffer({resolveWithObject:true});let left=info.width,right=0

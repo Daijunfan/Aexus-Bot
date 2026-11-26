@@ -21,7 +21,7 @@ try{
  // Another client's scoped patch cannot overwrite a view or color it did not edit.
  await patch({viewAppearance:{plan:{theme:'black'}}});await patch({viewAppearance:{library:{theme:'white'}}});value=await settings();assert.equal(value.viewAppearance.plan.theme,'black');assert.equal(value.viewAppearance.library.themeColor,'#CFAD32')
  await patch({theme:'blue',viewAppearance:{messages:{theme:'mint'}}});assert.equal((await settings()).theme,'mint')
- const file=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')
+ const file=path.join(f.env.AEXUS_BOT_HOME,'sessions.json')
  for(const invalid of [{viewAppearance:{library:{theme:'invalid'}}},{viewAppearance:{plan:{themeColor:'#fff'}}},{viewAppearance:{library:{theme:'black'},messages:{themeColor:'red'}}},{viewAppearance:{other:{theme:'white'}}},{viewAppearance:null},{viewAppearance:[]},{viewAppearance:{library:null}},{viewAppearance:{library:{fontSize:99}}},{unexpectedPreference:true}]){
   const before=fs.readFileSync(file,'utf8'),result=await f.request(null,'settings.set',invalid);assert.equal(result.ok,false,JSON.stringify(invalid));assert.equal(fs.readFileSync(file,'utf8'),before,'bad patch cannot partially persist')
  }

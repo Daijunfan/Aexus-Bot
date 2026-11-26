@@ -4,7 +4,7 @@ import path from 'node:path'
 import net from 'node:net'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const f=await fixtureCore(),checks=[],out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/subscription-cli')
+const f=await fixtureCore(),checks=[],out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/subscription-cli')
 fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
 const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
 const deny=async(cmd,args,token)=>assert.equal((await f.request(token,cmd,args)).ok,false,cmd+' must reject')

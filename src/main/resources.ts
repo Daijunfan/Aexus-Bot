@@ -1,13 +1,30 @@
 import fs from 'node:fs'
 import path from 'node:path'
-/** Resolve resources in development, a standalone server, or an installed ASAR. */
-export function applicationRoot(){
-  for(const start of [__dirname,process.env.AGENTS_COMPANY_PACKAGE_ROOT,process.cwd()].filter(Boolean) as string[])for(let current=start;;current=path.dirname(current)){
-    const file=path.join(current,'package.json')
-    try{if(JSON.parse(fs.readFileSync(file,'utf8')).name==='agents-company')return current}catch{}
-    if(path.dirname(current)===current)break
+
+let cachedAppRoot: { envKey: string; root: string; version: string } | null = null
+
+function resolveAppPackage(): { root: string; version: string } {
+  const envKey = `${__dirname}\0${process.env.AEXUS_BOT_PACKAGE_ROOT ?? ''}`
+  if (cachedAppRoot && cachedAppRoot.envKey === envKey) return cachedAppRoot
+  for (const start of [__dirname, process.env.AEXUS_BOT_PACKAGE_ROOT, process.cwd()].filter(Boolean) as string[]) {
+    for (let current = start; ; current = path.dirname(current)) {
+      const file = path.join(current, 'package.json')
+      try {
+        const pkg = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (pkg.name === 'aexus-bot') {
+          cachedAppRoot = { envKey, root: current, version: String(pkg.version) }
+          return cachedAppRoot
+        }
+      } catch {}
+      if (path.dirname(current) === current) break
+    }
   }
   throw Error('Aexus Bot package resources are missing')
 }
-export const rendererDirectory=()=>path.join(applicationRoot(),'out','renderer')
-export const applicationVersion=()=>String(JSON.parse(fs.readFileSync(path.join(applicationRoot(),'package.json'),'utf8')).version)
+
+/** Resolve resources in development, a standalone server, or an installed ASAR. */
+export function applicationRoot(): string {
+  return resolveAppPackage().root
+}
+export const rendererDirectory = () => path.join(applicationRoot(), 'out', 'renderer')
+export const applicationVersion = () => resolveAppPackage().version

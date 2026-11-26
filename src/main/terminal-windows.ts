@@ -20,7 +20,7 @@ export function windowsTerminal(cwd:string,remote:RemoteTarget|undefined,cols:nu
     const target=tunnelConfig(remote)
     command=resolveBinary('ssh');args=['-tt','-o','StrictHostKeyChecking=yes','-o','ServerAliveInterval=15','-o','ConnectTimeout=10']
     for(const [field,flag] of [['port','-p'],['identity_file','-i'],['known_hosts','-o'],['ssh_config','-F'],['proxy_jump','-J']])if(target[field])args.push(flag,field==='known_hosts'?'UserKnownHostsFile='+target[field]:String(target[field]))
-    if(target.askpass){env.SSH_ASKPASS=String(target.askpass);env.SSH_ASKPASS_REQUIRE='force';env.DISPLAY='agents-company'}
+    if(target.askpass){env.SSH_ASKPASS=String(target.askpass);env.SSH_ASKPASS_REQUIRE='force';env.DISPLAY='aexus-bot'}
     args.push(remote.host)
     if(remote.os==='windows'){
       const script="try { Set-Location -LiteralPath '"+remote.directory.replaceAll("'","''")+"' -ErrorAction Stop } catch { Write-Error $_; exit 1 }"

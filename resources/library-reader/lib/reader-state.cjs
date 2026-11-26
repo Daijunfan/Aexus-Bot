@@ -35,6 +35,7 @@ async function pages(store,p){
  for(let i=0;i<parsed.sections.length;i++){
   const section=parsed.sections[i];if(p.query&&!section.text.toLocaleLowerCase().includes(p.query.toLocaleLowerCase()))continue;
   const cards=[],ink=[],bookmarks=(doc.bookmarks||[]).filter(b=>!b.deletedAt&&b.sourceHash===doc.hash&&key(b.locator)===i);
+  for(const stroke of doc.ink||[])if(!stroke.deletedAt&&stroke.page===i+1)ink.push({setId:null,strokeId:stroke.id});
   for(const s of sets){for(const c of s.cards){const source=c.source||c.anchor;if(source?.documentId===doc.id&&(source.hash||source.sourceHash)===doc.hash&&key(source.locator)===i)cards.push({setId:s.id,cardId:c.id,title:c.title});}
    for(const stroke of s.ink||[])if(stroke.documentId===doc.id&&stroke.sourceHash===doc.hash&&stroke.page===i+1&&!stroke.hidden&&require('./study-advanced.cjs').layers(s).some(l=>l.id===(stroke.layerId||'default')&&l.visible&&!l.deletedAt))ink.push({setId:s.id,strokeId:stroke.id});}
   if(p.kind==='cards'&&!cards.length||p.kind==='ink'&&!ink.length||p.kind==='bookmarks'&&!bookmarks.length)continue;

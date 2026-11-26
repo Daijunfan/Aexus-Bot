@@ -24,9 +24,9 @@ const {remoteTarget}=require(path.join(temp,'remote.cjs'))
 assert.equal(remoteTarget({host:'kali.example',directory:'/home/kali/team',os:'linux',distribution:'KALI'}).distribution,'kali')
 assert.throws(()=>remoteTarget({host:'windows.example',directory:'C:\\Users\\user\\Team',os:'windows',distribution:'kali'}))
 fs.writeFileSync(path.join(tunnel,'bridge.py'),`import json,sys\nfrom pathlib import Path\nrequest=json.load(sys.stdin)\nwith open(${JSON.stringify(checks)},'a') as log:log.write(json.dumps(request)+'\\n')\nif request['target']['host']=='kali.example' and Path(${JSON.stringify(reachability)}).read_text()=='online':\n if sys.argv[1]=='ping':print(json.dumps({'connected':True}))\n elif sys.argv[1]=='check':print(json.dumps({'info':'Working environment: Kali','environment':{'os':'Linux','distribution':'kali','distributionName':'Kali GNU/Linux Rolling'}}))\nelse:\n print('SSH unavailable',file=sys.stderr);sys.exit(1)\n`)
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_TUNNEL_DIR:tunnel,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1100'}
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_TUNNEL_DIR:tunnel,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1100'}
 delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env})
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env})
 const cli=async(...args)=>JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:10000})).stdout)
 try{
  const page=await app.firstWindow();await page.locator('.infinite-canvas').waitFor()

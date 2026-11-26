@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {build} from 'vite'
 import {chromium,expect} from '@playwright/test'
-const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-channel-avatar-ui-'))),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/channel-icons')
+const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-channel-avatar-ui-'))),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/channel-icons')
 let browser
 try{
  const provenance=JSON.parse(fs.readFileSync(path.join(renderer,'assets/channel-icons/sources.json'),'utf8'))

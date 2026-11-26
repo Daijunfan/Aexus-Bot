@@ -1,10 +1,14 @@
 import { useRef, useState, type CSSProperties } from 'react';
-import { Check, CircleAlert, Code2, Search } from 'lucide-react';
+import { interfaceLanguage, useI18n } from '../../i18n';
+import { Check, CircleAlert, Code2, Search, Sigma } from 'lucide-react';
 import { Modal, PageIcon } from '../ui';
 import { useWorkspace } from '../store';
 import { computeProperty } from '../../../../shared/mission-notebook/database/propertiesModel';
 import { formulaFunctions, validateFormula, type FormulaValue } from '../../../../shared/mission-notebook/database/formula';
 import type { Page, Property } from '../../../../shared/mission-notebook/types';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+const locale = () => (interfaceLanguage() === 'zh-CN' ? 'zh-CN' : 'en-US');
 
 const foreground: Record<string, string> = {
   gray: '#91918e',
@@ -18,9 +22,15 @@ const foreground: Record<string, string> = {
   red: '#cc6764',
 };
 export function FormulaResult({ value }: { value: FormulaValue }) {
+  useI18n();
   const { workspace, navigate } = useWorkspace();
-  if (value === null || (Array.isArray(value) && !value.length)) return <span className="muted">空</span>;
-  if (typeof value === 'boolean') return <span className="formula-checkbox">{value ? '☑' : '☐'}</span>;
+  if (value === null || (Array.isArray(value) && !value.length)) return <span className="muted">{mt('Empty', '空')}</span>;
+  if (typeof value === 'boolean')
+    return (
+      <span className="formula-checkbox">
+        {value ? <Check size={13} aria-label={mt('Yes', '是')} /> : <span className="muted">{mt('No', '否')}</span>}
+      </span>
+    );
   if (typeof value === 'string' || typeof value === 'number') return <span>{String(value)}</span>;
   if (Array.isArray(value))
     return (
@@ -36,7 +46,7 @@ export function FormulaResult({ value }: { value: FormulaValue }) {
   if (value instanceof Date)
     return (
       <span>
-        {value.toLocaleString('zh-CN', {
+        {value.toLocaleString(locale(), {
           year: 'numeric',
           month: '2-digit',
           day: '2-digit',
@@ -49,7 +59,7 @@ export function FormulaResult({ value }: { value: FormulaValue }) {
     return (
       <button className="relation-link" onClick={() => navigate(value.id)}>
         <PageIcon icon={page?.icon} size={13} />
-        {page?.title || '无标题'}
+        {page?.title || mt('Untitled', '无标题')}
       </button>
     );
   }
@@ -109,6 +119,7 @@ export function FormulaEditor({
   onSave: (expression: string) => void;
   onClose: () => void;
 }) {
+  useI18n();
   const { workspace } = useWorkspace();
   const [expression, setExpression] = useState(column.formula || '');
   const [query, setQuery] = useState('');
@@ -142,23 +153,23 @@ export function FormulaEditor({
     });
   };
   return (
-    <Modal title={`编辑公式 · ${column.name || '新公式'}`} wide className="formula-modal" onClose={onClose}>
+    <Modal title={mt(`Edit formula · ${column.name || 'New formula'}`, `编辑公式 · ${column.name || '新公式'}`)} wide className="formula-modal" onClose={onClose}>
       <div className="formula-editor-layout">
         <div className="formula-main">
           <div className="formula-code-heading">
             <Code2 size={15} />
-            <span>公式</span>
-            <kbd>⌘ Enter 保存</kbd>
+            <span>{mt('Formula', '公式')}</span>
+            <kbd>{mt('⌘ Enter to save', '⌘ Enter 保存')}</kbd>
           </div>
           <textarea
             ref={textarea}
             autoFocus
-            aria-label="公式表达式"
+            aria-label={mt('Formula expression', '公式表达式')}
             className="formula-code-input"
             spellCheck={false}
             value={expression}
             onChange={(e) => setExpression(e.target.value)}
-            placeholder={'if(prop("状态") == "已完成", "✅", "⏳")'}
+            placeholder={mt('if(prop("Status") == "Done", "Done", "In progress")', 'if(prop("状态") == "已完成", "完成", "进行中")')}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
@@ -180,18 +191,18 @@ export function FormulaEditor({
             ) : (
               <>
                 <Check size={14} />
-                {expression.trim() ? '公式有效' : '输入公式以查看结果'}
+                {expression.trim() ? mt('Formula is valid', '公式有效') : mt('Enter a formula to see results', '输入公式以查看结果')}
               </>
             )}
           </div>
           <div className="formula-preview">
-            <h4>结果预览</h4>
+            <h4>{mt('Result preview', '结果预览')}</h4>
             {preview.length ? (
               preview.map(({ record, result }) => (
                 <div className="formula-preview-row" key={record.id}>
                   <span>
                     <PageIcon icon={record.icon} size={14} />
-                    {record.title || '无标题'}
+                    {record.title || mt('Untitled', '无标题')}
                   </span>
                   <div>
                     {result.ok ? (
@@ -203,15 +214,15 @@ export function FormulaEditor({
                 </div>
               ))
             ) : (
-              <p className="muted">添加数据库记录后将在这里显示计算结果。</p>
+              <p className="muted">{mt('Calculation results will appear here once the database has records.', '添加数据库记录后将在这里显示计算结果。')}</p>
             )}
           </div>
           <div className="formula-help-line">
-            支持属性引用、数值、文本、日期、列表、关联页面、变量和点调用语法。
+            {mt('Supports property references, numbers, text, dates, lists, related pages, variables, and dot-call syntax.', '支持属性引用、数值、文本、日期、列表、关联页面、变量和点调用语法。')}
           </div>
           <div className="modal-actions">
             <button className="secondary-button" onClick={onClose}>
-              取消
+              {mt('Cancel', '取消')}
             </button>
             <button
               className="primary-button"
@@ -220,7 +231,7 @@ export function FormulaEditor({
                 onClose();
               }}
             >
-              保存公式
+              {mt('Save formula', '保存公式')}
             </button>
           </div>
         </div>
@@ -228,22 +239,22 @@ export function FormulaEditor({
           <div className="formula-reference-search">
             <Search size={14} />
             <input
-              aria-label="搜索公式函数"
-              placeholder="搜索属性和函数…"
+              aria-label={mt('Search formula functions', '搜索公式函数')}
+              placeholder={mt('Search properties and functions…', '搜索属性和函数…')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <h4>属性</h4>
-          {[{ id: 'title', name: '名称' }, ...page.database!.columns]
+          <h4>{mt('Properties', '属性')}</h4>
+          {[{ id: 'title', name: mt('Name', '名称') }, ...page.database!.columns]
             .filter((c) => c.name.toLowerCase().includes(query.toLowerCase()))
             .map((c) => (
               <button key={c.id} onClick={() => insert(`prop(${JSON.stringify(c.name)})`)}>
-                <span>▧</span>
+                <Sigma size={13} aria-hidden="true" />
                 {c.name}
               </button>
             ))}
-          <h4>函数</h4>
+          <h4>{mt('Functions', '函数')}</h4>
           {formulaFunctions
             .filter((name) => name.toLowerCase().includes(query.toLowerCase()))
             .map((name) => (

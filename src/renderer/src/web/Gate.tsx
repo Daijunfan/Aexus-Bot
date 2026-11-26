@@ -1,5 +1,5 @@
 import {translate as uiText,useI18n,interfaceLocale,interfaceLanguage} from '../i18n'
-import {useEffect,useState,type ReactNode} from 'react'
+import {useEffect,useLayoutEffect,useState,type ReactNode} from 'react'
 import {initializeWeb,onWebState,loginWeb,logoutWeb} from './transport'
 import companyIcon from '../../../../app_icon.png'
 export function WebGate({children}:{children:ReactNode}){
@@ -7,6 +7,11 @@ export function WebGate({children}:{children:ReactNode}){
 
   const [state,setState]=useState({authenticated:false,checking:true,connected:false})
   const [opened,setOpened]=useState(false),[token,setToken]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  useLayoutEffect(()=>{
+    if(state.authenticated)document.documentElement.dataset.webConnection='true'
+    else delete document.documentElement.dataset.webConnection
+    return()=>{delete document.documentElement.dataset.webConnection}
+  },[state.authenticated])
   useEffect(()=>{
     const off=onWebState(value=>{setState(value);if(value.authenticated)setOpened(true)})
     void initializeWeb();return off

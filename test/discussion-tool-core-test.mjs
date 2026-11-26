@@ -5,8 +5,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-post-tool-')),home=path.join(temp,'home'),entry=path.join(temp,'test.cjs'),previous=process.env.AGENTS_COMPANY_HOME
-process.env.AGENTS_COMPANY_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');let core,transport
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-post-tool-')),home=path.join(temp,'home'),entry=path.join(temp,'test.cjs'),previous=process.env.AEXUS_BOT_HOME
+process.env.AEXUS_BOT_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');let core,transport
 try{
  fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({sessions:[{id:'peer',title:'Peer',engine:'codex',kind:'worker',group:'Studio',cwd:temp,createdAt:1,initialization:{status:'ready'},managementRole:'employee'},{id:'reader',title:'Reader',engine:'codex',kind:'worker',group:'Studio',cwd:temp,createdAt:1,initialization:{status:'ready'},managementRole:'employee'}],groups:['Studio'],rooms:{}}))
  await build({stdin:{contents:"export * from './src/main/discussion-tool';export * from './src/main/discussion-mcp';export * from './src/main/chat-groups';export * from './src/main/channels';export {run} from './src/main/channel-store';export {revokeAgentCredential} from './src/main/agent-access';export {withCaller,operatorContext} from './src/main/authorization'",resolveDir:root},bundle:true,platform:'node',format:'cjs',packages:'external',outfile:entry,define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
@@ -35,7 +35,7 @@ try{
  assert.equal((await fetch(transport.url)).status,403);assert.equal((await fetch(transport.url,{method:'POST',headers:{origin:'https://untrusted.test'},body:'{}'})).status,403);assert.equal((await fetch(transport.url+'wrong',{method:'POST',body:'{}'})).status,403);assert.equal((await fetch(transport.url,{method:'POST',body:'x'.repeat(17000)})).status,413)
  assert.equal((await rpc('initialize',{protocolVersion:'2025-06-18'})).result.protocolVersion,'2025-06-18')
  state.acknowledging=true;assert.deepEqual((await rpc('tools/list')).result.tools,[]);assert.equal((await rpc('tools/call',{name:core.DISCUSSION_TOOL.name,arguments:input(7,'Cannot post reading')})).result.isError,true);state.acknowledging=false
- state.privateInitialization=true;assert.deepEqual((await rpc('tools/list')).result.tools.map(t=>t.name),['agents_company_documentation']);state.privateInitialization=false
+ state.privateInitialization=true;assert.deepEqual((await rpc('tools/list')).result.tools.map(t=>t.name),['aexus_bot_documentation']);state.privateInitialization=false
  assert.equal((await rpc('tools/list')).result.tools.find(t=>t.name===core.DISCUSSION_TOOL.name).inputSchema.properties.text.type,'string');assert.ok((await rpc('session.send')).error)
  assert.equal((await rpc('tools/call',{name:'chat.post',arguments:{text:'Not an unrestricted gateway'}})).result.isError,true)
  const posted=await rpc('tools/call',{name:core.DISCUSSION_TOOL.name,arguments:input(7,'Native response.')},'native');assert.equal(posted.result.isError,undefined);assert.equal(JSON.parse(posted.result.content[0].text).text,'Native response.');close();await transport.close();transport=undefined
@@ -45,4 +45,4 @@ try{
  await assert.rejects(core.invokeDiscussionTool(state,{conversationType:'channel',conversationId:src.channelId,messageId:news.id,text:'Unsolicited news reply'},'news'),/read-only feeds/);assert.equal(channel('history',{id:src.channelId}).messages.length,0);close()
  assert.equal(history().messages.filter(m=>m.author.kind==='agent').length,2)
  console.log('PASS nonempty scoped publication only; target/task/credential/mute/abort guards, retry identity, no reading tools and no news-triggered reply')
-}finally{await transport?.close();core?.closeChannels();if(previous===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous;await new Promise(r=>setImmediate(r));fs.rmSync(temp,{recursive:true,force:true})}
+}finally{await transport?.close();core?.closeChannels();if(previous===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous;await new Promise(r=>setImmediate(r));fs.rmSync(temp,{recursive:true,force:true})}

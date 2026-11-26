@@ -20,7 +20,7 @@ if os.path.normcase(os.path.commonpath([root,cwd]))!=os.path.normcase(root): rai
 env=os.environ.copy()
 for k in list(env):
  if k.startswith(('AGENTS_','AEXUS_')) or k in ('ELECTRON_RUN_AS_NODE','CLAUDECODE','CODEX_THREAD_ID','CODEX_INTERNAL_ORIGINATOR_OVERRIDE'): env.pop(k,None)
-env['PATH']=os.pathsep.join(p for p in env.get('PATH','').split(os.pathsep) if '.agents-company' not in p.lower() and 'agentscompany' not in p.lower())
+env['PATH']=os.pathsep.join(p for p in env.get('PATH','').split(os.pathsep) if '.aexus-bot' not in p.lower())
 env['PYTHONUNBUFFERED']='1'; env['PYTHONIOENCODING']='utf-8'
 program=c['program']
 if program[0] in ('python','python3'): program=[sys.executable,*program[1:]]

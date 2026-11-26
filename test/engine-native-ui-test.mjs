@@ -6,7 +6,7 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore({CLAUDE_BIN:process.env.AGENTS_TEST_CLAUDE_BIN||'/usr/bin/true',CLINE_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),PI_BIN:path.join(root,'test/fixtures/process-adapter.cjs')}),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/engine-native/ui'))
+const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore({CLAUDE_BIN:process.env.AGENTS_TEST_CLAUDE_BIN||'/usr/bin/true',CLINE_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),PI_BIN:path.join(root,'test/fixtures/process-adapter.cjs')}),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/engine-native/ui'))
 fs.mkdirSync(out,{recursive:true});let app
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600})}
 try{
@@ -15,7 +15,7 @@ try{
  const routerFile=path.join(native,'model-router/routes.json'),router={port:18994,routes:{'deepseek-flash':{label:'DeepSeek Official Flash',base_url:'https://api.deepseek.com/anthropic',key_file:key},'other-model':{label:'Other service',base_url:'https://other.invalid/v1',key_file:key}}};write(routerFile,router)
  write(path.join(f.env.CLINE_DATA_DIR,'settings/providers.json'),{version:1,lastUsedProvider:'deepseek',providers:{deepseek:{settings:{provider:'deepseek',model:'deepseek-v4-pro',baseUrl:'https://api.deepseek.com',apiKey:'PRIVATE_CLINE_TEST_KEY'}}}})
  write(path.join(f.env.PI_CODING_AGENT_DIR,'settings.json'),{defaultProvider:'custom',defaultModel:'model-a',defaultThinkingLevel:'low'});write(path.join(f.env.PI_CODING_AGENT_DIR,'models.json'),{providers:{custom:{name:'Native Pi service',baseUrl:'https://pi.invalid/v1',api:'openai-completions',apiKey:'PRIVATE_PI_TEST_KEY',models:[{id:'model-a'},{id:'model-b'}]}}})
- const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+ const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});const page=await app.firstWindow();page.setDefaultTimeout(20000)
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await page.locator('.agent-board').waitFor();await call('settings.set',{language:'en',theme:'white'});await call('view.open',{kind:'settings'})

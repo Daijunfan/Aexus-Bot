@@ -10,14 +10,14 @@ import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-subscriptions-')))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:1'}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_URL','AGENTS_COMPANY_PORT','AGENTS_COMPANY_CLIENT'].includes(key))delete env[key]
-const web=process.argv.includes('--web'),application=process.env.AGENTS_COMPANY_TEST_APP,out=process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/subscription-management',web?'web':'ui')
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:1'}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_SOCKET','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_URL','AEXUS_BOT_PORT','AEXUS_BOT_CLIENT'].includes(key))delete env[key]
+const web=process.argv.includes('--web'),application=process.env.AEXUS_BOT_TEST_APP,out=process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/subscription-management',web?'web':'ui')
 fs.mkdirSync(out,{recursive:true})
 let app,browser,fixture,page;const checks=[],errors=[]
 if(web){
  const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve))
- fixture=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)});browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+ fixture=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)});browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
 }else{app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
 page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
 const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})

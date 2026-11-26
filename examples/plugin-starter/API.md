@@ -1,5 +1,5 @@
 ---
-schema: agents-company.cli/v1
+schema: aexus-bot.cli/v1
 plugin: workspace-notes
 version: '1.0.0'
 workspace: required

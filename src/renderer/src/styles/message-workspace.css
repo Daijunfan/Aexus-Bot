@@ -1,5 +1,5 @@
 .message-workspace-overlay{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;box-sizing:border-box;padding:28px}
-.message-workspace-backdrop{position:absolute;inset:0;background:color-mix(in srgb,#171b30 30%,transparent);backdrop-filter:blur(7px)}
+.message-workspace-backdrop{position:absolute;inset:0;background:color-mix(in srgb,#171b30 30%,transparent);backdrop-filter:none}
 .message-workspace-overlay:has(~.message-workspace-overlay){visibility:hidden;pointer-events:none}
 :root .message-workspace.message-workspace{--message-accent:var(--accent);position:relative;inset:auto;width:min(1060px,calc(100vw - 56px));min-width:0;height:min(800px,calc(100dvh - 56px));max-height:calc(100dvh - 56px);display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;padding:0;border:1px solid var(--border);border-radius:24px;background:var(--bg-elev);color:var(--fg);box-shadow:0 24px 80px #15182e40;text-align:left}
 .message-workspace>.message-workspace-header{display:flex;flex:none;align-items:center;gap:12px;min-height:78px;box-sizing:border-box;margin:0;padding:18px 24px;border-bottom:1px solid var(--border-soft);background:var(--bg-elev)}

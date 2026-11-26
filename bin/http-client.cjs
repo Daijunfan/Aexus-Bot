@@ -1,14 +1,14 @@
 // Remote CLI transport. Never send a local operator credential to an implicit host.
 const fs=require('node:fs');
 exports.send=async function send(request,{stream=false,onEvent=()=>{}}={}){
-  const base=new URL(process.env.AGENTS_COMPANY_URL);
-  if(base.username||base.password||base.hash||base.pathname!=='/')throw Error('AGENTS_COMPANY_URL must be a server origin without credentials or path');
-  if(base.protocol!=='https:'&&!(base.protocol==='http:'&&(['localhost','127.0.0.1','[::1]'].includes(base.hostname)||process.env.AGENTS_COMPANY_ALLOW_INSECURE==='1')))throw Error('Remote CLI requires HTTPS; plaintext HTTP is only enabled explicitly for a trusted private network');
-  let token=process.env.AGENTS_COMPANY_TOKEN;
-  if(!token&&process.env.AGENTS_COMPANY_TOKEN_FILE)token=fs.readFileSync(process.env.AGENTS_COMPANY_TOKEN_FILE,'utf8').trim();
-  if(!token)throw Error('Set AGENTS_COMPANY_TOKEN_FILE or AGENTS_COMPANY_TOKEN for the selected remote server');
+  const base=new URL(process.env.AEXUS_BOT_URL);
+  if(base.username||base.password||base.hash||base.pathname!=='/')throw Error('AEXUS_BOT_URL must be a server origin without credentials or path');
+  if(base.protocol!=='https:'&&!(base.protocol==='http:'&&(['localhost','127.0.0.1','[::1]'].includes(base.hostname)||process.env.AEXUS_BOT_ALLOW_INSECURE==='1')))throw Error('Remote CLI requires HTTPS; plaintext HTTP is only enabled explicitly for a trusted private network');
+  let token=process.env.AEXUS_BOT_TOKEN;
+  if(!token&&process.env.AEXUS_BOT_TOKEN_FILE)token=fs.readFileSync(process.env.AEXUS_BOT_TOKEN_FILE,'utf8').trim();
+  if(!token)throw Error('Set AEXUS_BOT_TOKEN_FILE or AEXUS_BOT_TOKEN for the selected remote server');
   const controller=new AbortController();
-  const response=await fetch(new URL(stream?'/api/follow':'/api/rpc',base),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,'x-request-id':require('node:crypto').randomUUID(),...(process.env.AGENTS_COMPANY_CLIENT?{'x-agents-client':process.env.AGENTS_COMPANY_CLIENT}:{})},body:JSON.stringify({cmd:request.cmd,args:request.args}),signal:controller.signal}).catch(()=>{throw Error('Connection interrupted; operation result is unknown. Query the server before repeating a mutation.');});
+  const response=await fetch(new URL(stream?'/api/follow':'/api/rpc',base),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,'x-request-id':require('node:crypto').randomUUID(),...(process.env.AEXUS_BOT_CLIENT?{'x-agents-client':process.env.AEXUS_BOT_CLIENT}:{})},body:JSON.stringify({cmd:request.cmd,args:request.args}),signal:controller.signal}).catch(()=>{throw Error('Connection interrupted; operation result is unknown. Query the server before repeating a mutation.');});
   if(!response.ok||!stream){const reply=await response.json();if(!reply.ok)throw Object.assign(Error(reply.error),{code:reply.code});return reply.data;}
   return new Promise((resolve,reject)=>{
     let initial=false,buffer='';const decoder=new TextDecoder();

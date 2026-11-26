@@ -2,7 +2,7 @@ import {GROUP_COLLABORATION_APIS} from '../../shared/group-collaboration'
 import {groupCollaborationRequest} from '../group-collaboration'
 import {requestContext} from '../request-context'
 import {botGroup,sendBotMessage} from '../bot-workers'
-import { listChatGroups,getChatGroup,createChatGroup,updateChatGroup,muteChatMember,deleteChatGroup,chatHistory,chatContext,sendChatMessage,retryChatMessage,editChatMessage,postChatMessage,acknowledgeChat,groupAttachment } from '../chat-groups'
+import { listChatGroups,getChatGroup,createChatGroup,updateChatGroup,muteChatMember,deleteChatGroup,chatHistory,chatContext,sendChatMessage,retryChatMessage,reassignChatMessage,editChatMessage,postChatMessage,acknowledgeChat,groupAttachment } from '../chat-groups'
 import { getView,setView } from '../presentation'
 export async function chatRequest(command:string,a:Record<string,any>){
  if(['chat.send','chat.post'].includes(command)&&botGroup(a.id))return (await sendBotMessage(a)).message
@@ -19,6 +19,7 @@ export async function chatRequest(command:string,a:Record<string,any>){
     case 'chat.file': return groupAttachment(a)
     case 'chat.send': return sendChatMessage(a)
     case 'chat.retry': return retryChatMessage(a)
+    case 'chat.reassign': return reassignChatMessage(a)
     case 'chat.edit': return editChatMessage(a)
     case 'chat.mute': return muteChatMember(a)
     case 'chat.post': return postChatMessage(a)

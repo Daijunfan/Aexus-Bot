@@ -2,28 +2,31 @@ import {mkdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {APP_HOME} from '../shared/protocol'
 import {assertManagementKind,hasGlobalRole,managementRelations,emptyAccess,type ManagementRole,type PrincipalRef} from '../shared/management'
-import {readStore,updateStore,writeStore} from './store'
+import {readStore,updateStore,transactStore,STORE_NO_WRITE} from './store'
 import {employeeSettings} from '../shared/types'
 import {authorize,callerEmployee,isGlobal,isAppAdministrator,publicEmployee,canControl,requestContext} from './authorization'
 import {isManagementRole,isSupervisor,rolePolicy} from '../shared/roles'
 import {ensureEmployeeBootstrap} from './plugins/documents'
 
 export function initializeManagement(){
-  const previous=readStore(),legacy=previous.access?.version!==2
-  const legacyGlobal=(card:typeof previous.sessions[number])=>legacy&&!!previous.access?.globalManagerIds?.includes(card.id)
-  const remote=(card:typeof previous.sessions[number])=>card.kind==='cloud-native-worker'||employeeSettings(previous,card).mode==='cloud'
-  const invalid=previous.sessions.some(card=>remote(card)&&rolePolicy(card.managementRole).requiresLocal)
-  const changedLines=JSON.stringify(previous.access?.relations??[])!==JSON.stringify(managementRelations(previous.sessions,previous.access?.bindings))
-  if(!legacy&&!invalid&&!changedLines&&!previous.access?.managerTeam&&!previous.access?.globalManagerIds.length)return
-  if(previous.sessions.length){mkdirSync(join(APP_HOME,'backups'),{recursive:true});writeFileSync(join(APP_HOME,'backups',`before-employee-roles-${Date.now()}.json`),JSON.stringify(previous,null,2),{mode:0o600})}
-  const store=readStore();store.access??=emptyAccess();store.access.version=2
-  for(const card of store.sessions){
-    card.managementRole??='employee';card.accessMode??='trusted'
-    if(remote(card)&&rolePolicy(card.managementRole).requiresLocal)card.managementRole='employee'
-    else if(!remote(card)&&legacyGlobal(card))card.managementRole='governor'
-  }
-  delete store.access.managerTeam;store.access.globalManagerIds=[]
-  writeStore(store)
+  let backedUp=false
+  transactStore(store=>{
+    const legacy=store.access?.version!==2
+    const legacyGlobal=(card:typeof store.sessions[number])=>legacy&&!!store.access?.globalManagerIds?.includes(card.id)
+    const remote=(card:typeof store.sessions[number])=>card.kind==='cloud-native-worker'||employeeSettings(store,card).mode==='cloud'
+    const invalid=store.sessions.some(card=>remote(card)&&rolePolicy(card.managementRole).requiresLocal)
+    const changedLines=JSON.stringify(store.access?.relations??[])!==JSON.stringify(managementRelations(store.sessions,store.access?.bindings))
+    if(!legacy&&!invalid&&!changedLines&&!store.access?.managerTeam&&!store.access?.globalManagerIds.length)return STORE_NO_WRITE
+    if(!backedUp&&store.sessions.length){backedUp=true;mkdirSync(join(APP_HOME,'backups'),{recursive:true});writeFileSync(join(APP_HOME,'backups',`before-employee-roles-${Date.now()}.json`),JSON.stringify(store,null,2),{mode:0o600})}
+    store.access??=emptyAccess();store.access.version=2
+    for(const card of store.sessions){
+      card.managementRole??='employee';card.accessMode??='trusted'
+      if(remote(card)&&rolePolicy(card.managementRole).requiresLocal)card.managementRole='employee'
+      else if(!remote(card)&&legacyGlobal(card))card.managementRole='governor'
+    }
+    delete store.access.managerTeam;store.access.globalManagerIds=[]
+    return true
+  })
 }
 
 export function managementTopology(creator?:string){

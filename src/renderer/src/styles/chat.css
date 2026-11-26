@@ -80,15 +80,24 @@
 .turn.assistant .markdown a { color:var(--accent);text-decoration:underline;text-underline-offset:2px; }
 .turn.assistant .markdown hr { border:0;border-top:1px solid var(--border);margin:1em 0; }
 
-/* ---------- thinking ---------- */ 
+/* ---------- thinking (Claude Desktop / Cherry Studio Frosted Accordion) ---------- */ 
 
 .thinking {
-  border-left: 2px solid var(--border);
-  padding-left: 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 7%, var(--border-soft));
+  border-left: 3px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 11px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--bg-alt) 68%, var(--bg-elev));
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.thinking:hover {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
 }
 
 .thinking.streaming {
   border-left-color: var(--amber);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--amber) 7%, var(--bg-elev)) 0%, color-mix(in srgb, var(--bg-alt) 68%, var(--bg-elev)) 45%);
 }
 
 .thinking-head {
@@ -96,9 +105,12 @@
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
   font-size: 12px;
+  font-weight: 560;
   color: var(--fg-dim);
+  user-select: none;
 }
 
 .thinking-head:hover {
@@ -106,31 +118,111 @@
 }
 
 .thinking-label {
-  font-style: italic;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .thinking.streaming .thinking-label {
   color: var(--amber);
-  font-style: normal;
+  font-weight: 620;
+}
+
+.thinking.streaming .thinking-label::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 24%, transparent);
 }
 
 .thinking-body {
-  margin-top: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 6%, var(--border-soft));
   color: var(--fg-dim);
-  font-style: italic;
-  font-size: 12.5px;
+  font-size: 12.2px;
+  line-height: 1.62;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 300px;
   overflow-y: auto;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .chev {
+  display: inline-block;
   color: var(--fg-faint);
-  font-size: 9px;
-  width: 9px;
+  font-size: 10px;
+  width: 11px;
   flex: none;
+  text-align: center;
+  transform: rotate(0deg);
+  transition: transform 180ms cubic-bezier(.22, 1, .36, 1), color 140ms ease;
+}
+
+.thinking[data-open="true"] > .thinking-head .chev,
+.tool[data-open="true"] > .tool-head .chev {
+  transform: rotate(90deg);
+  color: var(--fg-dim);
+}
+
+.thinking-body,
+.tool-detail {
+  animation: block-detail-in 170ms cubic-bezier(.22, 1, .36, 1);
+}
+
+@keyframes block-detail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Claude Desktop / ChatGPT-grade streaming caret */
+.turn.assistant[data-streaming="true"] .is-streaming > p:last-child::after,
+.turn.assistant[data-streaming="true"] .is-streaming > ul:last-child > li:last-child::after,
+.turn.assistant[data-streaming="true"] .is-streaming > ol:last-child > li:last-child::after,
+.turn.assistant[data-streaming="true"] .is-streaming > blockquote:last-child > p:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2.5px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 999px;
+  background: var(--message-accent, var(--accent));
+  animation: stream-caret-pulse 920ms cubic-bezier(.45, .05, .55, .95) infinite;
+}
+
+@keyframes stream-caret-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  50% {
+    opacity: 0.24;
+    transform: scaleY(0.84);
+  }
+}
+
+html[data-window-hidden="true"] .turn.assistant[data-streaming="true"] .is-streaming *::after {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chev,
+  .thinking-body,
+  .tool-detail,
+  .turn.assistant[data-streaming="true"] .is-streaming *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .ellipsis::after {
@@ -153,21 +245,31 @@
   }
 }
 
-/* ---------- tool call ---------- */ 
+/* ---------- tool call (Cursor / LobeChat Semantic Accent Card) ---------- */ 
 
 .tool {
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, var(--border-soft));
+  border-left: 3px solid color-mix(in srgb, var(--green) 78%, transparent);
+  border-radius: 11px;
   overflow: hidden;
-  background: var(--bg-alt);
+  background: color-mix(in srgb, var(--bg-elev) 82%, var(--bg-alt));
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.06);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.tool:hover {
+  border-color: color-mix(in srgb, var(--fg) 14%, var(--border));
+  box-shadow: 0 6px 16px -6px rgba(15, 23, 42, 0.1);
 }
 
 .tool.running {
-  border-color: #b8b8c0;
+  border-left-color: var(--accent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 7%, var(--bg-elev)) 0%, var(--bg-elev) 36%);
 }
 
 .tool.errored {
-  border-color: rgba(244, 135, 113, 0.45);
+  border-left-color: var(--red);
+  border-color: rgba(244, 135, 113, 0.42);
 }
 
 .tool-head {
@@ -175,22 +277,28 @@
   cursor: pointer;
   display: flex;
   gap: 8px;
-  align-items: baseline;
-  padding: 7px 10px;
-  background: var(--bg-alt);
+  align-items: center;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  background: transparent;
   font-size: 12px;
   width: 100%;
+  transition: background-color 140ms ease;
 }
 
 .tool-head:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
 
 .status {
   flex: none;
   font-size: 11px;
-  width: 12px;
-  text-align: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .status.good {
@@ -202,9 +310,8 @@
 }
 
 .status.spin {
-  color: var(--amber);
+  color: var(--accent);
   animation: spin 1s linear infinite;
-  display: inline-block;
 }
 
 @keyframes spin {
@@ -214,8 +321,10 @@
 }
 
 .tool-name {
-  color: var(--green);
-  font-weight: 600;
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 650;
   flex: none;
 }
 
@@ -244,8 +353,8 @@
   padding: 9px 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  line-height: 1.5;
-  color: #3a3a42;
+  line-height: 1.55;
+  color: var(--fg);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 300px;
@@ -254,7 +363,7 @@
 
 .tool-io.result {
   border-top: 1px solid var(--border-soft);
-  color: #55555e;
+  color: var(--fg-dim);
 }
 
 .tool-io.result.bad {
@@ -322,7 +431,7 @@
 }
 
 .send-btn:disabled {
-  background: #c8c8ce;
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg-alt));
   color: var(--fg-faint);
   cursor: default;
   filter: none;
@@ -335,7 +444,32 @@
 }
 
 .send-btn.stop:hover {
-  background: #e4e4e8;
+  background: color-mix(in srgb, var(--red) 14%, var(--bg-hover));
+}
+
+/* Floating Scroll-to-Latest rail in standalone / embedded Agent Conversation */
+.conversation-dialog .composer > .composer-floating-rail {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  bottom: calc(100% + 4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.conversation-dialog .composer > .composer-floating-rail > * {
+  pointer-events: auto;
+}
+
+.conversation-dialog .composer > .composer-floating-rail > .message-jump-latest {
+  position: static;
+  left: auto;
+  bottom: auto;
+  transform: none;
 }
 
 .status-line {

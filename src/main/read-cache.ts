@@ -12,6 +12,29 @@ export class ReadCache<T> {
   private entries=new Map<string,{version:unknown;value:T;bytes:number}>()
   private bytes=0
   constructor(private maxEntries:number,private maxBytes:number){}
+  has(key:string,version:unknown):boolean {
+    const old=this.entries.get(key)
+    return !!old&&old.version===version
+  }
+  delete(key:string):boolean {
+    const old=this.entries.get(key)
+    if(!old)return false
+    this.entries.delete(key)
+    this.bytes-=old.bytes
+    return true
+  }
+  clear():void {
+    this.entries.clear()
+    this.bytes=0
+  }
+  set(key:string,version:unknown,value:T,bytes:number):void {
+    const old=this.entries.get(key)
+    if(old){this.entries.delete(key);this.bytes-=old.bytes}
+    if(bytes<=this.maxBytes){
+      this.entries.set(key,{version,value,bytes});this.bytes+=bytes
+      while(this.entries.size>this.maxEntries||this.bytes>this.maxBytes){const first=this.entries.keys().next().value!;this.bytes-=this.entries.get(first)!.bytes;this.entries.delete(first)}
+    }
+  }
   get(key:string,version:unknown,load:()=>T,size:(value:T)=>number):T {
     const old=this.entries.get(key)
     if(old){this.entries.delete(key);this.bytes-=old.bytes}

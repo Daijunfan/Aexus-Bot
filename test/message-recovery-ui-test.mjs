@@ -10,7 +10,7 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
-const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/message-delivery-recovery/'+mode)
+const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/message-delivery-recovery/'+mode)
 const remote=[{id:'dot-fixture',name:'Dot',provider:'dots',kind:'private'},{id:randomUUID(),name:'Grok Bot',provider:'grok',kind:'private'},{id:randomUUID(),name:'External group',provider:'grok',kind:'group'}],botCalls=[]
 const server=http.createServer(async(req,res)=>{try{let raw='';for await(const chunk of req)raw+=chunk;const value=JSON.parse(raw);botCalls.push(value.method);res.setHeader('content-type','application/json');res.end(JSON.stringify(value.method==='list'?remote.filter(entry=>entry.provider===value.args.provider):value.method==='messages'?[]:{}))}catch{res.writeHead(500).end()}})
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -18,15 +18,15 @@ const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.
 let f,app,browser,page
 const errors=[],checks=[]
 try{
- f=await fixtureCore({AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,...(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})})
+ f=await fixtureCore({AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,...(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})})
  const rpc=async(cmd,args={},token=null)=>{const result=await f.request(token,cmd,args);assert.ok(result.ok,result.error);return result.data}
  await rpc('settings.set',{language:'en',viewAppearance:{messages:{theme:'white'}}});await rpc('group.add',{name:'Research'})
  const secretary=await f.create('Secretary','Research','secretary'),reviewer=await f.create('Reviewer','Research'),author=await f.create('Researcher','Research')
  const group=await rpc('chat.create',{name:'Research delivery',members:[secretary.id,reviewer.id,author.id]})
  await rpc('bot.sync');const bots=await rpc('bot.list'),privateIds=bots.map(group=>group.id);assert.equal(bots.length,remote.length);assert.equal(bots.filter(group=>group.bot.kind==='group').length,1)
  for(const args of [{type:'private'},{folder:'type:private'}])assert.deepEqual((await rpc('messenger.directory',args)).entries.filter(entry=>entry.botKind).map(entry=>entry.id).sort(),[...privateIds].sort())
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor();await page.evaluate(()=>window.agents.call('view.select',{id:'messages'}))
  const choose=async type=>{await page.locator('[id="message-folder-type:'+type+'"]').click()}
  await choose('private')

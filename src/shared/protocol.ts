@@ -23,7 +23,7 @@ export type FollowEvent =
 export {COMMANDS} from './api-registry'
 export type {UiElement,UiSnapshot} from './api-registry'
 
-// card.initialize retries onboarding; EMPLOYEE_INITIALIZING / EMPLOYEE_INITIALIZATION_FAILED are lifecycle error codes.
+// card.initialize runs an optional warm-up probe or instant --skip-probe recovery; new employees are immediately ready via local bootstrap without a blocking hidden model turn.
 // Employee engine is fixed at creation. card.update rejects a different engine;
 // legacy config.engine always rejects with delete-and-recreate guidance.
 // engine.models discovers the selected engine/host catalog without a session or inference.

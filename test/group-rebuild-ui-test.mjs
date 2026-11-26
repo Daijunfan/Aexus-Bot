@@ -8,12 +8,12 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/group-rebuild/'+mode),checks=[],errors=[]
+const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/group-rebuild/'+mode),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true});fs.rmSync(path.join(out,'failure.png'),{force:true})
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,app,browser,page;const pass=value=>{checks.push(value);console.log('PASS '+mode+': '+value)}
 try{
- f=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ f=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  const core=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}})
  const a=await f.create('Mira','Product Studio'),b=await f.create('Rowan','Product Studio'),c=await f.create('Sora','Product Studio'),d=await f.create('Theo','Product Studio'),ta=await f.token(a.id),tb=await f.token(b.id)
@@ -31,8 +31,8 @@ try{
  await core('chat.post',{id,text:'A focused topic has an independent draft.',topicId:topic.id,clientMessageId:'release-message'},tb)
  await f.until(async()=>(await core('session.status')).every(row=>!row.busy),'fixture idle')
  for(const row of await core('session.status'))if(row.sessionId)await core('session.close',{id:row.sessionId})
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'})
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),resize=(width,height)=>web?page.setViewportSize({width,height}):app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setSize(...size),[width,height]),shot=async name=>{await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'})}
  await expect(page.locator('.company-navigation')).toBeVisible();await rpc('view.open',{kind:'messages',chatId:id});const groupView=page.locator('.group-conversation');await expect(groupView.locator('.group-title')).toContainText(group.name);await expect(groupView.locator('.group-avatar img,.group-avatar .employee-portrait,.group-avatar .office-avatar')).not.toHaveCount(0)

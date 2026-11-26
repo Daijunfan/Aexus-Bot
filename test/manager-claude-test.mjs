@@ -13,7 +13,7 @@ const run=promisify(execFile),require=createRequire(import.meta.url),root=path.r
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-manager-claude-'))
 const manager=path.join(temp,'Agents-Managers'),staff=path.join(manager,'Claude-Director'),config=path.join(temp,'claude')
 fs.mkdirSync(manager,{recursive:true});fs.mkdirSync(config)
-fs.writeFileSync(path.join(manager,'.agents-company-manager'),'agents-company-manager/v1\n')
+fs.writeFileSync(path.join(manager,'.aexus-bot-manager'),'aexus-bot-manager/v1\n')
 const received=[]
 const model=http.createServer(async(req,res)=>{
   let raw='';for await(const part of req)raw+=part
@@ -31,9 +31,9 @@ const model=http.createServer(async(req,res)=>{
   }else res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({...message,content:[content],stop_reason:tool?'tool_use':'end_turn'}))
 })
 await new Promise(resolve=>model.listen(0,'127.0.0.1',resolve))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),CLAUDE_CONFIG_DIR:config,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',ANTHROPIC_BASE_URL:`http://127.0.0.1:${model.address().port}`,ANTHROPIC_API_KEY:'fixture-only',ANTHROPIC_AUTH_TOKEN:''}
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),CLAUDE_CONFIG_DIR:config,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',ANTHROPIC_BASE_URL:`http://127.0.0.1:${model.address().port}`,ANTHROPIC_API_KEY:'fixture-only',ANTHROPIC_AUTH_TOKEN:''}
 Object.assign(process.env,env)
-fs.mkdirSync(env.AGENTS_COMPANY_HOME)
+fs.mkdirSync(env.AEXUS_BOT_HOME)
 const sdk=require.resolve('@anthropic-ai/claude-agent-sdk'),bundle=path.join(temp,'core.cjs')
 await build({stdin:{contents:"export {buildOptions} from './src/main/sessions'",resolveDir:root,loader:'ts'},bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@anthropic-ai/claude-agent-sdk':sdk},external:[sdk],logLevel:'silent'})
 const {buildOptions}=require(bundle),{query}=await import('@anthropic-ai/claude-agent-sdk')
@@ -44,7 +44,7 @@ try{
   await run(process.execPath,[root+'/bin/agents','group','add','Managers','--mode','build','--directory-mode','bind','--root',manager,'--json'],{env})
   const employee=JSON.parse((await run(process.execPath,[root+'/bin/agents','card','create','--title','Claude-Director','--group','Managers','--engine','claude','--json'],{env})).stdout).data
   await run(process.execPath,[root+'/bin/agents','management','global',employee.id,'on'],{env})
-  assert.ok(fs.existsSync(path.join(staff,'.agents-company/manager/API.md')))
+  assert.ok(fs.existsSync(path.join(staff,'.aexus-bot/manager/API.md')))
   const options=buildOptions({employeeId:employee.id,cwd:staff,permissionMode:'acceptEdits',thinking:false,model:'claude-sonnet-4-6'})
   assert.deepEqual(options.allowedTools,['Bash(agents *)'])
   const ordinary=buildOptions({cwd:temp,permissionMode:'acceptEdits',thinking:false})

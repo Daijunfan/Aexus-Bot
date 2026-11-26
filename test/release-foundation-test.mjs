@@ -18,7 +18,7 @@ try{
   const file=path.join(temp,'state.json');atomicJson(file,{revision:1},true);atomicJson(file,{revision:2},true)
   assert.deepEqual(readJson(file,()=>null),{revision:2});assert.deepEqual(JSON.parse(fs.readFileSync(file+'.previous','utf8')),{revision:1});pass('atomic state publication retains a valid previous copy')
   fs.writeFileSync(file,'broken');assert.throws(()=>readJson(file,()=>[]),error=>error.code==='STATE_CORRUPT');assert.throws(()=>atomicJson(file,{revision:3},true));assert.equal(fs.readFileSync(file,'utf8'),'broken');pass('corrupt data is neither silently discarded nor overwritten')
-  assert.match(controlEndpoint('/tmp/a','win32'),/^\\\\\.\\pipe\\agents-company-[a-f0-9]{24}$/)
+  assert.match(controlEndpoint('/tmp/a','win32'),/^\\\\\.\\pipe\\aexus-bot-[a-f0-9]{24}$/)
   assert.notEqual(controlEndpoint('/tmp/a','win32'),controlEndpoint('/tmp/b','win32'));assert.equal(controlEndpoint(temp,'linux'),path.join(path.resolve(temp),'agents.sock'));pass('platform IPC endpoints are deterministic and data-directory scoped')
   const {acquireCodexStartup}=await moduleFor("export * from './src/main/engines/startup'")
   let active=0,max=0
@@ -27,13 +27,13 @@ try{
   const f=await fixtureCore()
   try{
     await f.cli('group','add','Test')
-    const employee=await f.create('Existing','Test'),data=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')
+    const employee=await f.create('Existing','Test'),data=path.join(f.env.AEXUS_BOT_HOME,'sessions.json')
     const before=fs.readFileSync(data)
     const child=spawn(process.execPath,[root+'/bin/agents','serve'],{env:f.env,stdio:'pipe'});let output='';child.stderr.on('data',value=>output+=value)
     const status=await new Promise(resolve=>child.once('close',resolve));assert.notEqual(status,0);assert.match(output,/already owns|existing service/);assert.deepEqual(fs.readFileSync(data),before);pass('second Core cannot migrate or write state before acquiring ownership')
     await f.stop();const stored=JSON.parse(fs.readFileSync(data,'utf8'));stored.fullAccessDefaultApplied=false;stored.sessions.find(card=>card.id===employee.id).permissionMode='acceptEdits';fs.writeFileSync(data,JSON.stringify(stored));await f.start()
     assert.equal((await f.cli('session','list')).sessions.find(card=>card.id===employee.id).permissionMode,'acceptEdits');pass('upgrade preserves an existing restricted engine permission')
-    const history=path.join(f.env.AGENTS_COMPANY_HOME,'transcripts',employee.id+'.json');fs.mkdirSync(path.dirname(history),{recursive:true});fs.writeFileSync(history,'corrupted')
+    const history=path.join(f.env.AEXUS_BOT_HOME,'transcripts',employee.id+'.json');fs.mkdirSync(path.dirname(history),{recursive:true});fs.writeFileSync(history,'corrupted')
     const reply=await f.raw(null,'session','transcript',employee.id);assert.equal(reply.ok,false);assert.match(reply.error,/corrupt/i);assert.equal(fs.readFileSync(history,'utf8'),'corrupted');pass('public transcript API reports corruption instead of an empty conversation')
   }finally{await f.close()}
   const manifest=JSON.parse(fs.readFileSync(path.join(root,'engine-downloads.json'),'utf8'))

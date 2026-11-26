@@ -7,12 +7,12 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {_electron as electron,expect} from '@playwright/test'
 
-const root=path.resolve(import.meta.dirname,'..'),application=process.env.AGENTS_COMPANY_TEST_APP
-assert.ok(application?.endsWith('.app'),'Set AGENTS_COMPANY_TEST_APP to the actual candidate or installed .app')
+const root=path.resolve(import.meta.dirname,'..'),application=process.env.AEXUS_BOT_TEST_APP
+assert.ok(application?.endsWith('.app'),'Set AEXUS_BOT_TEST_APP to the actual candidate or installed .app')
 const mode=path.resolve(application).startsWith('/Applications/')?'installed':'candidate',temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-secretary-bundle-'))),control=path.join(temp,'fixture'),out=path.join(root,'artifacts/secretary-role')
 fs.mkdirSync(control);fs.writeFileSync(path.join(control,'release-all'),'');fs.mkdirSync(out,{recursive:true})
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000',AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(application,'Contents/Resources/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT','AGENTS_COMPANY_URL','AGENTS_COMPANY_CLIENT','AGENTS_COMPANY_WEB_URL','AGENTS_COMPANY_WEB','AGENTS_COMPANY_HEADLESS'].includes(key))delete env[key]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000',AEXUS_BOT_BUILTIN_PLUGINS:path.join(application,'Contents/Resources/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT','AEXUS_BOT_URL','AEXUS_BOT_CLIENT','AEXUS_BOT_WEB_URL','AEXUS_BOT_WEB','AEXUS_BOT_HEADLESS'].includes(key))delete env[key]
 let app,page,appProcess;const errors=[],checks=[],report={passed:false,mode,application,asarSha256:createHash('sha256').update(fs.readFileSync(path.join(application,'Contents/Resources/app.asar'))).digest('hex'),checks,rendererErrors:errors,providerCalls:0}
 try{
  app=await electron.launch({executablePath:desktopExecutable(application),args:[],env});appProcess=app.process();report.pid=appProcess.pid;page=await app.firstWindow();page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.infinite-canvas').waitFor()

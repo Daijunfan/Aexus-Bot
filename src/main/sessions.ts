@@ -10,15 +10,15 @@ import { openEngine } from './engines/runtime'
 import type { EngineDriver } from './engines/contract'
 import { AsyncQueue } from './engines/session-support'
 import {messageSourceView,SOURCE_VIEW_LABELS,type MessageSourceView} from '../shared/message-source'
-import {employeeContextPrompt,confirmEmployeeContext,type PendingInstructions} from './employee-context'
+import {employeeContextPrompt,confirmEmployeeContext,markEmployeeContextVerified,type PendingInstructions} from './employee-context'
 import {messageSourcePrompt} from './message-source'
 import { discussionPolicy as chatAcknowledgmentPolicy,discussionPrompt as chatTaskPrompt,discussionTarget,recordDiscussionDelivery as updateChatDelivery } from './discussion-context'
 import { openDiscussionTool } from './discussion-tool'
-import { prepareDocumentationTool,beginDocumentationRead,assertDocumentationRead } from './documentation-tool'
+import { prepareDocumentationTool,beginDocumentationRead,documentationReadStatus } from './documentation-tool'
 import {prepareApiTool} from './api-tool'
 import type { PrivateSendAttempt } from './private-send-receipts'
 import type { SharedTaskContext as ChatTaskContext } from '../shared/chat-groups'
-import { assertEmployeeReady,isInitializer,pendingInitialization } from './initialization-state'
+import { assertEmployeeReady,isInitializer,readyInitialization } from './initialization-state'
 import { hasGlobalRole,assertManagementKind } from '../shared/management'
 import { prepareRemoteAgentAccess,prepareRemoteEmployeeDocuments,closeRemoteAgentAccess } from './remote-agent-access'
 import { employeeProcessOptions } from './agent-process-isolation'
@@ -44,8 +44,8 @@ import type { EffortLevel,ModelInfo,SlashCommand,ImageInput,EmployeeKind,NativeO
 import { type SandboxMode } from './codex'
 import { deepSeekProvider,deepSeekModel,deepSeekEffort,type DeepSeekProvider } from './claude-provider'
 import { prepareWorkspacePlugins } from './plugins/runtime'
-import { patchSession,readStore } from './store'
-import {catalog as chatCatalog} from './chat-group-store'
+import { patchSession, readStore, readStoreReadOnly } from './store'
+import {catalogReadOnly as chatCatalog} from './chat-group-store'
 import type {NativeInputContext} from '../shared/message-source'
 import { conversation,forget,restoreTranscript,saveTranscript,resolveMessageReply } from './transcripts'
 import { approvalsFor,cancelApprovals } from './approvals'
@@ -57,7 +57,7 @@ import { checkCloudNative,cloudNativeTarget } from './cloud-native'
 const removingEmployees=new Set<string>()
 export function beginEmployeeRemoval(id:string){if(removingEmployees.has(id))throw new Error('员工正在移除中');removingEmployees.add(id)}
 export function endEmployeeRemoval(id:string){removingEmployees.delete(id)}
-export function assertNotRemoving(id?:string){if(id&&(removingEmployees.has(id)||readStore().sessions.find(c=>c.id===id)?.deleting))throw new Error('员工正在移除中，无法打开会话')}
+export function assertNotRemoving(id?:string){if(id&&(removingEmployees.has(id)||readStoreReadOnly().sessions.find(c=>c.id===id)?.deleting))throw new Error('员工正在移除中，无法打开会话')}
 
 
 export type Engine = import('../shared/engines').EngineId
@@ -113,7 +113,7 @@ const privateTurns=new Map<string,Emitter>()
 const nativeInputs=new Map<string,{text:string;images?:string[];files?:import('../shared/message-attachments').MessageAttachment[];author?:import('../shared/management').PrincipalRef;reply?:import('../shared/types').MessageReply;taskId?:string;sourceView?:MessageSourceView}>()
 function nativeInputContext(state:Live,prompt:string,directOverride?:string,sourceOverride?:MessageSourceView|null):NativeInputContext{
  const task=state.currentTask,directId=sourceOverride!==undefined?directOverride:task?.directMessageId,source=sourceOverride!==undefined?sourceOverride:task?.sourceView
- const sender=sourceOverride!==undefined?requestContext().principal:task?.delegation.requestedBy,name=sender?.kind==='agent'?readStore().sessions.find(c=>c.id===sender.employeeId)?.title??'Former teammate':'User'
+ const sender=sourceOverride!==undefined?requestContext().principal:task?.delegation.requestedBy,name=sender?.kind==='agent'?readStoreReadOnly().sessions.find(c=>c.id===sender.employeeId)?.title??'Former teammate':'User'
  let origin:NativeInputContext['origin']
  if(directId)origin={kind:'direct',name,id:state.cardId,messageId:directId}
  else if(sourceOverride===undefined&&task?.chat&&'groupId' in task.chat)origin={kind:'group',id:task.chat.groupId,messageId:task.chat.messageId,name:chatCatalog().groups.find(g=>g.id===(task.chat as any).groupId)?.name??'Former group'}
@@ -136,13 +136,13 @@ const emit: Emitter = (channel, payload) => {
 export function onSessionEvent(listener: Emitter) { observers.add(listener); return () => { observers.delete(listener) } }
 const taskOwners = new Map<string, string>()
 export function assertEmployeeControl(cardId: string, owner?: string, repairFailed=false) {
-  if(!repairFailed||readStore().sessions.find(card=>card.id===cardId)?.initialization?.status!=='failed')assertEmployeeReady(cardId)
+  if(!repairFailed||readStoreReadOnly().sessions.find(card=>card.id===cardId)?.initialization?.status!=='failed')assertEmployeeReady(cardId)
   if (taskOwners.has(cardId) && taskOwners.get(cardId) !== owner) throw new Error('Employee is reserved by a scheduled task; cancel that run first')
 }
 export function reserveEmployee(cardId: string, owner: string) {
   assertNotRemoving(cardId)
   assertEmployeeControl(cardId)
-  const card = readStore().sessions.find(c => c.id === cardId)
+  const card = readStoreReadOnly().sessions.find(c => c.id === cardId)
   if (!card) throw new Error('Unknown employee')
   if ([...live].some(([id,s]) => s.cardId === cardId && (s.running||s.acknowledging||s.queueDispatching||s.pendingMessages?.length||approvalsFor(id).length))) throw new Error('Employee is busy')
   taskOwners.set(cardId, owner)
@@ -160,6 +160,13 @@ export function newSessionId(): string {
 
 export function getLive(id: string): Live | undefined {
   return live.get(id)
+}
+
+export function findLiveByCardId(cardId: string): { id: string; session: Live } | undefined {
+  for (const [id, session] of live.entries()) {
+    if (session.cardId === cardId) return { id, session }
+  }
+  return undefined
 }
 
 export function listLive(): { id: string; engine: Engine; cwd: string }[] {
@@ -255,7 +262,7 @@ async function startSessionInner(args: StartArgs = {}, owner?: string): Promise<
   const cardId = card?.id ?? sessionId
   validateDelegation(openingDelegation,cardId)
   patchSession(cardId, {
-    ...card,...(!card?{initialization:pendingInitialization(),createdBy:requestContext().principal,managementRole:'employee' as const,accessMode:'trusted' as const}:{}), engine, cwd, workspaceMode: card?.workspaceMode ?? (config.mode === 'build' ? 'local' : config.mode), ...(card?.hostId ?? config.hostId ? { hostId: card?.hostId ?? config.hostId } : {}), ...(card?.remoteRoot ?? resolved?.remoteRoot ?? config.directory ? { remoteRoot: card?.remoteRoot ?? resolved?.remoteRoot ?? config.directory } : {}), ...(card?.pluginId ?? config.pluginId ? { pluginId: card?.pluginId ?? config.pluginId } : {}), remote:undefined,
+    ...card,...(!card?{initialization:readyInitialization({mode:'local',docsVerified:false}),createdBy:requestContext().principal,managementRole:'employee' as const,accessMode:'trusted' as const}:{}), engine, cwd, workspaceMode: card?.workspaceMode ?? (config.mode === 'build' ? 'local' : config.mode), ...(card?.hostId ?? config.hostId ? { hostId: card?.hostId ?? config.hostId } : {}), ...(card?.remoteRoot ?? resolved?.remoteRoot ?? config.directory ? { remoteRoot: card?.remoteRoot ?? resolved?.remoteRoot ?? config.directory } : {}), ...(card?.pluginId ?? config.pluginId ? { pluginId: card?.pluginId ?? config.pluginId } : {}), remote:undefined,
     threadId:args.threadId,claudeSessionId:args.claudeSessionId,
     title: args.title || `New ${engine === 'codex' ? 'Codex' : 'Claude'} session`,
     createdAt: card?.createdAt ?? Date.now(), model: args.model, effort: args.effort,
@@ -270,7 +277,7 @@ async function startSessionInner(args: StartArgs = {}, owner?: string): Promise<
   state.driver.send=(prompt,images,taskId)=>{if(!state.privateInitialization)broadcast('session:input-context',{sessionId,context:nativeInputContext(state,prompt),body:nativeInputs.get(sessionId),taskId});send(prompt,images,taskId)}
   prepareDocumentationTool(require_(sessionId))
   prepareApiTool(require_(sessionId),sessionId,()=>emit('session:changed',{sessionId}))
-  if(!card)(await import('./initialization')).queueEmployeeInitialization(cardId)
+  // New cards are ready immediately via local bootstrap; no blocking hidden model turn is forced.
   return opened
 }
 
@@ -481,11 +488,19 @@ export async function sendMessage(sessionId: string, text: string, owner?: strin
     privateSend?.accepted(taskId!)
   }
   if(chat&&!chatAcknowledgmentPolicy(chat,s.cardId).acknowledged){
-    if(notice)updateChatDelivery(s.cardId,chat,{status:'running',sessionId,taskId})
-    void acknowledgeGroupRequest(s,sessionId,chat,acknowledgmentText,images,taskId).then(()=>{
-      if(live.get(sessionId)!==s||s.currentTask?.messageId!==taskId)throw Error('Employee task changed before work dispatch')
+    if(notice){
+      updateChatDelivery(s.cardId,chat,{status:'running',sessionId,taskId})
+      void acknowledgeGroupRequest(s,sessionId,chat,acknowledgmentText,images,taskId).then(()=>{
+        if(live.get(sessionId)!==s||s.currentTask?.messageId!==taskId)throw Error('Employee task changed before work dispatch')
+        continueDelivery()
+      }).catch(error=>{if(live.get(sessionId)===s&&s.currentTask?.messageId===taskId){finishNotice((error as Error).name==='AbortError'?'interrupted':'failed',(error as Error).message)}})
+    }else{
+      // Single-turn direct work dispatch: skip the redundant hidden acknowledgment
+      // LLM round-trip for explicitly addressed work recipients (halves TTFT & prompt tokens).
+      const now=Date.now()
+      updateChatDelivery(s.cardId,chat,{status:'running',sessionId,taskId,deliveredAt:now,readAt:now})
       continueDelivery()
-    }).catch(error=>{if(live.get(sessionId)===s&&s.currentTask?.messageId===taskId){if(notice)finishNotice((error as Error).name==='AbortError'?'interrupted':'failed',(error as Error).message);else{emit((error as Error).name==='AbortError'?'session:interrupted':'session:error',{sessionId,message:(error as Error).message});dispatchQueued(s,sessionId)}}})
+    }
   }else continueDelivery()
   return true
   }finally{if(privateSend&&s.privateSend===privateSend)delete s.privateSend}
@@ -640,6 +655,14 @@ export type SessionInfo = {
 
 /** Everything a session learned about itself, cached as meta arrives. */
 const info = new Map<string, SessionInfo>()
+const mergedMetaCommandsCache = new WeakMap<
+  SessionInfo,
+  { commands: SlashCommand[]; terminalCommands: string[] | undefined }
+>()
+const activityPreviewCache = new WeakMap<
+  readonly import('../shared/types').Item[],
+  { busy: boolean; cardRef: StoredSession | undefined; preview: Session['activityPreview'] }
+>()
 
 export function rememberTerminalCommands(sessionId: string, names: string[]): void {
   const prev = info.get(sessionId) ?? { commands: [], models: [] }
@@ -653,19 +676,65 @@ export function rememberMeta(sessionId: string, meta: Partial<SessionInfo>): voi
   emit('session:changed', { sessionId })
 }
 
-export function sessionSnapshot(sessionId: string,summary=false,store=readStore()): Session {
+export function sessionSnapshot(
+  sessionId: string,
+  summary = false,
+  store: Pick<import('../shared/types').Store, 'sessions'> = readStoreReadOnly(),
+  limit?: number,
+): Session {
   const s = require_(sessionId)
   const card = store.sessions.find((c) => c.id === s.cardId)!
-  const content=conversation(sessionId)
-  return { ...content, ...sessionInfo(sessionId,card),items:summary?[]:content.items, cardId: s.cardId,
-    cwd:s.remote?.directory??s.cwd, title: card?.title ?? '', createdAt: card?.createdAt ?? 0,
-    approvals: approvalsFor(sessionId) } as Session
+  const content = conversation(sessionId)
+  let items = content.items
+  if (summary) {
+    items = []
+  } else if (limit !== undefined && Number(limit) > 0) {
+    const n = Math.max(1, Math.min(1000, Math.floor(Number(limit))))
+    if (items.length > n) items = items.slice(-n)
+  }
+  return {
+    ...content,
+    ...sessionInfo(sessionId, card),
+    items,
+    cardId: s.cardId,
+    cwd: s.remote?.directory ?? s.cwd,
+    title: card?.title ?? '',
+    createdAt: card?.createdAt ?? 0,
+    approvals: approvalsFor(sessionId),
+  } as Session
 }
 
-export function sessionInfo(sessionId: string,storedCard?:StoredSession): SessionInfo | undefined {
-  const meta=info.get(sessionId);if(!meta)return undefined
-  const card=storedCard??readStore().sessions.find(card=>card.id===live.get(sessionId)?.cardId)
-  return {...meta,acknowledging:!!live.get(sessionId)?.acknowledging,lastReply:card?.lastReply,cardId:live.get(sessionId)?.cardId,currentTask:privateTurns.has(sessionId)&&!live.get(sessionId)?.acknowledging?undefined:live.get(sessionId)?.currentTask,initialization:card?.initialization,activityPreview:card?employeeActivity(card,{...conversation(sessionId),busy:meta.busy}):activityPreview(conversation(sessionId)),terminalCommands:meta.terminalCommands?.filter(name=>!engineCommands.some(c=>c.name===name||c.aliases?.includes(name))),commands:mergeCommands(meta.commands,meta.engine,activeModel(meta.models,meta.model))}
+export function sessionInfo(sessionId: string, storedCard?: StoredSession): SessionInfo | undefined {
+  const meta = info.get(sessionId)
+  if (!meta) return undefined
+  const liveState = live.get(sessionId)
+  const card = storedCard ?? readStoreReadOnly().sessions.find((c) => c.id === liveState?.cardId)
+  let cmdCached = mergedMetaCommandsCache.get(meta)
+  if (!cmdCached) {
+    cmdCached = {
+      terminalCommands: meta.terminalCommands?.filter((name) => !engineCommands.some((c) => c.name === name || c.aliases?.includes(name))),
+      commands: mergeCommands(meta.commands, meta.engine, activeModel(meta.models, meta.model)),
+    }
+    mergedMetaCommandsCache.set(meta, cmdCached)
+  }
+  const convState = conversation(sessionId)
+  let previewHit = activityPreviewCache.get(convState.items)
+  if (!previewHit || previewHit.busy !== meta.busy || previewHit.cardRef !== card) {
+    const preview = card ? employeeActivity(card, { ...convState, busy: meta.busy }) : activityPreview(convState)
+    previewHit = { busy: meta.busy, cardRef: card, preview }
+    activityPreviewCache.set(convState.items, previewHit)
+  }
+  return {
+    ...meta,
+    acknowledging: !!liveState?.acknowledging,
+    lastReply: card?.lastReply,
+    cardId: liveState?.cardId,
+    currentTask: privateTurns.has(sessionId) && !liveState?.acknowledging ? undefined : liveState?.currentTask,
+    initialization: card?.initialization,
+    activityPreview: previewHit.preview,
+    terminalCommands: cmdCached.terminalCommands,
+    commands: cmdCached.commands,
+  }
 }
 
 export function allSessionInfo(): SessionInfo[] {
@@ -726,8 +795,10 @@ async function acknowledgeGroupRequest(state:Live,sessionId:string,chat:ChatTask
   finally{privateTurns.delete(sessionId);state.acknowledging=false;if(live.has(sessionId))rememberMeta(sessionId,{busy:state.running})}
 }
 
-/** Keep the native context, but intercept the entire onboarding turn BEFORE persistence or publication. */
-export async function runPrivateInitialization(employeeId:string,prompt:string,signal:AbortSignal):Promise<void>{
+export type PrivateInitializationOutcome = { docsVerified: boolean; missingDocs: string[]; warning?: string }
+
+/** Optional warm-up probe: keeps native context hidden from public history and never hard-fails on skipped doc tool calls. */
+export async function runPrivateInitialization(employeeId:string,prompt:string,signal:AbortSignal):Promise<PrivateInitializationOutcome>{
   if(!isInitializer(employeeId))throw Error('Initialization requires the private Core job context')
   signal.throwIfAborted()
   const {sessionId}=await startSession({cardId:employeeId})
@@ -736,8 +807,8 @@ export async function runPrivateInitialization(employeeId:string,prompt:string,s
   state.privateInitialization=true
   if(state.running)throw Error('Cannot initialize an active user turn')
   const closeDocumentation=beginDocumentationRead(state)
-  let resolve!:()=>void,reject!:(error:Error)=>void
-  const completed=new Promise<void>((yes,no)=>{resolve=yes;reject=no})
+  let resolve!:(outcome:PrivateInitializationOutcome)=>void,reject!:(error:Error)=>void
+  const completed=new Promise<PrivateInitializationOutcome>((yes,no)=>{resolve=yes;reject=no})
   // A permission request can fail while sendMessage is still awaiting preparation.
   void completed.catch(()=>{})
   privateTurns.set(sessionId,(channel,payload:any)=>{
@@ -753,8 +824,15 @@ export async function runPrivateInitialization(employeeId:string,prompt:string,s
       if(channel==='session:error')reject(Error(payload.message))
       if(['session:end','session:closed','session:interrupted'].includes(channel))reject(Error('初始化尚未完成，引擎连接已结束。'))
       if(channel==='session:turn-end'){
-        // Authenticated tool results prove readiness; model wording is not a receipt.
-        assertDocumentationRead(state);resolve()
+        // Documentation tool calls are soft telemetry, never a hard readiness gate.
+        // Third-party/compatible models that reply directly ("OK") still succeed cleanly.
+        const docStatus=documentationReadStatus(state)
+        const missingDocs=[...(!docStatus.identity?['identity']:[]),...(!docStatus.index?['index']:[])]
+        resolve({
+          docsVerified:docStatus.complete,
+          missingDocs,
+          ...(docStatus.complete?{}:{warning:'模型首轮未调用只读文档工具，已自动放行并在首次对话注入上下文。'}),
+        })
       }
     }catch(error){reject(error as Error)}
   })
@@ -762,10 +840,12 @@ export async function runPrivateInitialization(employeeId:string,prompt:string,s
   signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel()
   try{
     await sendMessage(sessionId,prompt)
-    await completed
+    const outcome=await completed
     await state.driver.whenIdle()
     signal.throwIfAborted()
     if(!live.has(sessionId))throw Error('初始化连接已关闭。')
+    if(outcome.docsVerified)markEmployeeContextVerified(state)
+    return outcome
   }catch(error){
     await closeSession(sessionId).catch(()=>{})
     throw error

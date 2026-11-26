@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const binary=process.env.AGENTS_TEST_ANTIGRAVITY_BIN
 if(!binary)throw Error('Set AGENTS_TEST_ANTIGRAVITY_BIN to the verified official agy executable')
-const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-agy-native-controls-'))),workspace=path.join(temp,'workspace'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/antigravity/native');fs.mkdirSync(workspace);fs.mkdirSync(out,{recursive:true})
+const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-agy-native-controls-'))),workspace=path.join(temp,'workspace'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/antigravity/native');fs.mkdirSync(workspace);fs.mkdirSync(out,{recursive:true})
 const f=await fixtureCore({HOME:temp,USERPROFILE:temp,ANTIGRAVITY_BIN:binary,GEMINI_API_KEY:'fixture-native-google-key-not-real',HTTP_PROXY:'http://127.0.0.1:9',HTTPS_PROXY:'http://127.0.0.1:9',ALL_PROXY:'http://127.0.0.1:9',NO_PROXY:'127.0.0.1,localhost'})
 const core=async(cmd,args={})=>{const response=await f.request(null,cmd,args);assert.ok(response.ok,cmd+': '+response.error);return response.data}
 try{

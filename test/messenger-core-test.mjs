@@ -37,6 +37,6 @@ try{
  await f.cli('messenger','draft',ref(a.id),'--data','{"text":""}');assert.equal((await f.cli('messenger','state')).drafts[ref(a.id)],undefined)
  assert.deepEqual((await f.cli('session','list')).sessions.map(card=>[card.id,card.cwd,card.engine,card.nativeSession]),stateBefore.sessions.map(card=>[card.id,card.cwd,card.engine,card.nativeSession]))
  assert.deepEqual(await f.cli('terminal','list'),[])
- const dataFile=path.join(f.env.AGENTS_COMPANY_HOME,'messenger.json');fs.writeFileSync(dataFile,'corrupted');assert.equal((await f.request(null,'messenger.state',{})).ok,false);assert.equal(fs.readFileSync(dataFile,'utf8'),'corrupted')
+ const dataFile=path.join(f.env.AEXUS_BOT_HOME,'messenger.json');fs.writeFileSync(dataFile,'corrupted');assert.equal((await f.request(null,'messenger.state',{})).ok,false);assert.equal(fs.readFileSync(dataFile,'utf8'),'corrupted')
  console.log('PASS Messenger Core/CLI: atomic bulk pin/favorite/archive/unread, saved/pinned/reactions/hidden messages, full-history typed search and pagination, durable scoped drafts, restart, operator-only state, unchanged native histories/receipts/identities, no implicit engines/terminals, corrupt state protection')
 }finally{await f.close()}

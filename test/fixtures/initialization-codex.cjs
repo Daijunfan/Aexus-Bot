@@ -2,7 +2,7 @@
 // Native protocol fixture only. Shared receipts use real registered tool calls, never parsed assistant output.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),rl=require('node:readline').createInterface({input:process.stdin})
 const control=process.env.AC_INIT_FIXTURE;if(!control)throw Error('AC_INIT_FIXTURE is required')
-const employee=process.env.AGENTS_COMPANY_EMPLOYEE||(process.env.AC_NATIVE_WORKER_FIXTURE?path.basename(process.cwd()):'catalog'),send=value=>process.stdout.write(JSON.stringify(value)+'\n')
+const employee=process.env.AEXUS_BOT_EMPLOYEE||(process.env.AC_NATIVE_WORKER_FIXTURE?path.basename(process.cwd()):'catalog'),send=value=>process.stdout.write(JSON.stringify(value)+'\n')
 const event=(method,params)=>send({method,params})
 let thread='',cwd=process.cwd(),turn='',timer,generation=0,environments=[],discussionUrl,enabledTools=[],boardApproval
 const note=(suffix,value)=>{const file=path.join(control,employee+'-'+suffix+'.json'),temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,JSON.stringify(value));fs.renameSync(temporary,file)}
@@ -20,13 +20,13 @@ async function initialize(active){
  while(active===generation&&!fs.existsSync(file('.release'))&&!fs.existsSync(path.join(control,'release-all')))await new Promise(resolve=>setTimeout(resolve,20))
  if(active!==generation)return
  const operations=fs.existsSync(file('.init-skip-docs'))?[]:fs.existsSync(file('.init-identity-only'))?['identity']:['identity','index',...(fs.existsSync(file('.init-full-doc'))?['document']:[])],results={}
- for(const operation of operations){const reply=await nativeTool('agents_company_documentation',{operation,...(operation==='document'?{document:'core/api'}:{})});if(reply.error||reply.result?.isError)throw Error(reply.error?.message??reply.result.content?.[0]?.text??'Documentation tool failed');results[operation]=JSON.parse(reply.result.content.find(item=>item.type==='text').text)}
+ for(const operation of operations){const reply=await nativeTool('aexus_bot_documentation',{operation,...(operation==='document'?{document:'core/api'}:{})});if(reply.error||reply.result?.isError)throw Error(reply.error?.message??reply.result.content?.[0]?.text??'Documentation tool failed');results[operation]=JSON.parse(reply.result.content.find(item=>item.type==='text').text)}
  note('read',{operations,identity:results.identity,index:results.index,bytes:operations.map(operation=>JSON.stringify(results[operation]).length)})
 }
 async function readWorkDocument(text){
- const post=workPostArgs(text,control,employee);if(post){const result=await nativeTool('agents_company_discussion_post',post);note('work-publication',{input:post,result});if(result.error||result.result?.isError)throw Error(result.error?.message??result.result?.content?.[0]?.text??'Publication failed')}
+ const post=workPostArgs(text,control,employee);if(post){const result=await nativeTool('aexus_bot_discussion_post',post);note('work-publication',{input:post,result});if(result.error||result.result?.isError)throw Error(result.error?.message??result.result?.content?.[0]?.text??'Publication failed')}
  const file=path.join(control,employee+'.work-document.json');if(!fs.existsSync(file))return
- const input=JSON.parse(fs.readFileSync(file,'utf8')),result=await nativeTool('agents_company_documentation',input)
+ const input=JSON.parse(fs.readFileSync(file,'utf8')),result=await nativeTool('aexus_bot_documentation',input)
  if(result.error||result.result?.isError)throw Error(result.error?.message??result.result?.content?.[0]?.text??'Documentation tool failed')
  note('work-document',{input,document:JSON.parse(result.result.content.find(item=>item.type==='text').text)})
 }
@@ -39,7 +39,7 @@ async function acknowledgmentText(text,active){
  if(active!==generation)return ''
  if(explicit){
   const input={conversationType:policy.conversationType,conversationId:policy.conversationId,messageId:policy.messageId,text:null,...(explicit?JSON.parse(fs.readFileSync(toolFile,'utf8')):{})},callId='fixture-discussion-'+crypto.randomUUID()
-  const result=await nativeTool('agents_company_discussion_post',input,callId);note('discussion-tool',{input,result,callId,at:Date.now()})
+  const result=await nativeTool('aexus_bot_discussion_post',input,callId);note('discussion-tool',{input,result,callId,at:Date.now()})
  }
  if(fs.existsSync(file('.ack-thinking.txt')))event('item/completed',{threadId:thread,turnId:turn,item:{id:'ack-reasoning',type:'reasoning',summary:[fs.readFileSync(file('.ack-thinking.txt'),'utf8')],content:[]}})
  return hasOutput?fs.readFileSync(outputFile,'utf8'):'Fixture acknowledgment stage complete.'
@@ -61,7 +61,7 @@ rl.on('line',line=>{
     case 'review/start':result({turn:{id:crypto.randomUUID(),status:'inProgress'}});setTimeout(()=>event('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}}),20);return
     case 'model/list':if(process.env.AC_NATIVE_WORKER_FIXTURE&&fs.existsSync(path.join(control,employee+'.hold-model-list'))){note('holding',{method:'model/list',pid:process.pid});return}return result({data:[{id:'gpt-6-luna',model:'gpt-6-luna',displayName:'Fixture',isDefault:true,...(process.env.AC_WORKER_PARITY?{serviceTiers:[{id:'fast',name:'Fast'}],inputModalities:['text','image']}:{}),supportedReasoningEfforts:[{reasoningEffort:'low'}],defaultReasoningEffort:'low'},{id:'fixture-alt',model:'fixture-alt',displayName:'Fixture alternate'}],nextCursor:null})
     case 'thread/fork':return result({thread:{id:crypto.randomUUID(),turns:[]}})
-    case 'thread/start':case 'thread/resume':thread=p.threadId||crypto.randomUUID();cwd=p.cwd||cwd;discussionUrl=p.config?.['mcp_servers.agents_company']?.url;enabledTools=p.config?.['mcp_servers.agents_company']?.enabled_tools??[];environments=p.environments??[{environmentId:'local',cwd,runtimeWorkspaceRoots:[cwd]}];note('thread-start',{resumed:request.method==='thread/resume',readingTools:enabledTools.includes('agents_company_discussion_post'),documentationTools:enabledTools.includes('agents_company_documentation'),disabledNativeAgents:p.config?.['features.multi_agent']===false,developerInstructions:p.developerInstructions??null,permissions:p.permissions??null,sandbox:p.sandbox??null});return result({thread:{id:thread,turns:[]}})
+    case 'thread/start':case 'thread/resume':thread=p.threadId||crypto.randomUUID();cwd=p.cwd||cwd;discussionUrl=p.config?.['mcp_servers.aexus_bot']?.url;enabledTools=p.config?.['mcp_servers.aexus_bot']?.enabled_tools??[];environments=p.environments??[{environmentId:'local',cwd,runtimeWorkspaceRoots:[cwd]}];note('thread-start',{resumed:request.method==='thread/resume',readingTools:enabledTools.includes('aexus_bot_discussion_post'),documentationTools:enabledTools.includes('aexus_bot_documentation'),disabledNativeAgents:p.config?.['features.multi_agent']===false,developerInstructions:p.developerInstructions??null,permissions:p.permissions??null,sandbox:p.sandbox??null});return result({thread:{id:thread,turns:[]}})
     case 'thread/backgroundTerminals/list':return result({data:[],nextCursor:null})
     case 'thread/unsubscribe':note('thread-unsubscribe',{threadId:p.threadId});return result({})
     case 'thread/read':if(thread&&p.threadId===thread&&p.includeTurns===false)return result({thread:{id:thread,cwd,environments,turns:[]}});return send({id:request.id,error:{code:-32000,message:'thread not found'}})
@@ -75,7 +75,7 @@ rl.on('line',line=>{
        const script="const fs=require('node:fs'),{spawn}=require('node:child_process');process.on('SIGTERM',()=>{});const child=spawn(process.execPath,['-e',"+JSON.stringify(grandchild)+",process.argv[2]],{stdio:['ignore','inherit','inherit'],detached:true});fs.writeFileSync(process.argv[1],JSON.stringify({parent:"+process.pid+",child:process.pid,grandchild:child.pid}));setInterval(()=>{},1000)"
        spawn(process.execPath,['-e',script,file,ready],{stdio:['ignore','inherit','inherit'],detached:true})
       }
-      const input={thread,turn,text,cwd,model:p.model,...(process.env.AC_WORKER_PARITY?{nativeInput:p.input,serviceTier:p.serviceTier,collaborationMode:p.collaborationMode}:{}),environments,explicitEnvironments:p.environments!==undefined,readingTools:enabledTools.includes('agents_company_discussion_post'),documentationTools:enabledTools.includes('agents_company_documentation'),at:Date.now()}
+      const input={thread,turn,text,cwd,model:p.model,...(process.env.AC_WORKER_PARITY?{nativeInput:p.input,serviceTier:p.serviceTier,collaborationMode:p.collaborationMode}:{}),environments,explicitEnvironments:p.environments!==undefined,readingTools:enabledTools.includes('aexus_bot_discussion_post'),documentationTools:enabledTools.includes('aexus_bot_documentation'),at:Date.now()}
       if(!hidden&&!ack&&process.env.AC_NATIVE_WORKER_FIXTURE)fs.appendFileSync(path.join(control,employee+'-native-turns.jsonl'),JSON.stringify({pid:process.pid,...input})+'\n')
       if(ack)note('ack',input)
       else{note(hidden?'initializing':'user',hidden?input:{thread,turn,text,cwd,model:p.model});if(!hidden)note('work',input)}
@@ -97,11 +97,6 @@ rl.on('line',line=>{
         if(failure){if(ack)event('item/completed',{threadId:thread,turnId:turn,item:{id:'answer',type:'agentMessage',text:ackText}});event('turn/completed',{threadId:thread,turn:{id:turn,status:'failed',error:{message:ack?'fixture acknowledgment failure':'fixture initialization failure'}}});return}
         if(hidden){
           event('item/completed',{threadId:thread,turnId:turn,item:{id:'reading-commentary',type:'agentMessage',text:'PRIVATE_INIT_READING_COMMENTARY'}})
-        }
-        if(process.env.AC_ENGINEERING_WORKER_FIXTURE==='1'&&!hidden&&text.includes('[Explicit native Worker assignment]\n')){
-          const assignment=JSON.parse(text.split('[Explicit native Worker assignment]\n')[1]),target=path.join(cwd,'engineering-result-'+assignment.node+'-'+assignment.attempt+'.json')
-          fs.writeFileSync(target,JSON.stringify({node:assignment.node,attempt:assignment.attempt,task:assignment.task,acceptance:assignment.acceptance,checked:true})+'\n')
-          event('item/completed',{threadId:thread,turnId:turn,item:{id:'engineering-delivery',type:'agentMessage',text:'Created and verified '+target}})
         }
         event('item/completed',{threadId:thread,turnId:turn,item:{id:'answer',type:'agentMessage',text:ack?ackText:hidden?(fs.existsSync(path.join(control,employee+'.bad-ok'))?'NOT_READY':'OK'):(fs.existsSync(path.join(control,employee+'.reply.txt'))?fs.readFileSync(path.join(control,employee+'.reply.txt'),'utf8'):'VISIBLE_REPLY')}})
         event('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}})

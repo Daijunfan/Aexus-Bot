@@ -5,14 +5,14 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 
 const f=await fixtureCore(),{cli,create}=f
 try{
-  // 1. Centralized local workspaces under AGENTS_COMPANY_EMPLOYEE_WORKSPACES by default + custom folderName.
+  // 1. Centralized local workspaces under AEXUS_BOT_EMPLOYEE_WORKSPACES by default + custom folderName.
   const employee=await create('First','employee')
-  assert.equal(employee.cwd,path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'first'))
+  assert.equal(employee.cwd,path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'first'))
   assert.equal(fs.existsSync(employee.cwd),true)
 
   const customFolder=await cli('card','create','--title','Custom Folder Agent','--folder-name','my-custom-folder','--engine','codex','--model','gpt-6-luna','--effort','low')
   await f.ready(customFolder.id)
-  assert.equal(customFolder.cwd,path.join(f.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES,'my-custom-folder'))
+  assert.equal(customFolder.cwd,path.join(f.env.AEXUS_BOT_EMPLOYEE_WORKSPACES,'my-custom-folder'))
   assert.equal(fs.existsSync(customFolder.cwd),true)
 
   // Customizing global unified workspaces root directs subsequent new local employees there.
@@ -49,7 +49,7 @@ try{
   const saved=(await cli('session','list')).sessions.find(card=>card.id===employee.id)
   assert.equal(saved.title,'Final name');assert.equal(saved.cwd,employee.cwd)
   assert.equal((await cli('session','snapshot',session.sessionId)).title,'Final name')
-  assert.equal(fs.existsSync(path.join(employee.cwd,'.agents-company/employees',employee.id,'AGENTS.md')),false)
+  assert.equal(fs.existsSync(path.join(employee.cwd,'.aexus-bot/employees',employee.id,'AGENTS.md')),false)
   assert.ok(fs.existsSync((await cli('api','docs')).path),'shared documentation replaces per-employee handbook copies')
   assert.ok(fs.existsSync(employee.cwd))
   await assert.rejects(()=>cli('card','update',employee.id,'--cwd','elsewhere'))
@@ -68,7 +68,7 @@ try{
 
   // 3. Legacy sessions.json hydration preserves cloud employee hostId/remoteRoot while stripping Team keys on write.
   await f.stop()
-  const storePath=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')
+  const storePath=path.join(f.env.AEXUS_BOT_HOME,'sessions.json')
   const legacyStore={
     revision:7,
     groups:['hihi','test1'],

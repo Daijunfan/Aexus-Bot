@@ -58,7 +58,7 @@ async function copy(task:Task){
     const walk=async(value:string,relative:string,info:any)=>{
       await new Promise<void>(resolve=>setImmediate(resolve))
       check();if(info.symlink)throw Error('暂不复制软链接，请选择实际文件')
-      if(info.directory){directories.push(relative);const list=await call(source,'from','list',{path:value,hidden:true});for(const e of list.entries){if(e.name==='.agents-company'||e.name.startsWith('.agents-transfer-'))continue;await walk(e.path,join(relative,e.directory&&needsDirectoryName(e.name,e.path)?directoryName(e.name):e.name),{...e,regular:!e.directory&&!e.symlink,mode:e.mode})}}
+      if(info.directory){directories.push(relative);const list=await call(source,'from','list',{path:value,hidden:true});for(const e of list.entries){if(e.name==='.aexus-bot'||e.name.startsWith('.agents-transfer-'))continue;await walk(e.path,join(relative,e.directory&&needsDirectoryName(e.name,e.path)?directoryName(e.name):e.name),{...e,regular:!e.directory&&!e.symlink,mode:e.mode})}}
       else {if(info.regular===false)throw Error('只能传输普通文件和文件夹');const stat=await call(source,'from','copy-info',{path:value});if(!stat.regular||stat.symlink)throw Error('只能传输普通文件');const mode=source.remote?.os==='windows'?(stat.mode&0o222?0o644:0o444):stat.mode;files.push({path:value,relative,bytes:stat.bytes,modifiedAt:stat.modifiedAt,mode});job.totalBytes+=stat.bytes;job.totalFiles++}
     }
     await walk(source.path,'',sourceInfo);check()

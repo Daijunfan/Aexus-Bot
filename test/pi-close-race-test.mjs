@@ -14,13 +14,13 @@ let f
 try{
  await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  let fixture=fs.readFileSync(path.join(root,'test/fixtures/process-adapter.cjs'),'utf8')
- fixture=fixture.replace("title:name==='agents_company_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='agents_company_documentation'?'Aexus documentation':name==='agents_company_api'?'Aexus API':'Aexus discussion'")
+ fixture=fixture.replace("title:name==='aexus_bot_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='aexus_bot_documentation'?'Aexus documentation':name==='aexus_bot_api'?'Aexus API':'Aexus discussion'")
  const marker=' const post=control&&employee?workPostArgs(text,control,employee):undefined'
  assert.equal(fixture.split(marker).length,2)
  fixture=fixture.replace(marker,`
  if(text.includes('PI_CLOSE_RACE ')){
   const spec=JSON.parse(text.slice(text.lastIndexOf('PI_CLOSE_RACE ')+'PI_CLOSE_RACE '.length));process.env.PI_RACE_CASE=spec.name;
-  await nativeTool('agents_company_api',{command:'host.check',args:{id:spec.hostId}});
+  await nativeTool('aexus_bot_api',{command:'host.check',args:{id:spec.hostId}});
   fs.writeFileSync(path.join(process.cwd(),'unexpected-result.txt'),'must not finish after close');
   finish('SHOULD_NOT_SUCCEED_AFTER_CLOSE');return;
  }
@@ -36,12 +36,12 @@ try{
  const pi=path.join(temp,'pi-fixture.cjs');fs.writeFileSync(pi,fixture,{mode:0o755})
  fs.writeFileSync(path.join(bin,'ssh'),`#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path');
-if(!process.argv.at(-1).includes('__AGENTS_COMPANY_ALIVE__'))throw Error('Unexpected fixture SSH command');
+if(!process.argv.at(-1).includes('__AEXUS_BOT_ALIVE__'))throw Error('Unexpected fixture SSH command');
 const dir=process.env.PI_RACE_DIR,name=fs.readFileSync(path.join(dir,'current'),'utf8');
 fs.writeFileSync(path.join(dir,name+'.tool-started'),'');
-const timer=setInterval(()=>{if(!fs.existsSync(path.join(dir,name+'.stdin-ended')))return;clearInterval(timer);fs.writeFileSync(path.join(dir,name+'.tool-finished'),'');console.log('__AGENTS_COMPANY_ALIVE__')},10);
+const timer=setInterval(()=>{if(!fs.existsSync(path.join(dir,name+'.stdin-ended')))return;clearInterval(timer);fs.writeFileSync(path.join(dir,name+'.tool-finished'),'');console.log('__AEXUS_BOT_ALIVE__')},10);
 `,{mode:0o755})
- f=await fixtureCore({PI_BIN:pi,PI_RACE_DIR:markers,PATH:bin+path.delimiter+process.env.PATH,AGENTS_COMPANY_SHARED_DIR:path.join(temp,'shared'),AGENTS_COMPANY_WEB:'0',DEEPSEEK_API_KEY:'fixture-only-not-real',NODE_OPTIONS:'--unhandled-rejections=strict'},entry)
+ f=await fixtureCore({PI_BIN:pi,PI_RACE_DIR:markers,PATH:bin+path.delimiter+process.env.PATH,AEXUS_BOT_SHARED_DIR:path.join(temp,'shared'),AEXUS_BOT_WEB:'0',DEEPSEEK_API_KEY:'fixture-only-not-real',NODE_OPTIONS:'--unhandled-rejections=strict'},entry)
  const rpc=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,result.error);return result.data}
  writeNativeProfiles(f.env,{engines:['pi']})
  await rpc('group.add',{name:'Pi close regression'})

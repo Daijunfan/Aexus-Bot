@@ -7,15 +7,15 @@ export function tool(name,description,schema,handler){return {name,description,s
 export function createSdkMcpServer({name,tools}){return {name,tools}}
 export function query({prompt,options}){
  let closed=false,interrupted=false
- const sessionId=options.resume??randomUUID(),employee=options.env?.AGENTS_COMPANY_EMPLOYEE??'catalog',control=process.env.AC_INIT_FIXTURE,file=suffix=>path.join(control,employee+suffix)
+ const sessionId=options.resume??randomUUID(),employee=options.env?.AEXUS_BOT_EMPLOYEE??'catalog',control=process.env.AC_INIT_FIXTURE,file=suffix=>path.join(control,employee+suffix)
  const nativeNote=(method,value)=>{if(process.env.AC_WORKER_PARITY)fs.appendFileSync(path.join(options.cwd,'fixture-protocol.jsonl'),JSON.stringify({method,...value})+'\n')}
- nativeNote('open',{permissionMode:options.permissionMode,resume:options.resume,hasCompanyTools:!!options.mcpServers?.agents_company,hasCompanyPrompt:!!options.systemPrompt?.append})
+ nativeNote('open',{permissionMode:options.permissionMode,resume:options.resume,hasCompanyTools:!!options.mcpServers?.aexus_bot,hasCompanyPrompt:!!options.systemPrompt?.append})
  const note=(kind,value)=>fs.writeFileSync(file('-'+kind+'.json'),JSON.stringify(value))
  const decisions=async(name,input)=>{const values=[];for(const matcher of options.hooks?.PreToolUse??[])for(const hook of matcher.hooks)values.push((await hook({hook_event_name:'PreToolUse',tool_name:name,tool_input:input,session_id:sessionId,cwd:options.cwd},'fixture-tool',{signal:new AbortController().signal})).hookSpecificOutput?.permissionDecision);return values}
  const nativeTool=async(rawName,args)=>{
-  const callId='fixture-tool-'+randomUUID(),name='mcp__agents_company__'+rawName,hooks=await decisions(name,args),permission=await options.canUseTool(name,args,{signal:new AbortController().signal,toolUseID:callId}),kind=rawName==='agents_company_documentation'?'documentation':'discussion'
+  const callId='fixture-tool-'+randomUUID(),name='mcp__aexus_bot__'+rawName,hooks=await decisions(name,args),permission=await options.canUseTool(name,args,{signal:new AbortController().signal,toolUseID:callId}),kind=rawName==='aexus_bot_documentation'?'documentation':'discussion'
   note(kind+'-permission',{hooks,permission});if(hooks.includes('deny')||permission.behavior!=='allow')throw Error('Registered '+rawName+' was denied')
-  const registered=options.mcpServers?.agents_company?.tools?.find(tool=>tool.name===rawName);if(!registered)throw Error('SDK received no registered '+rawName)
+  const registered=options.mcpServers?.aexus_bot?.tools?.find(tool=>tool.name===rawName);if(!registered)throw Error('SDK received no registered '+rawName)
   const input=z.object(registered.schema).parse(args),result=await registered.handler(input,{requestId:callId,signal:new AbortController().signal});note(kind+'-tool',{input,result,callId,at:Date.now()});return result
  }
  const q=(async function*(){
@@ -31,7 +31,7 @@ export function query({prompt,options}){
    if(hidden){
     while(!closed&&!interrupted&&!fs.existsSync(file('.release'))&&!fs.existsSync(path.join(control,'release-all')))await new Promise(resolve=>setTimeout(resolve,20))
     try{const operations=fs.existsSync(file('.init-skip-docs'))?[]:fs.existsSync(file('.init-identity-only'))?['identity']:['identity','index'],results={}
-     if(!closed&&!interrupted)for(const operation of operations){const reply=await nativeTool('agents_company_documentation',{operation});if(reply.isError)throw Error(reply.content?.[0]?.text??'Documentation tool failed');results[operation]=JSON.parse(reply.content.find(item=>item.type==='text').text)}
+     if(!closed&&!interrupted)for(const operation of operations){const reply=await nativeTool('aexus_bot_documentation',{operation});if(reply.isError)throw Error(reply.content?.[0]?.text??'Documentation tool failed');results[operation]=JSON.parse(reply.content.find(item=>item.type==='text').text)}
      note('read',{operations,identity:results.identity,index:results.index,bytes:operations.map(operation=>JSON.stringify(results[operation])?.length??0)});response=fs.existsSync(file('.bad-ok'))?'NOT_READY':'OK';if(fs.existsSync(file('.fail')))failure='fixture initialization failure'
     }catch(error){failure=error.message}
    }else if(ack){
@@ -42,11 +42,11 @@ export function query({prompt,options}){
     while(!closed&&!interrupted&&fs.existsSync(file('.hold-ack')))await new Promise(resolve=>setTimeout(resolve,20))
     if(!closed&&!interrupted&&explicit){
      try{
-      const args={conversationType:policy.conversationType,conversationId:policy.conversationId,messageId:policy.messageId,text:null,...(explicit?JSON.parse(fs.readFileSync(file('.ack-tool.json'),'utf8')):{})};await nativeTool('agents_company_discussion_post',args)
+      const args={conversationType:policy.conversationType,conversationId:policy.conversationId,messageId:policy.messageId,text:null,...(explicit?JSON.parse(fs.readFileSync(file('.ack-tool.json'),'utf8')):{})};await nativeTool('aexus_bot_discussion_post',args)
      }catch(error){failure=error.message}
     }
     if(fs.existsSync(file('.ack-fail')))failure='Fixture acknowledgment failure'
-   }else{const post=workPostArgs(text,control,employee);if(post)try{const result=await nativeTool('agents_company_discussion_post',post);note('work-publication',{input:post,result});if(result.isError)throw Error(result.content?.[0]?.text??'Publication failed')}catch(error){failure=error.message};while(!closed&&!interrupted&&fs.existsSync(file('.hold-user')))await new Promise(resolve=>setTimeout(resolve,20))}
+   }else{const post=workPostArgs(text,control,employee);if(post)try{const result=await nativeTool('aexus_bot_discussion_post',post);note('work-publication',{input:post,result});if(result.isError)throw Error(result.content?.[0]?.text??'Publication failed')}catch(error){failure=error.message};while(!closed&&!interrupted&&fs.existsSync(file('.hold-user')))await new Promise(resolve=>setTimeout(resolve,20))}
    if(closed)return
    if(!interrupted){
     yield {type:'stream_event',uuid:randomUUID(),session_id:sessionId,parent_tool_use_id:null,user_message_uuid:uuid,event:{type:'message_start',message:{id:randomUUID(),role:'assistant',content:[]}}}

@@ -293,11 +293,11 @@ Web 会把聊天事件缩成会话 ID 通知，桌面仍会转发较完整的事
 
 ### 隐藏目录是路由还是完整文档
 
-实际名称是小写 `.agents-company/`，它是一个目录。当前本地工作区大致如下：
+实际名称是小写 `.aexus-bot/`，它是一个目录。当前本地工作区大致如下：
 
 ```text
 员工工作区/
-└── .agents-company/
+└── .aexus-bot/
     ├── bin/agents                 身份绑定的公司 CLI 入口
     ├── AGENTS.md                  共享引导说明
     ├── CLAUDE.md                  共享引导说明
@@ -311,7 +311,7 @@ Web 会把聊天事件缩成会话 ID 通知，桌面仍会转发较完整的事
     └── plugins/<pluginId>/        Work 环境的插件 API 和 schema
 ```
 
-**共享 `.agents-company/API.md` 确实主要负责路由；整个目录不是只有路由。** 每名员工的子目录中实际写入了 API 手册。多人共用一个工作目录时，也要按 employee ID 区分身份，不能因为同一个目录就共享权限。
+**共享 `.aexus-bot/API.md` 确实主要负责路由；整个目录不是只有路由。** 每名员工的子目录中实际写入了 API 手册。多人共用一个工作目录时，也要按 employee ID 区分身份，不能因为同一个目录就共享权限。
 
 Manager/Governor 使用同一套生成函数，但生成内容会随职位不同而变化。文档生成时使用的是目标员工身份，不是创建者身份，因此 Governor 创建 Employee 不会把自己的权限手册直接复制给它。
 
@@ -345,7 +345,7 @@ Employee 使用 Full access，并不会因此获得 Governor 的公司 API 权�
 
 以 Manager 向一个 Employee 派任务为例：
 
-1. 引擎进程获得自己的 `AGENTS_COMPANY_TOKEN_FILE` 和 employee ID；公司 CLI 不应借用用户控制 token。
+1. 引擎进程获得自己的 `AEXUS_BOT_TOKEN_FILE` 和 employee ID；公司 CLI 不应借用用户控制 token。
 2. CLI 把请求和凭据交给 socket 或 HTTP 边界。
 3. `authenticate()` 检查 operator token 或员工 token 的摘要，解析出真实 principal。
 4. `handleRequest()` 拒绝外部传入 `createdBy`、`delegation`、`access`、`initialization` 等内部字段，并解析目标员工。

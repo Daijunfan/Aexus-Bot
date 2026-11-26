@@ -41,6 +41,20 @@ exports.createPlugin = async ({ workspace }) => {
   let closed = false, watcher, debounce, lastStateMutation = 0;
   const emit = (method, origin) => { if (!closed) events.emit('change', { type: 'library.changed', at: new Date().toISOString(), method, origin }); };
   async function execute(method, p) {
+    if (
+      method === 'document.pdf.export' ||
+      method.startsWith('link.') ||
+      method.startsWith('study.mindmap.tasks.') ||
+      (method.startsWith('study.') &&
+        !method.startsWith('study.mindmap.') &&
+        !method.startsWith('study.library.') &&
+        !method.startsWith('study.folder.'))
+    ) {
+      return studies.request(method, p);
+    }
+    if (method === 'document.list' || method === 'document.get') {
+      return documentCommand(store, method, p);
+    }
     if(require('./lib/mindmap-designs.cjs').methods.has(method))return require('./lib/mindmap-designs.cjs').request(store,method,p);
     if(require('./lib/xmind-interchange.cjs').methods.has(method))return require('./lib/xmind-interchange.cjs').request(store,method,p);
     if(require('./lib/mindmap-tools.cjs').methods.has(method))return require('./lib/mindmap-tools.cjs').request(store,method,p);
@@ -55,13 +69,12 @@ exports.createPlugin = async ({ workspace }) => {
     if(method==='library.index')return require('./lib/library-search.cjs').index(store,p);
     if(method==='library.search')return require('./lib/library-search.cjs').search(store,p);
     if(method==='system.fonts')return require('./lib/study-tools.cjs').fonts();
-    if (method === 'system.info') return { plugin: 'margin-reader', version: schema.version, workspace, contract: 'agents-company.cli/v1', formats: FORMATS.map(format => ({ format, available: require('./lib/av-document.cjs').FORMATS.includes(format)?require('./lib/av-document.cjs').available():format !== 'rtf' || process.platform === 'darwin', ...(require('./lib/av-document.cjs').FORMATS.includes(format)?{dependency:'installed FFmpeg/ffprobe'}:{}), ...(format === 'doc' ? { mode: 'text' } : {}), ...(format === 'rtf' ? { dependency: 'macOS textutil' } : {}) })), limits: LIMITS, features: { studySets: true, noteCards: true, cardLinks: true, cardTags: true, studyHistory: true, bookmarks: true, pdfHandwriting: true, inkLayers: true, pressureInk: true, cardInk: true, lassoExcerpts: true, comparison: true, pdfComposition: true, notebooks: true, extendedNotes: true, foldPages: true, personalizedFSRS: true, reviewScheduler: 'FSRS', excerptCards: true, mindMap: true, pdfReadingModes: ['continuous', 'paged'], adjustableScrollSpeed: true, editableOutline: true, offlineWebImport: true, fileTree: true, folderGrid: true, drmRemoval: false, ocr: false }, commands: [...methods.keys()] };
+    if (method === 'system.info') return { plugin: 'margin-reader', version: schema.version, workspace, contract: 'aexus-bot.cli/v1', formats: FORMATS.map(format => ({ format, available: require('./lib/av-document.cjs').FORMATS.includes(format)?require('./lib/av-document.cjs').available():format !== 'rtf' || process.platform === 'darwin', ...(require('./lib/av-document.cjs').FORMATS.includes(format)?{dependency:'installed FFmpeg/ffprobe'}:{}), ...(format === 'doc' ? { mode: 'text' } : {}), ...(format === 'rtf' ? { dependency: 'macOS textutil' } : {}) })), limits: LIMITS, features: { studySets: true, noteCards: true, cardLinks: true, cardTags: true, studyHistory: true, bookmarks: true, pdfHandwriting: true, inkLayers: true, pressureInk: true, cardInk: true, lassoExcerpts: true, comparison: true, pdfComposition: true, notebooks: true, extendedNotes: true, foldPages: true, personalizedFSRS: true, reviewScheduler: 'FSRS', excerptCards: true, mindMap: true, pdfReadingModes: ['continuous', 'paged'], adjustableScrollSpeed: true, editableOutline: true, offlineWebImport: true, fileTree: true, folderGrid: true, drmRemoval: false, ocr: false }, commands: [...methods.keys()] };
     if (method === 'pdf.compose') return require('./lib/pdf-edit.cjs').compose(store,p);
     if (method === 'reader.comparison.set') return store.transaction(async state=>{if(p.documentId===null){state.settings.comparison=null;return null;}const doc=findDocument(state,p.documentId);const locator=require('./lib/outline.cjs').validateLocator(p.locator,await require('./lib/documents.cjs').parsedDocument(store,doc));return state.settings.comparison={documentId:doc.id,locator};});
     if (method === 'reader.tabs.close') return store.transaction(async state=>{state.settings.openDocuments=(state.settings.openDocuments||[]).filter(id=>id!==p.id);return state.settings.openDocuments;});
     if (method === 'document.preview') return previews.get(p);
     if(method==='document.av.info')return studies.request(method,p);
-    if (method==='document.pdf.export' || method.startsWith('study.') || method.startsWith('link.')) return studies.request(method,p);
     if (method === 'settings.get') return (await store.load()).settings;
     if (method === 'settings.set') return store.transaction(async state => {
       if (p.studyFolder !== undefined) require('./lib/study-library.cjs').folder(require('./lib/study-library.cjs').data(state),p.studyFolder);
@@ -131,6 +144,21 @@ exports.createPlugin = async ({ workspace }) => {
       const mimeType = ({ pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', epub: 'application/epub+zip', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8' })[doc.format] || require('./lib/av-document.cjs').MIME[doc.format] || 'application/octet-stream';
       return { bytes: await readBounded(file), mimeType };
     },
+    // Resolve an original document reference to its on-disk file so HTTP hosts
+    // can stream PDF/media with Range requests instead of buffering it in RAM.
+    // Virtual and study assets are generated/small and return null so callers
+    // fall back to readAsset.
+    async resolveAssetFile(asset) {
+      if (asset.startsWith('study-card/') || asset.startsWith('study-media/')) return null;
+      const match = /^original\/([0-9a-f-]{36})$/.exec(asset); assert(match, 'SCOPE_DENIED', 'Only stable original document references are exposed.');
+      const state=await store.load(),doc = findDocument(state, match[1]);
+      if (doc.virtual) return null;
+      const file = await safePath(workspace, doc.path);
+      const st = await fs.lstat(file).catch(() => null);
+      assert(st && st.isFile() && !st.isSymbolicLink(), 'NOT_FOUND', 'Document source file does not exist.');
+      const mimeType = ({ pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', epub: 'application/epub+zip', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8' })[doc.format] || require('./lib/av-document.cjs').MIME[doc.format] || 'application/octet-stream';
+      return { filePath: file, size: st.size, mimeType };
+    },
     async subscribe(listener) {
       events.on('change', listener);
       if (!watcher) {
@@ -154,7 +182,7 @@ function meaningfulWorkspaceChange(name) {
   if (!name) return true;
   const normalized = String(name).replaceAll('\\', '/');
   const parts = normalized.split('/').map(require('./lib/safety.cjs').protectedName);
-  if (parts.some(part => part === '.agents-company' || part === '.git')) return false;
+  if (parts.some(part => part === '.aexus-bot' || part === '.git')) return false;
   if (parts.includes('.margin-reader')) return parts.length===2&&parts[0]==='.margin-reader'&&parts[1]==='state.json';
   return true;
 }

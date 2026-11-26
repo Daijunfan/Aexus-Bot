@@ -10,12 +10,15 @@ import {readStore} from './store'
 import {scheduleRequest,scheduleCapabilities} from './scheduler/service'
 import {instant,forecastSchedule} from './scheduler/time'
 import {BUILTIN_PLAN_VIEWS,PLAN_STATES,PLAN_PRIORITIES,PLAN_LAYOUTS,PLAN_LAYOUT_CATALOG,PLAN_RUN_STATES,PLAN_TABLE_PROPERTIES,planState,type PlanView,type PlanViewSpec,type PlanViewOptions,type PlanFilter,type PlanRow,type PlanEmployee,type PlanTimeEvent,type PlanFeedEntry} from '../shared/plan'
+import {computeEventProgress} from '../shared/news-events'
 import type {ScheduledJob,ScheduleRun} from '../shared/scheduler'
 
 const file=join(APP_HOME,'plan-views.json')
 let emit:()=>void=()=>{}
 export const setPlanEmitter=(handler:()=>void)=>{emit=handler}
-const catalog=()=>readJson<PlanView[]>(file,()=>[],value=>Array.isArray(value)&&value.every(view=>typeof view.id==='string'&&view.id.startsWith('pv_')&&typeof view.name==='string'&&PLAN_LAYOUTS.includes(view.layout)&&!!view.owner))
+const isPlanView=(view:any)=>typeof view?.id==='string'&&view.id.startsWith('pv_')&&typeof view.name==='string'&&PLAN_LAYOUTS.includes(view.layout)&&!!view.owner
+const isPlanCatalog=(value:unknown):value is PlanView[]=>Array.isArray(value)&&value.every(isPlanView)
+const catalog=()=>readJson<PlanView[]>(file,()=>[],isPlanCatalog)
 const own=(view:PlanView)=>{const p=requestContext().principal;return isAppAdministrator(p)||p.kind==='agent'&&view.owner?.kind==='agent'&&view.owner.employeeId===p.employeeId}
 function fields(value:Record<string,any>,allowed:string[]){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Expected an object')
@@ -68,12 +71,13 @@ function matches(row:PlanRow,query:PlanFilter,inheritedArchive:PlanFilter['archi
 async function snapshot(){
   const jobs=await scheduleRequest('list',{}) as ScheduledJob[],runs=await scheduleRequest('history',{limit:1000}) as ScheduleRun[]
   const store=readStore()
-  jobs.push(...missionRows().map(mission=>missionPlanRow(mission,store.sessions.find(card=>card.id===mission.employeeIds[0])?.engine??mission.employeeEngines?.[mission.employeeIds[0]]??'codex')))
+  const sessionEngine=new Map(store.sessions.map(card=>[card.id,card.engine]))
+  jobs.push(...missionRows().map(mission=>missionPlanRow(mission,sessionEngine.get(mission.employeeIds[0])??mission.employeeEngines?.[mission.employeeIds[0]]??'codex')))
   const archives=planArchives()
   const people=new Map<string,PlanEmployee>(store.sessions.filter(card=>!card.deleting).map(card=>[card.id,{id:card.id,title:card.title,avatar:card.avatar??(card.engine==='codex'?'robot':'cat'),color:card.color,engine:card.engine,role:card.managementRole??'employee'}]))
   const latest=new Map<string,ScheduleRun>()
   for(const run of runs)if(!latest.has(run.jobId)||run.status==='running')latest.set(run.jobId,run)
-  const rows:PlanRow[]=jobs.map(job=>({...job,archivedAt:job.mission?.archivedAt??archives[job.id],status:planState(job,latest.get(job.id)),lastRun:latest.get(job.id),employee:people.get(job.action.employeeId)??null,assignees:(job.mission?.employeeIds??[job.action.employeeId]).flatMap(id=>people.has(id)?[people.get(id)!]:[]),target:{id:job.action.employeeId,exists:people.has(job.action.employeeId),role:people.get(job.action.employeeId)?.role??null,title:people.get(job.action.employeeId)?.title??null,engine:job.action.engine},timing:{timezone:'timezone' in job.rule?job.rule.timezone:null,kind:job.rule.kind,nextAt:job.nextAt,until:job.until??null,window:job.window??null},...(job.mission?missionCapabilities(job.mission):scheduleCapabilities(job))}))
+  const rows:PlanRow[]=jobs.map(job=>({...job,archivedAt:job.mission?.archivedAt??archives[job.id],status:planState(job,latest.get(job.id)),lastRun:latest.get(job.id),eventProgress:job.rule.kind==='event'?computeEventProgress(job):null,employee:people.get(job.action.employeeId)??null,assignees:(job.mission?.employeeIds??[job.action.employeeId]).flatMap(id=>people.has(id)?[people.get(id)!]:[]),target:{id:job.action.employeeId,exists:people.has(job.action.employeeId),role:people.get(job.action.employeeId)?.role??null,title:people.get(job.action.employeeId)?.title??null,engine:job.action.engine},timing:{timezone:'timezone' in job.rule?job.rule.timezone:null,kind:job.rule.kind,nextAt:job.nextAt,until:job.until??null,window:job.window??null},...(job.mission?missionCapabilities(job.mission):scheduleCapabilities(job))}))
   return {jobs,rows,runs,people,byId:new Map(rows.map(row=>[row.id,row]))}
 }
 function dateRange(args:Record<string,any>,required=false){
@@ -169,7 +173,9 @@ export async function planRequest(method:string,args:Record<string,any>){
     if(!['nextAt','name','updatedAt','priority'].includes(sort)||!['asc','desc'].includes(direction))throw Error('Invalid sort')
     const value=(row:PlanRow)=>sort==='priority'?PLAN_PRIORITIES.indexOf(row.plan?.priority??'normal'):sort==='name'?row.name.toLocaleLowerCase():sort==='updatedAt'?Date.parse(row.updatedAt):row.nextAt?Date.parse(row.nextAt):Number.MAX_SAFE_INTEGER
     all.sort((a,b)=>{const x=value(a),y=value(b);return (typeof x==='string'&&typeof y==='string'?x.localeCompare(y):Number(x)-Number(y))*(direction==='asc'?1:-1)||a.id.localeCompare(b.id)})
-    return {now:new Date().toISOString(),hostTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone,rows:all.slice(offset,offset+limit),total:all.length,offset,hasMore:offset+limit<all.length,counts:Object.fromEntries(PLAN_STATES.map(state=>[state,all.filter(row=>row.status===state).length])),facets:{tags:[...new Set(data.rows.flatMap(row=>row.plan?.tags??[]))].sort()}}
+    const counts=Object.fromEntries(PLAN_STATES.map(state=>[state,0])) as Record<PlanRow['status'],number>
+    for(const row of all)counts[row.status]=(counts[row.status]??0)+1
+    return {now:new Date().toISOString(),hostTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone,rows:all.slice(offset,offset+limit),total:all.length,offset,hasMore:offset+limit<all.length,counts,facets:{tags:[...new Set(data.rows.flatMap(row=>row.plan?.tags??[]))].sort()}}
   }
   if(method==='calendar'||method==='timeline')return temporalView(args,method==='timeline')
   if(method==='analytics'){

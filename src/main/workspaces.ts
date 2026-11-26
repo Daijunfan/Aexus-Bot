@@ -14,7 +14,7 @@ export { employeeDirectoryName as workspaceName } from '../shared/office'
 
 export function centralizedWorkspacesRoot(store?: Pick<Store, 'preferences'>): string {
   const configured = store?.preferences?.employeeWorkspacesRoot?.trim()
-  return resolve(configured || process.env.AGENTS_COMPANY_EMPLOYEE_WORKSPACES || process.env.AGENTS_COMPANY_PROJECTS || join(homedir(), 'Aexus-bot-workspaces'))
+  return resolve(configured || process.env.AEXUS_BOT_EMPLOYEE_WORKSPACES || process.env.AEXUS_BOT_PROJECTS || join(homedir(), 'Aexus-bot-workspaces'))
 }
 
 /** Portable data storage, or a legacy development source marker; never packaged App resources. */
@@ -22,8 +22,8 @@ export function pluginWorkspaceBase(id:string):string {
   const plugin=requirePlugin(id),marker=join(plugin.directory,'source-location.json')
   const source=existsSync(marker)?JSON.parse(readFileSync(marker,'utf8')).source:undefined
   // Valid legacy development markers remain compatible; release packages have none.
-  if(!process.env.AGENTS_COMPANY_WORKSPACES&&typeof source==='string'&&existsSync(source))return join(realpathSync(source),'workspaces')
-  return resolve(process.env.AGENTS_COMPANY_WORKSPACES||join(APP_HOME,'workspaces'),plugin.workspaceDirectory||`${plugin.id}-workspace`)
+  if(!process.env.AEXUS_BOT_WORKSPACES&&typeof source==='string'&&existsSync(source))return join(realpathSync(source),'workspaces')
+  return resolve(process.env.AEXUS_BOT_WORKSPACES||join(APP_HOME,'workspaces'),plugin.workspaceDirectory||`${plugin.id}-workspace`)
 }
 
 /** Collection views are an explicit plugin capability, not an ID-specific host branch. */
@@ -35,12 +35,12 @@ export function defaultPluginWorkspace(id:string):string {
 /** Previous direct-plugin workspace, retained so the first open can import its files. */
 export function legacyPluginWorkspace(id:string):string {
   const plugin=requirePlugin(id)
-  return join(process.env.AGENTS_COMPANY_WORKSPACES||join(homedir(),'develop','Agents-company-workspace'),plugin.workspaceDirectory||`${plugin.id}-workspace`)
+  return join(process.env.AEXUS_BOT_WORKSPACES||join(homedir(),'develop','Aexus-bot-workspace'),plugin.workspaceDirectory||`${plugin.id}-workspace`)
 }
 
-export function inside(root: string, path: string): boolean {
-  const part = relative(root, path)
-  return !!part && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+import { isInside } from './fs/path-guard'
+export function inside(root: string, candidate: string): boolean {
+  return isInside(root, candidate)
 }
 
 export function employeeRoot(store:Store,card:Partial<StoredSession>){
@@ -50,50 +50,160 @@ export function employeeRoot(store:Store,card:Partial<StoredSession>){
   return centralizedWorkspacesRoot(store)
 }
 
+const WORKSPACE_PATH_CACHE_TTL_MS = 1500
+const WORKSPACE_STATUSES_TTL_MS = 1000
+const dirProbeCache = new Map<string, { at: number; realpath: string }>()
+let workspacePathEpoch = 0
+const workspaceStatusesCache = new WeakMap<object, { at: number; epoch: number; root: string; result: StoredSession[] }>()
+
+export function invalidateWorkspacePathCache(target?: string): void {
+  workspacePathEpoch++
+  if (!target) {
+    dirProbeCache.clear()
+    return
+  }
+  const resolvedTarget = resolve(target)
+  const targets = new Set<string>([resolvedTarget])
+  try {
+    let ancestor = resolvedTarget
+    while (!existsSync(ancestor)) {
+      const next = dirname(ancestor)
+      if (next === ancestor) break
+      ancestor = next
+    }
+    if (existsSync(ancestor)) {
+      const realAncestor = realpathSync(ancestor)
+      const canonicalTarget = ancestor === resolvedTarget ? realAncestor : resolve(realAncestor, relative(ancestor, resolvedTarget))
+      targets.add(canonicalTarget)
+    }
+  } catch {
+    /* Best-effort canonical resolution when target or ancestor was concurrently removed. */
+  }
+  const parents = new Set<string>()
+  for (const t of targets) {
+    parents.add(dirname(t))
+  }
+  const matchesTargetOrChild = (candidate: string): boolean => {
+    if (parents.has(candidate)) return true
+    for (const t of targets) {
+      const prefix = t.endsWith(sep) ? t : t + sep
+      if (candidate === t || candidate.startsWith(prefix)) return true
+    }
+    return false
+  }
+  for (const [key, entry] of [...dirProbeCache.entries()]) {
+    if (matchesTargetOrChild(key) || matchesTargetOrChild(entry.realpath)) {
+      dirProbeCache.delete(key)
+    }
+  }
+}
+
+function probeDirCached(rawPath: string): string | null {
+  const key = resolve(rawPath)
+  const now = Date.now()
+  const cached = dirProbeCache.get(key)
+  if (cached && now - cached.at < WORKSPACE_PATH_CACHE_TTL_MS) return cached.realpath
+  dirProbeCache.delete(key)
+  try {
+    if (!existsSync(key)) return null
+    const real = realpathSync(key)
+    if (!statSync(real).isDirectory()) return null
+    if (dirProbeCache.size >= 4096) dirProbeCache.clear()
+    dirProbeCache.set(key, { at: now, realpath: real })
+    return real
+  } catch {
+    return null
+  }
+}
+
 export function localDirectory(path: string,create:boolean|'preview'=false,pluginWorkspace=false): string {
   if (!path || !isAbsolute(path)) throw new Error('请选择已存在的绝对路径文件夹')
-  let ancestor=resolve(path);while(!existsSync(ancestor))ancestor=dirname(ancestor)
-  if(!statSync(ancestor).isDirectory())throw new Error('工作根目录必须是文件夹')
-  const root=resolve(realpathSync(ancestor),relative(ancestor,resolve(path)))
-  const appHome = existsSync(APP_HOME) ? realpathSync(APP_HOME) : resolve(APP_HOME)
+  const resolvedPath = resolve(path)
+  const directReal = probeDirCached(resolvedPath)
+  let root: string
+  if (directReal !== null) {
+    root = directReal
+  } else {
+    let ancestor = resolvedPath
+    while (!existsSync(ancestor)) ancestor = dirname(ancestor)
+    if (!statSync(ancestor).isDirectory()) throw new Error('工作根目录必须是文件夹')
+    root = resolve(realpathSync(ancestor), relative(ancestor, resolvedPath))
+  }
+  const appHome = probeDirCached(APP_HOME) ?? (existsSync(APP_HOME) ? realpathSync(APP_HOME) : resolve(APP_HOME))
   if ((root === appHome || inside(appHome, root))&&!pluginWorkspace) throw new Error('请选择应用数据目录以外的文件夹')
   if(create==='preview')return root
-  if(create)mkdirSync(root,{recursive:true})
-  if(!existsSync(root))throw new Error('目标目录不存在，请选择已有文件夹或允许创建目录')
+  if(create){mkdirSync(root,{recursive:true});invalidateWorkspacePathCache(root)}
+  if(directReal === null && !existsSync(root))throw new Error('目标目录不存在，请选择已有文件夹或允许创建目录')
   return root
 }
 
-export function employeeWorkspace(store: Store, input: string, id?: string, create: boolean | 'preview' = false, directoryMode?: 'create'|'existing'): string {
-  const existing=id?store.sessions.find(card=>card.id===id):undefined
+export function employeeWorkspace(
+  store: Store,
+  input: string,
+  id?: string,
+  create: boolean | 'preview' = false,
+  directoryMode?: 'create'|'existing',
+  canonicalCache?: Map<string, string>,
+  ownerByCanonicalCwd?: Map<string, string | 'multiple'>,
+  existingCard?: StoredSession,
+): string {
+  const existing = existingCard ?? (id ? store.sessions.find((card) => card.id === id) : undefined)
   const config=existing?employeeSettings(store,existing):{mode:'build' as const}
   if(config.mode==='cloud')return cloudDirectory(config,input)
   const work=config.mode==='work'
   const base=centralizedWorkspacesRoot(store),root=work?(existing?.pluginId?defaultPluginWorkspace(existing.pluginId):dirname(existing?.cwd??base)):base
   if (!input?.trim()) throw new Error('请选择员工的工作文件夹')
   const target = resolve(root, input)
-  let ancestor = target
-  while (!existsSync(ancestor)) ancestor = dirname(ancestor)
-  const actualAncestor = realpathSync(ancestor)
-  if(!statSync(actualAncestor).isDirectory()) throw new Error('员工工作空间必须是文件夹')
-  const prospective=resolve(actualAncestor,relative(ancestor,target))
-  const canonical=(value:string)=>existsSync(value)?realpathSync(value):resolve(value)
+  let targetReal = !directoryMode && !create ? probeDirCached(target) : null
+  let prospective: string
+  if (targetReal !== null) {
+    prospective = targetReal
+  } else {
+    let ancestor = target
+    while (!existsSync(ancestor)) ancestor = dirname(ancestor)
+    const actualAncestor = probeDirCached(ancestor) ?? realpathSync(ancestor)
+    if (probeDirCached(actualAncestor) === null && !statSync(actualAncestor).isDirectory()) throw new Error('员工工作空间必须是文件夹')
+    prospective = ancestor === target ? actualAncestor : resolve(actualAncestor, relative(ancestor, target))
+  }
+  const canonical=(value:string)=>{
+    let cached=canonicalCache?.get(value)
+    if(cached!==undefined)return cached
+    const dirHit=probeDirCached(value)
+    cached=dirHit!==null?dirHit:(existsSync(value)?realpathSync(value):resolve(value))
+    canonicalCache?.set(value,cached)
+    return cached
+  }
   const appHome=canonical(APP_HOME),userHome=canonical(homedir()),central=canonical(base),sourceRoot=canonical(applicationRoot())
   if(work&&existing?.pluginId&&prospective!==root&&!inside(pluginWorkspaceBase(existing.pluginId),prospective))throw new Error('工作目录超出插件工作区范围')
   if((prospective===appHome||inside(appHome,prospective))&&!(work&&existing?.pluginId&&inside(pluginWorkspaceBase(existing.pluginId),prospective))) throw new Error('员工工作空间不能使用应用数据目录')
   if(prospective===parse(prospective).root||prospective===userHome||prospective===central||prospective===sourceRoot||inside(sourceRoot,prospective)) throw new Error('员工必须使用独立的专属工作子目录')
-  for (const card of store.sessions) {
-    if (card.id === id||card.deleting||employeeSettings(store,card).mode==='cloud') continue
-    const other = canonical(card.cwd)
-    if (other===prospective) throw new Error('一个工作文件夹只能对应一名员工，请更换文件夹名称或选择其他目录')
+  if (ownerByCanonicalCwd) {
+    const owner = ownerByCanonicalCwd.get(prospective)
+    if (owner !== undefined && owner !== id) {
+      throw new Error('一个工作文件夹只能对应一名员工，请更换文件夹名称或选择其他目录')
+    }
+  } else {
+    for (const card of store.sessions) {
+      if (card.id === id||card.deleting||employeeSettings(store,card).mode==='cloud') continue
+      const other = canonical(card.cwd)
+      if (other===prospective) throw new Error('一个工作文件夹只能对应一名员工，请更换文件夹名称或选择其他目录')
+    }
   }
   if(directoryMode&&!['create','existing'].includes(directoryMode))throw new Error('目录方式必须为 create 或 existing')
   if(directoryMode==='create'&&existsSync(target))throw new Error('这个文件夹已存在，请更换文件夹名称或选择“绑定已有文件夹”')
   if(directoryMode==='existing'&&!existsSync(target))throw new Error('所选文件夹不存在，请绑定已有文件夹或选择默认生成')
   if(create==='preview')return prospective
-  if (create) mkdirSync(target, { recursive: true })
-  if(!existsSync(target))throw new Error('员工工作目录已不存在，请在员工资料中重新选择目录')
-  const cwd = realpathSync(target)
-  if(!statSync(cwd).isDirectory()) throw new Error('工作空间必须是真实文件夹')
+  if (create) {
+    mkdirSync(target, { recursive: true })
+    invalidateWorkspacePathCache(target)
+    targetReal = null
+  }
+  const cwd = targetReal ?? probeDirCached(target) ?? (() => {
+    if(!existsSync(target))throw new Error('员工工作目录已不存在，请在员工资料中重新选择目录')
+    const resolvedCwd = realpathSync(target)
+    if(!statSync(resolvedCwd).isDirectory()) throw new Error('工作空间必须是真实文件夹')
+    return resolvedCwd
+  })()
   if((cwd===appHome||inside(appHome,cwd))&&!(work&&existing?.pluginId&&inside(pluginWorkspaceBase(existing.pluginId),cwd))) throw new Error('员工工作空间不能使用应用数据目录')
   return cwd
 }
@@ -110,10 +220,46 @@ export function cloudDirectory(settings:TeamSettings,input:string):string {
   return target
 }
 export function cloudRelative(settings:TeamSettings,input:string){const paths=settings.remote?.os==='windows'?win32:posix;return paths.relative(settings.remote!.directory,cloudDirectory(settings,input)).split(paths.sep).join('/')||'.'}
-export function workspaceStatus(store: Store, card: StoredSession): StoredSession {
+export function workspaceStatus(
+  store: Store,
+  card: StoredSession,
+  canonicalCache?: Map<string, string>,
+  ownerByCanonicalCwd?: Map<string, string | 'multiple'>,
+): StoredSession {
   const resolved=executionEmployee(store,card)
-  try { employeeWorkspace(store,card.cwd,card.id); return {...resolved,workspaceError:undefined} }
+  try { employeeWorkspace(store,card.cwd,card.id,false,undefined,canonicalCache,ownerByCanonicalCwd,card); return {...resolved,workspaceError:undefined} }
   catch(error){return {...resolved,workspaceError:error instanceof Error?error.message:String(error)}}
+}
+export function workspaceStatuses(store: Store): StoredSession[] {
+  const root = centralizedWorkspacesRoot(store)
+  const now = Date.now()
+  if (Object.isFrozen(store)) {
+    const cached = workspaceStatusesCache.get(store)
+    if (cached && cached.epoch === workspacePathEpoch && cached.root === root && now - cached.at < WORKSPACE_STATUSES_TTL_MS) {
+      return cached.result.slice()
+    }
+  }
+  const canonicalCache = new Map<string, string>()
+  const canonical = (value: string) => {
+    let hit = canonicalCache.get(value)
+    if (hit !== undefined) return hit
+    const dirHit = probeDirCached(value)
+    hit = dirHit !== null ? dirHit : (existsSync(value) ? realpathSync(value) : resolve(value))
+    canonicalCache.set(value, hit)
+    return hit
+  }
+  const ownerByCanonicalCwd = new Map<string, string | 'multiple'>()
+  for (const card of store.sessions) {
+    if (card.deleting || employeeSettings(store, card).mode === 'cloud') continue
+    const other = canonical(card.cwd)
+    const prev = ownerByCanonicalCwd.get(other)
+    ownerByCanonicalCwd.set(other, prev === undefined || prev === card.id ? card.id : 'multiple')
+  }
+  const result = store.sessions.map((card) => workspaceStatus(store, card, canonicalCache, ownerByCanonicalCwd))
+  if (Object.isFrozen(store)) {
+    workspaceStatusesCache.set(store, { at: now, epoch: workspacePathEpoch, root, result })
+  }
+  return result
 }
 
 /** Creation defaults to <workspacesRoot>/<name>; explicit folderName or bind remains supported. */

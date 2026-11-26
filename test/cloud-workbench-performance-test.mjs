@@ -9,8 +9,8 @@ import {promisify} from 'node:util'
 import {sshFixture} from './fixtures/cloud-workbench.mjs'
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),run=promisify(execFile)
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'cloud-perf-')),bin=path.join(temp,'bin');sshFixture(bin)
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_HIDDEN:'1',PATH:bin+path.delimiter+process.env.PATH};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow()
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_HIDDEN:'1',PATH:bin+path.delimiter+process.env.PATH};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow()
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:20000})).stdout);assert.ok(r.ok,r.error);return r.data}
 try{
  await page.locator('.infinite-canvas').waitFor();const host=await cli('host','create','--data',JSON.stringify({name:'Performance fixture',host:'fixture',os:'linux',defaultDirectory:temp}))

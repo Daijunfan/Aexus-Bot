@@ -10,10 +10,13 @@ parentPort!.on('message',({id,operation,args})=>{
    case 'search':setMessageScope(args.ids,args.preferences);result=searchMessageIndex(args.options);break
    case 'gallery':setMessageScope(args.ids,args.preferences);result=galleryMessageIndex(args.options);break
    case 'remove':removeIndexedConversation(args.id);break
-   case 'close':closeMessageIndex();break
+   case 'close':closeMessageIndex();result={closed:true};break
    default:throw Error('Unknown message index operation')
   }
   parentPort!.postMessage({id,result})
   if(operation==='close')parentPort!.close()
- }catch(error){parentPort!.postMessage({id,error:(error as Error).message})}
+ }catch(error){
+  parentPort!.postMessage({id,error:(error as Error).message})
+  if(operation==='close')try{parentPort!.close()}catch{}
+ }
 })

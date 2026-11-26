@@ -1,7 +1,11 @@
 import { AppSelect } from '../components/AppSelect';
-import { ButtonControl } from '../actions/Buttons';
+import { missionLocale, mt, useI18n } from '../i18nCatalog';
 import { MousePointer2 } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
+
+const LazyButtonControl = lazy(() =>
+  import('../actions/ButtonControl').then((m) => ({ default: m.ButtonControl })),
+);
 import {
   Type,
   Hash,
@@ -15,6 +19,7 @@ import {
   ArrowUpRight,
   Plus,
   CircleDashed,
+  CircleAlert,
   Users,
   Paperclip,
   Mail,
@@ -42,39 +47,80 @@ import {
 import { PeoplePicker, PersonBadge } from './PeoplePicker';
 import { FilesPicker } from './FilesPicker';
 
-export const propertyTypes: { type: PropertyType; label: string; icon: typeof Type }[] = [
-  { type: 'text', label: '文本', icon: Type },
-  { type: 'number', label: '数字', icon: Hash },
-  { type: 'select', label: '单选', icon: Circle },
-  { type: 'status', label: '状态', icon: CircleDashed },
-  { type: 'multiSelect', label: '多选', icon: Tags },
-  { type: 'date', label: '日期', icon: Calendar },
-  { type: 'checkbox', label: '复选框', icon: CheckSquare },
-  { type: 'url', label: '链接', icon: Link },
-  { type: 'email', label: '邮箱', icon: Mail },
-  { type: 'phone', label: '电话', icon: Phone },
-  { type: 'person', label: '人员', icon: Users },
-  { type: 'files', label: '文件与媒体', icon: Paperclip },
-  { type: 'createdTime', label: '创建时间', icon: Clock },
-  { type: 'editedTime', label: '最后编辑时间', icon: Clock },
-  { type: 'createdBy', label: '创建者', icon: UserRound },
-  { type: 'editedBy', label: '最后编辑者', icon: UserRound },
-  { type: 'uniqueId', label: '唯一编号', icon: Hash },
-  { type: 'relation', label: '关联', icon: ArrowUpRight },
-  { type: 'rollup', label: '汇总', icon: Hash },
-  { type: 'button', label: '按钮', icon: MousePointer2 },
-  { type: 'formula', label: '公式', icon: Hash },
+const locale = missionLocale;
+
+const propertyTypeNames: Record<PropertyType, [string, string]> = {
+  text: ['Text', '文本'],
+  number: ['Number', '数字'],
+  select: ['Select', '单选'],
+  status: ['Status', '状态'],
+  multiSelect: ['Multi-select', '多选'],
+  date: ['Date', '日期'],
+  checkbox: ['Checkbox', '复选框'],
+  url: ['URL', '链接'],
+  email: ['Email', '邮箱'],
+  phone: ['Phone', '电话'],
+  person: ['People', '人员'],
+  files: ['Files & media', '文件与媒体'],
+  createdTime: ['Created time', '创建时间'],
+  editedTime: ['Last edited time', '最后编辑时间'],
+  createdBy: ['Created by', '创建者'],
+  editedBy: ['Last edited by', '最后编辑者'],
+  uniqueId: ['Unique ID', '唯一编号'],
+  relation: ['Relation', '关联'],
+  rollup: ['Rollup', '汇总'],
+  button: ['Button', '按钮'],
+  formula: ['Formula', '公式'],
+};
+const propertyTypeLabel = (type: PropertyType) => mt(propertyTypeNames[type][0], propertyTypeNames[type][1]);
+const statusGroupLabel = (group: StatusGroup) =>
+  mt(({ todo: 'Not started', doing: 'In progress', done: 'Done' } as Record<StatusGroup, string>)[group], statusGroupNames[group]);
+const colorLabels: Record<string, [string, string]> = {
+  gray: ['Gray', '灰'],
+  brown: ['Brown', '棕'],
+  orange: ['Orange', '橙'],
+  yellow: ['Yellow', '黄'],
+  green: ['Green', '绿'],
+  blue: ['Blue', '蓝'],
+  purple: ['Purple', '紫'],
+  pink: ['Pink', '粉'],
+  red: ['Red', '红'],
+};
+
+export const propertyTypes: { type: PropertyType; readonly label: string; icon: typeof Type }[] = [
+  { type: 'text', get label() { return propertyTypeLabel('text'); }, icon: Type },
+  { type: 'number', get label() { return propertyTypeLabel('number'); }, icon: Hash },
+  { type: 'select', get label() { return propertyTypeLabel('select'); }, icon: Circle },
+  { type: 'status', get label() { return propertyTypeLabel('status'); }, icon: CircleDashed },
+  { type: 'multiSelect', get label() { return propertyTypeLabel('multiSelect'); }, icon: Tags },
+  { type: 'date', get label() { return propertyTypeLabel('date'); }, icon: Calendar },
+  { type: 'checkbox', get label() { return propertyTypeLabel('checkbox'); }, icon: CheckSquare },
+  { type: 'url', get label() { return propertyTypeLabel('url'); }, icon: Link },
+  { type: 'email', get label() { return propertyTypeLabel('email'); }, icon: Mail },
+  { type: 'phone', get label() { return propertyTypeLabel('phone'); }, icon: Phone },
+  { type: 'person', get label() { return propertyTypeLabel('person'); }, icon: Users },
+  { type: 'files', get label() { return propertyTypeLabel('files'); }, icon: Paperclip },
+  { type: 'createdTime', get label() { return propertyTypeLabel('createdTime'); }, icon: Clock },
+  { type: 'editedTime', get label() { return propertyTypeLabel('editedTime'); }, icon: Clock },
+  { type: 'createdBy', get label() { return propertyTypeLabel('createdBy'); }, icon: UserRound },
+  { type: 'editedBy', get label() { return propertyTypeLabel('editedBy'); }, icon: UserRound },
+  { type: 'uniqueId', get label() { return propertyTypeLabel('uniqueId'); }, icon: Hash },
+  { type: 'relation', get label() { return propertyTypeLabel('relation'); }, icon: ArrowUpRight },
+  { type: 'rollup', get label() { return propertyTypeLabel('rollup'); }, icon: Hash },
+  { type: 'button', get label() { return propertyTypeLabel('button'); }, icon: MousePointer2 },
+  { type: 'formula', get label() { return propertyTypeLabel('formula'); }, icon: Hash },
 ];
 export function PropertyIcon({ type }: { type: PropertyType }) {
   const Icon = propertyTypes.find((p) => p.type === type)?.icon || Type;
   return <Icon size={15} />;
 }
 export function tagTone(value: string, index = 0) {
-  if (['已完成', '完成', 'Done', '低'].includes(value)) return 'green';
-  if (['进行中', 'In progress', '工作'].includes(value)) return 'blue';
-  if (['高', '紧急'].includes(value)) return 'red';
+  if (['已完成', '完成', 'Done', 'Completed', '低', 'Low'].includes(value)) return 'green';
+  if (['进行中', 'In progress', 'Running', 'Scheduled', '工作', '已排期'].includes(value)) return 'blue';
+  if (['高', '紧急', 'High', 'Urgent'].includes(value)) return 'red';
   if (['未开始', 'Not started'].includes(value)) return 'gray';
-  if (value === '中') return 'yellow';
+  if (['已暂停', 'Paused', '中', 'Medium'].includes(value)) return 'yellow';
+  if (['监督', 'Supervised'].includes(value)) return 'purple';
   return ['purple', 'orange', 'pink', 'blue', 'green', 'yellow'][index % 6];
 }
 export function optionTone(value: string, column?: Property, options = column?.options || []): string {
@@ -97,7 +143,8 @@ export function Tag({
   const color = optionTone(value, column, options);
   return (
     <span className={`tag tag-${color} ${group ? 'status-tag' : ''}`}>
-      {group && <i className={`status-dot status-${group}`} />} {value}
+      {group && <i className={`status-dot status-${group}`} />}
+      <span className="tag-label">{value}</span>
     </span>
   );
 }
@@ -115,21 +162,18 @@ export function PropertyValue({
   wrap?: boolean;
   onOptionsChange?: (options: string[]) => void;
 }) {
-  const { patch, workspace, navigate, create, command, notify } = useWorkspace();
+  useI18n();
+  const { patch, workspace, navigate, create, runCommand, notify } = useWorkspace();
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState('');
   const value = page.values[column.id];
   const change = (next: Page['values'][string]) => {
     if (column.system && !page.templateFor) {
-      try {
-        command('relation.set', {
-          pageId: page.id,
-          propertyId: column.id,
-          ids: Array.isArray(next) ? next : next ? [String(next)] : [],
-        });
-      } catch (error) {
-        notify(error instanceof Error ? error.message : String(error));
-      }
+      void runCommand('relation.set', {
+        pageId: page.id,
+        propertyId: column.id,
+        ids: Array.isArray(next) ? next : next ? [String(next)] : [],
+      }).catch((error) => notify(error instanceof Error ? error.message : String(error)));
     } else {
       patch(page.id, { values: { ...page.values, [column.id]: next } });
     }
@@ -150,26 +194,38 @@ export function PropertyValue({
     const person =
       column.type === 'createdBy' ? page.createdBy : column.type === 'editedBy' ? page.editedBy : undefined;
     return (
-      <span className="property-computed" aria-label={column.name} title="由系统自动填写">
+      <span className="property-computed" aria-label={column.name} title={mt('Filled automatically by the system', '由系统自动填写')}>
         {person ? (
           <PersonBadge person={person} />
         ) : column.type === 'createdTime' || column.type === 'editedTime' ? (
-          new Date(column.type === 'createdTime' ? page.createdAt : page.updatedAt).toLocaleString('zh-CN')
+          new Date(column.type === 'createdTime' ? page.createdAt : page.updatedAt).toLocaleString(locale())
         ) : (
-          String(readProperty(page, column, workspace!.pages) || '空')
+          String(readProperty(page, column, workspace!.pages) || mt('Empty', '空'))
         )}
       </span>
     );
   }
-  if (column.type === 'button')
+  if (column.type === 'button') {
+    const buttonCfg = column.button || { label: column.name, actions: [] };
     return (
-      <ButtonControl
-        pageId={page.id}
-        propertyId={column.id}
-        config={column.button || { label: column.name, actions: [] }}
-        disabled={disabled}
-      />
+      <Suspense
+        fallback={
+          <div className="note-action-button">
+            <button type="button" className="button-main" disabled>
+              {buttonCfg.label || mt('Button', '按钮')}
+            </button>
+          </div>
+        }
+      >
+        <LazyButtonControl
+          pageId={page.id}
+          propertyId={column.id}
+          config={buttonCfg}
+          disabled={disabled}
+        />
+      </Suspense>
     );
+  }
   if (column.type === 'date')
     return (
       <DateInput
@@ -192,12 +248,14 @@ export function PropertyValue({
           column.type === 'rollup' &&
           column.calculation?.startsWith('percent_') &&
           typeof result.value === 'number' ? (
-            `${result.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`
+            `${result.value.toLocaleString(locale(), { maximumFractionDigits: 2 })}%`
           ) : (
             <FormulaResult value={result.value} />
           )
         ) : (
-          `⚠ ${result.error}`
+          <>
+            <CircleAlert size={13} aria-hidden="true" /> {result.error}
+          </>
         )}
       </span>
     );
@@ -205,7 +263,9 @@ export function PropertyValue({
   if (column.type === 'relation') {
     const ids = relationIds(page, column, workspace!.pages);
     const index = pageIndex(workspace!.pages);
-    const related = ids.map(id => index.get(id)!);
+    const related = ids
+      .map((id) => index.get(id))
+      .filter((p): p is Page => Boolean(p && !p.trashedAt));
     const choices = picker ? workspace!.pages.filter(
       (p) =>
         p.parentId === column.relationTo &&
@@ -228,7 +288,7 @@ export function PropertyValue({
         {related.map((p) => (
           <button className="relation-link" key={p.id} onClick={() => navigate(p.id)}>
             <PageIcon icon={p.icon} size={13} />
-            {p.title || '无标题'}
+            {p.title || mt('Untitled', '无标题')}
           </button>
         ))}
         <button
@@ -241,16 +301,17 @@ export function PropertyValue({
             setQuery('');
           }}
         >
-          {related.length ? <Plus size={13} /> : '空'}
+          {related.length ? <Plus size={13} /> : mt('Empty', '空')}
         </button>
         {picker && (
           <Popover {...picker} onClose={() => setPicker(null)} width={310}>
             <div className="picker-heading">
-              关联到 {workspace!.pages.find((p) => p.id === column.relationTo)?.title || '数据库'}
+              {mt(`Relate to ${workspace!.pages.find((p) => p.id === column.relationTo)?.title || 'Database'}`,
+                `关联到 ${workspace!.pages.find((p) => p.id === column.relationTo)?.title || '数据库'}`)}
             </div>
             <input
               className="menu-search"
-              placeholder="搜索关联页面…"
+              placeholder={mt('Search related pages…', '搜索关联页面…')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -261,7 +322,7 @@ export function PropertyValue({
                 icon={<PageIcon icon={p.icon} size={15} />}
                 onClick={() => select(p.id)}
               >
-                {p.title || '无标题'}
+                {p.title || mt('Untitled', '无标题')}
               </MenuItem>
             ))}
             {query.trim() && column.relationTo && (
@@ -273,7 +334,7 @@ export function PropertyValue({
                   setQuery('');
                 }}
               >
-                新建「{query.trim()}」
+                {mt(`New “${query.trim()}”`, `新建「${query.trim()}」`)}
               </MenuItem>
             )}
             <div className="menu-divider" />
@@ -283,7 +344,7 @@ export function PropertyValue({
                 setPicker(null);
               }}
             >
-              清空关联
+              {mt('Clear relation', '清空关联')}
             </MenuItem>
           </Popover>
         )}
@@ -315,6 +376,43 @@ export function PropertyValue({
         setPicker(null);
       }
     };
+    const createOption = async () => {
+      const name = query.trim();
+      if (!name) return;
+      if (column.type === 'status') {
+        // Status options live in status groups, so create them through the
+        // single writer instead of patching the flat option list locally.
+        const targetDbId = page.parentId || page.templateFor;
+        const owner =
+          workspace!.pages.find(
+            (candidate) =>
+              candidate.id === targetDbId &&
+              !candidate.trashedAt &&
+              candidate.database?.columns.some((c) => c.id === column.id),
+          ) ||
+          workspace!.pages.find(
+            (candidate) =>
+              !candidate.trashedAt && candidate.database?.columns.some((c) => c.id === column.id),
+          );
+        if (!owner?.database) return;
+        try {
+          await runCommand('property.update', {
+            databaseId: owner.id,
+            propertyId: column.id,
+            optionEdit: { kind: 'create', name, color: 'gray', bucket: 'todo' },
+          });
+          choose(name);
+          setQuery('');
+        } catch (error) {
+          notify(error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+      if (!onOptionsChange) return;
+      onOptionsChange([...(column.options || []), name]);
+      choose(name);
+      setQuery('');
+    };
     return (
       <>
         <button
@@ -332,20 +430,20 @@ export function PropertyValue({
               <Tag key={option} value={option} options={column.options} column={column} />
             ))
           ) : (
-            <span className="property-empty">空</span>
+            <span className="property-empty">{mt('Empty', '空')}</span>
           )}
         </button>
         {picker && (
           <Popover {...picker} onClose={() => setPicker(null)}>
             <input
               className="menu-search"
-              placeholder="选择或创建选项…"
+              placeholder={mt('Select or create an option…', '选择或创建选项…')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
             {(column.type === 'status' ? statusGroupOrder : [undefined]).map((group) => (
               <div key={group || 'options'}>
-                {group && <div className="picker-heading">{statusGroupNames[group]}</div>}
+                {group && <div className="picker-heading">{statusGroupLabel(group)}</div>}
                 {(group ? column.statusGroups?.[group] || [] : column.options || [])
                   .filter((o) => o.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
                   .map((option) => (
@@ -355,33 +453,24 @@ export function PropertyValue({
                   ))}
               </div>
             ))}
-            {column.type !== 'status' &&
-              query.trim() &&
+            {query.trim() &&
               !column.options?.includes(query.trim()) &&
-              onOptionsChange && (
-                <MenuItem
-                  icon={<Plus size={14} />}
-                  onClick={() => {
-                    onOptionsChange([...(column.options || []), query.trim()]);
-                    choose(query.trim());
-                    setQuery('');
-                  }}
-                >
-                  创建「{query.trim()}」
+              (column.type === 'status' || onOptionsChange) && (
+                <MenuItem icon={<Plus size={14} />} onClick={createOption}>
+                  {mt(`Create “${query.trim()}”`, `创建「${query.trim()}」`)}
                 </MenuItem>
               )}
             <div className="menu-divider" />
-            {column.type !== 'status' && (
-              <MenuItem
-                icon={<X size={14} />}
-                onClick={() => {
-                  change(column.type === 'multiSelect' ? [] : '');
-                  setPicker(null);
-                }}
-              >
-                清空
-              </MenuItem>
-            )}
+            <MenuItem
+              icon={<X size={14} />}
+              disabled={!selected.length}
+              onClick={() => {
+                change(column.type === 'multiSelect' ? [] : '');
+                setPicker(null);
+              }}
+            >
+              {mt('Clear', '清空')}
+            </MenuItem>
           </Popover>
         )}
       </>
@@ -393,7 +482,7 @@ export function PropertyValue({
         <input
           className="property-input"
           aria-label={column.name}
-          placeholder="空"
+          placeholder={mt('Empty', '空')}
           disabled={disabled}
           type={column.type === 'email' ? 'email' : column.type === 'phone' ? 'tel' : 'text'}
           value={String(value || '')}
@@ -401,7 +490,7 @@ export function PropertyValue({
         />
         {value && (
           <button
-            aria-label={`打开${column.name}`}
+            aria-label={mt(`Open ${column.name}`, `打开${column.name}`)}
             type="button"
             onClick={() => {
               const url =
@@ -425,7 +514,7 @@ export function PropertyValue({
       aria-label={column.name}
       rows={1}
       style={{ fieldSizing: 'content', resize: 'none', display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-      placeholder="空"
+      placeholder={mt('Empty', '空')}
       disabled={disabled}
       value={typeof value === 'string' ? value : ''}
       onChange={(event) => change(event.target.value)}
@@ -435,7 +524,7 @@ export function PropertyValue({
       className="property-input"
       aria-label={column.name}
       type={column.type === 'number' ? 'number' : 'text'}
-      placeholder="空"
+      placeholder={mt('Empty', '空')}
       disabled={disabled}
       value={typeof value === 'string' || typeof value === 'number' ? value : ''}
       onChange={(e) =>
@@ -454,10 +543,11 @@ export function PropertyEditor({
 }: {
   column: Property;
   page: Page;
-  onSave: (p: Property, renames?: Record<string, string>) => void | boolean;
-  onDelete?: () => void | boolean;
+  onSave: (p: Property, renames?: Record<string, string>) => void | boolean | Promise<void | boolean>;
+  onDelete?: () => void | boolean | Promise<void | boolean>;
   onClose: () => void;
 }) {
+  useI18n();
   const { workspace, setModal } = useWorkspace();
   const [formula, setFormula] = useState(column.formula || '');
   const [editingFormula, setEditingFormula] = useState(false);
@@ -495,10 +585,10 @@ export function PropertyEditor({
   const target = workspace!.pages.find((p) => p.id === targetId);
   return (
     <>
-      <Modal title="编辑属性" onClose={onClose} className="property-modal">
+      <Modal title={mt('Edit property', '编辑属性')} onClose={onClose} className="property-modal">
         <form
           className="modal-body"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             const renames = Object.fromEntries(
               optionRows
@@ -506,10 +596,10 @@ export function PropertyEditor({
                 .map((row) => [row.original, row.name.trim()]),
             );
             const names = optionRows.map((row) => row.name.trim()).filter(Boolean);
-            const saved = onSave(
+            const saved = await onSave(
               {
                 ...column,
-                name: name.trim() || '属性',
+                name: name.trim() || mt('Property', '属性'),
                 type,
                 options: names,
                 optionColors: Object.fromEntries(optionRows.map((row) => [row.name.trim(), row.color])),
@@ -543,13 +633,13 @@ export function PropertyEditor({
           }}
         >
           <label className="field-label">
-            属性名称
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="属性名称" />
+            {mt('Property name', '属性名称')}
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={mt('Property name', '属性名称')} />
           </label>
           <label className="field-label">
-            属性类型
+            {mt('Property type', '属性类型')}
             <AppSelect
-              aria-label="属性类型"
+              aria-label={mt('Property type', '属性类型')}
               disabled={!!column.system}
               value={type}
               onChange={(e) => {
@@ -569,20 +659,20 @@ export function PropertyEditor({
             >
               {propertyTypes.map((p) => (
                 <option key={p.type} value={p.type}>
-                  {p.label}
+                  {propertyTypeLabel(p.type)}
                 </option>
               ))}
             </AppSelect>
           </label>
           {['select', 'multiSelect', 'status'].includes(type) && (
             <div className="option-settings">
-              <label className="field-label">{type === 'status' ? '状态选项与分组' : '选项与颜色'}</label>
+              <label className="field-label">{type === 'status' ? mt('Status options and groups', '状态选项与分组') : mt('Options and colors', '选项与颜色')}</label>
               {optionRows.map((row, index) => (
                 <div className="option-setting-row" key={row.id}>
                   <input
-                    aria-label={`选项名称 ${index + 1}`}
+                    aria-label={mt(`Option name ${index + 1}`, `选项名称 ${index + 1}`)}
                     value={row.name}
-                    placeholder="选项名称"
+                    placeholder={mt('Option name', '选项名称')}
                     onChange={(event) =>
                       setOptionRows(
                         optionRows.map((value) =>
@@ -593,7 +683,7 @@ export function PropertyEditor({
                   />
                   {type === 'status' && (
                     <AppSelect
-                      aria-label={`状态分组 ${index + 1}`}
+                      aria-label={mt(`Status group ${index + 1}`, `状态分组 ${index + 1}`)}
                       value={row.group}
                       onChange={(event) =>
                         setOptionRows(
@@ -607,13 +697,13 @@ export function PropertyEditor({
                     >
                       {statusGroupOrder.map((group) => (
                         <option key={group} value={group}>
-                          {statusGroupNames[group]}
+                          {statusGroupLabel(group)}
                         </option>
                       ))}
                     </AppSelect>
                   )}
                   <AppSelect
-                    aria-label={`选项颜色 ${index + 1}`}
+                    aria-label={mt(`Option color ${index + 1}`, `选项颜色 ${index + 1}`)}
                     value={row.color}
                     onChange={(event) =>
                       setOptionRows(
@@ -625,27 +715,13 @@ export function PropertyEditor({
                   >
                     {propertyColors.map((color) => (
                       <option key={color} value={color}>
-                        {
-                          (
-                            {
-                              gray: '灰',
-                              brown: '棕',
-                              orange: '橙',
-                              yellow: '黄',
-                              green: '绿',
-                              blue: '蓝',
-                              purple: '紫',
-                              pink: '粉',
-                              red: '红',
-                            } as Record<string, string>
-                          )[color]
-                        }
+                        {mt(colorLabels[color]?.[0] ?? color, colorLabels[color]?.[1] ?? color)}
                       </option>
                     ))}
                   </AppSelect>
                   <button
                     type="button"
-                    aria-label="上移选项"
+                    aria-label={mt('Move option up', '上移选项')}
                     disabled={!index}
                     onClick={() => {
                       const next = [...optionRows];
@@ -657,7 +733,7 @@ export function PropertyEditor({
                   </button>
                   <button
                     type="button"
-                    aria-label="下移选项"
+                    aria-label={mt('Move option down', '下移选项')}
                     disabled={index === optionRows.length - 1}
                     onClick={() => {
                       const next = [...optionRows];
@@ -669,7 +745,7 @@ export function PropertyEditor({
                   </button>
                   <button
                     type="button"
-                    aria-label="删除选项"
+                    aria-label={mt('Delete option', '删除选项')}
                     onClick={() => setOptionRows(optionRows.filter((value) => value.id !== row.id))}
                   >
                     <Trash2 size={13} />
@@ -687,13 +763,13 @@ export function PropertyEditor({
                 }
               >
                 <Plus size={13} />
-                添加选项
+                {mt('Add option', '添加选项')}
               </button>
               {type === 'status' && (
                 <label className="field-label">
-                  默认状态
+                  {mt('Default status', '默认状态')}
                   <AppSelect
-                    aria-label="默认状态"
+                    aria-label={mt('Default status', '默认状态')}
                     value={initialStatus}
                     onChange={(event) => setInitialStatus(event.target.value)}
                   >
@@ -709,13 +785,13 @@ export function PropertyEditor({
           )}
           {type === 'uniqueId' && (
             <label className="field-label">
-              编号前缀
+              {mt('ID prefix', '编号前缀')}
               <input
-                aria-label="编号前缀"
+                aria-label={mt('ID prefix', '编号前缀')}
                 value={idPrefix}
                 onChange={(event) => setIdPrefix(event.target.value)}
               />
-              <small>自动从 1 编号；删除记录后不复用编号。</small>
+              <small>{mt('Numbering starts at 1; deleted records are not reused.', '自动从 1 编号；删除记录后不复用编号。')}</small>
             </label>
           )}
           {type === 'person' && (
@@ -725,25 +801,25 @@ export function PropertyEditor({
                 checked={singlePerson}
                 onChange={(event) => setSinglePerson(event.target.checked)}
               />
-              只允许选择一人
+              {mt('Allow only one person', '只允许选择一人')}
             </label>
           )}
           {['createdTime', 'editedTime', 'createdBy', 'editedBy'].includes(type) && (
-            <p className="muted">此属性由系统自动填写，记录中不可手动修改。</p>
+            <p className="muted">{mt('This property is filled automatically by the system and cannot be edited in records.', '此属性由系统自动填写，记录中不可手动修改。')}</p>
           )}
           {type === 'formula' && (
             <div className="property-formula-summary">
-              <code>{formula || '尚未设置公式'}</code>
+              <code>{formula || mt('No formula set yet', '尚未设置公式')}</code>
               <button type="button" className="secondary-button" onClick={() => setEditingFormula(true)}>
-                编辑公式
+                {mt('Edit formula', '编辑公式')}
               </button>
             </div>
           )}
           {type === 'relation' && (
             <label className="field-label">
-              关联的数据库
+              {mt('Related database', '关联的数据库')}
               <AppSelect
-                aria-label="关联的数据库"
+                aria-label={mt('Related database', '关联的数据库')}
                 disabled={!!column.system}
                 value={relationTo}
                 onChange={(e) => setRelationTo(e.target.value)}
@@ -752,7 +828,7 @@ export function PropertyEditor({
                   .filter((p) => p.database && !p.trashedAt)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title || '无标题'}
+                      {p.title || mt('Untitled', '无标题')}
                     </option>
                   ))}
               </AppSelect>
@@ -761,13 +837,13 @@ export function PropertyEditor({
           {type === 'rollup' && (
             <>
               <label className="field-label">
-                关联属性
+                {mt('Related property', '关联属性')}
                 <AppSelect
-                  aria-label="关联属性"
+                  aria-label={mt('Related property', '关联属性')}
                   value={relationProperty}
                   onChange={(e) => setRelationProperty(e.target.value)}
                 >
-                  <option value="">选择一个关联属性</option>
+                  <option value="">{mt('Choose a relation property', '选择一个关联属性')}</option>
                   {page
                     .database!.columns.filter((c) => c.type === 'relation')
                     .map((c) => (
@@ -778,13 +854,13 @@ export function PropertyEditor({
                 </AppSelect>
               </label>
               <label className="field-label">
-                目标属性
+                {mt('Target property', '目标属性')}
                 <AppSelect
-                  aria-label="目标属性"
+                  aria-label={mt('Target property', '目标属性')}
                   value={targetProperty}
                   onChange={(e) => setTargetProperty(e.target.value)}
                 >
-                  <option value="title">名称</option>
+                  <option value="title">{mt('Name', '名称')}</option>
                   {target?.database?.columns
                     .filter((c) => !['rollup', 'relation'].includes(c.type))
                     .map((c) => (
@@ -795,33 +871,33 @@ export function PropertyEditor({
                 </AppSelect>
               </label>
               <label className="field-label">
-                计算方式
+                {mt('Calculation', '计算方式')}
                 <AppSelect
-                  aria-label="计算方式"
+                  aria-label={mt('Calculation', '计算方式')}
                   value={calculation}
                   onChange={(e) => setCalculation(e.target.value as Property['calculation'])}
                 >
                   {[
-                    ['count', '计数全部'],
-                    ['show_original', '显示原始值'],
-                    ['show', '显示唯一值'],
-                    ['count_values', '计数非空值'],
-                    ['count_unique', '计数唯一值'],
-                    ['empty', '计数空记录'],
-                    ['count_not_empty', '计数非空记录'],
-                    ['percent_empty', '空记录百分比'],
-                    ['percent_filled', '非空记录百分比'],
-                    ['sum', '求和'],
-                    ['average', '平均值'],
-                    ['median', '中位数'],
-                    ['min', '最小值'],
-                    ['max', '最大值'],
-                    ['range', '极差'],
-                    ['earliest_date', '最早日期'],
-                    ['latest_date', '最晚日期'],
-                  ].map(([value, label]) => (
+                    ['count', 'Count all', '计数全部'],
+                    ['show_original', 'Show original', '显示原始值'],
+                    ['show', 'Show unique values', '显示唯一值'],
+                    ['count_values', 'Count non-empty values', '计数非空值'],
+                    ['count_unique', 'Count unique values', '计数唯一值'],
+                    ['empty', 'Count empty records', '计数空记录'],
+                    ['count_not_empty', 'Count non-empty records', '计数非空记录'],
+                    ['percent_empty', 'Percent empty', '空记录百分比'],
+                    ['percent_filled', 'Percent filled', '非空记录百分比'],
+                    ['sum', 'Sum', '求和'],
+                    ['average', 'Average', '平均值'],
+                    ['median', 'Median', '中位数'],
+                    ['min', 'Min', '最小值'],
+                    ['max', 'Max', '最大值'],
+                    ['range', 'Range', '极差'],
+                    ['earliest_date', 'Earliest date', '最早日期'],
+                    ['latest_date', 'Latest date', '最晚日期'],
+                  ].map(([value, en, zh]) => (
                     <option key={value} value={value}>
-                      {label}
+                      {mt(en, zh)}
                     </option>
                   ))}
                 </AppSelect>
@@ -833,12 +909,12 @@ export function PropertyEditor({
               <button
                 type="button"
                 className="text-button danger"
-                onClick={() => {
-                  if (onDelete() !== false) onClose();
+                onClick={async () => {
+                  if ((await onDelete()) !== false) onClose();
                 }}
               >
                 <Trash2 size={14} />
-                删除属性
+                {mt('Delete property', '删除属性')}
               </button>
             )}
             <button
@@ -846,7 +922,7 @@ export function PropertyEditor({
               className="primary-button"
               disabled={type === 'rollup' && !relationProperty}
             >
-              完成
+              {mt('Done', '完成')}
             </button>
           </div>
         </form>

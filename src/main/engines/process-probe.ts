@@ -13,7 +13,7 @@ export async function probeProcessEngine(engine:'cline'|'pi',model=processProvid
   let timer:ReturnType<typeof setTimeout>|undefined
   try{
     if(engine==='cline'){
-      await client.call('initialize',{protocolVersion:1,clientInfo:{name:'agents-company-probe',version:'1'},clientCapabilities:{}})
+      await client.call('initialize',{protocolVersion:1,clientInfo:{name:'aexus-bot-probe',version:'1'},clientCapabilities:{}})
       const session=await client.call('session/new',{cwd:directory,mcpServers:[]})
       await client.call('session/set_config_option',{sessionId:session.sessionId,configId:'model',value:model})
       await client.call('session/prompt',{sessionId:session.sessionId,prompt:[{type:'text',text:prompt}]},45000)

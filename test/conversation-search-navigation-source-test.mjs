@@ -5,7 +5,7 @@ import os from 'node:os'
 import assert from 'node:assert/strict'
 import {build} from 'vite'
 import {chromium,expect} from '@playwright/test'
-const root=process.cwd(),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-search-navigation-'))),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/conversation-search-navigation');fs.mkdirSync(out,{recursive:true});let browser
+const root=process.cwd(),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-search-navigation-'))),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/conversation-search-navigation');fs.mkdirSync(out,{recursive:true});let browser
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
  fs.writeFileSync(path.join(temp,'index.html'),'<html><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>')

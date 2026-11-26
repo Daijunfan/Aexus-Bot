@@ -81,6 +81,7 @@ export function postTriggerRequest(command:string,args:Record<string,any>){
 let timer:ReturnType<typeof setInterval>|undefined,pumping:Promise<void>|undefined,stopped=true
 export function pumpPostTriggers(){
  if(stopped||pumping)return pumping
+ if(!one("SELECT 1 FROM channel_post_rules WHERE json_extract(data,'$.enabled')=1 LIMIT 1")&&!one("SELECT 1 FROM channel_post_batches WHERE json_extract(data,'$.state')='pending' LIMIT 1"))return
  pumping=(async()=>{
   reconcilePostTriggers()
   const {publishChannelTriggerRequest,routeChannelTrigger}=await import('./channel-discussion')
@@ -103,5 +104,5 @@ export function pumpPostTriggers(){
  })().catch(error=>console.error('[Channel post-count]',error.message)).finally(()=>{pumping=undefined})
  return pumping
 }
-export function startPostTriggers(){stopped=false;void pumpPostTriggers();timer=setInterval(()=>void pumpPostTriggers(),1000);timer.unref()}
-export async function stopPostTriggers(){stopped=true;clearInterval(timer);timer=undefined;await pumping}
+export function startPostTriggers(){stopped=false;void pumpPostTriggers()}
+export async function stopPostTriggers(){stopped=true;if(timer){clearInterval(timer);timer=undefined}await pumping}

@@ -10,10 +10,10 @@ fs.mkdirSync(workspace,{recursive:true});fs.mkdirSync(other,{recursive:true});co
 fs.writeFileSync(path.join(workspace,'AGENTS.md'),'# Keep user instructions\n')
 fs.writeFileSync(path.join(workspace,'CLAUDE.md'),'# Keep Claude instructions\n')
 fs.mkdirSync(home,{recursive:true})
-const env={...process.env,CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),AC_INIT_FIXTURE:control,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_EMPLOYEE_WORKSPACES:path.join(temp,'employees'),AGENTS_COMPANY_WORKSPACES:path.dirname(path.dirname(workspace)),CODEX_HOME:path.join(temp,'codex'),CLAUDE_CONFIG_DIR:path.join(temp,'claude'),AGENTS_COMPANY_PLUGIN_DIRS:''}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_URL','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_PLUGIN_RPC'].includes(key))delete env[key]
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:['bin/agents']
-const daemon=spawn(process.env.AGENTS_COMPANY_TEST_CORE_ENTRY?process.execPath:executable,process.env.AGENTS_COMPANY_TEST_CORE_ENTRY?[process.env.AGENTS_COMPANY_TEST_CORE_ENTRY]:[...prefix,'serve'],{cwd:root,env,stdio:['ignore','pipe','pipe']})
+const env={...process.env,CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),AC_INIT_FIXTURE:control,AEXUS_BOT_HOME:home,AEXUS_BOT_EMPLOYEE_WORKSPACES:path.join(temp,'employees'),AEXUS_BOT_WORKSPACES:path.dirname(path.dirname(workspace)),CODEX_HOME:path.join(temp,'codex'),CLAUDE_CONFIG_DIR:path.join(temp,'claude'),AEXUS_BOT_PLUGIN_DIRS:''}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['AEXUS_BOT_SOCKET','AEXUS_BOT_URL','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_PLUGIN_RPC'].includes(key))delete env[key]
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:['bin/agents']
+const daemon=spawn(process.env.AEXUS_BOT_TEST_CORE_ENTRY?process.execPath:executable,process.env.AEXUS_BOT_TEST_CORE_ENTRY?[process.env.AEXUS_BOT_TEST_CORE_ENTRY]:[...prefix,'serve'],{cwd:root,env,stdio:['ignore','pipe','pipe']})
 const done=new Promise(resolve=>daemon.once('exit',resolve));let log='';daemon.stdout.on('data',d=>log+=d);daemon.stderr.on('data',d=>log+=d)
 const cli=async(...args)=>{const response=JSON.parse((await run(executable,[...prefix,...args,'--json'],{cwd:root,env,timeout:30000})).stdout);assert.ok(response.ok,response.error);return response.data}
 const reader=(method,params={},target=workspace)=>cli('reader','call',method,'--workspace',target,'--params',JSON.stringify(params))
@@ -27,9 +27,9 @@ try{
   const employee=await cli('card','create','--title','Writer','--engine','codex')
   for(let i=0;i<250;i++){const status=(await cli('session','status','--employee',employee.id))[0];if(status.initialization.status==='ready')break;if(status.initialization.status==='failed')throw Error(status.initialization.error);await new Promise(resolve=>setTimeout(resolve,40))}
   assert.equal((await cli('session','status','--employee',employee.id))[0].initialization.status,'ready')
-  ok(guide==='# Keep user instructions\n'&&sharedGuide.document==='index'&&!fs.existsSync(path.join(employee.cwd,'.agents-company'))&&fs.readFileSync(path.join(workspace,'CLAUDE.md'),'utf8')==='# Keep Claude instructions\n','user instructions stay untouched and employee has no copied documentation or local runtime folder')
+  ok(guide==='# Keep user instructions\n'&&sharedGuide.document==='index'&&!fs.existsSync(path.join(employee.cwd,'.aexus-bot'))&&fs.readFileSync(path.join(workspace,'CLAUDE.md'),'utf8')==='# Keep Claude instructions\n','user instructions stay untouched and employee has no copied documentation or local runtime folder')
   await cli('workspace','docs','--employee',employee.id)
-  ok(fs.readFileSync(path.join(workspace,'AGENTS.md'),'utf8')===guide&&(await cli('api','docs')).markdown===sharedGuide.markdown&&!fs.existsSync(path.join(employee.cwd,'.agents-company')),'provisioning is idempotent')
+  ok(fs.readFileSync(path.join(workspace,'AGENTS.md'),'utf8')===guide&&(await cli('api','docs')).markdown===sharedGuide.markdown&&!fs.existsSync(path.join(employee.cwd,'.aexus-bot')),'provisioning is idempotent')
   await reader('fs.mkdir',{path:'notes'})
   await reader('fs.write',{path:'notes/guide.md',content:'# Shared guide\n'})
   ok(fs.readFileSync(path.join(workspace,'notes/guide.md'),'utf8')==='# Shared guide\n','plugin writes scoped workspace files with spaces and apostrophes')
@@ -54,7 +54,7 @@ try{
   const denied=await fetch(new URL('rpc',guardedBase),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'private.write'})}).then(r=>r.json())
   ok(denied.error.code===-32601&&!fs.existsSync(path.join(other,'bypass.txt')),'renderer and CLI both reject runtime methods absent from the shared command schema')
   await cli('plugin','close',guarded.id)
-  ok((await cli('api','docs','plugin/workspace-notes/api')).markdown.length>0&&!fs.existsSync(path.join(other,'.agents-company/plugins')),'all installed plugin docs share the catalog without workspace copies')
+  ok((await cli('api','docs','plugin/workspace-notes/api')).markdown.length>0&&!fs.existsSync(path.join(other,'.aexus-bot/plugins')),'all installed plugin docs share the catalog without workspace copies')
   await assert.rejects(()=>reader('fs.write',{path:path.join(other,'wrong.md'),content:'escape'}));ok(!fs.existsSync(path.join(other,'wrong.md')),'workspace API rejects escaping plugin root')
   console.log(`PASS=${count} FAIL=0 — no model calls`)
 }catch(error){console.error(log);throw error}finally{daemon.kill('SIGTERM');await done;fs.rmSync(temp,{recursive:true,force:true})}

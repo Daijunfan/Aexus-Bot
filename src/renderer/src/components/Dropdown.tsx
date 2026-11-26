@@ -1,6 +1,7 @@
 // A small labelled picker used by the session toolbar.
 
-import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {hasVisibleFloatingMenu,hasVisibleModalDialog,isSurfaceNodeActive} from '../chat/useMessageSurfaceVisible'
 
 export function Dropdown({
 
@@ -34,8 +35,25 @@ export function Dropdown({
     place();const observer=new ResizeObserver(place);observer.observe(surface??el);window.addEventListener('resize',place)
     return()=>{observer.disconnect();window.removeEventListener('resize',place)}
   },[open,width,label])
+  useEffect(()=>{
+    if(!open)return
+    const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return
+      const el=picker.current
+      if(!el||!isSurfaceNodeActive(el))return
+      const hostModal=el.closest<HTMLElement>('[aria-modal="true"]')
+      if(hasVisibleModalDialog(hostModal)||hasVisibleFloatingMenu())return
+      if(document.querySelector('.cmdk-backdrop, .spotlight-backdrop:not([hidden]), .spotlight-dialog[aria-modal="true"], .shortcuts-dialog[aria-modal="true"]'))return
+      event.preventDefault();event.stopPropagation();event.stopImmediatePropagation()
+      onClose()
+      const trigger=el.querySelector<HTMLButtonElement>('.ctl')
+      if(isSurfaceNodeActive(trigger))trigger?.focus({preventScroll:true})
+    }
+    window.addEventListener('keydown',onKeyDown,true)
+    return()=>window.removeEventListener('keydown',onKeyDown,true)
+  },[open,onClose])
   return (
-    <div className="picker" data-control={control} ref={picker} onKeyDown={event=>{if(open&&event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();onClose();picker.current?.querySelector<HTMLButtonElement>('.ctl')?.focus()}}}>
+    <div className="picker" data-control={control} ref={picker} onKeyDown={event=>{if(open&&event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();event.nativeEvent.stopImmediatePropagation();onClose();picker.current?.querySelector<HTMLButtonElement>('.ctl')?.focus({preventScroll:true})}}}>
       <button className={`ctl ${open ? 'open' : ''}`} aria-expanded={open} aria-haspopup="true" onClick={onToggle}>
         {icon && <span className="ctl-icon">{icon}</span>}
         <span className="ctl-label">{label}</span>

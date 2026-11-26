@@ -5,7 +5,7 @@ import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-worker-only-'))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex')}
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex')}
 const service=spawn(process.execPath,[path.join(root,'bin/agents'),'serve'],{env,stdio:'ignore'}),done=new Promise(resolve=>service.once('exit',resolve))
 const invoke=async(...args)=>{try{return JSON.parse((await promisify(execFile)(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:20000})).stdout)}catch(error){if((error).stdout)return JSON.parse((error).stdout);throw error}}
 try{

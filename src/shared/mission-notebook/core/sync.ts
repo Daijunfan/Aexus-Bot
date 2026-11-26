@@ -113,6 +113,20 @@ export class WorkspaceSync {
         try {
           const response = await this.request('workspace.patch', { patch }, patch.id);
           if (response.error) {
+            const nonRetryable = ['FORBIDDEN', 'PROTECTED_PROPERTY', 'PAGE_ACCESS_DENIED'].includes(
+              response.error.code,
+            );
+            if (nonRetryable) {
+              this.pending = this.pending.filter((item) => item.id !== patch.id);
+              this.projected = undefined;
+              if (response.workspace) {
+                this.receive({ type: 'state', workspace: response.workspace, revision: response.revision });
+              }
+              this.error = response.error.message;
+              this.conflictId = undefined;
+              this.emit();
+              break;
+            }
             if (response.workspace)
               this.receive({ type: 'state', workspace: response.workspace, revision: response.revision });
             this.error = response.error.message;

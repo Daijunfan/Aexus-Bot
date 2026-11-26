@@ -44,7 +44,7 @@ export async function uploadSharedFile(args:Record<string,any>,resolve:(ref:File
  const principal=requestContext().principal,employee=args.from.employee===undefined||args.from.employee==='self'?(principal.kind==='agent'?principal.employeeId:undefined):args.from.employee
  if(!employee||!isAppAdministrator()&&principal.kind==='agent'&&employee!==principal.employeeId)throw Error('Uploads may read only your own personal workspace')
  const target=conversationFileEndpoint(args.conversation,args.path,true),workspace=workspaceForMember(args.conversation),relative=target.path,parts=relative.split('/')
- if(!relative||parts.some(p=>p==='.agents-company'||p.startsWith('.agents-transfer-'))||workspace.members.some(member=>member.directory===relative))throw Error('Choose a file, not a managed member workspace')
+ if(!relative||parts.some(p=>p==='.aexus-bot'||p.startsWith('.agents-transfer-'))||workspace.members.some(member=>member.directory===relative))throw Error('Choose a file, not a managed member workspace')
  const id='cu_'+hash([owner(),args.clientRequestId]),fingerprint=hash([args.conversation,employee,args.from.path,relative,args.expectedVersion??null]),previous=readJson<Receipt|undefined>(location(id),()=>undefined)
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Upload request ID already used with different arguments');return publicJob(refresh(previous))}
  const existing=await sharedFileIO(target,'copy-info',{path:relative}),version=existing.version??'missing'

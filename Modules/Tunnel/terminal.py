@@ -34,7 +34,7 @@ if target:
         bootstrap = "import base64,json,os; c=json.loads(base64.b64decode('" + payload + "')); r=os.path.realpath(c['root']); d=os.path.realpath(c['cwd']); "
         bootstrap += "assert os.path.normcase(os.path.commonpath([r,d]))==os.path.normcase(r), 'Worker directory escapes owner workspace'; os.chdir(d); "
         bootstrap += "[os.environ.pop(k,None) for k in list(os.environ) if k.startswith(('AGENTS_','AEXUS_')) or k in ('ELECTRON_RUN_AS_NODE','CLAUDECODE','CLAUDE_CODE_ENTRYPOINT','CODEX_THREAD_ID','CODEX_INTERNAL_ORIGINATOR_OVERRIDE')]; "
-        bootstrap += "os.environ['PATH']=os.pathsep.join(p for p in os.environ.get('PATH','').split(os.pathsep) if '.agents-company' not in p.lower() and 'agentscompany' not in p.lower()); "
+        bootstrap += "os.environ['PATH']=os.pathsep.join(p for p in os.environ.get('PATH','').split(os.pathsep) if '.aexus-bot' not in p.lower()); "
         bootstrap += "os.environ['PATH']=(c['cli_bin']+os.pathsep if c.get('cli_bin') else '')+os.environ['PATH']; "
         if target['os'] == 'windows':
             ready_marker = ('\x1b]777;' + os.urandom(12).hex() + '\x07').encode()

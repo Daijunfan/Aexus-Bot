@@ -8,7 +8,7 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'engine-probe-test-')),script=pa
 fs.mkdirSync(profile)
 fs.writeFileSync(script,`#!/usr/bin/env node
 const fs=require('fs'),args=process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(trace)},JSON.stringify({args,cwd:process.cwd(),companyHome:process.env.AGENTS_COMPANY_HOME,hasCompanyToken:!!process.env.AGENTS_COMPANY_TOKEN})+'\\n');
+fs.appendFileSync(${JSON.stringify(trace)},JSON.stringify({args,cwd:process.cwd(),companyHome:process.env.AEXUS_BOT_HOME,hasCompanyToken:!!process.env.AEXUS_BOT_TOKEN})+'\\n');
 if(args.includes('fail')){console.error(process.env.OPENAI_API_KEY);process.exit(3)}
 console.log(JSON.stringify(args[0]==='exec'?{type:'item.completed',item:{type:'agent_message',text:'OK'}}:{type:'result',result:'OK',is_error:false}));
 `,{mode:0o755})

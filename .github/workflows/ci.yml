@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 90
     env:
       CI: 'true'
-      AGENTS_COMPANY_TEST: '1'
+      AEXUS_BOT_TEST: '1'
       AGENTS_BROWSER_CHANNEL: chromium
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

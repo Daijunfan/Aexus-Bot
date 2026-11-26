@@ -6,8 +6,8 @@ import crypto from 'node:crypto'
 import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
-if(process.env.AGENTS_COMPANY_WINDOWS_MESSAGE_LIVE!=='1')throw Error('Set AGENTS_COMPANY_WINDOWS_MESSAGE_LIVE=1 for one Luna/low turn')
-const run=promisify(execFile),root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-win-message-')),label='Message-'+crypto.randomUUID().slice(0,8),env={...process.env,AGENTS_COMPANY_HOME:temp+'/state',AGENTS_COMPANY_PROJECTS:temp+'/projects',AGENTS_COMPANY_TUNNEL_DIR:root+'/Modules/Tunnel'},host='bupt-windows',base='C:\\Users\\djf\\AgentsCompany',remote=base+'\\'+label
+if(process.env.AEXUS_BOT_WINDOWS_MESSAGE_LIVE!=='1')throw Error('Set AEXUS_BOT_WINDOWS_MESSAGE_LIVE=1 for one Luna/low turn')
+const run=promisify(execFile),root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-win-message-')),label='Message-'+crypto.randomUUID().slice(0,8),env={...process.env,AEXUS_BOT_HOME:temp+'/state',AEXUS_BOT_PROJECTS:temp+'/projects',AEXUS_BOT_TUNNEL_DIR:root+'/Modules/Tunnel'},host='bupt-windows',base='C:\\Users\\djf\\AexusBot',remote=base+'\\'+label
 const daemon=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:'ignore'}),done=new Promise(r=>daemon.once('exit',r));let employee,session
 const cli=async(...args)=>{const out=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:35000})).stdout,response=JSON.parse(out);assert.ok(response.ok,response.error);return response.data}
 const encoded=script=>Buffer.from(script,'utf16le').toString('base64')

@@ -1,18 +1,18 @@
 import type {MessageReply} from '../../../shared/types'
 import type {MessageQuote} from '../../../shared/message-quotes'
-import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState} from 'react'
+import {createContext,createElement,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {onPluginFlush} from '../plugins'
 import {api} from '../api'
-import {createRefreshQueue} from '../snapshot'
+import {createRefreshQueue,retainEqual} from '../snapshot'
+import {DraftExternalStore,type LocalDraft} from '../state/draftStore'
 import {mergeOrder,sameOrder,pinnedFirst} from '../../../shared/messenger-order'
-import {EMPTY_MESSENGER,hasDraftContent,draftStorageArgs,type MessengerState,type ConversationPreferences,type MessagePreferences,type MessageDraft,type ForwardDraftInput} from '../../../shared/messenger'
+import {EMPTY_MESSENGER,hasDraftContent,draftStorageArgs,messageKey,type MessengerState,type MessengerProfile,type ConversationPreferences,type MessagePreferences,type MessageDraft,type ForwardDraftInput} from '../../../shared/messenger'
 
 export type MessageTarget={conversation:string;id:string;quote?:MessageQuote}
 export type ReplyDestination=MessageTarget&{text:string;images:number}
-type LocalDraft=MessageDraft&{expectedClientMessageId?:string}
-type DirectoryState={scope:'all'|'favorites'|'archive';categoryId?:string;query:string}
+export type DirectoryState={scope:'all'|'favorites'|'archive';categoryId?:string;query:string}
 const DEFAULT_DIRECTORY:DirectoryState={scope:'all',query:''}
-const directoryKey=()=>'agents-company-message-directory-'+(api.mode==='web'?sessionStorage.getItem('agents-company-client'):'desktop')
+const directoryKey=()=>'aexus-bot-message-directory-'+(api.mode==='web'?sessionStorage.getItem('aexus-bot-client'):'desktop')
 function rememberedDirectory():DirectoryState{
  try{
   const value=JSON.parse(localStorage.getItem(directoryKey())??'{}')
@@ -21,14 +21,46 @@ function rememberedDirectory():DirectoryState{
  }catch{return DEFAULT_DIRECTORY}
 }
 
-
-export function useMessengerState(enabled:boolean){
- const [attachmentRequest,setAttachmentRequest]=useState<{id:string;conversation:string;files:File[]}|null>(null)
+/** Local Message sidebar directory state — kept out of App-root MessengerContext so category/search clicks never re-render App, HomeView, Conversation, Library, or Mission. */
+export function useMessengerDirectory(){
  const [directory,setDirectory]=useState<DirectoryState>(rememberedDirectory)
- const updateDirectory=useCallback((patch:Partial<DirectoryState>)=>setDirectory(previous=>({...previous,...patch})),[])
- useEffect(()=>{try{localStorage.setItem(directoryKey(),JSON.stringify(directory))}catch{}},[directory])
+ const updateDirectory=useCallback((patch:Partial<DirectoryState>)=>setDirectory(previous=>{
+  const next={...previous,...patch}
+  return next.scope===previous.scope&&next.categoryId===previous.categoryId&&next.query===previous.query?previous:next
+ }),[])
+ useEffect(()=>{
+  const timer=setTimeout(()=>{try{localStorage.setItem(directoryKey(),JSON.stringify(directory))}catch{}},140)
+  return()=>clearTimeout(timer)
+ },[directory])
+ return {directory,updateDirectory}
+}
+
+type FineMetaStore={
+ subscribeMessages:(listener:()=>void)=>()=>void
+ getMessages:()=>MessengerState['messages']
+ subscribeProfile:(listener:()=>void)=>()=>void
+ getProfile:()=>MessengerProfile|undefined
+}
+
+function sameNonDraftMeta(a:MessengerState,b:MessengerState):boolean{
+ return (
+  a.profile===b.profile&&
+  a.conversations===b.conversations&&
+  a.folders===b.folders&&
+  a.categories===b.categories&&
+  a.orders===b.orders&&
+  a.messages===b.messages&&
+  a.pendingForward===b.pendingForward
+ )
+}
+
+function useMessengerInternal(enabled:boolean){
+ const [attachmentRequest,setAttachmentRequest]=useState<{id:string;conversation:string;files:File[]}|null>(null)
  const [channelViews,setChannelViews]=useState<Record<string,{view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number;version?:3}>>(()=>{try{const saved=JSON.parse(localStorage.getItem(directoryKey()+'-feeds')??'{}')??{};return Object.fromEntries(Object.entries(saved).map(([key,value])=>{const entry=value as {view:'conversation'|'board'|'posts';source?:string;sourceIds?:string[];previousSourceIds?:string[];postsScale?:number;version?:number};return [key,{view:entry.view==='posts'&&!entry.version?'board':entry.view,sourceIds:entry.sourceIds??(entry.source?[entry.source.slice(entry.source.indexOf(':')+1)]:[]),previousSourceIds:entry.previousSourceIds??[],postsScale:entry.postsScale,version:3}]}))}catch{return {}}})
- useEffect(()=>{try{localStorage.setItem(directoryKey()+'-feeds',JSON.stringify(channelViews))}catch{}},[channelViews])
+ useEffect(()=>{
+  const timer=setTimeout(()=>{try{localStorage.setItem(directoryKey()+'-feeds',JSON.stringify(channelViews))}catch{}},160)
+  return()=>clearTimeout(timer)
+ },[channelViews])
  const rememberChannelView=useCallback((key:string,value:{view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number})=>setChannelViews(previous=>({...previous,[key]:{...previous[key],...value,version:3}})),[])
 
  const [replyTarget,setReplyTarget]=useState<ReplyDestination|null>(null),[replyIntent,setReplyIntent]=useState<{conversation:string;source:MessageTarget;reply:MessageReply;textOnly?:boolean}|null>(null)
@@ -36,13 +68,48 @@ export function useMessengerState(enabled:boolean){
  const [selection,setSelection]=useState<{conversation:string;ids:string[]}|null>(null)
  const [forward,setForward]=useState<{messages:{conversation:string;id:string}[];text:string;images:number}|null>(null)
  const [library,setLibrary]=useState<{conversation?:string;filter?:string;query?:string;topicId?:string}|null>(null),[jump,setJump]=useState<{conversation:string;id:string;returnTo?:string;quote?:MessageQuote}|null>(null)
- const [state,setState]=useState<MessengerState>(EMPTY_MESSENGER),[ready,setReady]=useState(false),[error,setError]=useState('')
+ const [metaState,setMetaState]=useState<MessengerState>(EMPTY_MESSENGER),[ready,setReady]=useState(false),[error,setError]=useState('')
  const serverState=useRef(EMPTY_MESSENGER),pendingDrafts=useRef(new Map<string,LocalDraft>()),draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),writing=useRef<Promise<void>|undefined>(undefined)
- const project=useCallback(()=>{const next={...serverState.current,drafts:{...serverState.current.drafts}};for(const [key,value] of pendingDrafts.current){const {expectedClientMessageId:_,...draft}=value;if(hasDraftContent(draft))next.drafts[key]=draft;else delete next.drafts[key]}setState(next)},[])
+
+ const draftStoreRef=useRef<DraftExternalStore|null>(null)
+ if(!draftStoreRef.current)draftStoreRef.current=new DraftExternalStore()
+ const draftStore=draftStoreRef.current
+
+ const messagesListeners=useRef(new Set<()=>void>())
+ const profileListeners=useRef(new Set<()=>void>())
+ const lastMessagesRef=useRef(EMPTY_MESSENGER.messages)
+ const lastProfileRef=useRef<MessengerProfile|undefined>(EMPTY_MESSENGER.profile)
+
+ const fineMetaStore=useMemo<FineMetaStore>(()=>({
+  subscribeMessages:(listener)=>{messagesListeners.current.add(listener);return()=>{messagesListeners.current.delete(listener)}},
+  getMessages:()=>lastMessagesRef.current,
+  subscribeProfile:(listener)=>{profileListeners.current.add(listener);return()=>{profileListeners.current.delete(listener)}},
+  getProfile:()=>lastProfileRef.current,
+ }),[])
+
+ const syncDraftStore=useCallback(()=>{
+  draftStore.sync(serverState.current.drafts,pendingDrafts.current)
+ },[draftStore])
+
+ const projectMeta=useCallback(()=>{
+  syncDraftStore()
+  const cur=serverState.current
+  if(lastMessagesRef.current!==cur.messages){
+   lastMessagesRef.current=cur.messages
+   for(const listener of messagesListeners.current)listener()
+  }
+  if(lastProfileRef.current!==cur.profile){
+   lastProfileRef.current=cur.profile
+   for(const listener of profileListeners.current)listener()
+  }
+  // Draft-only persistence (300ms flushDrafts / messenger:changed for drafts) NEVER updates global metaState.
+  setMetaState(previous=>sameNonDraftMeta(previous,cur)?previous:cur)
+ },[syncDraftStore])
+
  const getDraft=useCallback((conversation:string)=>{const value=pendingDrafts.current.get(conversation);if(!value)return serverState.current.drafts[conversation];const {expectedClientMessageId:_,...draft}=value;return hasDraftContent(draft)?draft:undefined},[])
- const accept=useCallback((next:MessengerState)=>{if(next.revision>=serverState.current.revision)serverState.current=next;project();setReady(true)},[project])
+ const accept=useCallback((next:MessengerState)=>{if(next.revision>=serverState.current.revision)serverState.current=retainEqual(serverState.current,next);projectMeta();setReady(true)},[projectMeta])
  const refresh=useMemo(()=>createRefreshQueue(async()=>{try{accept(await api.call<MessengerState>('messenger.state'));setError('')}catch(cause){setError((cause as Error).message)}}),[accept])
- useEffect(()=>{if(!enabled)return;void refresh();const off=api.onEvent(event=>{if(event.channel==='messenger:changed'||event.channel==='client:connected')void refresh()});return off},[enabled,refresh])
+ useEffect(()=>{if(!enabled)return;void refresh();const off=api.onEvent(event=>{if(event.channel==='client:connected')void refresh();else if(event.channel==='messenger:changed'){if(typeof event.payload?.revision==='number'&&event.payload.revision<=serverState.current.revision)return;void refresh()}});return off},[enabled,refresh])
  const mutate=useCallback(async(command:string,args:Record<string,unknown>)=>{try{const next=await api.call<MessengerState>(command,args);accept(next);setError('');return true}catch(cause){setError((cause as Error).message);return false}},[accept])
  const conversations=useCallback((ids:string[],patch:ConversationPreferences)=>mutate('messenger.conversation',{conversations:ids,patch}),[mutate])
  const message=useCallback((conversation:string,id:string,patch:MessagePreferences)=>mutate('messenger.message',{conversation,id,patch}),[mutate])
@@ -69,7 +136,8 @@ export function useMessengerState(enabled:boolean){
    try{await work}finally{if(writing.current===work)writing.current=undefined}
   }
  },[accept])
- const queueDraft=useCallback((conversation:string,value:Omit<LocalDraft,'updatedAt'>)=>{pendingDrafts.current.set(conversation,{...value,updatedAt:Date.now()});project()},[project])
+ // Live typing updates external draftStore for this conversationKey only (zero global metaState cascade).
+ const queueDraft=useCallback((conversation:string,value:Omit<LocalDraft,'updatedAt'>)=>{pendingDrafts.current.set(conversation,{...value,updatedAt:Date.now()});syncDraftStore()},[syncDraftStore])
  const scheduleDraft=useCallback((conversation:string,value:Omit<MessageDraft,'updatedAt'>)=>{queueDraft(conversation,value);clearTimeout(draftTimer.current);draftTimer.current=setTimeout(()=>void flushDrafts().catch(()=>{}),300)},[flushDrafts,queueDraft])
  const messages=useCallback((conversation:string,ids:string[],patch:MessagePreferences)=>mutate('messenger.message',{conversation,ids,patch}),[mutate])
  const toggleSelection=useCallback((conversation:string,id:string)=>setSelection(previous=>({conversation,ids:previous?.conversation===conversation?previous.ids.includes(id)?previous.ids.filter(value=>value!==id):[...previous.ids,id]:[id]})),[])
@@ -95,8 +163,168 @@ export function useMessengerState(enabled:boolean){
  },[flushDrafts,draft,accept,getDraft])
  useEffect(()=>onPluginFlush(flushDrafts),[flushDrafts])
  useEffect(()=>()=>{clearTimeout(draftTimer.current);void flushDrafts().catch(()=>{})},[flushDrafts])
- return useMemo(()=>({attachmentRequest,setAttachmentRequest,directory,updateDirectory,channelViews,rememberChannelView,replyTarget,setReplyTarget,replyIntent,setReplyIntent,prepareReply,navigationReturn,navigate,state,ready,error,conversations,reorder,message,saveFolder,deleteFolder,saveForward,draft,scheduleDraft,getDraft,clearDraft,prepareSend,flushDrafts,refresh,library,setLibrary,jump,setJump,forward,setForward,selection,setSelection,toggleSelection,messages}),[attachmentRequest,directory,updateDirectory,channelViews,rememberChannelView,replyTarget,replyIntent,prepareReply,navigationReturn,navigate,state,ready,error,conversations,reorder,message,saveFolder,deleteFolder,saveForward,draft,scheduleDraft,getDraft,clearDraft,prepareSend,flushDrafts,refresh,library,jump,forward,selection,toggleSelection,messages])
+
+ // Expose live drafts getter on state for full backwards-compatibility (including direct test hooks).
+ const state=useMemo(()=>Object.defineProperty({...metaState},'drafts',{enumerable:true,configurable:true,get:()=>draftStore.getAll()}) as MessengerState,[metaState,draftStore])
+
+ const actions=useMemo(()=>({
+  getDraft,draft,scheduleDraft,clearDraft,prepareSend,flushDrafts,refresh,
+  conversations,reorder,message,messages,saveFolder,deleteFolder,saveForward,
+  navigate,prepareReply,rememberChannelView,
+  setLibrary,setJump,setForward,setReplyTarget,setReplyIntent,setSelection,toggleSelection,setAttachmentRequest,
+ }),[getDraft,draft,scheduleDraft,clearDraft,prepareSend,flushDrafts,refresh,conversations,reorder,message,messages,saveFolder,deleteFolder,saveForward,navigate,prepareReply,rememberChannelView])
+
+ const meta=useMemo(()=>({state,ready,error}),[state,ready,error])
+
+ const ui=useMemo(()=>({
+  attachmentRequest,setAttachmentRequest,channelViews,rememberChannelView,
+  replyTarget,setReplyTarget,replyIntent,setReplyIntent,navigationReturn,
+  library,setLibrary,jump,setJump,forward,setForward,
+  selection,setSelection,toggleSelection,
+ }),[attachmentRequest,channelViews,rememberChannelView,replyTarget,replyIntent,navigationReturn,library,jump,forward,selection,toggleSelection])
+
+ const selectionSlice=useMemo(()=>({selection,setSelection,toggleSelection}),[selection,toggleSelection])
+
+ const controller=useMemo(()=>({
+  attachmentRequest,setAttachmentRequest,channelViews,rememberChannelView,replyTarget,setReplyTarget,replyIntent,setReplyIntent,prepareReply,navigationReturn,navigate,state,ready,error,conversations,reorder,message,saveFolder,deleteFolder,saveForward,draft,scheduleDraft,getDraft,clearDraft,prepareSend,flushDrafts,refresh,library,setLibrary,jump,setJump,forward,setForward,selection,setSelection,toggleSelection,messages,
+ }),[attachmentRequest,channelViews,rememberChannelView,replyTarget,replyIntent,prepareReply,navigationReturn,navigate,state,ready,error,conversations,reorder,message,saveFolder,deleteFolder,saveForward,draft,scheduleDraft,getDraft,clearDraft,prepareSend,flushDrafts,refresh,library,jump,forward,selection,toggleSelection,messages])
+
+ return {controller,actions,meta,ui,selectionSlice,draftStore,fineMetaStore}
 }
+
+export function useMessengerState(enabled:boolean){
+ return useMessengerInternal(enabled).controller
+}
+
 export type MessengerController=ReturnType<typeof useMessengerState>
+export type MessengerActions=ReturnType<typeof useMessengerInternal>['actions']
+export type MessengerMeta=ReturnType<typeof useMessengerInternal>['meta']
+export type MessengerUI=ReturnType<typeof useMessengerInternal>['ui']
+export type MessengerSelectionSlice=ReturnType<typeof useMessengerInternal>['selectionSlice']
+
 export const MessengerContext=createContext<MessengerController|null>(null)
+const MessengerActionsContext=createContext<MessengerActions|null>(null)
+const MessengerMetaContext=createContext<MessengerMeta|null>(null)
+const MessengerUIContext=createContext<MessengerUI|null>(null)
+const MessengerSelectionContext=createContext<MessengerSelectionSlice|null>(null)
+const MessengerDraftStoreContext=createContext<DraftExternalStore|null>(null)
+const MessengerFineMetaContext=createContext<FineMetaStore|null>(null)
+
+export function MessengerProvider({enabled=true,children}:{enabled?:boolean;children:ReactNode}){
+ const {controller,actions,meta,ui,selectionSlice,draftStore,fineMetaStore}=useMessengerInternal(enabled)
+ return createElement(
+  MessengerActionsContext.Provider,
+  {value:actions},
+  createElement(
+   MessengerMetaContext.Provider,
+   {value:meta},
+   createElement(
+    MessengerDraftStoreContext.Provider,
+    {value:draftStore},
+    createElement(
+     MessengerFineMetaContext.Provider,
+     {value:fineMetaStore},
+     createElement(
+      MessengerUIContext.Provider,
+      {value:ui},
+      createElement(
+       MessengerSelectionContext.Provider,
+       {value:selectionSlice},
+       createElement(MessengerContext.Provider,{value:controller},children)
+      )
+     )
+    )
+   )
+  )
+ )
+}
+
 export const useMessenger=()=>useContext(MessengerContext)
+
+export function useMessengerActions():MessengerActions|null{
+ const actions=useContext(MessengerActionsContext)
+ const full=useFallbackMessenger(actions!==null)
+ return actions??full
+}
+
+export function useMessengerMeta():MessengerMeta|null{
+ const meta=useContext(MessengerMetaContext)
+ const full=useFallbackMessenger(meta!==null)
+ return meta??(full?{state:full.state,ready:full.ready,error:full.error}:null)
+}
+
+export function useMessengerUI():MessengerUI|null{
+ const ui=useContext(MessengerUIContext)
+ const full=useFallbackMessenger(ui!==null)
+ return ui??full
+}
+
+export function useMessengerSelection():MessengerSelectionSlice|null{
+ const slice=useContext(MessengerSelectionContext)
+ const full=useFallbackMessenger(slice!==null)
+ return slice??(full?{selection:full.selection,setSelection:full.setSelection,toggleSelection:full.toggleSelection}:null)
+}
+
+const EMPTY_DRAFTS:Record<string,MessageDraft>={}
+const noopUnsubscribe=()=>{}
+const noopSubscribe=()=>noopUnsubscribe
+const emptyDraftsSnapshot=()=>EMPTY_DRAFTS
+
+function useFallbackMessenger(hasStore:boolean):MessengerController|null{
+ // Only subscribe to MessengerContext in standalone unit-test harnesses that omit MessengerProvider.
+ return hasStore?null:useContext(MessengerContext)
+}
+
+export function useMessengerDrafts():Record<string,MessageDraft>{
+ const store=useContext(MessengerDraftStoreContext)
+ const full=useFallbackMessenger(Boolean(store))
+ const subscribe=useCallback((listener:()=>void)=>store?store.subscribeAll(listener):noopSubscribe(),[store])
+ const getSnapshot=useCallback(()=>store?store.getAll():full?.state.drafts??emptyDraftsSnapshot(),[store,full])
+ return useSyncExternalStore(subscribe,getSnapshot,emptyDraftsSnapshot)
+}
+
+export function useDraftEntry(conversationKey?:string):MessageDraft|undefined{
+ const store=useContext(MessengerDraftStoreContext)
+ const full=useFallbackMessenger(Boolean(store))
+ const subscribe=useCallback((listener:()=>void)=>store&&conversationKey?store.subscribeKey(conversationKey,listener):noopSubscribe(),[store,conversationKey])
+ const getSnapshot=useCallback(()=>{
+  if(!conversationKey)return undefined
+  return store?store.getDraft(conversationKey):full?.state.drafts?.[conversationKey]
+ },[store,full,conversationKey])
+ return useSyncExternalStore(subscribe,getSnapshot,()=>undefined)
+}
+
+export function useDraftText(conversationKey?:string,active=true):string{
+ const store=useContext(MessengerDraftStoreContext)
+ const full=useFallbackMessenger(Boolean(store))
+ const frozenRef=useRef('')
+ const subscribe=useCallback((listener:()=>void)=>active&&store&&conversationKey?store.subscribeKey(conversationKey,listener):noopSubscribe(),[active,store,conversationKey])
+ const getSnapshot=useCallback(()=>{
+  if(!conversationKey)return ''
+  if(!active)return frozenRef.current
+  const live=store?store.getDraftText(conversationKey):full?.state.drafts?.[conversationKey]?.text??''
+  frozenRef.current=live
+  return live
+ },[active,store,full,conversationKey])
+ return useSyncExternalStore(subscribe,getSnapshot,()=>'')
+}
+
+export function useIsMessageHidden(conversation?:string,id?:string):boolean{
+ const fine=useContext(MessengerFineMetaContext)
+ const full=useFallbackMessenger(Boolean(fine))
+ const subscribe=useCallback((listener:()=>void)=>fine&&conversation&&id?fine.subscribeMessages(listener):noopSubscribe(),[fine,conversation,id])
+ const getSnapshot=useCallback(()=>{
+  if(!conversation||!id)return false
+  const map=fine?fine.getMessages():full?.state.messages
+  return Boolean(map?.[messageKey(conversation,id)]?.hidden)
+ },[fine,full,conversation,id])
+ return useSyncExternalStore(subscribe,getSnapshot,()=>false)
+}
+
+export function useMessengerProfile():MessengerProfile|undefined{
+ const fine=useContext(MessengerFineMetaContext)
+ const full=useFallbackMessenger(Boolean(fine))
+ const subscribe=useCallback((listener:()=>void)=>fine?fine.subscribeProfile(listener):noopSubscribe(),[fine])
+ const getSnapshot=useCallback(()=>fine?fine.getProfile():full?.state.profile,[fine,full])
+ return useSyncExternalStore(subscribe,getSnapshot,()=>undefined)
+}

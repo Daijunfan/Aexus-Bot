@@ -9,7 +9,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
 const root=path.resolve(import.meta.dirname,'..'),built=await profileApplication(),application=built.directory,native=process.argv.includes('--desktop'),out=path.join(root,'artifacts/employee-profile',native?'desktop':'web');fs.mkdirSync(out,{recursive:true})
 const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r))
-const f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application,'out/main/daemon.js')),require=createRequire(import.meta.url),checks=[],errors=[]
+const f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application,'out/main/daemon.js')),require=createRequire(import.meta.url),checks=[],errors=[]
 let app,browser,page
 const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,value.error);return value.data}
 const navigate=args=>page.evaluate(args=>window.agents.call('view.open',args),args)
@@ -26,8 +26,8 @@ try{
  const weekly=await rpc('schedule.create',{spec:{name:'Sunday release review',action:{type:'agent',employeeId:a.id,prompt:'Review the launch plan.'},rule:{kind:'weekly',time:'17:00',days:[7],timezone:'Asia/Shanghai'},enabled:true}})
  await rpc('schedule.create',{spec:{name:'One-time check',action:{type:'agent',employeeId:a.id,prompt:'Check once.'},rule:{kind:'once',at:new Date(Date.now()+86400000).toISOString()},enabled:false}})
  await rpc('schedule.create',{spec:{name:'On approved signal',action:{type:'agent',employeeId:a.id,prompt:'Check after approval.'},rule:{kind:'event',event:'signal',cooldownSeconds:60},enabled:true}})
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await expect(page.locator('.company-navigation')).toBeVisible()
  const profile=()=>page.locator('.message-workspace.message-profile,.employee-profile-page').first(),section=name=>profile().getByRole('tab',{name,exact:true}).or(profile().locator('.message-workspace-navigation').getByRole('button',{name,exact:true})).first()
  const openProfile=async()=>{await navigate({kind:'employee',employee:a.id});await expect(profile()).toBeVisible();await section('Overview').click();await expect(profile().locator('.profile-company-identity')).toContainText('Alice')}

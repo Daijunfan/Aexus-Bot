@@ -8,6 +8,16 @@ import {api} from '../api'
 import {onPluginFlush} from '../plugins'
 import '@xterm/xterm/css/xterm.css'
 type Tab={id:string;employee:string;cwd:string;host?:string;running:boolean;exitCode?:number}
+const INPUT_RETRY_DELAYS_MS=[250,600,1200]
+export function isTransientTerminalInputError(error:unknown):boolean{
+  const obj=error as {code?:string;status?:number;message?:string}|undefined
+  if(obj?.code==='NATIVE_TERMINAL_CLOSED')return false
+  const msg=error instanceof Error?error.message:String(error??'')
+  // Ambiguous ack timeouts must NOT auto-replay (the shell may already have received the bytes).
+  if(/Input could not be confirmed/i.test(msg))return false
+  if(obj?.status===429||obj?.status===503||error instanceof TypeError)return true
+  return /Too many pending requests|Connection lost|ECONNRESET|temporarily unavailable|CLIENT_UNAVAILABLE/i.test(msg)
+}
 export function EmployeeTerminal({employee,terminalHeight=220,settingsRevision,active:visible=true,autoOpen=true,ready=true,worker}:{employee:string;worker?:string;terminalHeight?:number;settingsRevision?:number;active?:boolean;autoOpen?:boolean;ready?:boolean}){
   useI18n()
 
@@ -25,19 +35,62 @@ export function EmployeeTerminal({employee,terminalHeight=220,settingsRevision,a
   useEffect(()=>{
     setInputError('');setReadError('')
     if(!selected||!container.current)return
-    let disposed=false,cursor=0,pending=false,again=false,inputFailed=false,queuedInput='',writing:Promise<unknown>=Promise.resolve()
+    let disposed=false,cursor=0,initialized=false,pending=false,again=false,inputFailed=false,queuedInput='',writing:Promise<unknown>=Promise.resolve()
     const term=new Terminal({cursorBlink:true,cursorStyle:'bar',cursorWidth:3,cursorInactiveStyle:'bar',fontFamily:'Menlo, Monaco, monospace',fontSize:14,scrollback:3000,theme:{background:'#10141d',foreground:'#e1e7f0',cursor:'#a9c1ff'}}),fit=new FitAddon()
     term.loadAddon(fit);term.open(container.current)
-    const read=async()=>{if(pending){again=true;return}pending=true;try{const value=await call<Tab&{output:string;cursor:number;reset:boolean}>('read',{id:selected,cursor});if(!disposed){if(value.reset)term.reset();if(value.output)term.write(value.output);cursor=value.cursor;term.options.disableStdin=inputFailed||!value.running;setReadError('');setTabs(previous=>previous.map(t=>t.id===selected?{...t,running:value.running,exitCode:value.exitCode}:t))}return value}catch(e){if(!disposed)setReadError((e as Error).message)}finally{pending=false;if(again&&!disposed){again=false;void read()}}}
-    const off=api.onEvent(event=>{if(!activity.current)return;if(event.channel==='client:connected')void read();if(event.channel.startsWith('terminal:')&&event.payload.id===selected){if(event.payload.closed)void call<Tab[]>('list',{employee}).then(next=>{if(!disposed){setTabs(next);setSelected(next[0]?.id??'')}}).catch(e=>!disposed&&setError(e.message));else void read()}})
-    const input=term.onData(data=>{queuedInput+=data;writing=writing.then(()=>{if(disposed)throw Error('Native terminal closed before input was sent.');if(!queuedInput)return;const batch=queuedInput;queuedInput='';return call('input',{id:selected,data:batch})});void writing.catch(e=>{if(!disposed&&!inputFailed){inputFailed=true;term.options.disableStdin=true;setInputError(e.message)}})})
+    const read=async()=>{if(pending){again=true;return}pending=true;try{const value=await call<Tab&{output:string;cursor:number;reset:boolean}>('read',{id:selected,cursor});if(!disposed){if(value.reset)term.reset();if(value.output)term.write(value.output);cursor=value.cursor;initialized=true;term.options.disableStdin=inputFailed||!value.running;setReadError('');setTabs(previous=>previous.map(t=>t.id===selected?{...t,running:value.running,exitCode:value.exitCode}:t))}return value}catch(e){if(!disposed)setReadError((e as Error).message)}finally{pending=false;if(again&&!disposed){again=false;void read()}}}
+    const off=api.onEvent(event=>{
+      if(!activity.current)return
+      if(event.channel==='client:connected'){void read();return}
+      if(!event.channel.startsWith('terminal:')||event.payload?.id!==selected)return
+      if(event.channel==='terminal:changed'){
+        if(event.payload.closed){
+          void call<Tab[]>('list',{employee}).then(next=>{if(!disposed){setTabs(next);setSelected(next[0]?.id??'')}}).catch(e=>!disposed&&setError(e.message))
+        }else{
+          const nextRunning=event.payload.running
+          if(typeof nextRunning==='boolean'){
+            term.options.disableStdin=inputFailed||!nextRunning
+            setTabs(previous=>previous.map(t=>t.id===selected?{...t,running:nextRunning,exitCode:event.payload.exitCode}:t))
+          }
+          void read()
+        }
+        return
+      }
+      if(event.channel==='terminal:data'){
+        const chunk=event.payload.chunk
+        const nextCursor=event.payload.cursor
+        if(initialized&&!pending&&!event.payload.resync&&typeof chunk==='string'&&typeof nextCursor==='number'&&cursor+chunk.length===nextCursor){
+          if(chunk)term.write(chunk)
+          cursor=nextCursor
+          setReadError('')
+          if(typeof event.payload.running==='boolean'){
+            term.options.disableStdin=inputFailed||!event.payload.running
+            setTabs(previous=>previous.map(t=>t.id===selected&&t.running!==event.payload.running?{...t,running:event.payload.running}:t))
+          }
+          return
+        }
+        void read()
+      }
+    })
+    const sendBatchWithRetry=async(batch:string)=>{
+      for(let attempt=0;;attempt++){
+        try{
+          await call('input',{id:selected,data:batch})
+          return
+        }catch(error){
+          if(disposed||attempt>=INPUT_RETRY_DELAYS_MS.length||!isTransientTerminalInputError(error))throw error
+          await new Promise(resolve=>setTimeout(resolve,INPUT_RETRY_DELAYS_MS[attempt]))
+          if(disposed)throw Error('Native terminal closed before input was sent.')
+        }
+      }
+    }
+    const input=term.onData(data=>{queuedInput+=data;writing=writing.then(()=>{if(disposed)throw Error('Native terminal closed before input was sent.');if(!queuedInput)return;const batch=queuedInput;queuedInput='';return sendBatchWithRetry(batch)});void writing.catch(e=>{if(!disposed&&!inputFailed){inputFailed=true;term.options.disableStdin=true;setInputError((e as Error).message)}})})
     recover.current=async()=>{await writing.catch(()=>{});const value=await read();if(!value||disposed)return;writing=Promise.resolve();queuedInput='';inputFailed=false;setInputError('');term.options.disableStdin=!value.running;term.focus()}
     const dimensions=term.onResize(({cols,rows})=>{if(activity.current)void call('resize',{id:selected,cols,rows}).catch(e=>!disposed&&setError(e.message))})
     const fitViewport=()=>{if(!disposed&&activity.current&&container.current?.clientWidth&&container.current.clientHeight)fit.fit()};const observer=new ResizeObserver(fitViewport);observer.observe(container.current);resume.current=()=>{fitViewport();void read()};if(activity.current)resume.current()
-    const timer=setInterval(()=>{if(activity.current)void read()},1500)
     flushInput.current=async()=>{if(!inputFailed)await writing}
     const flush=onPluginFlush(()=>flushInput.current().then(()=>{}))
-    return()=>{disposed=true;resume.current=undefined;recover.current=undefined;flushInput.current=async()=>{};flush();clearInterval(timer);off();observer.disconnect();input.dispose();dimensions.dispose();term.dispose()}
+    return()=>{disposed=true;resume.current=undefined;recover.current=undefined;flushInput.current=async()=>{};flush();off();observer.disconnect();input.dispose();dimensions.dispose();term.dispose()}
   },[selected])
   const wasVisible=useRef(visible)
   useEffect(()=>{const resumed=!wasVisible.current&&visible;wasVisible.current=visible;if(!resumed||!ready)return;let current=true;void call<Tab[]>('list',{employee}).then(list=>{if(current){setTabs(list);setSelected(previous=>list.some(tab=>tab.id===previous)?previous:list[0]?.id??'')}}).catch(cause=>{if(current)setError(cause.message)});return()=>{current=false}},[visible,employee,ready])

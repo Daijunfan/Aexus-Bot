@@ -27,13 +27,13 @@ export class FolderStorage extends Storage {
     if (!fs.existsSync(this.manifestFile)) return super.load();
     const manifest = JSON.parse(fs.readFileSync(this.manifestFile, 'utf8')) as Manifest;
     if (manifest.format !== 'mininotion.snapshot/v2' || !Array.isArray(manifest.pages))
-      throw new Error('MiniNotion 页面快照索引无效；原生页面文件未被覆盖');
+      throw new Error('Mission 笔记本页面快照索引无效；原生页面文件未被覆盖');
     const pages = manifest.pages.map(entry => {
-      if (!/^[a-f0-9]{64}$/.test(entry.hash)) throw new Error('MiniNotion 页面快照标识无效');
+      if (!/^[a-f0-9]{64}$/.test(entry.hash)) throw new Error('Mission 笔记本页面快照标识无效');
       const body = fs.readFileSync(path.join(this.objects, entry.hash + '.json'), 'utf8');
-      if (digest(body) !== entry.hash) throw new Error('MiniNotion 页面快照校验失败');
+      if (digest(body) !== entry.hash) throw new Error('Mission 笔记本页面快照校验失败');
       const page = JSON.parse(body) as Page;
-      if (page.id !== entry.id) throw new Error('MiniNotion 页面快照身份不一致');
+      if (page.id !== entry.id) throw new Error('Mission 笔记本页面快照身份不一致');
       this.cached.set(page, entry); this.known.add(entry.hash);
       return page;
     });
@@ -49,8 +49,8 @@ export class FolderStorage extends Storage {
         entry = { id: page.id, hash };
         if (!this.known.has(hash)) {
           const file = path.join(this.objects, hash + '.json');
-          if (!fs.existsSync(file)) atomicWrite(file, body);
-          else if (digest(fs.readFileSync(file, 'utf8')) !== hash) throw new Error('MiniNotion 页面缓存对象损坏');
+          if (!fs.existsSync(file)) atomicWrite(file, body, false);
+          else if (digest(fs.readFileSync(file, 'utf8')) !== hash) throw new Error('Mission 笔记本页面缓存对象损坏');
           this.known.add(hash);
         }
         this.cached.set(page, entry);
@@ -59,10 +59,24 @@ export class FolderStorage extends Storage {
     });
     const { pages: _pages, ...metadata } = workspace;
     const manifest: Manifest = { format: 'mininotion.snapshot/v2', workspace: metadata, pages };
-    if (fs.existsSync(this.manifestFile)) atomicWrite(this.manifestFile + '.previous', fs.readFileSync(this.manifestFile, 'utf8'));
-    atomicWrite(this.manifestFile, manifest);
+    if (fs.existsSync(this.manifestFile)) {
+      try {
+        fs.copyFileSync(this.manifestFile, this.manifestFile + '.previous');
+      } catch {
+        atomicWrite(this.manifestFile + '.previous', fs.readFileSync(this.manifestFile, 'utf8'), false);
+      }
+    }
+    atomicWrite(this.manifestFile, manifest, 'background');
     // Housekeeping is never part of commit success. Keep both published snapshots.
-    if (++this.commits % 64 === 0) { try { this.collect(); } catch { /* retry later */ } }
+    if (++this.commits % 64 === 0) {
+      setImmediate(() => {
+        try {
+          this.collect();
+        } catch {
+          /* retry later */
+        }
+      });
+    }
   }
   collect() {
     const keep = new Set<string>();

@@ -12,6 +12,7 @@ import {MessageImageViewer,type GalleryImage} from '../chat/MessageImageViewer'
 import {AppSelect} from './AppSelect'
 import {ConversationDownload} from './ConversationDownload'
 import {Icon} from './Icon'
+import '../styles/shared-files.css'
 
 export function ClearPrivateHistoryDialog({employeeId,employeeTitle,workspacePath,initialScope='all',onClose,onCleared}:{employeeId:string;employeeTitle:string;workspacePath?:string;initialScope?:'all'|'files';onClose:()=>void;onCleared?:(result:DirectClearResult)=>void}){
  useI18n()

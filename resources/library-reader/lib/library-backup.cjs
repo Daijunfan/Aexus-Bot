@@ -14,7 +14,7 @@ async function create(store,p){
    for(const entry of (await fs.readdir(folder,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
     const name=relative?relative+'/'+entry.name:entry.name;
     const protectedName=S.protectedName(entry.name);
-    if(name===rel||/\.mrbackup$/i.test(name)||entry.name==='.DS_Store'||['.agents-company','.git'].includes(protectedName))continue;
+    if(name===rel||/\.mrbackup$/i.test(name)||entry.name==='.DS_Store'||['.aexus-bot','.git'].includes(protectedName))continue;
     if(protectedName==='.margin-reader'&&relative)continue;
     S.assert(protectedName!=='.margin-reader'||entry.name==='.margin-reader','SCOPE_DENIED','The reader metadata directory must retain its canonical name.');
     if(name==='.margin-reader/uploads'||name.includes('state.json.lock')||name.endsWith('.tmp'))continue;

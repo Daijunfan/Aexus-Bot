@@ -1,4 +1,5 @@
 import {createContext,memo,useContext} from 'react'
+import '../styles/avatar-surfaces.css'
 import type {AvatarKind} from '../../../shared/office'
 import {MessageListAvatar,type MessageAvatarState} from './MessageListAvatar'
 

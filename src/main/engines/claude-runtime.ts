@@ -25,7 +25,7 @@ export async function openClaude(context:EngineStart){
   const input = new AsyncQueue<SDKUserMessage>(),inputTasks=new Map<string,string>(),idleWaiters=new Set<()=>void>()
   const state=engineState(context,{nativeOrigin:card?.nativeOrigin,workRoot,permissionRoot,nativeRemote,fastMode:args.fastMode??false,remoteAdmin:args.remoteAdmin??false,effort:args.effort,input,provider,thinkingEnabled:args.thinking??(nativeRemote?undefined:nativeClaudeSettings().alwaysThinkingEnabled)??true})
 
-  const discussionName='mcp__agents_company__'+DISCUSSION_TOOL.name,documentationName='mcp__agents_company__'+DOCUMENTATION_TOOL.name,apiName='mcp__agents_company__'+API_TOOL.name
+  const discussionName='mcp__aexus_bot__'+DISCUSSION_TOOL.name,documentationName='mcp__aexus_bot__'+DOCUMENTATION_TOOL.name,apiName='mcp__aexus_bot__'+API_TOOL.name
   const coreToolAllowed=(name:string)=>!state.acknowledging&&(name===documentationName||!state.privateInitialization&&(name===apiName||!!state.currentTask?.chat&&name===discussionName))
   const normalApproval=approvalHandler(sessionId, () => emit('session:changed', { sessionId }))
   const approve:typeof normalApproval=async(...args)=>{
@@ -38,14 +38,14 @@ export async function openClaude(context:EngineStart){
     try{const context=extra as {requestId?:string|number;signal?:AbortSignal};if(context.requestId===undefined)throw Error('Missing SDK tool call ID');const result=await handler(state,input,String(context.requestId),context.signal);return nativeToolResult(result)}
     catch(error){return {isError:true,content:[{type:'text' as const,text:(error as Error).message}]}}
   }
-  const discussion=createSdkMcpServer({name:'agents_company',tools:[
+  const discussion=createSdkMcpServer({name:'aexus_bot',tools:[
     tool(DISCUSSION_TOOL.name,DISCUSSION_TOOL.description,{conversationType:z.enum(['group']),conversationId:z.string(),messageId:z.string(),text:z.string().min(1).max(2000)},invoke(invokeDiscussionTool)),
     tool(DOCUMENTATION_TOOL.name,DOCUMENTATION_TOOL.description,{operation:z.enum(['identity','index','document','describe']),document:z.string().optional(),command:z.string().optional()},invoke(invokeDocumentationTool)),
     tool(API_TOOL.name,API_TOOL.description,{command:z.string().min(1),args:z.object({}).passthrough().optional()},invoke(invokeApiTool))
   ]})
   const options=buildOptions({ ...args, employeeId:cardId,cwd, workRoot, permissionRoot, remote,nativeRemote,remoteLaunch,permissionMode,isPlanning:()=>state.planMode===true,isAcknowledging:()=>!!state.acknowledging,isInitializing:()=>!!state.privateInitialization, resume: args.claudeSessionId })
   const q = query({ prompt: input, options: {
-    ...options,mcpServers:{...options.mcpServers,agents_company:discussion},hooks:remoteLaunch?options.hooks:{...options.hooks,PreToolUse:[{hooks:[async(input:any)=>[discussionName,documentationName,apiName].includes(input.tool_name)||state.acknowledging||state.privateInitialization?{hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:coreToolAllowed(input.tool_name)?'allow':'deny',permissionDecisionReason:state.acknowledging?'No tools are available during private context reading':state.privateInitialization?'Only the documentation tool is available during initialization':'Documentation discovery is read-only; publication requires an active shared response stage'}}:{}]}]},
+    ...options,mcpServers:{...options.mcpServers,aexus_bot:discussion},hooks:remoteLaunch?options.hooks:{...options.hooks,PreToolUse:[{hooks:[async(input:any)=>[discussionName,documentationName,apiName].includes(input.tool_name)||state.acknowledging||state.privateInitialization?{hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:coreToolAllowed(input.tool_name)?'allow':'deny',permissionDecisionReason:state.acknowledging?'No tools are available during private context reading':state.privateInitialization?'Only the documentation tool is available during initialization':'Documentation discovery is read-only; publication requires an active shared response stage'}}:{}]}]},
     canUseTool: remote&&!nativeRemote?async(tool,input,context)=>([discussionName,documentationName,apiName].includes(tool)||cloudToolAllowed(tool,state.planMode===true))?approve(tool,input,context):{behavior:'deny',message:'云主机员工禁止调用本机工具'}:approve,
     onElicitation:async(...args)=>{if(isPrivateTurn(sessionId)){emit('session:error',{sessionId,message:'初始化不能等待用户回答，请检查引擎配置后重试。'});return {action:'decline'}};return elicitationHandler(sessionId,()=>emit('session:changed',{sessionId}))(...args)}
   } })

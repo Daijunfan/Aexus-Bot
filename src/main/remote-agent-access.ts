@@ -21,7 +21,7 @@ export function closeRemoteAgentAccess(id:string){gateways.get(id)?.close();gate
 export function parseRemoteArguments(argv:unknown,files:unknown={}){
   if(!Array.isArray(argv)||argv.some(arg=>typeof arg!=='string'))return Promise.reject(Error('Invalid remote CLI arguments'))
   return new Promise<Record<string,unknown>>((resolve,reject)=>{
-    const child=spawn(process.execPath,[path.join(applicationRoot(),'bin/agents'),...argv,'--json'],{env:{...childEnv(),ELECTRON_RUN_AS_NODE:'1',AGENTS_COMPANY_PARSE_ONLY:'1'},stdio:['pipe','pipe','pipe']})
+    const child=spawn(process.execPath,[path.join(applicationRoot(),'bin/agents'),...argv,'--json'],{env:{...childEnv(),ELECTRON_RUN_AS_NODE:'1',AEXUS_BOT_PARSE_ONLY:'1'},stdio:['pipe','pipe','pipe']})
     let out='',error=''
     const timer=setTimeout(()=>{child.kill();reject(Error('Remote CLI parsing timed out'))},10000)
     child.stdout.on('data',value=>out+=value);child.stderr.on('data',value=>error+=value);child.stdin.on('error',()=>{})
@@ -53,7 +53,7 @@ export async function prepareRemoteAgentAccess(employeeId:string,target:RemoteTa
     const payload=Buffer.from(JSON.stringify({target:tunnelConfig(target),port:(server.address() as net.AddressInfo).port})).toString('base64url')
     tunnel=spawn(python(),[path.join(tunnelDirectory(),'agent_process.py'),'gateway',payload],{env:childEnv(),stdio:['pipe','pipe','pipe']})
     const port=await new Promise<number>((resolve,reject)=>{let error='';const timer=setTimeout(()=>{close();reject(Error('Remote Agent API tunnel timed out'))},20000);tunnel!.once('error',cause=>{clearTimeout(timer);reject(cause)});tunnel!.once('exit',()=>{clearTimeout(timer);reject(Error(error||'Remote API tunnel closed'))});tunnel!.stderr.on('data',chunk=>{error=(error+chunk).slice(-4000);const match=error.match(/Allocated port (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]))}})})
-    const paths=target.os==='windows'?path.win32:path.posix,base=paths.join(target.directory,'.agents-company','employees',employeeId),bin=paths.join(base,'bin'),quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'"
+    const paths=target.os==='windows'?path.win32:path.posix,base=paths.join(target.directory,'.aexus-bot','employees',employeeId),bin=paths.join(base,'bin'),quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'"
     const launcher=target.os==='windows'?`@echo off\r\npython "${paths.join(bin,'agents.py')}" %*\r\n`:`#!/bin/sh\nexec python3 ${quote(paths.join(bin,'agents.py'))} "$@"\n`
     const client=fs.readFileSync(path.join(tunnelDirectory(),'agents_client.py'),'utf8').replace('__AGENTS_CONFIG__',JSON.stringify(JSON.stringify({port,tokenFile:paths.join(base,'token')})))
     const files=[{path:paths.join(base,'token'),content:token,mode:0o600},{path:paths.join(bin,target.os==='windows'?'agents.cmd':'agents'),content:launcher,mode:0o700},{path:paths.join(bin,'agents.py'),content:client,mode:0o600}]

@@ -13,7 +13,7 @@ def record(event):
  with open(os.environ['AC_HEALTH_TRACE'],'a') as f:f.write(json.dumps({'host':host,'event':event})+'\\n')
 record('start');time.sleep(.4);record('end')
 if host=='offline':sys.stderr.write('fixture SSH unavailable');sys.exit(255)
-print('__AGENTS_COMPANY_ALIVE__')
+print('__AEXUS_BOT_ALIVE__')
 `,{mode:0o755})
 const f=await fixtureCore({PATH:temp+path.delimiter+process.env.PATH,AC_HEALTH_TRACE:trace})
 try{

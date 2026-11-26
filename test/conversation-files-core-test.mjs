@@ -10,8 +10,8 @@ const root=process.cwd(),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-file-libr
 let f
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  f=await fixtureCore({},entry)
  const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,value.error);return value.data}
  const deny=async(cmd,args,token=null)=>{const value=await f.request(token,cmd,args);assert.equal(value.ok,false,cmd+' must reject');return value.error}
@@ -24,7 +24,7 @@ try{
  await rpc('chat.post',{id:group.id,text:'First version caption',files:[p],clientMessageId:'first'},at)
  await rpc('chat.post',{id:group.id,text:'A later review with the same shared file',files:[p],clientMessageId:'second'},bt)
  await rpc('chat.post',{id:group.id,text:'Notes',files:[q],clientMessageId:'third'},at)
- const hash=()=>createHash('sha256').update(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'))).digest('hex')
+ const hash=()=>createHash('sha256').update(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'))).digest('hex')
  await f.until(async()=>(await rpc('chat.history',{id:group.id})).messages.every(m=>m.deliveries.every(d=>['completed','failed','interrupted'].includes(d.status))),'awareness settled')
  const historyHash=hash(),files=await rpc('conversation.files',{conversation},at)
  assert.equal(files.total,2);assert.equal(files.files.find(f=>f.path===p).referenceCount,2);assert.equal(files.files.find(f=>f.path===p).name,name)
@@ -70,5 +70,5 @@ try{
  assert.equal((await rpc('conversation.files',{conversation},at)).total,2)
  const parsed=await f.cli('conversation','files',conversation,'--query','中文','--sort','size');assert.equal(parsed.total,1)
  checks.push('Membership revocation applies immediately to read/delete/restore; Secretary uses its own identity outside membership; real CLI reads the same file projection')
- const out=process.env.AGENTS_COMPANY_TEST_ARTIFACTS??path.join(root,'artifacts/group-file-library');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'core-result.json'),JSON.stringify({passed:true,checks,paidCalls:0,productionStateUsed:false},null,2)+'\n');console.log('PASS '+checks.join('; '))
+ const out=process.env.AEXUS_BOT_TEST_ARTIFACTS??path.join(root,'artifacts/group-file-library');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'core-result.json'),JSON.stringify({passed:true,checks,paidCalls:0,productionStateUsed:false},null,2)+'\n');console.log('PASS '+checks.join('; '))
 }finally{await f?.close();fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100})}

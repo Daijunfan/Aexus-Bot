@@ -13,6 +13,7 @@ export function useChannelCatalog(enabled:boolean){
 
 const newestFirst=(a:ChannelPost,b:ChannelPost)=>b.publishedAt-a.publishedAt||(a.id<b.id?1:a.id>b.id?-1:0)
 /** Only changed publications are re-read; the loaded cursor and reading tail stay intact. */
+const MAX_RECENT_FEEDS=24
 const recentFeeds=new Map<string,{posts:ChannelPost[];cursor:string|null}>()
 export function useChannelPosts(channelId:string,query:string,saved:boolean,container:RefObject<HTMLElement|null>,sources?:string|string[],view='conversation'){
   const sourceIds=typeof sources==='string'?[sources]:sources
@@ -21,7 +22,7 @@ export function useChannelPosts(channelId:string,query:string,saved:boolean,cont
   const [posts,setPosts]=useState<ChannelPost[]>(cached?.posts??[]),[cursor,setCursor]=useState<string|null>(cached?.cursor??null),[loading,setLoading]=useState(!cached),[more,setMore]=useState(false),[error,setError]=useState('')
   const current=useRef(posts),end=useRef(cursor),identity=useRef<symbol|null>(scope),dataKey=useRef(key),generation=useRef(0),paging=useRef(false),failedPage=useRef(false),pending=useRef({full:true,more:false,reset:false,ids:new Set<string>()}),keepPosition=useReadingPosition(container,posts)
   identity.current=scope
-  const publish=(items:ChannelPost[],includeStart=false)=>{keepPosition(includeStart);items.sort(newestFirst);current.current=items;setPosts(previous=>retainEqual(previous,items));recentFeeds.delete(key);recentFeeds.set(key,{posts:items,cursor:end.current});if(recentFeeds.size>6)recentFeeds.delete(recentFeeds.keys().next().value!)}
+  const publish=(items:ChannelPost[],includeStart=false)=>{keepPosition(includeStart);items.sort(newestFirst);current.current=items;setPosts(previous=>retainEqual(previous,items));recentFeeds.delete(key);recentFeeds.set(key,{posts:items,cursor:end.current});if(recentFeeds.size>MAX_RECENT_FEEDS)recentFeeds.delete(recentFeeds.keys().next().value!)}
   const refresh=useMemo(()=>createRefreshQueue(async()=>{
     if(identity.current!==scope)return
     const version=generation.current,valid=()=>identity.current===scope&&generation.current===version
@@ -29,7 +30,31 @@ export function useChannelPosts(channelId:string,query:string,saved:boolean,cont
     if(work.reset){current.current=[];end.current=null}
     if(!current.current.length)setLoading(true)
     try{
-      if(work.full||query&&!work.more||[...work.ids].some(id=>!current.current.some(post=>post.id===id))){
+      const hasUnknownId=!work.full&&!work.more&&!query.trim()&&current.current.length>0&&work.ids.size>0&&[...work.ids].some(id=>!current.current.some(post=>post.id===id))
+      if(hasUnknownId&&work.ids.size<=120){
+        const loaded=current.current,newestLoaded=loaded[0],boundary=loaded.at(-1),knownById=new Map(loaded.map(post=>[post.id,post]))
+        const headItems:ChannelPost[]=[];let next:string|null=null,pages=0,reachedExisting=false
+        do{
+          const page:ChannelPostPage=await api.call<ChannelPostPage>('channel.posts',{channelId,order:'newest',...(sourceIds?.length?{sourceIds}:{}),saved:saved||undefined,limit:Math.min(100,Math.max(24,work.ids.size+8)),...(next?{cursor:next}:{})})
+          if(!valid())return
+          headItems.push(...page.posts);next=page.nextCursor;pages++
+          if(!next||!newestLoaded||page.posts.some(post=>post.id===newestLoaded.id||newestFirst(post,newestLoaded)>=0)){reachedExisting=true;break}
+        }while(pages<2)
+        if(!reachedExisting){
+          end.current=next;setCursor(next);publish(headItems,false)
+        }else{
+          const headSet=new Set(headItems.map(post=>post.id))
+          const directIds=[...work.ids].filter(id=>!headSet.has(id)&&(knownById.has(id)||work.ids.size<=16))
+          const directFetched=directIds.length?await Promise.all(directIds.map(async id=>{try{return [id,await api.call<ChannelPost>('channel.post',{id})] as const}catch(cause){if(['Unknown news item','This news item was deleted or expired'].includes((cause as Error).message))return [id,null] as const;throw cause}})):[]
+          if(!valid())return
+          for(const post of headItems)knownById.set(post.id,post)
+          for(const [id,post] of directFetched){
+            if(!post||post.channelId!==channelId||sourceIds?.length&&!sourceIds.includes(post.sourceId)||saved&&!post.saved){knownById.delete(id);continue}
+            if(knownById.has(id)||!end.current||!boundary||newestFirst(post,boundary)<=0)knownById.set(id,post)
+          }
+          publish([...knownById.values()],false)
+        }
+      }else if(work.full||query&&!work.more||[...work.ids].some(id=>!current.current.some(post=>post.id===id))){
         const loaded=current.current,boundary=loaded.at(-1),count=Math.max(24,loaded.length+work.ids.size+(work.more?24:0)),items:ChannelPost[]=[];let next:string|null=null
         do{const page:ChannelPostPage=await api.call<ChannelPostPage>('channel.posts',{channelId,order:'newest',...(sourceIds?.length?{sourceIds}:{}),...(query.trim()?{query:query.trim()}:{}),saved:saved||undefined,limit:Math.min(100,Math.max(24,count-items.length)),...(next?{cursor:next}:{})});if(!valid())return;items.push(...page.posts);next=page.nextCursor}while(next&&(items.length<count||!!boundary&&newestFirst(items.at(-1)!,boundary)<0))
         end.current=next;setCursor(next);publish(items,work.more)

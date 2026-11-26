@@ -10,12 +10,12 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
 import {localTunnel} from './fixtures/local-tunnel.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/message-collaboration'),require=createRequire(import.meta.url),built=await profileApplication(),fixtureOS=process.platform==='win32'?'windows':process.platform==='darwin'?'macos':'linux'
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/message-collaboration'),require=createRequire(import.meta.url),built=await profileApplication(),fixtureOS=process.platform==='win32'?'windows':process.platform==='darwin'?'macos':'linux'
 fs.mkdirSync(out,{recursive:true})
 async function run(native){
  const mode=native?'desktop':'web',temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-collaboration-ui-'))),cloud=path.join(temp,'cloud');fs.mkdirSync(cloud)
  const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
- const f=await fixtureCore({AGENTS_COMPANY_TUNNEL_DIR:localTunnel(path.join(temp,'tunnel'),root),...(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})},path.join(built.directory,'out/main/daemon.js'))
+ const f=await fixtureCore({AEXUS_BOT_TUNNEL_DIR:localTunnel(path.join(temp,'tunnel'),root),...(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})},path.join(built.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
  const deny=async(cmd,args,error,token=null)=>{const value=await f.request(token,cmd,args);assert.equal(value.ok,false,cmd+' must reject');assert.equal(value.error,error,cmd);return value}
  const report={passed:false,mode,checks:[],errors:[],simulatedHostOS:fixtureOS,paidModelCalls:0,realHostsModified:false,productionDataUsed:false},pass=text=>{report.checks.push(text);console.log('PASS '+mode+' '+text)};let app,browser,page
@@ -26,8 +26,8 @@ async function run(native){
   const source=await rpc('channel.source-add',{plugin:'telegram',targetId:'ui-periodical-'+mode,locator:'periodical-fixture',name:'English periodicals'}),channelId=source.channelId,conversation='channel:'+channelId
   const host=await rpc('host.create',{name:'UI document fixture',host:'fixture',os:fixtureOS,defaultDirectory:cloud})
   await rpc('channel.update',{id:channelId,engine:{kind:'external',location:'remote',name:'Fixture collector',host:'fixture',endpoint:'http://127.0.0.1:5152/api/channels/collector',fileStorage:{hostId:host.id,directory:cloud}}})
-  if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
-  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+  if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
+  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
   page.setDefaultTimeout(15000);page.on('pageerror',error=>report.errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.agent-board')).toBeVisible()
   const ui=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),dialog=page.getByRole('dialog',{name:'Group settings',exact:true}),button=name=>dialog.getByRole('button',{name,exact:true}),row=id=>dialog.locator('[data-conversation-member="'+id+'"]'),shot=name=>page.screenshot({path:path.join(out,mode+'-'+name+'.png'),animations:'disabled'}),policy=()=>rpc('conversation.policy',{conversation:groupRef})
   const choose=async(trigger,label)=>{await trigger.click();await page.getByRole('listbox').getByRole('option',{name:label,exact:true}).click();await expect(page.getByRole('listbox')).toHaveCount(0)}

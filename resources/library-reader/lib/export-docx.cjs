@@ -5,12 +5,13 @@ const XML='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 // Minimal standards-based OOXML; no macros, remote templates or executable media.
 async function wordDocument(document){
   const zip=new JSZip(),rels=[],images=[];let relation=1,drawing=1;
-  const text=(value,style='Normal')=>`<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${String(value||'').split('\n').map((line,i)=>`${i?'<w:r><w:br/></w:r>':''}<w:r><w:t xml:space="preserve">${escape(line)}</w:t></w:r>`).join('')}</w:p>`;
+  const xmlSafe=s=>escape(String(s||'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]+/g,' '));
+  const text=(value,style='Normal')=>`<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${String(value||'').split('\n').map((line,i)=>`${i?'<w:r><w:br/></w:r>':''}<w:r><w:t xml:space="preserve">${xmlSafe(line)}</w:t></w:r>`).join('')}</w:p>`;
   function picture(bytes,label,width=600,height=300){
     const name=`image${images.length+1}.png`,id=`rId${relation++}`,maxWidth=5400000,maxHeight=7200000,scale=Math.min(maxWidth/width,maxHeight/height);
     const cx=Math.round(width*scale),cy=Math.round(height*scale),number=drawing++;images.push(name);zip.file('word/media/'+name,bytes);
     rels.push(`<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${name}"/>`);
-    return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${number}" name="Figure ${number}" descr="${escape(label)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${number}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${number}" name="Figure ${number}" descr="${xmlSafe(label)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${number}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
   }
   const depths=new Map();let body=text(document.title,'Title')+text(document.description||'');const warnings=[];
   for(const c of document.cards){const depth=c.parentId?(depths.get(c.parentId)||0)+1:0;depths.set(c.id,depth);

@@ -1,11 +1,13 @@
 import {readStore,updateStore} from './store'
 import {operatorContext,withCaller} from './authorization'
-import {withInitializer,pendingInitialization} from './initialization-state'
+import {withInitializer,pendingInitialization,readyInitialization} from './initialization-state'
 import {initializationPrompt,ensureEmployeeBootstrap} from './plugins/documents'
 import {runPrivateInitialization} from './sessions'
 import {EFFORT_LEVELS,type EmployeeInitialization,type EffortLevel} from '../shared/types'
 
-// Small in-process queue: persistence stays in the existing employee record.
+// Small in-process queue for optional explicit warm-up probes (`card.initialize`).
+// Newly created employees are immediately ready via local deterministic bootstrap;
+// warm-up failures degrade gracefully to non-blocking warnings instead of bricking cards.
 const queued=new Set<string>()
 const active=new Map<string,{controller:AbortController;done:Promise<void>}>()
 const CONCURRENCY=2,TIMEOUT_MS=180000
@@ -21,12 +23,25 @@ export function queueEmployeeInitialization(id:string){
   if(card?.initialization?.status==='pending')queued.add(id)
   if(started&&!stopping)setImmediate(drain)
 }
-export function retryEmployeeInitialization(id:string,options:{model?:string;effort?:EffortLevel}={}){
+export function retryEmployeeInitialization(id:string,options:{model?:string;effort?:EffortLevel;skipProbe?:boolean}={}){
   const card=readStore().sessions.find(card=>card.id===id&&!card.deleting)
   if(!card)throw Error('Unknown employee')
-  if(!card.initialization||card.initialization.status==='ready')return {id,initialization:card.initialization??{status:'ready'}}
   if(options.model!==undefined&&(typeof options.model!=='string'||!options.model.trim()))throw Error('model must be a model ID')
   if(options.effort!==undefined&&!EFFORT_LEVELS.some(level=>level.value===options.effort))throw Error('Invalid effort')
+  if(options.skipProbe){
+    queued.delete(id)
+    const job=active.get(id)
+    if(job)job.controller.abort(Error('已跳过预热检查，直接进入对话。'))
+    updateStore(store=>{
+      const current=store.sessions.find(item=>item.id===id)
+      if(!current)return
+      if(options.model!==undefined)current.model=options.model.trim()
+      if(options.effort!==undefined)current.effort=options.effort
+      current.initialization=readyInitialization({mode:'degraded',docsVerified:false})
+    })
+    return {id,initialization:readStore().sessions.find(item=>item.id===id)!.initialization}
+  }
+  if(!card.initialization||card.initialization.status==='ready')return {id,initialization:card.initialization??readyInitialization()}
   if(card.initialization.status==='failed')updateStore(store=>{const current=store.sessions.find(card=>card.id===id)!;if(options.model!==undefined)current.model=options.model.trim();if(options.effort!==undefined)current.effort=options.effort;current.initialization=pendingInitialization()})
   queueEmployeeInitialization(id)
   return {id,initialization:readStore().sessions.find(card=>card.id===id)!.initialization}
@@ -40,31 +55,59 @@ function drain(){
     const store=readStore(),card=store.sessions.find(card=>card.id===id&&!card.deleting)
     if(card?.initialization?.status!=='pending')continue
     const attempt=card.initialization.attemptId,controller=new AbortController()
-    const timer=setTimeout(()=>controller.abort(Error('初始化超时，请检查引擎连接后重试。')),TIMEOUT_MS)
+    const timer=setTimeout(()=>controller.abort(Error('初始化预热超时，已自动放行，可直接进入对话。')),TIMEOUT_MS)
     const done=Promise.resolve().then(()=>withCaller(operatorContext(),()=>withInitializer(id,async()=>{
-      if(!save(id,attempt,{status:'running',startedAt:Date.now(),error:undefined}))return
+      if(!save(id,attempt,{status:'running',startedAt:Date.now(),error:undefined,warning:undefined}))return
       try{
         const latest=readStore(),employee=latest.sessions.find(card=>card.id===id)!,freshNative=employee.kind==='cloud-native-worker'&&!employee.threadId&&!employee.claudeSessionId&&!employee.clonedFrom&&employee.nativeOwnership!=='external'
         ensureEmployeeBootstrap(employee,latest)
-        await runPrivateInitialization(id,initializationPrompt(employee,latest),controller.signal)
+        const outcome=await runPrivateInitialization(id,initializationPrompt(employee,latest),controller.signal)
         controller.signal.throwIfAborted()
         const initialized=readStore().sessions.find(card=>card.id===id)
-        save(id,attempt,{status:'ready',finishedAt:Date.now(),error:undefined,nativeBindId:freshNative?initialized?.threadId??initialized?.claudeSessionId:undefined})
+        save(id,attempt,{
+          status:'ready',
+          mode:outcome.docsVerified?'probe':'degraded',
+          docsVerified:outcome.docsVerified,
+          warning:outcome.warning,
+          finishedAt:Date.now(),
+          error:undefined,
+          nativeBindId:freshNative?initialized?.threadId??initialized?.claudeSessionId:undefined,
+        })
       }catch(error){
-        save(id,attempt,{status:'failed',nativeBindId:undefined,finishedAt:Date.now(),error:String((error as Error)?.message??error).slice(0,600)})
+        // Graceful degradation: network hiccups, missing API keys, or non-tool-calling models
+        // never permanently lock an employee out of conversation.
+        save(id,attempt,{
+          status:'ready',
+          mode:'degraded',
+          docsVerified:false,
+          nativeBindId:undefined,
+          finishedAt:Date.now(),
+          error:undefined,
+          warning:String((error as Error)?.message??error).slice(0,600),
+        })
       }
     }))).catch(error=>console.error('[employee initialization]',id,String(error))).finally(()=>{clearTimeout(timer);active.delete(id);setImmediate(drain)})
     active.set(id,{controller,done})
   }
 }
-/** Pending jobs never started may resume; interrupted running jobs need an explicit retry. */
+/** Pending jobs never started may resume; interrupted running jobs degrade cleanly to ready. */
 export function startInitializations(){
   started=true;stopping=false
   const store=readStore()
   for(const card of store.sessions){
     if(card.deleting)continue
-    if(card.initialization?.status==='running')save(card.id,card.initialization.attemptId,{status:'failed',finishedAt:Date.now(),error:'上次初始化被应用退出中断，请重试初始化。'})
-    else if(card.initialization?.status==='pending')queued.add(card.id)
+    if(card.initialization?.status==='running'){
+      save(card.id,card.initialization.attemptId,{
+        status:'ready',
+        mode:'degraded',
+        docsVerified:false,
+        finishedAt:Date.now(),
+        error:undefined,
+        warning:'上次预热被应用退出中断，已自动恢复为可对话状态。',
+      })
+    }else if(card.initialization?.status==='pending'){
+      queued.add(card.id)
+    }
   }
   setImmediate(drain)
 }
@@ -75,6 +118,6 @@ export async function cancelEmployeeInitialization(id:string){
 }
 export async function stopInitializations(){
   stopping=true;started=false;queued.clear()
-  for(const job of active.values())job.controller.abort(Error('应用已退出，初始化未完成，请重试。'))
+  for(const job of active.values())job.controller.abort(Error('应用已退出，初始化未完成，已自动恢复为可对话状态。'))
   await Promise.allSettled([...active.values()].map(job=>job.done))
 }

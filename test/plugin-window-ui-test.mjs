@@ -7,8 +7,8 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),run=promisify(execFile),root=path.resolve(import.meta.dirname,'..')
-const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-pwin-'))),env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),main=await app.firstWindow();main.setDefaultTimeout(20000)
+const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-pwin-'))),env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),main=await app.firstWindow();main.setDefaultTimeout(20000)
 let log='';app.process().stderr.on('data',data=>log+=data)
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:30000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 const windows=()=>cli('plugin','windows'),plugin=(method,params={})=>cli('plugin','call','mininotion',method,'--params',JSON.stringify(params))

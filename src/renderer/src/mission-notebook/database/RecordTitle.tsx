@@ -1,4 +1,5 @@
 import { EventIndicators } from '../components/EventSummary';
+import { interfaceLanguage, useI18n } from '../../i18n';
 import { eventSignals } from '../../../../shared/mission-notebook/scheduling/presentation';
 import { ChevronRight, Plus, ArrowUpRight, Zap } from 'lucide-react';
 import { useWorkspace } from '../store';
@@ -7,6 +8,8 @@ import type { DatabaseView, Page } from '../../../../shared/mission-notebook/typ
 import { subItemDisplay, type HierarchyRow } from '../../../../shared/mission-notebook/database/structure';
 import { subItemsFor } from '../../../../shared/mission-notebook/database/relations';
 import { getPageTaskRef } from '../planning/taskDatabase';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
 export function RecordTitle({
   entry,
@@ -21,7 +24,8 @@ export function RecordTitle({
   onViewChange: (changes: Partial<DatabaseView>) => void;
   onOpen: (id: string) => void;
 }) {
-  const { command, notify, workspace, setModal } = useWorkspace();
+  useI18n();
+  const { runCommand, notify, workspace, setModal } = useWorkspace();
   const row = entry.page;
   const taskRef = getPageTaskRef(row);
   const signals = eventSignals(row, workspace!.pages);
@@ -34,7 +38,8 @@ export function RecordTitle({
       {nested &&
         (entry.childCount ? (
           <IconButton
-            label={`${entry.expanded ? '折叠' : '展开'} ${row.title || '无标题'} 的子项目`}
+            label={mt(`${entry.expanded ? 'Collapse' : 'Expand'} sub-items of ${row.title || 'Untitled'}`,
+              `${entry.expanded ? '折叠' : '展开'} ${row.title || '无标题'} 的子项目`)}
             onClick={() =>
               onViewChange({
                 collapsedItems: entry.expanded
@@ -50,7 +55,7 @@ export function RecordTitle({
         ))}
       <button className="database-row-title" onClick={() => onOpen(row.id)}>
         <PageIcon icon={row.icon} size={16} />
-        <span className="record-title-copy"><strong>{row.title || '无标题'}</strong>
+        <span className="record-title-copy"><strong>{row.title || mt('Untitled', '无标题')}</strong>
           {(signals.repeat || signals.reminders > 0) && <span className="record-event-flags"><EventIndicators {...signals} /></span>}
         </span>
         <ArrowUpRight size={13} />
@@ -60,7 +65,7 @@ export function RecordTitle({
           type="button"
           className="record-task-config-btn"
           data-edit-task-ref={`${taskRef.kind}:${taskRef.id}`}
-          title="编辑 Agent 调度规则"
+          title={mt('Edit Agent schedule rule', '编辑 Agent 调度规则')}
           onClick={(e) => {
             e.stopPropagation();
             setModal({
@@ -70,20 +75,20 @@ export function RecordTitle({
           }}
         >
           <Zap size={11} />
-          <span>调度</span>
+          <span>{mt('Schedule', '调度')}</span>
         </button>
       )}
       {!!childCount && <small className="subitem-count">{childCount}</small>}
       {database.database?.subItems && (
         <IconButton
-          label={`为 ${row.title || '无标题'} 添加子项目`}
+          label={mt(`Add a sub-item to ${row.title || 'Untitled'}`, `为 ${row.title || '无标题'} 添加子项目`)}
           className="add-subitem"
           disabled={database.locked || row.locked}
-          onClick={() => {
+          onClick={async () => {
             try {
-              const child = command('subitem.create', { pageId: row.id, color: row.color });
+              const child = await runCommand<Page>('subitem.create', { pageId: row.id, color: row.color });
               onViewChange({ collapsedItems: view.collapsedItems?.filter((id) => id !== row.id) || [] });
-              onOpen(child.id);
+              if (child?.id) onOpen(child.id);
             } catch (error) {
               notify(error instanceof Error ? error.message : String(error));
             }
@@ -96,6 +101,7 @@ export function RecordTitle({
   );
 }
 export function SubitemPreview({ row, onOpen }: { row: Page; onOpen: (id: string) => void }) {
+  useI18n();
   const { workspace } = useWorkspace();
   const children = subItemsFor(row.id, workspace!.pages);
   if (!children.length) return null;
@@ -116,7 +122,7 @@ export function SubitemPreview({ row, onOpen }: { row: Page; onOpen: (id: string
         >
           <span>↳</span>
           <PageIcon icon={child.icon} size={12} />
-          {child.title || '无标题'}
+          {child.title || mt('Untitled', '无标题')}
         </button>
       ))}
     </div>

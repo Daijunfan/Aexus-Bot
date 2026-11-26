@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=process.cwd(),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/worker-conversations/core');fs.mkdirSync(out,{recursive:true});const f=await fixtureCore({AC_NATIVE_WORKER_FIXTURE:'1'}),checks=[]
+const root=process.cwd(),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/worker-conversations/core');fs.mkdirSync(out,{recursive:true});const f=await fixtureCore({AC_NATIVE_WORKER_FIXTURE:'1'}),checks=[]
 const core=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data},deny=async(cmd,args,token=null)=>{const value=await f.request(token,cmd,args);assert.equal(value.ok,false,cmd);return value.error},pass=text=>{checks.push(text);console.log('PASS '+text)}
 const turns=name=>{const file=path.join(f.control,name+'-native-turns.jsonl');return fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[]}
 try{
@@ -35,7 +35,7 @@ try{
  await core('worker.stop',{id:a.id});assert.equal((await core('worker.snapshot',{id:a.id})).worker.running,false);await core('worker.start',{id:a.id});assert.equal((await core('worker.snapshot',{id:a.id})).worker.nativeSessionId,native);assert.equal((await core('worker.list')).find(worker=>worker.id===a.id).draft.text,'Newer draft')
  await core('worker.send',{id:a.id,text:'Resume the same native conversation',clientMessageId:'resumed'});await f.until(async()=>!(await core('worker.snapshot',{id:a.id})).worker.busy,'resume completed');assert.equal(turns('codex-one').at(-1).thread,native)
  pass('Draft compare-and-swap preserves newer text; an explicit new attempt renews its durable key; disconnect and resume retain the same native conversation')
- await core('worker.remove',{id:a.id});assert.equal((await core('worker.list')).some(worker=>worker.id===a.id),false);assert.equal(fs.readFileSync(path.join(one,'keep.md'),'utf8'),'Retain this work file.');assert.ok(fs.existsSync(path.join(f.env.AGENTS_COMPANY_HOME,'worker-conversations',a.id+'.json')));assert.equal(JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'worker-conversations',a.id+'.json'),'utf8')).nativeSessionId,native);assert.ok((await core('worker.snapshot',{id:b.id})).worker.running)
+ await core('worker.remove',{id:a.id});assert.equal((await core('worker.list')).some(worker=>worker.id===a.id),false);assert.equal(fs.readFileSync(path.join(one,'keep.md'),'utf8'),'Retain this work file.');assert.ok(fs.existsSync(path.join(f.env.AEXUS_BOT_HOME,'worker-conversations',a.id+'.json')));assert.equal(JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'worker-conversations',a.id+'.json'),'utf8')).nativeSessionId,native);assert.ok((await core('worker.snapshot',{id:b.id})).worker.running)
  pass('Removal deletes only the target connection after shutdown and retains its work files and native history')
  assert.equal((await core('session.list')).sessions.length,2);assert.equal((await core('worker.read',{id:b.id})).output.includes('Another Worker is independent.'),true)
  fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,paidModelCalls:0,productionDataUsed:false},null,2)+'\n')

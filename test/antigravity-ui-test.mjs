@@ -9,17 +9,17 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {openApplicationSettings} from './fixtures/application-menu.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-agy-ui-'))),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/antigravity/ui-'+mode),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-agy-ui-'))),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/antigravity/ui-'+mode),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});const workspace=path.join(temp,'workspace');fs.mkdirSync(workspace)
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,app,browser,page
 const pass=text=>{checks.push(text);console.log('PASS '+mode+': '+text)}
 try{
- f=await fixtureCore({HOME:temp,USERPROFILE:temp,ANTIGRAVITY_BIN:path.join(root,'test/fixtures/antigravity-acp.cjs'),GEMINI_API_KEY:'fixture-google-ui-key-not-real',...(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})})
+ f=await fixtureCore({HOME:temp,USERPROFILE:temp,ANTIGRAVITY_BIN:path.join(root,'test/fixtures/antigravity-acp.cjs'),GEMINI_API_KEY:'fixture-google-ui-key-not-real',...(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})})
  const core=async(cmd,args={})=>{const response=await f.request(null,cmd,args);assert.ok(response.ok,cmd+': '+response.error);return response.data}
  await core('settings.set',{language:'en'});await core('group.add',{name:'Google Studio'})
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'});await page.locator('.agent-board').waitFor()
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),shot=name=>page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'})
  const choose=async(select,value)=>{const label=await select.locator('option').evaluateAll((options,value)=>options.find(option=>option.value===value)?.textContent,value);assert.ok(label);await select.locator('..').locator('.app-select-trigger').click();await page.getByRole('option',{name:label,exact:true}).click()}

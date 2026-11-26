@@ -5,7 +5,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-class AgentsCompanyAskpass {
+class AexusBotAskpass {
   static int Main() {
     try {
       var json = new JavaScriptSerializer();

@@ -6,13 +6,13 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/chat-scroll');fs.mkdirSync(output,{recursive:true})
+const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/chat-scroll');fs.mkdirSync(output,{recursive:true})
 let f,app,page;const errors=[]
 const cli=(...args)=>f.cli(...args),status=id=>f.status(id),create=async title=>{const card=await cli('card','create','--title',title,'--group','Team','--model','gpt-6-luna','--effort','low');await f.ready(card.id);return card}
 const transcript=()=>page.locator('.conversation-dialog .transcript'),top=()=>transcript().evaluate(e=>e.scrollTop),gap=()=>transcript().evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop),frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
 const open=async card=>{await page.getByRole('button',{name:'Focus '+card.title,exact:true}).click();await page.locator('#root [data-employee="'+card.id+'"]').getByRole('button',{name:'Open full conversation with '+card.title,exact:true}).click();await expect(page.locator('.conversation-dialog')).toBeVisible()}
 try{
- f=await fixtureCore();await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1400',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message))
+ f=await fixtureCore();await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1400',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message))
 
  await page.locator('.agent-board').waitFor();await cli('group','add','Team');const card=await create('Reader')
  const reply=path.join(f.control,card.id+'.reply.txt'),stream=path.join(f.control,card.id+'.stream.txt'),hold=path.join(f.control,card.id+'.hold-user')

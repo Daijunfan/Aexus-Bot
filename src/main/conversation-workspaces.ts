@@ -82,7 +82,7 @@ export function workspaceForMember(conversation:string,employeeId?:string,create
 function relative(value:unknown='.'){
  if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||path.isAbsolute(value))throw Error('Use a relative shared file path')
  const result=value.startsWith(WORKSPACE_FILE_PREFIX)?value.slice(WORKSPACE_FILE_PREFIX.length):value
- if(result.split('/').some(part=>part==='..'||['.agents-company','.margin-reader'].includes(part.toLowerCase())||part.toLowerCase().startsWith('.agents-transfer-')))throw Error('Shared file path is reserved or outside the workspace')
+ if(result.split('/').some(part=>part==='..'||['.aexus-bot','.margin-reader'].includes(part.toLowerCase())||part.toLowerCase().startsWith('.agents-transfer-')))throw Error('Shared file path is reserved or outside the workspace')
  return path.posix.normalize(result)
 }
 function noLinks(root:string,value:string){
@@ -146,7 +146,7 @@ async function performConversationFile(args:Record<string,any>,notify=true){
   if(operation==='restore'){const receipt=await sharedFileIO(end,'trash-info',{id});relative(receipt.path)}
   const result=await sharedFileIO(end,operations[operation as keyof typeof operations],{...args,path:file,...(target?{to:target}:{}),...(id?{id}:{}),offset:args.offset??0,length:262144,by:principal})
   if(writing&&notify)sharedFilesChanged(info.conversation)
-  if(operation==='list')return {...result,path:result.path==='.'?'':result.path,entries:result.entries.filter((entry:any)=>!['.agents-company','.margin-reader'].includes(entry.name.toLowerCase())&&!entry.name.startsWith('.agents-transfer-')).map((entry:any)=>({...entry,managed:false,writable:true}))}
+  if(operation==='list')return {...result,path:result.path==='.'?'':result.path,entries:result.entries.filter((entry:any)=>!['.aexus-bot','.margin-reader'].includes(entry.name.toLowerCase())&&!entry.name.startsWith('.agents-transfer-')).map((entry:any)=>({...entry,managed:false,writable:true}))}
   if(operation==='trash')return {...result,id:'root:'+result.id}
   return result
  }
@@ -154,8 +154,8 @@ async function performConversationFile(args:Record<string,any>,notify=true){
  if(rootRestore){
   if(info.kind!=='group'&&!isAppAdministrator(principal))throw Error('Only the user or Secretary may restore root files')
   const id=args.id.slice(5);if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid trash identity')
-  const manifest=noLinks(root,'.agents-company/trash/'+id+'.json'),original=JSON.parse(fs.readFileSync(manifest,'utf8')).path
-  if(typeof original!=='string'||info.kind!=='group'&&relative(original).split('/').length!==1||info.kind==='channel'&&Object.values(data.members).includes(original)||info.kind!=='group'&&!fs.lstatSync(noLinks(root,'.agents-company/trash/'+id)).isFile())throw Error('Cannot restore a managed workspace identity')
+  const manifest=noLinks(root,'.aexus-bot/trash/'+id+'.json'),original=JSON.parse(fs.readFileSync(manifest,'utf8')).path
+  if(typeof original!=='string'||info.kind!=='group'&&relative(original).split('/').length!==1||info.kind==='channel'&&Object.values(data.members).includes(original)||info.kind!=='group'&&!fs.lstatSync(noLinks(root,'.aexus-bot/trash/'+id)).isFile())throw Error('Cannot restore a managed workspace identity')
   conversationFileEndpoint(info.conversation,original,true).validate?.(operation,{path:original})
  }
  const end=conversationFileEndpoint(info.conversation,operation==='restore'&&info.kind!=='group'&&!isAppAdministrator(principal)&&principal.kind==='agent'&&!rootRestore?data.members[principal.employeeId]:file,writing)
@@ -164,10 +164,10 @@ async function performConversationFile(args:Record<string,any>,notify=true){
  if(info.kind==='channel'&&writing&&operation!=='restore'&&(Object.values(data.members).includes(file)||target!==undefined&&Object.values(data.members).includes(target)))throw Error('Named employee workspace folders cannot be replaced, renamed or removed')
  const own=!isAppAdministrator(principal)&&principal.kind==='agent'?data.members[principal.employeeId]:undefined,rootWrite=writing&&info.kind==='group',useOwn=writing&&!!own&&info.kind!=='group',subroot=useOwn?path.join(root,own!):root
  const strip=(value:string)=>useOwn?path.relative(subroot,path.join(root,value)):value
- const result=workspaceFiles(subroot,operations[operation as keyof typeof operations],{...args,...(rootRestore?{id:args.id.slice(5)}:{}),path:operation==='restore'?'.':strip(file),...(target?{to:strip(target)}:{}),offset:args.offset??0,length:262144,...(info.kind==='group'?{literalPaths:true}:{})})
+ const result=workspaceFiles(subroot,operations[operation as keyof typeof operations],{...args,...(rootRestore?{id:args.id.slice(5)}:{}),path:operation==='restore'?'.':strip(file),...(target?{to:strip(target)}:{}),offset:args.offset??0,length:262144,...(info.kind==='group'||info.kind==='channel'&&!useOwn?{literalPaths:true}:{})})
  if(writing&&notify)sharedFilesChanged(info.conversation)
  if(operation==='info')return {...result,version:fileVersion(noLinks(root,file))}
- if(operation==='list')return {...result,path:(result.path??'').split(path.sep).join('/'),entries:result.entries!.filter((entry:{name:string})=>!['.agents-company','.margin-reader'].includes(entry.name)&&!entry.name.startsWith('.agents-transfer-')).map((entry:{path:string})=>({...entry,path:entry.path.split(path.sep).join('/'),managed:info.kind==='channel'&&Object.values(data.members).includes(entry.path),writable:info.kind==='group'||isAppAdministrator(principal)||entry.path.split(path.sep)[0]===own}))}
+ if(operation==='list')return {...result,path:(result.path??'').split(path.sep).join('/'),entries:result.entries!.filter((entry:{name:string})=>!['.aexus-bot','.margin-reader'].includes(entry.name)&&!entry.name.startsWith('.agents-transfer-')).map((entry:{path:string})=>({...entry,path:entry.path.split(path.sep).join('/'),managed:info.kind==='channel'&&Object.values(data.members).includes(entry.path),writable:info.kind==='group'||isAppAdministrator(principal)||entry.path.split(path.sep)[0]===own}))}
  if(operation==='trash'&&rootWrite)return {...result,id:'root:'+result.id}
  return result.path?{...result,path:(useOwn?[own,result.path].join('/'):result.path).split(path.sep).join('/')}:result
 }

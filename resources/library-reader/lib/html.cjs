@@ -1,11 +1,10 @@
 'use strict';
-const { JSDOM } = require('jsdom');
-const sanitize = require('sanitize-html');
 const { escapeHtml, LIMITS, assert } = require('./safety.cjs');
 const IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,[A-Za-z0-9+/=]+$/;
 const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.bmp': 'image/bmp' };
 function dataImage(bytes, ext) { const mime = IMAGE_MIME[ext.toLowerCase()]; return mime ? `data:${mime};base64,${Buffer.from(bytes).toString('base64')}` : null; }
 function cleanHtml(html) {
+  const sanitize = require('sanitize-html');
   return sanitize(html, {
     allowedTags: ['p','div','span','section','article','header','footer','main','h1','h2','h3','h4','h5','h6','br','hr','strong','b','em','i','u','s','del','ins','sub','sup','small','mark','blockquote','pre','code','kbd','ul','ol','li','dl','dt','dd','table','caption','thead','tbody','tfoot','tr','th','td','figure','figcaption','img','a','ruby','rt','rp'],
     allowedAttributes: { '*': ['id','lang','dir'], a: ['href','title'], img: ['src','alt','width','height'], th: ['colspan','rowspan'], td: ['colspan','rowspan'], ol: ['start'], li: ['value'] },
@@ -17,6 +16,7 @@ function cleanHtml(html) {
 }
 async function normalizeSection(html, section, options = {}) {
   assert(Buffer.byteLength(html) <= LIMITS.html, 'TOO_LARGE', 'A document section exceeds the HTML size limit.');
+  const { JSDOM } = require('jsdom');
   const dom = new JSDOM(html, { ...(options.url ? { url: options.url } : {}) });
   try {
     const doc = dom.window.document;

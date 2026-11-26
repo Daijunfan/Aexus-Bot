@@ -5,9 +5,9 @@ import os from 'node:os'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
-if(process.env.AGENTS_COMPANY_LIVE_ACCEPTANCE!=='1')throw Error('Set AGENTS_COMPANY_LIVE_ACCEPTANCE=1 to send the authorized short test messages')
+if(process.env.AEXUS_BOT_LIVE_ACCEPTANCE!=='1')throw Error('Set AEXUS_BOT_LIVE_ACCEPTANCE=1 to send the authorized short test messages')
 const root=path.resolve(import.meta.dirname,'..'),run=promisify(execFile),report={startedAt:new Date().toISOString(),checks:[]},artifact=path.join(root,'artifacts/governor-cloud-acceptance-live.json')
-const raw=async(tokenFile,...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env:{...process.env,...(tokenFile?{AGENTS_COMPANY_TOKEN_FILE:tokenFile}:{})},timeout:45000,maxBuffer:16e6})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}return JSON.parse(stdout)}
+const raw=async(tokenFile,...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env:{...process.env,...(tokenFile?{AEXUS_BOT_TOKEN_FILE:tokenFile}:{})},timeout:45000,maxBuffer:16e6})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}return JSON.parse(stdout)}
 const call=async(tokenFile,...args)=>{const r=await raw(tokenFile,...args);assert.ok(r.ok,r.error);return r.data},cli=(...args)=>call(null,...args)
 const record=(name,data={})=>{report.checks.push({name,passed:true,...data});fs.writeFileSync(artifact,JSON.stringify(report,null,2)+'\n');console.log('PASS '+name)}
 const roster=(await cli('session','list')).sessions
@@ -53,7 +53,7 @@ try{
  assert.equal((await raw(managerToken,'host','list')).ok,false)
  assert.ok((await call(managerToken,'management','topology')).nodes.every(n=>n.group===webManager.group))
  record('Live Manager and Employee read boundaries reject cross-Team/peer/host access')
- const localRecord=JSON.parse(fs.readFileSync(path.join(os.homedir(),'AgentsCompany/sessions.json'))).sessions.find(c=>c.id===governor.id)
+ const localRecord=JSON.parse(fs.readFileSync(path.join(os.homedir(),'AexusBot/sessions.json'))).sessions.find(c=>c.id===governor.id)
  const nativeModels=[]
  for(const dir of fs.readdirSync(path.join(os.homedir(),'.claude/projects'),{withFileTypes:true}))if(dir.isDirectory()){
   const file=path.join(os.homedir(),'.claude/projects',dir.name,localRecord.claudeSessionId+'.jsonl')

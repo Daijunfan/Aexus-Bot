@@ -8,7 +8,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 const root=path.resolve(import.meta.dirname,'..'),app=await profileApplication(),shared=fs.mkdtempSync(path.join(os.tmpdir(),'avalon-asset-ref-'))
 let f
 try{
- f=await fixtureCore({AGENTS_COMPANY_SHARED_DIR:shared},path.join(app.directory,'out/main/daemon.js'))
+ f=await fixtureCore({AEXUS_BOT_SHARED_DIR:shared},path.join(app.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  const source=await rpc('channel.source-add',{plugin:'telegram',locator:'asset_reference_only',name:'Asset reference fixture'}),bytes=fs.readFileSync(path.join(root,'app_icon.png')),publishedAt=Date.now(),externalId='asset-image'
  const upload=await rpc('channel.media-put',{sourceId:source.id,externalId,publishedAt,mediaKey:'image',name:'reference.png',mimeType:'image/png',data:bytes.toString('base64')})

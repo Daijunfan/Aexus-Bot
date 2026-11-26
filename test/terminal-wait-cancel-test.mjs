@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'terminal-cancel-')),root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),Module=require('node:module')
-process.env.AGENTS_COMPANY_HOME=temp
+process.env.AEXUS_BOT_HOME=temp
 const result=await build({stdin:{contents:"export * from './src/main/terminals'",resolveDir:root},bundle:true,write:false,platform:'node',format:'cjs',packages:'external',logLevel:'silent'})
 const module=new Module(root+'/terminal-cancel-fixture.cjs');module.filename=root+'/terminal-cancel-fixture.cjs';module.paths=Module._nodeModulePaths(root);module._compile(result.outputFiles[0].text,module.filename)
 const {openTerminal,readTerminal,waitTerminalOutput,closeTerminals}=module.exports

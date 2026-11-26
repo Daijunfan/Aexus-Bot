@@ -7,14 +7,14 @@ import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),application=process.env.AGENTS_COMPANY_TEST_APP,mode=application?(path.resolve(application).startsWith('/Applications/')?'installed':'candidate'):'source',out=path.join(root,'artifacts/private-draft-native')
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),application=process.env.AEXUS_BOT_TEST_APP,mode=application?(path.resolve(application).startsWith('/Applications/')?'installed':'candidate'):'source',out=path.join(root,'artifacts/private-draft-native')
 const bundleRoot=application?(application.endsWith('.app')?application:application.slice(0,application.indexOf('.app/')+4)):undefined
 fs.mkdirSync(out,{recursive:true});let f,app,page,appProcess;const checks=[],errors=[],report={passed:false,mode,application:application??'Coordinated source Electron build',checks,rendererErrors:errors,providerCalls:0}
 if(bundleRoot){assert.ok(bundleRoot.endsWith('.app'));report.asarSha256=createHash('sha256').update(fs.readFileSync(path.join(bundleRoot,'Contents/Resources/app.asar'))).digest('hex')}
 try{
- f=await fixtureCore(bundleRoot?{AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(bundleRoot,'Contents/Resources/plugins')}:{})
+ f=await fixtureCore(bundleRoot?{AEXUS_BOT_BUILTIN_PLUGINS:path.join(bundleRoot,'Contents/Resources/plugins')}:{})
  await f.stop()
- const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1280',AGENTS_COMPANY_HEIGHT:'940'};for(const key of ['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_WEB','AGENTS_COMPANY_WEB_URL','AGENTS_COMPANY_HEADLESS'])delete env[key]
+ const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1280',AEXUS_BOT_HEIGHT:'940'};for(const key of ['ELECTRON_RUN_AS_NODE','AEXUS_BOT_WEB','AEXUS_BOT_WEB_URL','AEXUS_BOT_HEADLESS'])delete env[key]
  app=await electron.launch({executablePath:application?(desktopExecutable(application)):require('electron'),args:application?[]:[root],env});appProcess=app.process();report.pid=appProcess.pid;page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.infinite-canvas').waitFor()
  report.hidden=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible()));assert.ok(report.hidden)
  await app.evaluate(({ipcMain})=>{

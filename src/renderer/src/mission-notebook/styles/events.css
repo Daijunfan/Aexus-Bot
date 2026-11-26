@@ -22,7 +22,7 @@
 .calendar-month-scroll > .calendar-weekdays, .calendar-month-scroll > .calendar-grid, .overview-calendar-scroll > .overview-calendar { min-width:980px; }
 .calendar-day-item .event-summary { flex-shrink:0; }
 .hourly-event-label { position:sticky; }
-.hourly-event-label:has(.hourly-complete) .event-heading { padding-right:18px; }
+.hourly-event-label.has-complete .event-heading { padding-right:18px; }
 .hourly-complete { position:absolute; top:1px; right:0; width:13px; height:13px; padding:0; margin:0; accent-color:var(--blue); }
 .hourly-more, .overview-more { width:100%; padding:5px 3px; min-height:25px; font-size:11px; color:var(--blue); justify-content:flex-start; }
 .hourly-more:hover, .overview-more:hover { background:var(--hover); }

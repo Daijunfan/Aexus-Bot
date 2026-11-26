@@ -7,9 +7,9 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const home = mkdtempSync(join(tmpdir(), 'agents-company-test-'))
-const projects = mkdtempSync(join(tmpdir(), 'agents-company-projects-'))
-const env = { ...process.env, AGENTS_COMPANY_TEST_PROJECTS: projects, AGENTS_COMPANY_HOME: home, AGENTS_COMPANY_PROJECTS: projects, AGENTS_COMPANY_CWD: join(home, 'workspace') }
+const home = mkdtempSync(join(tmpdir(), 'aexus-bot-test-'))
+const projects = mkdtempSync(join(tmpdir(), 'aexus-bot-projects-'))
+const env = { ...process.env, AEXUS_BOT_TEST_PROJECTS: projects, AEXUS_BOT_HOME: home, AEXUS_BOT_PROJECTS: projects, AEXUS_BOT_CWD: join(home, 'workspace') }
 const app = spawn(process.execPath, ['bin/agents', 'serve'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 app.stdout.on('data', (d) => { log += d })

@@ -26,7 +26,7 @@ npm run build:server
 npm run build:web
 ```
 
-The source distribution builds the built-in Mission Super-Notion Notebook alongside Cloud Hosts and Margin Reader. `plugins.lock.json` pins the required external plugin versions. Missing plugin source fails the build; it is never silently omitted.
+The source distribution builds the built-in Mission Workflow Notebook alongside Library's Aexus Study and Cloud Hosts. `plugins.lock.json` pins optional external plugin metadata. Missing source fails the build; it is never silently omitted.
 
 ## Mac and Windows desktop
 
@@ -41,7 +41,7 @@ The native desktop still uses its local Core/IPC and existing data. Public distr
 A native desktop shell can also connect to a remote authenticated Web Core:
 
 ```sh
-AGENTS_COMPANY_WEB_URL=https://agents.example.net /path/to/Agents\ Company
+AEXUS_BOT_WEB_URL=https://agents.example.net /path/to/Aexus\ Bot
 ```
 
 This mode does not start another local Core or expose local filesystem/operator APIs to the remote page. It retains only a narrow presentation/save-before-close bridge. The same Web authentication is required.
@@ -65,8 +65,8 @@ approved binary distribution. Both archives have SHA-256 sidecars.
 Do not run two Cores against the same data directory. Stop the local desktop first, or select a separate directory:
 
 ```sh
-AGENTS_COMPANY_HOME="$HOME/AgentsCompany-web" node bin/agents serve --web --port 5151
-AGENTS_COMPANY_HOME="$HOME/AgentsCompany-web" node bin/agents web token
+AEXUS_BOT_HOME="$HOME/.aexus-bot-web" node bin/agents serve --web --port 5151
+AEXUS_BOT_HOME="$HOME/.aexus-bot-web" node bin/agents web token
 ```
 
 Open `http://127.0.0.1:5151`. Enter the token shown by the second command. It is exchanged for an HttpOnly browser session; it is not stored in localStorage. Engine installation is available in Settings and uses the Core host. Downloading does not authenticate a model account or provide inference credits.
@@ -77,7 +77,7 @@ An SSH tunnel is the smallest deployment:
 
 ```sh
 # Server
-AGENTS_COMPANY_HOME=/home/agents/.local/share/agents-company node bin/agents serve --web --port 5151
+AEXUS_BOT_HOME=/home/agents/.local/share/aexus-bot node bin/agents serve --web --port 5151
 # Client; keep this SSH connection open
 ssh -L 5151:127.0.0.1:5151 user@server
 ```
@@ -100,17 +100,17 @@ agents.example.net {
 
 Do not expose the backend port directly. WebSocket upgrades and streaming responses must pass through the proxy. An explicit `--allow-insecure` switch exists for an isolated private test network only; it is not a recommended public deployment.
 
-Example systemd unit is in `docs/deploy/agents-company.service`. Adjust the service account, installation directory and environment. No scheduler or user credentials are bundled into the source or server archives.
+Example systemd unit is in `docs/deploy/aexus-bot.service`. Adjust the service account, installation directory and environment. No scheduler or user credentials are bundled into the source or server archives.
 
 ## Remote CLI
 
 ```sh
-export AGENTS_COMPANY_URL=https://agents.example.net
-export AGENTS_COMPANY_TOKEN_FILE=/secure/path/to/server-token
+export AEXUS_BOT_URL=https://agents.example.net
+export AEXUS_BOT_TOKEN_FILE=/secure/path/to/server-token
 node bin/agents status --json
 ```
 
-A local control token is never automatically sent to an arbitrary remote host. The selected remote credential must be explicit. To direct a user UI command to one attached browser, set `AGENTS_COMPANY_CLIENT` to its `system.info.clientId`. Ordinary employee tokens cannot choose another browser's identity.
+A local control token is never automatically sent to an arbitrary remote host. The selected remote credential must be explicit. To direct a user UI command to one attached browser, set `AEXUS_BOT_CLIENT` to its `system.info.clientId`. Ordinary employee tokens cannot choose another browser's identity.
 
 ## Files, plugins and save behavior
 
@@ -122,7 +122,7 @@ Desktop native file selection, windows and screenshots keep their existing imple
 
 ## Storage and recovery
 
-`AGENTS_COMPANY_HOME` owns company state, control credentials, client view settings, engine-managed binaries and histories. New release plugin workspaces default to its `workspaces/` directory. Existing Team directory bindings are preserved, including valid older development paths. Packaged plugins never require the original developer's source path.
+`AEXUS_BOT_HOME` owns company state, control credentials, client view settings, engine-managed binaries and histories. New release plugin workspaces default to its `workspaces/` directory. Existing Team directory bindings are preserved, including valid older development paths. Packaged plugins never require the original developer's source path.
 
 Keep one Core per data directory. `runtime.lock` is acquired before migration. If a process crashes, a provably dead local PID can be recovered; do not remove a lock belonging to another machine or a live process. Do not share an actively written data directory over a network filesystem.
 
@@ -137,10 +137,10 @@ Platform support is tested in layers: pure Core/CLI, real engine protocol, PTY, 
 For the systemd example, provision both writable directories for the service account before starting it:
 
 ```sh
-sudo install -d -o agents -g agents /var/lib/agents-company /var/lib/agents-company-projects
+sudo install -d -o agents -g agents /var/lib/aexus-bot /var/lib/aexus-bot-projects
 ```
 
-Build Team projects are deliberately outside the private Core state directory; the template sets `AGENTS_COMPANY_PROJECTS=/var/lib/agents-company-projects`. Plugin Work spaces remain in their dedicated managed data subtree.
+Build Team projects are deliberately outside the private Core state directory; the template sets `AEXUS_BOT_PROJECTS=/var/lib/aexus-bot-projects`. Plugin Work spaces remain in their dedicated managed data subtree.
 
 
 ## External news collectors

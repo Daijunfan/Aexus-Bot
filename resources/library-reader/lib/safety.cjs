@@ -2,7 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const RESERVED = new Set(['.margin-reader', '.agents-company', '.git']);
+const RESERVED = new Set(['.margin-reader', '.aexus-bot', '.git']);
 const LIMITS = Object.freeze({ file: 512 * 1024 * 1024, chunk: 4 * 1024 * 1024, html: 32 * 1024 * 1024, expanded: 256 * 1024 * 1024, zipEntries: 20000, tree: 10000 });
 class ReaderError extends Error {
   constructor(code, message, details) { super(message); this.name = 'ReaderError'; this.code = code; this.details = details; }

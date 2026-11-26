@@ -4,7 +4,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {acquireCodexStartup} from '../src/main/engines/startup.ts'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/codex-startup-shutdown');fs.mkdirSync(out,{recursive:true})
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/codex-startup-shutdown');fs.mkdirSync(out,{recursive:true})
 const f=await fixtureCore({AC_NATIVE_WORKER_FIXTURE:'1'}),checks=[],measurements=[],holds=[]
 const rpc=async(cmd,args={})=>{const value=await f.request(null,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data},pass=text=>{checks.push(text);console.log('PASS '+text)}
 const alive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}},read=file=>JSON.parse(fs.readFileSync(file,'utf8'))
@@ -18,7 +18,7 @@ try{
  pass('Queued B cancellation preserves held A and waiting C, allows another profile and leaves the startup queue reusable')
  await rpc('group.add',{name:'Startup lifecycle'});const employee=await f.create('Paused startup','Startup lifecycle'),peer=await f.create('Independent peer','Startup lifecycle'),initial=await f.status(employee.id),initialPeerPid=read(path.join(f.control,peer.id+'-process.json')).pid
  let peerPid=initialPeerPid
- const stored=()=>read(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')).sessions.find(card=>card.id===employee.id),initialStored=stored();assert.ok(initialStored.threadId,'The initialized employee must own a real fixture native identity')
+ const stored=()=>read(path.join(f.env.AEXUS_BOT_HOME,'sessions.json')).sessions.find(card=>card.id===employee.id),initialStored=stored();assert.ok(initialStored.threadId,'The initialized employee must own a real fixture native identity')
  const identity=()=>rpc('session.status',{employee:employee.id}).then(rows=>rows[0]),marker=path.join(f.control,employee.id+'-process.json'),work=path.join(f.control,employee.id+'-work.json')
  const pause=async phase=>{
   const previous=await identity();if(previous.sessionId)await rpc('session.close',{id:previous.sessionId})

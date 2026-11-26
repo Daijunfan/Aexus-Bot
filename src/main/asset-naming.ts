@@ -7,12 +7,13 @@ import {assetCatalog,type AssetMount} from './assets'
 import {assetIndex} from './asset-index'
 import {planDirectoryNames,applyDirectoryNames,rollbackDirectoryNames,migratedPath,needsDirectoryName,type DirectoryPlan} from './directory-migration'
 import {directoryName} from '../shared/directory-names'
-import {readStore,writeStore} from './store'
+import {enqueueStoreWrite,readStore,updateStore} from './store'
 import {requestContext} from './request-context'
 import {directoryAliases} from './directory-aliases'
 import {atomicJson} from './atomic-file'
 import {catalog as chatGroups} from './chat-group-store'
 import {listCloudHosts} from './cloud-hosts'
+import {invalidateWorkspacePathCache} from './workspaces'
 
 type Preserved={id:string;name:string;root:string;hostId?:string}
 type NamingPlan={id:string;local:DirectoryPlan;mounts:AssetMount[];fingerprint:string;createdAt:number;preserved:Preserved[];remote:{mount:AssetMount;plan:any}[]}
@@ -53,8 +54,8 @@ export async function assetNaming(args:{id?:string;apply?:boolean},close:(ids:st
   const file=path.join(path.dirname(mount.root),'workspace.json')
   if(fs.existsSync(file)){const data=JSON.parse(fs.readFileSync(file,'utf8'));oldMetadata.set(mount.id,{file,data});atomicJson(path.join(backup,mount.id.replace(':','-')+'.json'),data)}
  }
- const originalStore=structuredClone(store),savedFiles=new Map<string,string|undefined>()
- for(const mount of plan.mounts.filter(mount=>!mount.remote&&!protectedIds.has(mount.id))){const file=path.join(mount.root,'.agents-company/directory-renames.json');savedFiles.set(file,fs.existsSync(file)?fs.readFileSync(file,'utf8'):undefined)}
+ const originalStore=structuredClone(store),originalPaths=new Map(originalStore.sessions.map(card=>[card.id,{cwd:card.cwd,remoteRoot:card.remoteRoot}])),savedFiles=new Map<string,string|undefined>()
+ for(const mount of plan.mounts.filter(mount=>!mount.remote&&!protectedIds.has(mount.id))){const file=path.join(mount.root,'.aexus-bot/directory-renames.json');savedFiles.set(file,fs.existsSync(file)?fs.readFileSync(file,'utf8'):undefined)}
  for(const {file}of oldMetadata.values())savedFiles.set(file,fs.readFileSync(file,'utf8'))
  const local=await applyDirectoryNames(plan.local),remoteResults:any[]=[]
  try{
@@ -62,16 +63,18 @@ export async function assetNaming(args:{id?:string;apply?:boolean},close:(ids:st
  for(const mount of plan.mounts.filter(mount=>!mount.remote&&!protectedIds.has(mount.id))){
   const next=migratedPath(mount.root,plan.local);if(!fs.existsSync(next))continue
   const aliases=directoryAliases(next),rows=plan.local.renames.filter(item=>item.from.startsWith(mount.root+path.sep)).map(item=>({from:path.relative(mount.root,item.from).split(path.sep).join('/'),to:path.relative(next,migratedPath(item.from,plan.local)).split(path.sep).join('/')}))
-  if(rows.length){fs.mkdirSync(path.join(next,'.agents-company'),{recursive:true});atomicJson(path.join(next,'.agents-company/directory-renames.json'),{version:1,aliases:[...aliases,...rows]})}
+  if(rows.length){fs.mkdirSync(path.join(next,'.aexus-bot'),{recursive:true});atomicJson(path.join(next,'.aexus-bot/directory-renames.json'),{version:1,aliases:[...aliases,...rows]})}
  }
  for(const [id,{file,data}]of oldMetadata){const mount=plan.mounts.find(mount=>mount.id===id)!,next=migratedPath(mount.root,plan.local);data.folderName=path.basename(next);for(const member of Object.keys(data.members))data.members[member]=path.relative(next,migratedPath(path.join(mount.root,data.members[member]),plan.local));atomicJson(file,data)}
- for(const card of store.sessions){card.cwd=migratedPath(card.cwd,plan.local)}
- for(const result of remoteResults){const mount=plan.mounts.find(mount=>mount.id===result.id)!,employeeId=mount.owner.employee;const card=employeeId?store.sessions.find(c=>c.id===employeeId):undefined;if(card&&card.workspaceMode==='cloud'){const original=card.remoteRoot??card.cwd;card.remoteRoot=result.root;for(const item of result.paths??[])if(card.cwd===item.fromPath||card.cwd.startsWith(item.fromPath+'/'))card.cwd=item.toPath+card.cwd.slice(item.fromPath.length);if(card.cwd.startsWith(original+'/'))card.cwd=result.root+card.cwd.slice(original.length)}}
- writeStore(store);assetIndex.invalidate();plans.delete(plan.id)
+ await enqueueStoreWrite(()=>updateStore(latest=>{
+  for(const card of latest.sessions){card.cwd=migratedPath(card.cwd,plan.local)}
+  for(const result of remoteResults){const mount=plan.mounts.find(mount=>mount.id===result.id)!,employeeId=mount.owner.employee;const card=employeeId?latest.sessions.find(c=>c.id===employeeId):undefined;if(card&&card.workspaceMode==='cloud'){const original=card.remoteRoot??card.cwd;card.remoteRoot=result.root;for(const item of result.paths??[])if(card.cwd===item.fromPath||card.cwd.startsWith(item.fromPath+'/'))card.cwd=item.toPath+card.cwd.slice(item.fromPath.length);if(card.cwd.startsWith(original+'/'))card.cwd=result.root+card.cwd.slice(original.length)}}
+ }))
+ assetIndex.invalidate();invalidateWorkspacePathCache();plans.delete(plan.id)
  const report={id:plan.id,applied:true,local,remote:remoteResults,backup,identitiesPreserved:true,compatibilityLinks:true};atomicJson(path.join(backup,'result.json'),report);return report
  }catch(error){
   for(const result of [...remoteResults].reverse()){const item=plan.remote.find(item=>item.mount.id===result.id)!;await remote(item.mount,'directory-rollback',{plan:item.plan})}
   for(const [file,content]of savedFiles){const current=migratedPath(file,plan.local);if(content===undefined)fs.rmSync(current,{force:true});else fs.writeFileSync(current,content)}
-  await rollbackDirectoryNames(plan.local);writeStore(originalStore);assetIndex.invalidate();atomicJson(path.join(backup,'failure.json'),{error:(error as Error).message,rolledBack:true});throw error
+  await rollbackDirectoryNames(plan.local);await enqueueStoreWrite(()=>updateStore(latest=>{for(const card of latest.sessions){const prior=originalPaths.get(card.id);if(prior){card.cwd=prior.cwd;card.remoteRoot=prior.remoteRoot}}}));assetIndex.invalidate();invalidateWorkspacePathCache();atomicJson(path.join(backup,'failure.json'),{error:(error as Error).message,rolledBack:true});throw error
  }
 }

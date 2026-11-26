@@ -53,15 +53,15 @@ function assistantText(snapshot) {
   return snapshot.items.filter((i) => i.role === 'assistant').flatMap((i) => i.blocks).filter((b) => b.kind === 'text').map((b) => b.text).join('\n')
 }
 async function main() {
-  assert.ok(process.env.AGENTS_COMPANY_HOME?.includes('agents-company-test-'), 'Run via test:headless to protect real data')
+  assert.ok(process.env.AEXUS_BOT_HOME?.includes('aexus-bot-test-'), 'Run via test:headless to protect real data')
   const status = await call('status')
   ok(status.running, 'pure Node service runs without Electron or windows')
-  ok(status.home.startsWith(process.env.AGENTS_COMPANY_HOME), 'test application state is isolated')
-  for (const group of ['Engineering', 'Design']) { const root=join(process.env.AGENTS_COMPANY_TEST_PROJECTS,group);mkdirSync(root);await call('group','add',group,'--root',root) }
+  ok(status.home.startsWith(process.env.AEXUS_BOT_HOME), 'test application state is isolated')
+  for (const group of ['Engineering', 'Design']) { const root=join(process.env.AEXUS_BOT_TEST_PROJECTS,group);mkdirSync(root);await call('group','add',group,'--root',root) }
   ok((await call('group', 'list')).includes('Design'), 'create departments')
   await call('room', 'place', 'Engineering', '--col', '2', '--row', '1', '--w', '2')
   ok((await call('session', 'list')).rooms.Engineering.w === 2, 'CLI room placement persists')
-  for (const engine of (process.env.AGENTS_COMPANY_TEST_ENGINES || 'codex').split(',')) {
+  for (const engine of (process.env.AEXUS_BOT_TEST_ENGINES || 'codex').split(',')) {
     console.log(`\n-- ${engine} --`)
     const created = await call('session', 'new', '--engine', engine, '--title', `${engine} tester`, '--group', 'Engineering', '--model', engine === 'codex' ? CODEX_MODEL : 'haiku', '--effort', 'low', '--permission', 'acceptEdits')
     const cardId = created.sessionId

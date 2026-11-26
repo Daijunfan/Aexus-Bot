@@ -1,11 +1,10 @@
-import {pendingInitialization} from './initialization-state'
-import {queueEmployeeInitialization} from './initialization'
+import {readyInitialization} from './initialization-state'
 import {requestContext,authorize} from './authorization'
 import fs from 'node:fs'
 import {dirname} from 'node:path'
 import {readStore,patchSession,employeeFields} from './store'
 import {reserveEmployee,newSessionId} from './sessions'
-import {executionEmployee,cloudRelative,employeeRoot} from './workspaces'
+import {executionEmployee,cloudRelative,employeeRoot,invalidateWorkspacePathCache} from './workspaces'
 import {resolveEmployeeWorkspace,remoteFiles,hostConnectionId} from './tunnel'
 import {forkEmployeeContext,deleteNativeSessions} from './native-sessions'
 import {copyTranscript,deleteTranscript} from './transcripts'
@@ -42,16 +41,15 @@ export async function cloneEmployee(id:string,args:CloneArgs){
     copyTranscript(source.id,targetId)
     const {lastReply:_reply,threadId:_thread,claudeSessionId:_claude,nativeSessions:_history,remote:_remote,...settings}=stored
     authorize('card.clone',{id},id)
-    const cloned:StoredSession={...settings,...native,initialization:pendingInitialization(),managementRole:'employee',createdBy:requestContext().principal,deleting:undefined,id:targetId,title:args.title.trim(),cwd,folderName:args.folderName?.trim()||undefined,directoryMode:mode,nativeOrigin:source.nativeOrigin?{...source.nativeOrigin,directory:cwd}:undefined,nativeOwnership:undefined,clonedFrom:id,createdAt:Date.now()}
+    const cloned:StoredSession={...settings,...native,initialization:readyInitialization({mode:'local',docsVerified:false}),managementRole:'employee',createdBy:requestContext().principal,deleting:undefined,id:targetId,title:args.title.trim(),cwd,folderName:args.folderName?.trim()||undefined,directoryMode:mode,nativeOrigin:source.nativeOrigin?{...source.nativeOrigin,directory:cwd}:undefined,nativeOwnership:undefined,clonedFrom:id,createdAt:Date.now()}
     ensureEmployeeBootstrap(cloned,latest)
     const saved=patchSession(targetId,cloned)
-    if(cloned.initialization?.status==='pending')queueEmployeeInitialization(targetId)
     return executionEmployee(saved,saved.sessions.find(c=>c.id===targetId)!)
   }catch(error){
     // Only the new fork can be removed; the source's native IDs never enter this set.
     if(native.threadId||native.claudeSessionId)await deleteNativeSessions(nativeSessionRefs({...source,...native,nativeSessions:[],threadId:native.threadId,claudeSessionId:native.claudeSessionId})).catch(()=>{})
     deleteTranscript(targetId)
-    if(created&&cwd){try{if(config.mode==='cloud'&&config.hostId)await remoteFiles(hostConnectionId(config.hostId),config.remote!,'remove-empty-directory',{path:cloudRelative(config,cwd)});else fs.rmdirSync(cwd)}catch{}}
+    if(created&&cwd){try{if(config.mode==='cloud'&&config.hostId)await remoteFiles(hostConnectionId(config.hostId),config.remote!,'remove-empty-directory',{path:cloudRelative(config,cwd)});else{fs.rmdirSync(cwd);invalidateWorkspacePathCache(cwd)}}catch{}}
     throw error
   }finally{release()}
 }

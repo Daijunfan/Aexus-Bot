@@ -10,7 +10,7 @@ import {nativeFixtureEnvironment} from './fixtures/native-profiles.mjs'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-native-config-')),previous={...process.env},home=path.join(temp,'home')
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,typeof value==='string'?value:JSON.stringify(value),{mode:0o600})}
 const isolated=nativeFixtureEnvironment(process.env);for(const key of Object.keys(process.env))if(!(key in isolated))delete process.env[key]
-process.env.HOME=home;process.env.USERPROFILE=home;process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');process.env.CLAUDE_CONFIG_DIR=path.join(home,'.claude');process.env.CLINE_DATA_DIR=path.join(home,'.cline/data');process.env.PI_CODING_AGENT_DIR=path.join(home,'.pi/agent');process.env.CODEX_HOME=path.join(home,'.codex');assert.equal(os.homedir(),home)
+process.env.HOME=home;process.env.USERPROFILE=home;process.env.AEXUS_BOT_HOME=path.join(temp,'state');process.env.CLAUDE_CONFIG_DIR=path.join(home,'.claude');process.env.CLINE_DATA_DIR=path.join(home,'.cline/data');process.env.PI_CODING_AGENT_DIR=path.join(home,'.pi/agent');process.env.CODEX_HOME=path.join(home,'.codex');assert.equal(os.homedir(),home)
 fs.mkdirSync(home,{recursive:true});fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core
 try{
@@ -33,7 +33,7 @@ try{
  const codex=await core.engineProviderCatalog('codex');assert.equal(codex.activeModel,'codex-current');assert.equal(codex.profiles.find(p=>p.active).baseUrl,'https://codex.invalid/v1')
  const savedCodex=codex.profiles.find(p=>p.source==='saved');assert.deepEqual(savedCodex.models,['saved-codex']);assert.equal(savedCodex.baseUrl,'https://saved-codex.invalid/v1');assert.deepEqual((await core.engineProviderCatalog('pi')).profiles.find(p=>p.source==='saved').models,['saved-pi-a','saved-pi-b'])
  const text=JSON.stringify(await Promise.all(['claude','cline','pi','codex'].map(core.engineProviderCatalog)));for(const key of [secret,clineKey,piKey,codexKey,savedKey])assert.ok(!text.includes(key),'public catalog leaked credential')
- write(path.join(process.env.AGENTS_COMPANY_HOME,'engines/settings.json'),{claude:{inheritNative:false,baseUrl:'https://stale.invalid',model:'old-model',secret:'retired-cipher'},cline:{inheritNative:false,baseUrl:'https://stale.invalid',secret:'retired-cipher'}})
+ write(path.join(process.env.AEXUS_BOT_HOME,'engines/settings.json'),{claude:{inheritNative:false,baseUrl:'https://stale.invalid',model:'old-model',secret:'retired-cipher'},cline:{inheritNative:false,baseUrl:'https://stale.invalid',secret:'retired-cipher'}})
  assert.equal(core.publicEngineConfiguration('claude').inheritNative,true);assert.equal(core.publicEngineConfiguration('claude').baseUrl,undefined);assert.equal(core.engineEnvironment('claude').ANTHROPIC_BASE_URL,undefined)
  assert.equal(core.defaultEmployeeModel('claude'),'deepseek-flash[1m]');assert.equal(core.defaultEmployeeModel('codex'),'codex-current');assert.equal(core.defaultEmployeeModel('cline'),'deepseek-v4-pro');assert.equal(core.defaultEmployeeModel('pi'),'gpt-b')
  process.env.ANTHROPIC_MODEL='explicit-fixture-model';assert.equal(core.defaultEmployeeModel('claude'),'explicit-fixture-model','an explicitly configured process model keeps its documented priority');delete process.env.ANTHROPIC_MODEL

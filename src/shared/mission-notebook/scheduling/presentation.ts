@@ -2,59 +2,110 @@ import type { DatabaseView, Page, Workspace } from '../types';
 import { dateParts, dateWall, dateText, localTimeZone, zonedDate } from '../database/dateValue';
 import { isHourlyPlan, planProjection, scheduledTimes } from '../database/dates';
 import { propertyDateValue } from '../database/propertySchema';
-import { repeatLabel } from './recurrence';
 import type { RepeatRule } from './types';
 
+export type EventLocale = 'en' | 'zh-CN';
 export type EventTone = 'neutral' | 'scheduled' | 'done' | 'warning';
 export type EventInfo = {
-  title: string; icon?: string; when: string; fullWhen: string;
+  title: string; icon?: string; when: string; fullWhen: string; allDay: boolean;
   status: string; tone: EventTone; repeat: string; reminders: number; owner: string;
 };
+/** Shared scheduling code cannot import the renderer i18n; read the rendered interface language. */
+function detectLocale(): EventLocale {
+  try {
+    if (typeof document !== 'undefined') return document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en';
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('aexus-bot-language') === 'zh-CN') return 'zh-CN';
+  } catch {}
+  return 'en';
+}
+const tr = (en: string, zh: string, locale: EventLocale) => (locale === 'zh-CN' ? zh : en);
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEKDAYS_EN_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+function repeatUnit(frequency: RepeatRule['frequency'], locale: EventLocale) {
+  switch (frequency) {
+    case 'weekly':
+      return tr('week', '周', locale);
+    case 'monthly':
+      return tr('month', '月', locale);
+    case 'yearly':
+      return tr('year', '年', locale);
+    default:
+      return tr('day', '天', locale);
+  }
+}
+function repeatLabel(rule: RepeatRule, locale: EventLocale) {
+  const every = rule.interval === 1
+    ? tr(`Every ${repeatUnit(rule.frequency, locale)}`, `每${repeatUnit(rule.frequency, locale)}`, locale)
+    : tr(`Every ${rule.interval} ${repeatUnit(rule.frequency, locale)}s`, `每${rule.interval}${repeatUnit(rule.frequency, locale)}`, locale);
+  return `${every} ${rule.time}${rule.enabled ? '' : tr(' · Paused', ' · 已暂停', locale)}`;
+}
 const indexes = new WeakMap<Page[], Map<string, Page>>();
 export function pageIndex(pages: Page[]) {
   let index = indexes.get(pages);
   if (!index) { index = new Map(pages.map(page => [page.id, page])); indexes.set(pages, index); }
   return index;
 }
-export function repeatSummary(rule: RepeatRule) {
-  const days = ['日', '一', '二', '三', '四', '五', '六'];
+export function repeatSummary(rule: RepeatRule, locale: EventLocale = detectLocale()) {
   const detail = rule.frequency === 'weekly' && rule.weekdays?.length
-    ? `周${rule.weekdays.map(day => days[day % 7]).join('、')}`
+    ? locale === 'zh-CN'
+      ? `周${rule.weekdays.map(day => WEEKDAYS_ZH[day % 7]).join('、')}`
+      : rule.weekdays.map(day => WEEKDAYS_EN_SHORT[day % 7]).join(', ')
     : rule.frequency === 'monthly'
-      ? rule.monthMode === 'lastDay' ? '月末' : rule.monthMode === 'nthWeekday'
-        ? `${rule.ordinal === -1 ? '最后' : `第 ${rule.ordinal}`}个周${days[(rule.weekday || 0) % 7]}`
-        : `${rule.monthDay || Number(rule.startDate.slice(-2))} 日`
-      : rule.frequency === 'yearly' ? rule.startDate.slice(5).replace('-', '月') + '日' : '';
-  return [repeatLabel(rule), detail].filter(Boolean).join(' · ');
+      ? rule.monthMode === 'lastDay'
+        ? tr('Last day of month', '月末', locale)
+        : rule.monthMode === 'nthWeekday'
+          ? locale === 'zh-CN'
+            ? `${rule.ordinal === -1 ? '最后' : `第 ${rule.ordinal}`}个周${WEEKDAYS_ZH[(rule.weekday || 0) % 7]}`
+            : `${rule.ordinal === -1 ? 'Last' : `#${rule.ordinal}`} ${WEEKDAYS_EN[(rule.weekday || 0) % 7]}`
+          : tr(`Day ${rule.monthDay || Number(rule.startDate.slice(-2))}`, `${rule.monthDay || Number(rule.startDate.slice(-2))} 日`, locale)
+      : rule.frequency === 'yearly'
+        ? locale === 'zh-CN'
+          ? rule.startDate.slice(5).replace('-', '月') + '日'
+          : `${MONTHS_EN[Number(rule.startDate.slice(5, 7)) - 1] || ''} ${Number(rule.startDate.slice(8, 10))}`.trim()
+        : '';
+  return [repeatLabel(rule, locale), detail].filter(Boolean).join(' · ');
 }
-export function eventSignals(page: Page, pages: Page[]) {
+export function eventSignals(page: Page, pages: Page[], locale: EventLocale = detectLocale()) {
   const origin = page.automationOrigin;
   const template = origin && pageIndex(pages).get(origin.templateId);
   return {
-    repeat: origin?.manual ? '手动生成' : origin
-      ? template?.repeat ? `循环 · ${repeatSummary(template.repeat)}` : '循环生成 · 原模板已移除'
-      : page.repeat ? `循环模板 · ${repeatSummary(page.repeat)}` : '',
+    repeat: origin?.manual
+      ? tr('Generated manually', '手动生成', locale)
+      : origin
+        ? template?.repeat
+          ? tr(`Recurring · ${repeatSummary(template.repeat, locale)}`, `循环 · ${repeatSummary(template.repeat, locale)}`, locale)
+          : tr('Generated by recurrence · original template removed', '循环生成 · 原模板已移除', locale)
+        : page.repeat
+          ? tr(`Recurring template · ${repeatSummary(page.repeat, locale)}`, `循环模板 · ${repeatSummary(page.repeat, locale)}`, locale)
+          : '',
     reminders: (page.reminders || []).filter(reminder => reminder.enabled && !reminder.deletedAt).length,
   };
 }
 /** One text contract for calendars, timelines, cards and their accessible descriptions.
  * A missing end stays missing; layout fallback durations are never presented as real times. */
-export function eventDate(start: string, end = '', timeZone = localTimeZone()) {
-  if (!start) return { when: '未排期', fullWhen: '未排期' };
+export function eventDate(start: string, end = '', timeZone = localTimeZone(), locale: EventLocale = detectLocale()) {
+  const none = tr('Unscheduled', '未排期', locale), allDay = tr('All day', '全天', locale);
+  if (!start) return { when: none, fullWhen: none, allDay: false };
   const wall = (value: string) => value.includes('T')
     ? zonedDate(value, timeZone).toPlainDateTime().toString({ smallestUnit: 'minute' }) : value;
   const a = wall(start), b = end ? wall(end) : '';
   const timed = a.includes('T'), multiDay = !!b && a.slice(0, 10) !== b.slice(0, 10);
   const compact = (value: string) => `${value.slice(5, 10).replace('-', '/')} ${value.slice(11, 16)}`.trim();
   const when = timed
-    ? `${a.slice(11, 16)}${b ? `–${multiDay ? compact(b) : b.slice(11, 16)}` : ' · 未设结束'}`
-    : multiDay ? `${compact(a)}–${compact(b)} · 全天` : '全天';
+    ? `${a.slice(11, 16)}${b ? `–${multiDay ? compact(b) : b.slice(11, 16)}` : tr(' · No end', ' · 未设结束', locale)}`
+    : multiDay ? `${compact(a)}–${compact(b)} · ${allDay}` : allDay;
   const offsets = timed && end ? [zonedDate(start, timeZone).offset, zonedDate(end, timeZone).offset] : [];
   const transition = offsets.length && offsets[0] !== offsets[1] ? ` · UTC${offsets[0]} → UTC${offsets[1]}` : '';
-  return { when, fullWhen: `${a.replace('T', ' ')}${b ? ` → ${b.replace('T', ' ')}` : timed ? ' · 未设置结束时间' : ''}${timed ? ` · ${timeZone}${transition}` : ' · 全天'}` };
+  return {
+    when,
+    fullWhen: `${a.replace('T', ' ')}${b ? ` → ${b.replace('T', ' ')}` : timed ? tr(' · No end time set', ' · 未设置结束时间', locale) : ` · ${allDay}`}${timed ? ` · ${timeZone}${transition}` : ''}`,
+    allDay: !timed,
+  };
 }
-export function eventValue(value: unknown, pages: Page[]): string {
-  if (Array.isArray(value)) return value.map(item => eventValue(item, pages)).filter(Boolean).join('、');
+export function eventValue(value: unknown, pages: Page[], locale: EventLocale = detectLocale()): string {
+  if (Array.isArray(value)) return value.map(item => eventValue(item, pages, locale)).filter(Boolean).join(tr(', ', '、', locale));
   if (value && typeof value === 'object') {
     if ('name' in value) return String(value.name);
     if ('id' in value) return pageIndex(pages).get(String(value.id))?.title || '';
@@ -62,47 +113,63 @@ export function eventValue(value: unknown, pages: Page[]): string {
     return '';
   }
   if (typeof value === 'string') return pageIndex(pages).get(value)?.title || value;
-  return value === true ? '是' : value === false || value == null ? '' : String(value);
+  return value === true ? tr('Yes', '是', locale) : value === false || value == null ? '' : String(value);
 }
-export function eventDescription(info: EventInfo) {
-  return [info.title, info.fullWhen, info.status, info.repeat, info.reminders ? `${info.reminders} 个提醒` : '', info.owner].filter(Boolean).join('\n');
+export function eventDescription(info: EventInfo, locale: EventLocale = detectLocale()) {
+  return [
+    info.title,
+    info.fullWhen,
+    info.status,
+    info.repeat,
+    info.reminders ? tr(`${info.reminders} reminder${info.reminders === 1 ? '' : 's'}`, `${info.reminders} 个提醒`, locale) : '',
+    info.owner,
+  ].filter(Boolean).join('\n');
 }
 /** Build the page/column lookup once per rendered surface, not once per event. */
-export function eventPresenter(workspace: Workspace, database?: Page, view?: DatabaseView, now = new Date()) {
+export function eventPresenter(workspace: Workspace, database?: Page, view?: DatabaseView, now = new Date(), locale?: EventLocale) {
   const index = pageIndex(workspace.pages);
   const plans = new Map<string, ReturnType<typeof planProjection>>();
-  const cache = new WeakMap<Page, EventInfo>();
+  const cache = new WeakMap<Page, { locale: EventLocale; info: EventInfo }>();
   return (row: Page): EventInfo => {
-    const saved = cache.get(row); if (saved) return saved;
+    // Re-read the interface language on each render so switching languages refreshes cached strings.
+    const current = locale || detectLocale();
+    const saved = cache.get(row); if (saved?.locale === current) return saved.info;
+    const unscheduled = tr('Unscheduled', '未排期', current);
     const db = database || index.get(row.parentId || '');
-    let when = '未排期', fullWhen = when, status = '待办', tone: EventTone = 'neutral', owner = '';
+    let when = unscheduled, fullWhen = when, allDay = false, status = tr('Todo', '待办', current), tone: EventTone = 'neutral', owner = '';
     if (db?.database) {
-      const current = view || db.database.views?.find(item => item.id === db.database!.activeViewId)
+      const currentView = view || db.database.views?.find(item => item.id === db.database!.activeViewId)
         || { id: 'event', name: '', type: 'table' as const };
       let plan = plans.get(db.id);
-      if (!plan) { plan = planProjection(db, current, [], now); plans.set(db.id, plan); }
+      if (!plan) { plan = planProjection(db, currentView, [], now); plans.set(db.id, plan); }
       const dates = scheduledTimes(row, plan.dateProperty, plan.endProperty);
       const source = dateParts(propertyDateValue(row, plan.dateProperty));
       const explicitEnd = plan.endProperty ? dateParts(propertyDateValue(row, plan.endProperty))?.start : source?.end;
-      const zone = isHourlyPlan(current) ? current.timeZone || dates.timeZone : dates.timeZone;
-      ({ when, fullWhen } = eventDate(dates.start, explicitEnd || '', zone));
+      const zone = isHourlyPlan(currentView) ? currentView.timeZone || dates.timeZone : dates.timeZone;
+      ({ when, fullWhen, allDay } = eventDate(dates.start, explicitEnd || '', zone, current));
       const value = plan.doneProperty && row.values[plan.doneProperty.id];
-      status = plan.isDone(row) ? '已完成' : typeof value === 'string' && value ? value : dates.start ? '已排期' : '未排期';
+      status = plan.isDone(row)
+        ? tr('Done', '已完成', current)
+        : typeof value === 'string' && value ? value : dates.start ? tr('Scheduled', '已排期', current) : unscheduled;
       tone = plan.isDone(row) ? 'done' : dates.start ? 'scheduled' : 'neutral';
       if (!plan.isDone(row) && row.blockedBy?.some(id => { const target = index.get(id); return target && !target.trashedAt && !plan!.isDone(target); })) {
-        status = `${status} · 有依赖`; tone = 'warning';
+        status = `${status}${tr(' · Blocked', ' · 有依赖', current)}`; tone = 'warning';
       }
       const due = explicitEnd ? dates.endTimestamp : dates.startTimestamp;
       const wallToday = zonedDate(now.toISOString(), zone).toPlainDate().toString();
       const overdue = dates.start.includes('T') ? due < now.getTime() : (explicitEnd || dateWall(source)).slice(0, 10) < wallToday;
-      if (dates.start && overdue && plan.doneProperty && !plan.isDone(row) && !/取消|暂停|cancel|paused/i.test(status)) { status = `${status} · 逾期`; tone = 'warning'; }
+      if (dates.start && overdue && plan.doneProperty && !plan.isDone(row) && !/取消|暂停|cancel|paused/i.test(status)) { status = `${status}${tr(' · Overdue', ' · 逾期', current)}`; tone = 'warning'; }
       const person = db.database.columns.find(column => column.type === 'person')
         || db.database.columns.find(column => column.type === 'text' && /^(负责人|责任人|owner|assignee)$/i.test(column.name));
       const people = person && row.values[person.id];
-      owner = Array.isArray(people) ? people.map(value => typeof value === 'object' && value ? (value as { name?: string }).name || '' : String(value)).filter(Boolean).join('、')
+      owner = Array.isArray(people) ? people.map(value => typeof value === 'object' && value ? (value as { name?: string }).name || '' : String(value)).filter(Boolean).join(tr(', ', '、', current))
         : typeof people === 'string' ? people : '';
     }
-    const info = { title: row.title || '无标题', icon: row.icon, when, fullWhen, status, tone, owner, ...eventSignals(row, workspace.pages) };
-    cache.set(row, info); return info;
+    const info = {
+      title: row.title || tr('Untitled', '无标题', current), icon: row.icon,
+      when, fullWhen, allDay,
+      status, tone, owner, ...eventSignals(row, workspace.pages, current),
+    };
+    cache.set(row, { locale: current, info }); return info;
   };
 }

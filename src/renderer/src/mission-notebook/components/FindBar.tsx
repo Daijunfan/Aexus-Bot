@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { revealContent } from '../../../../shared/mission-notebook/content/navigation';
 import { IconButton } from '../ui';
+import { mt, useI18n } from '../i18nCatalog';
+import { useSurfaceMotion } from '../../chat/surfaceMotion';
 
 export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: string }) {
+  useI18n();
+  const barRef = useSurfaceMotion<HTMLDivElement>('menu');
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [count, setCount] = useState(0);
@@ -17,7 +21,8 @@ export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: str
       const root =
         document.querySelector('.peek-scroll .bn-editor') ||
         document.querySelector('.page-scroll .bn-editor');
-      if (query && root) {
+      const needle = query.toLocaleLowerCase();
+      if (needle && root) {
         for (const block of root.querySelectorAll('.bn-inline-content')) {
           const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
           const nodes: { node: Node; start: number; end: number }[] = [];
@@ -27,19 +32,21 @@ export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: str
             text += node.textContent || '';
             nodes.push({ node, start, end: text.length });
           }
-          text = text.toLocaleLowerCase();
-          const needle = query.toLocaleLowerCase();
+          const lower = text.toLocaleLowerCase();
           let from = 0;
-          for (let at = text.indexOf(needle, from); at !== -1; at = text.indexOf(needle, from)) {
-            const start = nodes.find((node) => node.start <= at && node.end > at)!;
+          for (let at = lower.indexOf(needle, from); at !== -1; at = lower.indexOf(needle, from)) {
+            const matchLen = needle.length;
+            const start = nodes.find((node) => node.start <= at && node.end > at);
             const end = nodes.find(
-              (node) => node.start < at + query.length && node.end >= at + query.length,
-            )!;
-            const range = document.createRange();
-            range.setStart(start.node, at - start.start);
-            range.setEnd(end.node, at + query.length - end.start);
-            ranges.current.push(range);
-            from = at + needle.length;
+              (node) => node.start < at + matchLen && node.end >= at + matchLen,
+            );
+            if (start && end) {
+              const range = document.createRange();
+              range.setStart(start.node, Math.min(at - start.start, (start.node.textContent || '').length));
+              range.setEnd(end.node, Math.min(at + matchLen - end.start, (end.node.textContent || '').length));
+              ranges.current.push(range);
+            }
+            from = at + matchLen;
           }
         }
       }
@@ -54,17 +61,20 @@ export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: str
     };
     setIndex(0);
     refresh();
-    let frame = 0;
+    let timer = 0;
     const observer = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refresh);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 120);
     });
     const content =
-      document.querySelector('.peek-scroll .bn-editor') || document.querySelector('.page-scroll .bn-editor');
+      document.querySelector('.peek-scroll .bn-editor') ||
+      document.querySelector('.page-scroll .bn-editor') ||
+      document.querySelector('.peek-scroll') ||
+      document.querySelector('.page-scroll');
     if (content) observer.observe(content, { subtree: true, characterData: true, childList: true });
     return () => {
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       css.highlights?.delete('search-results');
       css.highlights?.delete('search-current');
     };
@@ -72,20 +82,25 @@ export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: str
   useEffect(() => {
     const range = ranges.current[index];
     if (range) {
-      if (range.startContainer.parentElement) revealContent(range.startContainer.parentElement);
+      const host = range.startContainer.parentElement;
+      if (host) {
+        revealContent(host);
+        host.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
       (CSS as any).highlights?.set('search-current', new (window as any).Highlight(range));
     }
   }, [index, count]);
   const step = (direction: number) => setIndex((i) => (count ? (i + direction + count) % count : 0));
   return (
-    <div className="find-bar">
+    <div ref={barRef} className="find-bar">
       <input
-        aria-label="在页面中查找"
+        aria-label={mt('Find in page', '在页面中查找')}
         autoFocus
-        placeholder="在页面中查找…"
+        placeholder={mt('Find in page…', '在页面中查找…')}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             step(e.shiftKey ? -1 : 1);
@@ -99,13 +114,13 @@ export function FindBar({ onClose, pageId }: { onClose: () => void; pageId?: str
       <span>
         {count ? index + 1 : 0}/{count}
       </span>
-      <IconButton label="上一个匹配" onClick={() => step(-1)}>
+      <IconButton label={mt('Previous match', '上一个匹配')} onClick={() => step(-1)}>
         <ChevronUp size={16} />
       </IconButton>
-      <IconButton label="下一个匹配" onClick={() => step(1)}>
+      <IconButton label={mt('Next match', '下一个匹配')} onClick={() => step(1)}>
         <ChevronDown size={16} />
       </IconButton>
-      <IconButton label="关闭查找" onClick={onClose}>
+      <IconButton label={mt('Close find', '关闭查找')} onClick={onClose}>
         <X size={16} />
       </IconButton>
     </div>

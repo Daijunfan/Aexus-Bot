@@ -23,7 +23,7 @@ try{
  // 105 private photos live only in an isolated, real DirectState ledger; native history stays Team-only.
  const receipt=(await f.status(a.id)).lastReply
  const base=Date.now(),seeded=[...Array(105)].map((_,i)=>directEntry({id:'dm_gallery_'+i,sequence:i+1,createdAt:base+i,author:{kind:'agent',employeeId:a.id},text:'Private photo '+i,attachments:[directImage('dm_gallery_'+i)]}))
- writeDirectLedger(f.env.AGENTS_COMPANY_HOME,a.id,seeded)
+ writeDirectLedger(f.env.AEXUS_BOT_HOME,a.id,seeded)
  assert.equal((await rpc('direct.history',{employee:a.id,limit:500})).items.length,105)
  assert.equal((await rpc('messenger.search',{conversation:'employee:'+a.id,query:'Blue study'})).total,0,'native group context never leaks into the private Message ledger')
  const privatePage=await rpc('messenger.gallery',{conversation:'employee:'+a.id,direction:'first'});assert.equal(privatePage.total,105);const privateLast=await rpc('messenger.gallery',{conversation:'employee:'+a.id,direction:'last',limit:17});assert.equal(privateLast.offset,88);assert.equal(privateLast.images.at(-1).caption,'Private photo 104');assert.equal(privatePage.images[0].employee,a.id);const combined=await rpc('messenger.gallery',{direction:'last',limit:100});assert.equal(combined.total,301);assert.ok(combined.images.some(image=>image.employee===a.id));assert.deepEqual((await f.status(a.id)).lastReply,receipt,'metadata reads do not acknowledge replies')

@@ -62,7 +62,14 @@ export function materializeBlocks(
   });
 }
 export function validateSyncedSources(workspace: Workspace) {
-  const sources = new Map(workspace.pages.filter((page) => page.syncedSource).map((page) => [page.id, page]));
+  let sources: Map<string, Page> | undefined;
+  for (const page of workspace.pages) {
+    if (page.syncedSource) {
+      sources ??= new Map();
+      sources.set(page.id, page);
+    }
+  }
+  if (!sources || sources.size === 0) return;
   const done = new Set<string>(),
     active = new Set<string>();
   const visit = (id: string) => {

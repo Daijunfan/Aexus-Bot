@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),out=path.resolve('artifacts/product-polish-v2/team-scope');fs.mkdirSync(out,{recursive:true});let browser,page
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),out=path.resolve('artifacts/product-polish-v2/team-scope');fs.mkdirSync(out,{recursive:true});let browser,page
 const core=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},checks=[],errors=[]
 try{
  await core('settings.set',{language:'en'});await core('group.add',{name:'Studio'});await core('group.add',{name:'Research'})
@@ -16,7 +16,7 @@ try{
  assert.equal((await f.request(memberToken,'worker.snapshot',{id:owned.id})).ok,false)
  assert.equal((await f.request(ownerToken,'worker.snapshot',{id:owned.id})).ok,true)
  await core('worker.draft',{id:assigned.id,text:'Retain this native draft across Team scopes'})
- browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
+ browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),roles=page.locator('.agent-board-panel[data-employee]:visible'),workers=page.locator('.worker-board-panel:visible'),sidebar=page.locator('.board-sidebar'),scopeLabel=sidebar.locator('.board-directory-scope'),workerPanel=id=>page.locator('[data-worker="'+id+'"]')
  await rpc('view.select',{id:'company',teamViewId:scope.id});await expect(page.locator('.agent-board')).toBeVisible();await expect(roles).toHaveCount(1);await expect(page.locator('[data-employee="'+a.id+'"]')).toBeVisible();await expect(workers).toHaveCount(1);await expect(workerPanel(assigned.id)).toBeVisible();await expect(workerPanel(owned.id)).toBeHidden();await expect(workerPanel(personal.id)).toBeHidden();await expect(scopeLabel).toContainText('Studio selection');await expect(page.locator('.team-subviews,.characters-canvas,.workers-view')).toHaveCount(0)
  checks.push('A saved Studio scope shows its role employee and explicitly assigned Worker; a differently owned Worker and an unassigned Worker remain outside the projection')

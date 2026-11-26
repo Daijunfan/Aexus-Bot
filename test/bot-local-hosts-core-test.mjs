@@ -5,8 +5,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-bot-hosts-')),require=createRequire(import.meta.url),oldHome=process.env.AGENTS_COMPANY_HOME,checks=[]
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-bot-hosts-')),require=createRequire(import.meta.url),oldHome=process.env.AEXUS_BOT_HOME,checks=[]
+process.env.AEXUS_BOT_HOME=path.join(temp,'state');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 const gate=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve}}
 const until=async check=>{for(let i=0;i<50;i++){if(check())return;await new Promise(resolve=>setTimeout(resolve,0))}throw Error('Fixture did not reach the requested lifecycle boundary')}
 try{
@@ -28,5 +28,5 @@ try{
  const late=createBotLocalHosts(async(_provider,signal,update)=>{started.resolve();await new Promise(resolve=>signal.addEventListener('abort',()=>{aborted.resolve();resolve()},{once:true}));update('connected');let active=true;return {running:()=>active,close:async()=>{if(active){active=false;closed++}}}})
  const opening=late.ensure(['dots']);await started.promise;await late.close();await opening;await aborted.promise;assert.equal(closed,1);assert.equal(late.status('dots').state,'stopped');checks.push('Closing during asynchronous startup aborts the start and closes the late process exactly once')
  console.log(checks.map(check=>'PASS '+check).join('\n'))
- const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/bot-local-host/core');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,paidModelCalls:0,realUserStateUsed:false},null,2)+'\n')
-}finally{if(oldHome===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=oldHome;fs.rmSync(temp,{recursive:true,force:true})}
+ const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/bot-local-host/core');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,paidModelCalls:0,realUserStateUsed:false},null,2)+'\n')
+}finally{if(oldHome===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=oldHome;fs.rmSync(temp,{recursive:true,force:true})}

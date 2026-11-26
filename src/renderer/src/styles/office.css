@@ -11,12 +11,13 @@ button { cursor: pointer; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #e4c99f; outline-offset: 4px; }
 input, select { color: var(--fg); }
 .office-home { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #172023; }
+.office-layout { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .company-header { height: 52px; min-height: 52px; padding: 0 18px 0 86px; display: flex; align-items: center; justify-content: space-between; gap: 25px; background: #171e21; border-bottom: 1px solid #cadab614; -webkit-app-region: drag; position: relative; z-index: 10; }
 .company-brand { display: flex; align-items: center; gap: 14px; font: 600 18px/1.3 -apple-system, sans-serif; letter-spacing: -.4px; color: #f0ebdf; }
 .company-brand small { display: block; margin-top: 5px; font: 8px/1.3 ui-monospace, monospace; letter-spacing: 1.9px; color: #8b9a8f; }
 .brand-symbol { width:32px;height:32px;display:block;object-fit:contain;border-radius:7px;flex-shrink:0; }
 .company-actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
-.company-actions button { border: 1px solid #9da98b50; border-radius: 8px; background: #283331; color: #d9dfcd; padding: 10px 17px; font-size: 12px; line-height: 1.4; box-shadow: inset 0 1px #ffffff08; transition: .2s; white-space: nowrap; }
+.company-actions button { border: 1px solid #9da98b50; border-radius: 8px; background: #283331; color: #d9dfcd; padding: 10px 17px; font-size: 12px; line-height: 1.4; box-shadow: inset 0 1px #ffffff08; transition: background-color .15s, color .15s, border-color .15s, opacity .15s; white-space: nowrap; }
 .company-actions button span { margin-right: 5px; font-size: 17px; line-height: 10px; }
 .company-actions .add-employee { background: #d2c3a2; border-color: #e2d4b2; color: #2c3835; }
 .company-actions button:hover { filter: brightness(1.15); transform: translateY(-1px); }
@@ -51,7 +52,7 @@ input, select { color: var(--fg); }
 .wall-bricks { position: absolute; inset: 0; width: 100%; height: 100%; }
 .room-light-strip { position: absolute; top: 0; left: 13%; right: 10%; height: 2px; z-index: 3; background: #f6d6a0; box-shadow: 0 2px 8px #ffca7899, 0 15px 30px 10px #edba6d19; }
 .pendant { position: absolute; width: 62px; height: 69px; top: 0; right: 15%; z-index: -1; filter: drop-shadow(0 12px 14px #ffcb741c); }
-.department-sign { position: relative; z-index: 5; align-self: flex-start; display: flex; align-items: center; gap: 11px; min-width: 68%; max-width: 88%; margin: 17px 0 0 17px; padding: 10px 13px; border: 1px solid #dae0c538; border-radius: 5px; background: linear-gradient(110deg, #253235f5, #253135d9); color: #efeddf; text-align: left; box-shadow: 0 7px 14px #08132130, inset 0 1px #ffffff10; transition: .2s; }
+.department-sign { position: relative; z-index: 5; align-self: flex-start; display: flex; align-items: center; gap: 11px; min-width: 68%; max-width: 88%; margin: 17px 0 0 17px; padding: 10px 13px; border: 1px solid #dae0c538; border-radius: 5px; background: linear-gradient(110deg, #253235f5, #253135d9); color: #efeddf; text-align: left; box-shadow: 0 7px 14px #08132130, inset 0 1px #ffffff10; transition: background-color .15s, color .15s, border-color .15s, opacity .15s; }
 .department-sign:hover { transform: translateY(-2px); border-color: var(--room-accent); background: #29393cf5; }
 .sign-light { width: 3px; height: 27px; flex: none; background: var(--room-accent); border-radius: 5px; box-shadow: 0 0 9px var(--room-accent); }
 .department-sign strong { display: block; font-size: 14px; line-height: 1.4; font-weight: 550; letter-spacing: .2px; }

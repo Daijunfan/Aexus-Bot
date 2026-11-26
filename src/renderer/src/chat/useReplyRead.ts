@@ -15,8 +15,8 @@ export function useReadAtBottom(root:RefObject<HTMLDivElement|null>,key:string,e
     setError('')
     const clear=()=>{armed=false;clearTimeout(timer);timer=undefined}
     const visible=()=>{
-      if(!current.current.enabled||document.visibilityState!=='visible'||!document.hasFocus()||!area.clientHeight||area.scrollHeight-area.clientHeight-area.scrollTop>4)return false
-      for(const overlay of document.querySelectorAll<HTMLElement>('[aria-modal="true"],.messenger-menu,.app-select-menu'))if(!overlay.closest('[aria-hidden="true"],[inert]')&&overlay.getBoundingClientRect().height)return false
+      if(!current.current.enabled||document.visibilityState!=='visible'||!document.hasFocus()||!area.clientHeight||area.closest('[hidden],[inert],[data-view-frozen="true"]')||area.scrollHeight-area.clientHeight-area.scrollTop>4)return false
+      for(const overlay of document.querySelectorAll<HTMLElement>('[aria-modal="true"],.messenger-menu,.app-select-menu'))if(!overlay.closest('[hidden],[data-view-frozen="true"],[aria-hidden="true"],[inert]')&&overlay.getBoundingClientRect().height)return false
       const box=area.getBoundingClientRect(),style=getComputedStyle(area),scale=box.height/area.offsetHeight||1,bottom=(parseFloat(style.getPropertyValue('--message-read-bottom-inset'))||0)*scale,hit=document.elementFromPoint(box.left+box.width/2,Math.min(innerHeight-1,box.bottom-bottom-8))
       return !!hit&&area.contains(hit)
     }
@@ -50,13 +50,16 @@ export function useVisibleReceipt(root:RefObject<HTMLDivElement|null>,receipt:Re
     if(!enabled||!receipt||!root.current)return
     const transcript=root.current
     let timer:ReturnType<typeof setTimeout>|undefined,retry:ReturnType<typeof setTimeout>|undefined,sending=false,disposed=false,done=false,frame=0
+    let topInset=0,bottomInset=0
+    const readInsets=()=>{const style=getComputedStyle(transcript);topInset=parseFloat(style.getPropertyValue('--message-read-inset'))||0;bottomInset=parseFloat(style.getPropertyValue('--message-read-bottom-inset'))||0}
+    readInsets()
     const visible=()=>{
       // Native focus is checked afresh by the IPC endpoint. Never latch a stale blur event.
       if(disposed||done||document.visibilityState!=='visible'||!document.hasFocus())return false
       const marker=transcript.querySelector<HTMLElement>(receipt.selector)
       if(!marker?.isConnected||marker.closest('[hidden]'))return false
       const r=marker.getBoundingClientRect(),t=transcript.getBoundingClientRect()
-      const style=getComputedStyle(transcript),scale=t.height/transcript.offsetHeight||1,faded=(parseFloat(style.getPropertyValue('--message-read-inset'))||0)*scale,bottomFade=(parseFloat(style.getPropertyValue('--message-read-bottom-inset'))||0)*scale
+      const scale=t.height/transcript.offsetHeight||1,faded=topInset*scale,bottomFade=bottomInset*scale
       if(!r.width||!r.height||!t.width||!t.height||r.top<t.top+faded||r.bottom>t.bottom-bottomFade+1||r.bottom>window.innerHeight||r.top<0)return false
       const x=Math.max(t.left+1,Math.min(t.right-1,r.left+r.width/2)),y=r.top+r.height/2
       const hit=document.elementFromPoint(x,y)
@@ -78,17 +81,16 @@ export function useVisibleReceipt(root:RefObject<HTMLDivElement|null>,receipt:Re
     // reveal the receipt without a transcript scroll or a native focus event.
     const scheduleCheck=()=>{if(!frame&&!disposed&&!done)frame=requestAnimationFrame(()=>{frame=0;check()})}
     const off=api.onEvent(event=>{if(event.channel==='desktop:visibility'){check();scheduleCheck()}})
-    const mutation=new MutationObserver(scheduleCheck);mutation.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','style','class','open']})
-    const resize=new ResizeObserver(scheduleCheck);resize.observe(transcript)
+    const resize=new ResizeObserver(()=>{readInsets();scheduleCheck()});resize.observe(transcript)
     const intersection=new IntersectionObserver(scheduleCheck,{root:transcript,threshold:[0,1]})
     let observed:Element|null=null
     const observeMarker=()=>{const marker=transcript.querySelector(receipt.selector);if(marker!==observed){if(observed)intersection.unobserve(observed);observed=marker;if(marker)intersection.observe(marker)}}
     const content=new MutationObserver(()=>{observeMarker();scheduleCheck()});content.observe(transcript,{childList:true,subtree:true})
     observeMarker();scheduleCheck()
-    transcript.addEventListener('scroll',check,{passive:true})
-    window.addEventListener('focus',check);window.addEventListener('blur',check);window.addEventListener('resize',check)
-    document.addEventListener('visibilitychange',check);document.addEventListener('focusin',scheduleCheck);document.addEventListener('pointerup',scheduleCheck)
-    return()=>{disposed=true;off();clearTimeout(timer);clearTimeout(retry);cancelAnimationFrame(frame);mutation.disconnect();content.disconnect();intersection.disconnect();resize.disconnect();transcript.removeEventListener('scroll',check);window.removeEventListener('focus',check);window.removeEventListener('blur',check);window.removeEventListener('resize',check);document.removeEventListener('visibilitychange',check);document.removeEventListener('focusin',scheduleCheck);document.removeEventListener('pointerup',scheduleCheck)}
+    transcript.addEventListener('scroll',scheduleCheck,{passive:true})
+    window.addEventListener('focus',scheduleCheck);window.addEventListener('blur',scheduleCheck);window.addEventListener('resize',scheduleCheck)
+    document.addEventListener('visibilitychange',scheduleCheck);document.addEventListener('focusin',scheduleCheck);document.addEventListener('pointerup',scheduleCheck)
+    return()=>{disposed=true;off();clearTimeout(timer);clearTimeout(retry);cancelAnimationFrame(frame);content.disconnect();intersection.disconnect();resize.disconnect();transcript.removeEventListener('scroll',scheduleCheck);window.removeEventListener('focus',scheduleCheck);window.removeEventListener('blur',scheduleCheck);window.removeEventListener('resize',scheduleCheck);document.removeEventListener('visibilitychange',scheduleCheck);document.removeEventListener('focusin',scheduleCheck);document.removeEventListener('pointerup',scheduleCheck)}
   },[receipt?.key,enabled,root,renderKey])
 }
 export function useReplyRead(root:RefObject<HTMLDivElement|null>,employeeId:string|undefined,reply:EmployeeReply|undefined,enabled:boolean,presentation?:string){

@@ -68,3 +68,7 @@
 .plan-insights .plan-horizontal-chart>button{border:1px solid transparent;cursor:pointer}.plan-insights .plan-horizontal-chart>button[aria-pressed=true]{border-color:var(--accent);background:var(--plan-control-bg)}
 .plan-insights .plan-chart-legend button[aria-pressed=true]{border-color:var(--accent);background:var(--plan-control-bg)}
 .plan-insights .plan-svg-chart g[role=button]{cursor:pointer}
+.plan-view-tabs[data-selection-motion=true]>button[aria-selected=true],.plan-view-tabs[data-selection-motion=true]>button[aria-selected=true]:hover{border-color:transparent;background:transparent;box-shadow:none;color:var(--button-ink,#fff)}
+.plan-enabled input[role=switch]{transition:background-color 160ms ease,border-color 160ms ease}
+.plan-enabled input[role=switch]::after{transition:transform 190ms cubic-bezier(.22,1.15,.36,1)}
+@media(prefers-reduced-motion:reduce){.plan-enabled input[role=switch],.plan-enabled input[role=switch]::after{transition:none}}

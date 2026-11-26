@@ -10,17 +10,17 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),errors=[],checks=[]
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/message-category-multi-2026-11-06/'+(web?'web':'desktop'));fs.mkdirSync(out,{recursive:true})
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/message-category-multi-2026-11-06/'+(web?'web':'desktop'));fs.mkdirSync(out,{recursive:true})
 const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve))
 let fixture,app,browser,page
 try{
- fixture=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ fixture=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  if(web){
   browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1380,height:960}})
-  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
  }else{
-  await fixture.stop();const env={...fixture.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1380',AGENTS_COMPANY_HEIGHT:'960'};delete env.ELECTRON_RUN_AS_NODE
-  const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()
+  await fixture.stop();const env={...fixture.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1380',AEXUS_BOT_HEIGHT:'960'};delete env.ELECTRON_RUN_AS_NODE
+  const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()
  }
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.infinite-canvas').waitFor()
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
@@ -54,12 +54,12 @@ try{
  checks.push('Editing retains other selections; deselecting the last category and deleting selected/remembered categories safely return to All')
  const empty=await create('Empty');await expectRows([]);await expect(all).toBeVisible();await all.click();await expectRows(allKeys);await bar.getByRole('button',{name:'Category options for Empty',exact:true}).click();await page.getByRole('menuitem',{name:'Delete category',exact:true}).click();await expect(chip(empty.id)).toHaveCount(0)
  // An old client may have left its disabled category behind a Groups-only filter.
- await page.evaluate(id=>{const key=Object.keys(localStorage).find(key=>key.startsWith('agents-company-message-directory-')&&!key.endsWith('-feeds'));localStorage.setItem(key,JSON.stringify({scope:'all',folderId:id,query:'',filterEnabled:true,conversationType:'groups'}))},dynamic)
+ await page.evaluate(id=>{const key=Object.keys(localStorage).find(key=>key.startsWith('aexus-bot-message-directory-')&&!key.endsWith('-feeds'));localStorage.setItem(key,JSON.stringify({scope:'all',folderId:id,query:'',filterEnabled:true,conversationType:'groups'}))},dynamic)
  await page.reload();await expect(page.locator('.message-sidebar')).toBeVisible();await expectRows([keyA,keyB,keyC]);await expect(page.locator('.message-directory-controls')).toHaveCount(0);await all.click();await expectRows(allKeys)
  await rpc('messenger.conversation',{conversations:[keyB],patch:{favorite:true}});await openMenu();await listMenu().getByRole('menuitem',{name:'Favorites',exact:true}).click();await expectRows([keyB]);await expect(all).toHaveAttribute('aria-pressed','false');await all.click();await expectRows(allKeys)
  checks.push('Empty categories are escapable; legacy single-category/Filter state migrates cleanly and All also exits Favorites')
  await page.setViewportSize({width:720,height:960});await expect(all).toBeVisible();assert.ok((await all.boundingBox()).width<=38);assert.ok((await bar.boundingBox()).height<=44);await bar.locator('.message-category-tabs').evaluate(node=>node.scrollLeft=10000);await expect(all).toBeVisible();await expect(page.locator('[data-message-exit]')).toHaveCount(0);await page.waitForTimeout(300);await page.screenshot({path:path.join(out,'02-narrow-all.png')})
  assert.deepEqual(errors,[]);if(app)assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible())))
- fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,application:process.env.AGENTS_COMPANY_TEST_APP||'source',mode:web?'web':'desktop',checks,errors,modelCalls:0,productionDataUsed:false},null,2));for(const check of checks)console.log('PASS '+check)
+ fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,application:process.env.AEXUS_BOT_TEST_APP||'source',mode:web?'web':'desktop',checks,errors,modelCalls:0,productionDataUsed:false},null,2));for(const check of checks)console.log('PASS '+check)
 }catch(error){await page?.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({error:error.message,errors},null,2));throw error}
 finally{await app?.close();await browser?.close();await fixture?.close()}

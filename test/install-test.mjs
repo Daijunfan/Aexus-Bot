@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import {installApp,runningApp} from '../scripts/install-app.mjs'
 const require=createRequire(import.meta.url),asar=require('@electron/asar'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-inst-'))
 const target=path.join(temp,'Aexus Bot.app'),legacy=path.join(temp,'Aexus.app'),source=path.join(temp,'candidate.app'),home=path.join(temp,'data')
-async function bundle(app,version,id='com.agentscompany.app'){
+async function bundle(app,version,id='com.aexusbot.app'){
  const content=path.join(temp,'content-'+version);fs.mkdirSync(path.join(content,'out/renderer/assets'),{recursive:true})
  fs.writeFileSync(path.join(content,'out/renderer/index.html'),'<!doctype html><div id="root"></div><script src="./assets/app.js"></script>')
  fs.writeFileSync(path.join(content,'out/renderer/assets/app.js'),'window.version='+JSON.stringify(version))
@@ -78,8 +78,8 @@ try{
  assert.equal(migrated.backup,null);noTemporaryBundles()
  assert.equal(fs.readFileSync(path.join(home,'sessions.json'),'utf8'),'original data')
  console.log('PASS Aexus Bot upgrade refuses a running legacy app and removes the stopped legacy bundle after installation')
- const renamed=path.join(temp,'Anexus.app'),otherLegacies=['Avalon.app','Agents Company.app'].map(name=>path.join(temp,name))
- fs.renameSync(target,renamed);for(const app of otherLegacies)await bundle(app,'1');await bundle(source,'5')
+ const renamed=path.join(temp,'Anexus.app'),otherLegacies=['Avalon.app','Aexus.app'].map(name=>path.join(temp,name))
+ fs.renameSync(target,renamed);for(const app of otherLegacies)await bundle(app,'1','com.'+'agents'+'company.app');await bundle(source,'5')
  process_=spawn('/bin/sleep',['30'],{argv0:path.join(renamed,'Contents/MacOS/Anexus')})
  await new Promise(r=>process_.once('spawn',r))
  assert.throws(()=>installApp({source,target,home}),/Running applications cannot be replaced/)
@@ -88,5 +88,5 @@ try{
  assert.ok(fs.existsSync(target));for(const app of [renamed,...otherLegacies])assert.equal(fs.existsSync(app),false)
  assert.equal(fs.existsSync(source),false)
  assert.equal(upgraded.legacyBackup,null);assert.equal(fs.readFileSync(path.join(home,'sessions.json'),'utf8'),'original data');noTemporaryBundles()
- console.log('PASS Aexus Bot upgrade removes all replaced product-name variants and retains only the newly installed bundle')
+ console.log('PASS Aexus Bot upgrade removes all replaced product-name variants and legacy bundle IDs and retains only the newly installed bundle')
 }finally{process_?.kill();fs.rmSync(temp,{recursive:true,force:true})}

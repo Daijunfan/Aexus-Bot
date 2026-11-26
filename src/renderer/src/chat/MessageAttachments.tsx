@@ -5,9 +5,11 @@ import {api} from '../api'
 import {Icon} from '../components/Icon'
 import {MessageImage,MessageGalleryContext} from './MessageImage'
 import {MotionStrip} from './MotionStrip'
+import {motionAllowed,playMessageMotion,springEase} from './surfaceMotion'
 import {translate as uiText,useI18n} from '../i18n'
 import {attachmentSize,fileMime,type MessageAttachment} from '../../../shared/message-attachments'
 import {downloadBrowserFile} from '../web/files'
+import {bytesToBase64 as base64} from '../utils/base64'
 import {onPluginFlush} from '../plugins'
 
 type Upload={id:string;conversation:string;composerKey:string;onReady:(conversation:string,path:string,kind:'image'|'file')=>void;file:File;progress:number;state:'queued'|'uploading'|'failed';error?:string;controller:AbortController}
@@ -21,7 +23,6 @@ function uploadSlot(signal:AbortSignal):Promise<()=>void>{
 }
 const scope=(conversation:string)=>conversation.startsWith('worker:')?{worker:conversation.slice(7)}:conversation.startsWith('group:')?{group:conversation.slice(6)}:conversation.startsWith('channel:')?{channel:conversation.slice(8)}:{employee:conversation.slice(9)}
 const imageFile=(file:File)=>['image/png','image/jpeg','image/gif','image/webp'].includes(file.type)&&file.size<=10*1024*1024
-function base64(bytes:Uint8Array){let value='';for(let i=0;i<bytes.length;i+=8192)value+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(value)}
 export function useAttachmentUploads(conversation:string,onReady:(conversation:string,path:string,kind:'image'|'file')=>void,count:number,composerKey=conversation){
  const [jobs,setJobs]=useState<Upload[]>([]),tasks=useRef(new Map<string,Upload>())
  const ready=useRef({composerKey,onReady});ready.current={composerKey,onReady}
@@ -79,8 +80,19 @@ export function MessageFile({conversation,file,onRemove,messageId}:{messageId?:s
  const download=async()=>{setBusy(true);setError('');try{const from={...scope(conversation),path:file.path};if(api.mode==='web')downloadBrowserFile(from);else await api.call('transfer.download-save',{from})}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
  return <div className={'message-file-wrap'+(kind?' has-media':'')+(unavailable?' is-unavailable':'')}>{kind&&!unavailable&&!conversation.startsWith('worker:')&&<MessageMedia key={conversation+'/'+file.path} conversation={conversation} messageId={messageId} path={file.path} name={name} kind={kind}/>}<div className="message-file" data-file-kind={extension.toLowerCase()}><span className="attachment-file-icon"><Icon name="file"/><small>{extension.slice(0,5)}</small></span><span className="message-file-info"><strong title={name}>{name}</strong><small>{unavailable?uiText('Removed from shared files'):<>{size!==undefined?attachmentSize(size)+' · ':''}{extension}</>}</small></span><button disabled={busy||unavailable} aria-label={onRemove?uiText('Remove attachment {0}',[name]):uiText('Download {0}',[name])} title={onRemove?uiText('Remove attachment'):uiText('Download file')} onClick={onRemove??(()=>void download())}>{busy?<span className="spinner"/>:<Icon name={onRemove?'close':'cloud-download'}/>}</button></div>{error&&<small className="message-file-error" role="alert">{error}</small>}</div>
 }
+function animateChipExit(target:HTMLElement|null){
+ if(!target||!motionAllowed())return
+ const rect=target.getBoundingClientRect()
+ if(!rect.width||!rect.height)return
+ const scale=parseFloat(getComputedStyle(document.documentElement).zoom)||1
+ const ghost=target.cloneNode(true) as HTMLElement
+ ghost.inert=true;ghost.setAttribute('aria-hidden','true');ghost.dataset.attachmentExit='true'
+ Object.assign(ghost.style,{position:'fixed',left:rect.left/scale+'px',top:rect.top/scale+'px',width:rect.width/scale+'px',height:rect.height/scale+'px',margin:'0',pointerEvents:'none',zIndex:'10040',animation:'none'})
+ document.body.append(ghost)
+ playMessageMotion(ghost,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'translateY(4px) scale(.86)'}],140,()=>ghost.remove(),springEase)
+}
 export function DraftFiles({conversation,images,files,onRemove}:{conversation:string;images:string[];files:string[];onRemove:(path:string)=>void}){
  useI18n()
  if(!images.length&&!files.length)return null
- return <MessageGalleryContext.Provider value={{images:images.map(path=>({...scope(conversation),path}))}}><MotionStrip className="message-attachment-draft" aria-label={uiText('Attachments')}><div className="message-draft-attachments">{images.map(path=><div className="message-draft-attachment" key={path}><MessageImage {...scope(conversation)} path={path}/><div className="attachment-chips"><button aria-label={uiText('Remove attachment {0}',[path.split('/').at(-1)])} onClick={()=>onRemove(path)}><Icon name="close"/></button></div><small>{path.split('/').at(-1)}</small></div>)}</div>{files.map(path=><MessageFile key={path} conversation={conversation} file={{path}} onRemove={()=>onRemove(path)}/>)}</MotionStrip></MessageGalleryContext.Provider>
+ return <MessageGalleryContext.Provider value={{images:images.map(path=>({...scope(conversation),path}))}}><MotionStrip className="message-attachment-draft" aria-label={uiText('Attachments')}><div className="message-draft-attachments">{images.map(path=><div className="message-draft-attachment" key={path}><MessageImage {...scope(conversation)} path={path}/><div className="attachment-chips"><button aria-label={uiText('Remove attachment {0}',[path.split('/').at(-1)])} onClick={event=>{animateChipExit(event.currentTarget.closest<HTMLElement>('.message-draft-attachment'));onRemove(path)}}><Icon name="close"/></button></div><small>{path.split('/').at(-1)}</small></div>)}</div>{files.map(path=><MessageFile key={path} conversation={conversation} file={{path}} onRemove={()=>onRemove(path)}/>)}</MotionStrip></MessageGalleryContext.Provider>
 }

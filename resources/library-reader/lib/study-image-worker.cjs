@@ -5,6 +5,8 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { createCanvas } = require('@napi-rs/canvas');
 const { assert, safePath, readBounded, version } = require('./safety.cjs');
+const SANS_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Hiragino Sans GB", "PingFang SC", "Heiti SC", "STHeiti", "Songti SC", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", "Arial Unicode MS", sans-serif';
+const cleanText = (s) => String(s || '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]+/g, ' ');
 function wrap(ctx, text, width) {
   const rows = [];
   for (const paragraph of String(text).split(/\r?\n/)) {
@@ -18,16 +20,17 @@ function wrap(ctx, text, width) {
   return rows;
 }
 async function textImage(args) {
+  const safeText = cleanText(args.text), safeTitle = cleanText(args.title);
   const canvas = createCanvas(820, 100), ctx = canvas.getContext('2d');
-  ctx.font = '24px sans-serif';
-  const longest = Math.max(...args.text.split(/\r?\n/).map(line => ctx.measureText(line).width));
+  ctx.font = '24px ' + SANS_FONT;
+  const longest = Math.max(...safeText.split(/\r?\n/).map(line => ctx.measureText(line).width));
   const width = Math.ceil(Math.min(820, Math.max(420, longest + 64)));
-  const rows = wrap(ctx, args.text, width - 64); canvas.width = width;
+  const rows = wrap(ctx, safeText, width - 64); canvas.width = width;
   assert(rows.length <= 240, 'TOO_LARGE', 'The excerpt is too long for one card. Select a smaller passage.');
   canvas.height = Math.max(150, 85 + rows.length * 34);
   const c = canvas.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
-  c.textBaseline = 'top'; c.fillStyle = '#6c7889'; c.font = '16px sans-serif'; c.fillText(args.title.slice(0, 85), 32, 24, width - 64);
-  c.fillStyle = '#1e293b'; c.font = '24px sans-serif'; rows.forEach((line, i) => c.fillText(line, 32, 65 + i * 34));
+  c.textBaseline = 'top'; c.fillStyle = '#6c7889'; c.font = '16px ' + SANS_FONT; c.fillText(safeTitle.slice(0, 85), 32, 24, width - 64);
+  c.fillStyle = '#1e293b'; c.font = '24px ' + SANS_FONT; rows.forEach((line, i) => c.fillText(line, 32, 65 + i * 34));
   return encode(canvas, 'text-image');
 }
 async function encode(canvas, kind) {
@@ -69,7 +72,7 @@ async function pdfImage(args) {
     for (const crop of crops) {
       const tile = createCanvas(crop.w, crop.h);
       await crop.page.render({ canvasContext: tile.getContext('2d'), viewport: crop.page.getViewport({ scale: crop.scale }), transform: [1, 0, 0, 1, -crop.x * crop.scale, -crop.y * crop.scale], background: '#fff' }).promise;
-      ctx.font = '12px sans-serif'; ctx.fillStyle = '#657083'; ctx.fillText(`PDF · ${crop.number}`, 12, top + 13);
+      ctx.font = '12px ' + SANS_FONT; ctx.fillStyle = '#657083'; ctx.fillText(`PDF · ${crop.number}`, 12, top + 13);
       ctx.save();if(args.polygon?.page===crop.number){const viewport=crop.page.getViewport({scale:1});ctx.beginPath();args.polygon.points.forEach((p,i)=>{const x=12+(p[0]*viewport.width-crop.x)*crop.scale,y=top+20+(p[1]*viewport.height-crop.y)*crop.scale;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.closePath();ctx.clip();}
       const v=crop.page.getViewport({scale:1});fragments.push({page:crop.number,aspect:v.width/v.height,source:{x:crop.x/v.width,y:crop.y/v.height,width:crop.w/crop.scale/v.width,height:crop.h/crop.scale/v.height},image:{x:12/width,y:(top+20)/height,width:crop.w/width,height:crop.h/height}});
       ctx.drawImage(tile, 12, top + 20);ctx.restore(); top += crop.h + 30; crop.page.cleanup();

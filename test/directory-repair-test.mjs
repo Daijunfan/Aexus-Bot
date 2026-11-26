@@ -13,14 +13,14 @@ fs.mkdirSync(legacy,{recursive:true});fs.writeFileSync(path.join(legacy,'keep.tx
 const groups=['Engineering','Design','Research','Leadership']
 const sessions=Array.from({length:8},(_,i)=>({id:`legacy-${i}`,title:i===0?'CEO':`Engineer ${i}`,engine:'codex',cwd:legacy,group:i===0?'Leadership':'Engineering',model:'gpt-5.6-luna',effort:'low',permissionMode:'default',threadId:'old-context-must-not-resume',createdAt:Date.now()+i}))
 fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({groups,sessions,teamRoots:{},teamSettings:{},rooms:{}}))
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:projects,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1168',AGENTS_COMPANY_HEIGHT:'1096'};delete env.ELECTRON_RUN_AS_NODE
-if(process.env.AGENTS_COMPANY_TEST_REAL!=='1'){
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:projects,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1168',AEXUS_BOT_HEIGHT:'1096'};delete env.ELECTRON_RUN_AS_NODE
+if(process.env.AEXUS_BOT_TEST_REAL!=='1'){
   const binary=path.join(temp,'codex-fixture');fs.writeFileSync(binary,`#!/usr/bin/env node
 const fs=require('node:fs');const a=process.argv.slice(2);if(!a.includes('gpt-5.6-luna')||!a.includes('model_reasoning_effort="low"')||a.includes('old-context-must-not-resume'))process.exit(4);
 process.stdin.resume();process.stdin.on('end',()=>{fs.writeFileSync('directory-ready.txt','WORKSPACE_OK');for(const e of [{type:'thread.started',thread_id:'new-thread'},{type:'turn.started'},{type:'item.completed',item:{id:'reply',type:'agent_message',text:'DIRECTORY_READY'}},{type:'turn.completed'}])process.stdout.write(JSON.stringify(e)+'\\n')});
 `,{mode:0o755});env.CODEX_BIN=nativeFixture(binary)
 }
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(15000)
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(15000)
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[path.join(project,'bin/agents'),...args,'--json'],{env,timeout:25000,maxBuffer:8<<20})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 let checks=0;const ok=(condition,label)=>{assert.ok(condition,label);checks++;console.log('PASS '+label)}
 try{
@@ -63,6 +63,6 @@ try{
   await assert.rejects(()=>cli('group','root','Engineering',home))
   ok((await cli('session','list')).teamRoots.Engineering===path.join(projects,'Engineering'),'invalid roots cannot override the managed project directory')
   await page.screenshot({path:path.join(project,'artifacts/directory-repair.png')})
-  console.log(`PASS=${checks} FAIL=0 — ${process.env.AGENTS_COMPANY_TEST_REAL==='1'?'GPT-5.6 Luna / low only':'no model calls'}`)
+  console.log(`PASS=${checks} FAIL=0 — ${process.env.AEXUS_BOT_TEST_REAL==='1'?'GPT-5.6 Luna / low only':'no model calls'}`)
 }catch(error){console.error(error);if(!page.isClosed()){console.error(await page.locator('body').innerText());await page.screenshot({path:path.join(project,'artifacts/directory-repair-error.png')})}throw error}
 finally{await app.close();fs.rmSync(temp,{recursive:true,force:true})}

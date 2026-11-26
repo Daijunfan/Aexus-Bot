@@ -12,6 +12,8 @@ import {Icon} from './Icon'
 import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
 import {StorageFolderFields} from './StorageFolderFields'
 import {defaultStorageFolderName,type StorageFolderInput} from '../../../shared/storage-folder'
+import '../styles/group-chat.css'
+import '../styles/creation-forms.css'
 
 type Props={store:Store;group?:ChatGroupView;onClose:()=>void;onSaved:(group:ChatGroupView)=>void}
 /** Existing groups save each management action through their own Core policy. */

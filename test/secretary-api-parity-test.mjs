@@ -9,9 +9,9 @@ import {build} from 'esbuild'
 import ts from 'typescript'
 import {COMMANDS} from '../src/shared/api-registry.ts'
 import {READ_ONLY_APIS,RETIRED_APIS,apiReadOnly} from '../src/shared/api-effects.ts'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-audit-')),out=path.join(root,'artifacts/secretary-plan-api'),known=new Map(COMMANDS.map(c=>[c.name,c])),home=process.env.AGENTS_COMPANY_HOME
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-audit-')),out=path.join(root,'artifacts/secretary-plan-api'),known=new Map(COMMANDS.map(c=>[c.name,c])),home=process.env.AEXUS_BOT_HOME
 try{
- process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');const entry=path.join(temp,'auth.cjs')
+ process.env.AEXUS_BOT_HOME=path.join(temp,'state');const entry=path.join(temp,'auth.cjs')
  await build({entryPoints:[path.join(root,'src/main/authorization.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'});fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
  const {allowedCommands}=createRequire(import.meta.url)(entry),context={principal:{kind:'agent',employeeId:'audit-secretary'}},store={sessions:[{id:'audit-secretary',managementRole:'secretary'}]},allowed=new Set(allowedCommands(context,store).map(c=>c.name))
  const references=new Map(),walk=directory=>{for(const entry of fs.readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isDirectory())walk(file);else if(/\.tsx?$/.test(file)){
@@ -21,6 +21,7 @@ try{
  assert.equal(allowed.has('question.answer'),false,'Secretary must never answer a saved user decision')
  const exclusions={
   'question.answer':'Only the real user can resolve a saved choice; Secretary cannot impersonate the user',
+  'storage.approve':'Only the real user may approve or deny sensitive storage cleanup requests; Secretary cannot impersonate the user',
   'channel.save':'Human Save explicitly persists channel content on the Mac',
   'channel.export':'Human Download explicitly persists channel content on the Mac',
   'messenger.message':'Human message preferences and saved content',
@@ -49,8 +50,8 @@ try{
  assert.equal(apiReadOnly('conversation.file',{operation:'read'}),true);assert.equal(apiReadOnly('channel.settings',{patch:{enabled:true}}),false)
  for(const command of Object.keys(RETIRED_APIS)){assert.ok(!allowed.has(command));assert.ok(allowedCommands(context,store,true).find(c=>c.name===command)?.replacement)}
  // Every renderer-referenced registered payload is representable without a flag-specific branch.
- for(const item of inventory){const args={fixture:'原样 JSON',nested:{values:[1,true,null]}},result=spawnSync(process.execPath,[path.join(root,'bin/agents'),'api','call',item.command,'--args',JSON.stringify(args),'--json'],{env:{...process.env,AGENTS_COMPANY_PARSE_ONLY:'1'},encoding:'utf8'});assert.equal(result.status,0,item.command+': '+result.stderr+result.stdout);assert.deepEqual(JSON.parse(result.stdout),{cmd:item.command,args})}
+ for(const item of inventory){const args={fixture:'原样 JSON',nested:{values:[1,true,null]}},result=spawnSync(process.execPath,[path.join(root,'bin/agents'),'api','call',item.command,'--args',JSON.stringify(args),'--json'],{env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'});assert.equal(result.status,0,item.command+': '+result.stderr+result.stdout);assert.deepEqual(JSON.parse(result.stdout),{cmd:item.command,args})}
  const plugins=JSON.parse(fs.readFileSync(path.join(root,'plugins.lock.json'))).plugins.map(plugin=>{const source=path.join(root,'PlugIns',plugin.directory,'schema.json'),schema=JSON.parse(fs.readFileSync(fs.existsSync(source)?source:path.join(root,'build/plugins',plugin.directory,'schema.json')));return {plugin:plugin.directory,version:plugin.version,declaredMethods:schema.commands.length,entrypoint:'plugin.call',scope:'Same current workspace/member authorization; native mixed calls require write approval'}})
  fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'gui-api-inventory.json'),JSON.stringify({passed:true,registered:COMMANDS.length,referenced:inventory.length,secretaryCallable:inventory.filter(i=>i.secretary).length,explicitExclusions:inventory.filter(i=>!i.secretary).length,unexplained:missing,plugins,inventory,limits:'Literal inventory and parse-only transport parity; not a claim that every operation or external service was executed.'},null,2))
  console.log(`PASS GUI API inventory: ${inventory.length} referenced commands, ${inventory.filter(i=>i.secretary).length} Secretary-callable, ${inventory.filter(i=>!i.secretary).length} explicit identity/client exceptions, no unexplained gap; raw CLI preserves every payload; conservative read classification; legacy replacements; ${plugins.length} plugin catalogs`)
-}finally{if(home===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=home;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{if(home===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=home;fs.rmSync(temp,{recursive:true,force:true})}

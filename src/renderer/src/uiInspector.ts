@@ -22,8 +22,8 @@ function isVisible(el: Element): boolean {
 /** A structured description of the current screen. */
 function snapshot(): UiSnapshot {
   const inSession = !!document.querySelector('.conversation-dialog')
-  const inLibrary = !!document.querySelector('.library-view')
-  const inPlan = !!document.querySelector('.plan-view, .mission-view, .mission-workspace')
+  const inLibrary = [...document.querySelectorAll('.library-view')].some(isVisible)
+  const inPlan = [...document.querySelectorAll('.plan-view, .mission-view, .mission-workspace')].some(isVisible)
   const cards = [...document.querySelectorAll('.message-contact[data-employee]')].map((el) => ({
     title: textOf(el.querySelector('strong')),
     engine: el.getAttribute('data-engine') || '',

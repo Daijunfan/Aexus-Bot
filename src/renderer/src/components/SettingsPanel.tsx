@@ -9,18 +9,20 @@ import {Icon} from './Icon'
 import {BackButton} from './BackButton'
 import licenseText from '../../../../LICENSE?raw'
 import {useEffect,useRef,useState,type CSSProperties} from 'react'
+import {activeDialog,useDialogFocus} from '../office/useDialogFocus'
 import {usePreferencesAutosave} from './usePreferencesAutosave'
 import {onPluginFlush} from '../plugins'
 import {useBeforeUnloadGuard} from './useBeforeUnloadGuard'
 import {DEFAULT_PREFERENCES,DEFAULT_VIEW_APPEARANCE,PRESENTATION_VIEWS,COLOR_THEMES,THEMES,THEME_LABELS,mergePreferences,readableThemeAccent,type Preferences,type PreferencesPatch,type PresentationView,type ViewAppearance} from '../../../shared/preferences'
 import '../styles/view-preferences.css'
+import '../styles/creation-forms.css'
 
-const viewLabels:Record<PresentationView,string>={library:'Library',messages:'Message',plan:'Mission'},viewIcons:Record<PresentationView,string>={library:'library',messages:'comment-discussion',plan:'checklist'}
+const viewLabels:Record<PresentationView,string>={library:'Library',messages:'Bots',plan:'Mission'},viewIcons:Record<PresentationView,string>={library:'library',messages:'comment-discussion',plan:'checklist'}
 const themeChoices:Preferences['theme'][]=[...COLOR_THEMES,...THEMES.filter(theme=>!COLOR_THEMES.some(color=>color===theme))]
 type EmployeeDefaults=Pick<Preferences,'defaultPermissionMode'|'employeeWorkspacesRoot'>
 const employeeDefaults:EmployeeDefaults={defaultPermissionMode:DEFAULT_PREFERENCES.defaultPermissionMode,employeeWorkspacesRoot:DEFAULT_PREFERENCES.employeeWorkspacesRoot}
 
-export function SettingsPanel({value,onSave,onClose,initialView='messages',backLabel='Back to Message'}:{value:Preferences;onSave:(patch:PreferencesPatch)=>Promise<unknown>;onClose:()=>void;initialView?:PresentationView;backLabel?:string}){
+export function SettingsPanel({value,onSave,onClose,initialView='messages',backLabel='Back to Bots'}:{value:Preferences;onSave:(patch:PreferencesPatch)=>Promise<unknown>;onClose:()=>void;initialView?:PresentationView;backLabel?:string}){
  useI18n()
  const enabledCharacters=useEnabledAvatars(),[characterLibrary,setCharacterLibrary]=useState(false),[enginesVisited,setEnginesVisited]=useState(false)
  const auto=usePreferencesAutosave(onSave),[view,setView]=useState<PresentationView>(initialView),[employeeDraft,setEmployeeDraft]=useState<Partial<EmployeeDefaults>>({}),[employeeSaving,setEmployeeSaving]=useState(false),[employeeError,setEmployeeError]=useState(''),[employeeSaved,setEmployeeSaved]=useState(false),tabs=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null)
@@ -36,18 +38,31 @@ export function SettingsPanel({value,onSave,onClose,initialView='messages',backL
  }
  useEffect(()=>onPluginFlush(async()=>{if(!employeeReady())throw Error(employeeSaving?'Wait for employee defaults to finish saving.':'Apply or discard employee defaults before leaving settings.')}),[employeePending,employeeSaving])
  const customStyle={'--custom-theme-color':appearance.themeColor,'--custom-theme-accent':readableThemeAccent(appearance.themeColor)} as CSSProperties
- const changeAppearance=(patch:Partial<ViewAppearance>,delay=0)=>auto.update({viewAppearance:{[view]:patch},...(view==='messages'&&patch.theme?{messageWallpaper:{palette:'theme' as const}}:{})},delay)
+ const changeAppearance=(patch:Partial<ViewAppearance>,delay=0)=>auto.update({viewAppearance:{[view]:patch},...(view==='messages'&&patch.theme&&(!draft.messageWallpaper||draft.messageWallpaper.palette==='theme')?{messageWallpaper:{palette:'theme' as const}}:{})},delay)
  const changeEmployee=(patch:Partial<EmployeeDefaults>)=>{setEmployeeDraft(previous=>({...previous,...patch}));setEmployeeSaved(false);setEmployeeError('')}
  useEffect(()=>{setEmployeeDraft(previous=>{const entries=Object.entries(previous).filter(([key,next])=>next!==value[key as keyof EmployeeDefaults]);return entries.length===Object.keys(previous).length?previous:Object.fromEntries(entries)})},[value.defaultPermissionMode,value.employeeWorkspacesRoot])
  const saveEmployee=async()=>{if(employeeSaving||!employeePending)return;setEmployeeSaving(true);setEmployeeError('');try{if(await onSave(employeePatch))setEmployeeSaved(true);else setEmployeeError('Settings could not be saved. Your changes are still here.')}catch(cause){setEmployeeError((cause as Error).message)}finally{setEmployeeSaving(false)}}
  const resetView=()=>auto.update({viewAppearance:{[view]:DEFAULT_VIEW_APPEARANCE[view]},...(view==='messages'?{messageWallpaper:{...DEFAULT_MESSAGE_WALLPAPER,palette:'theme',colors:['#bdcd8c'],rotation:0}}:{})})
  const resetShared=()=>auto.update({language:DEFAULT_PREFERENCES.language,pageZoom:DEFAULT_PREFERENCES.pageZoom,sidebarWidth:DEFAULT_PREFERENCES.sidebarWidth,explorerWidth:DEFAULT_PREFERENCES.explorerWidth,terminalHeight:DEFAULT_PREFERENCES.terminalHeight})
  const close=async()=>{if(employeeReady()&&await auto.flush())onClose()}
+ const closeRef=useRef(close);closeRef.current=close
+ useDialogFocus('.view-preferences-panel',true)
+ useEffect(()=>{
+  const onKeyDown=(event:KeyboardEvent)=>{
+   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return
+   if(characterLibrary||document.querySelector('.spotlight-dialog[aria-modal="true"],.shortcuts-dialog[aria-modal="true"],.app-select-menu,.character-library,.message-image-dialog'))return
+   const active=activeDialog()
+   if(active&&!active.classList.contains('view-preferences-panel'))return
+   event.preventDefault();event.stopPropagation();void closeRef.current()
+  }
+  window.addEventListener('keydown',onKeyDown,true)
+  return()=>window.removeEventListener('keydown',onKeyDown,true)
+ },[characterLibrary])
  const chooseView=(next:PresentationView)=>{setView(next);body.current?.scrollTo({top:0,behavior:'instant'})}
  const moveTab=(event:React.KeyboardEvent,index:number)=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?PRESENTATION_VIEWS.length-1:(index+(event.key==='ArrowRight'?1:-1)+PRESENTATION_VIEWS.length)%PRESENTATION_VIEWS.length;chooseView(PRESENTATION_VIEWS[next]);tabs.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus()}
  const themeButton=(theme:Preferences['theme'])=><button type="button" key={theme} data-theme-option={theme} aria-pressed={appearance.theme===theme} onClick={()=>changeAppearance({theme})}><span className={`settings-color-swatch theme-sample sample-${theme}`} style={theme==='custom'?customStyle:undefined} aria-hidden="true"/><span>{uiText(THEME_LABELS[theme])}</span>{appearance.theme===theme&&<Icon name="check"/>}</button>
- return <div className="office-panel-wrap" onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!event.nativeEvent.isComposing&&!characterLibrary){event.preventDefault();void close()}}}><div className="panel-backdrop" onClick={()=>void close()}/><section className="office-panel preferences-panel view-preferences-panel" role="dialog" aria-modal="true" aria-label={uiText('Application settings')}>
-  <header className="panel-header settings-back-header"><BackButton label={backLabel} ariaLabel="Close settings" disabled={employeeSaving} onClick={()=>void close()}/><h2>{uiText('Settings')}</h2><span className="settings-save-status" role="status" data-state={['saving','error'].includes(auto.status)?auto.status:employeePending?'pending':auto.status}><Icon name={auto.status==='saving'?'sync':auto.status==='error'?'warning':employeePending?'circle-filled':auto.status==='saved'?'check':'cloud-upload'}/><span>{uiText(auto.status==='saving'?'Saving…':auto.status==='error'?'Save failed':employeePending?'Employee defaults not applied':auto.status==='saved'?'Auto-saved':'Appearance and shared settings save automatically')}</span></span></header>
+ return <div className="office-panel-wrap" onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!event.nativeEvent.isComposing&&event.nativeEvent.keyCode!==229&&!characterLibrary){event.preventDefault();event.stopPropagation();void close()}}}><div className="panel-backdrop" onClick={()=>void close()}/><section className="office-panel preferences-panel view-preferences-panel" role="dialog" aria-modal="true" aria-label={uiText('Application settings')}>
+  <header className="panel-header settings-back-header"><BackButton label={backLabel} ariaLabel={uiText('Close settings')} disabled={employeeSaving} onClick={()=>void close()}/><h2>{uiText('Settings')}</h2><span className="settings-save-status" role="status" data-state={['saving','error'].includes(auto.status)?auto.status:employeePending?'pending':auto.status}><Icon name={auto.status==='saving'?'sync':auto.status==='error'?'warning':employeePending?'circle-filled':auto.status==='saved'?'check':'cloud-upload'}/><span>{uiText(auto.status==='saving'?'Saving…':auto.status==='error'?'Save failed':employeePending?'Employee defaults not applied':auto.status==='saved'?'Auto-saved':'Appearance and shared settings save automatically')}</span></span></header>
   <div ref={tabs} className="settings-view-tabs" role="tablist" aria-label={uiText('Settings for each view')}>{PRESENTATION_VIEWS.map((key,index)=><button key={key} id={'settings-tab-'+key} type="button" role="tab" aria-controls="settings-view-panel" aria-selected={view===key} tabIndex={view===key?0:-1} onClick={()=>chooseView(key)} onKeyDown={event=>moveTab(event,index)}><Icon name={viewIcons[key]}/>{viewLabels[key]}</button>)}</div>
   {auto.error&&<div className="settings-autosave-error" role="alert"><span>{uiText(auto.error)}</span><button type="button" onClick={auto.retry}>{uiText('Retry save')}</button></div>}
   <div ref={body} className="settings-scroll-body">
@@ -61,9 +76,9 @@ export function SettingsPanel({value,onSave,onClose,initialView='messages',backL
      </section></div>
     </div>
     {view==='messages'&&<button type="button" className="settings-unify-appearance" onClick={()=>auto.update({viewAppearance:Object.fromEntries(PRESENTATION_VIEWS.map(key=>[key,{...appearance}]))})}><Icon name="color-mode"/>{uiText('Use this color scheme in all views')}</button>}
-    {view!=='messages'&&<button type="button" className="settings-use-message-appearance" onClick={()=>auto.update({viewAppearance:{[view]:{...draft.viewAppearance.messages}}})}><Icon name="comment-discussion"/>{uiText('Use Message appearance')}</button>}
+    {view!=='messages'&&<button type="button" className="settings-use-message-appearance" onClick={()=>auto.update({viewAppearance:{[view]:{...draft.viewAppearance.messages}}})}><Icon name="comment-discussion"/>{uiText('Use Bots appearance')}</button>}
     <div className="theme-presets" aria-label={uiText('Color scheme')}>{themeChoices.map(themeButton)}</div>
-    <p className="settings-help">{uiText('Every view supports all color schemes. Message wallpaper follows the color scheme you choose.')}</p>
+    <p className="settings-help">{uiText('Every view supports all color schemes. Bots wallpaper follows the color scheme you choose.')}</p>
     <label className="custom-theme-color" htmlFor="custom-theme-color"><span>{uiText('Custom color')}</span><input id="custom-theme-color" name="themeColor" type="color" aria-label={uiText('Custom color')} value={appearance.themeColor} onChange={event=>changeAppearance({theme:'custom',themeColor:event.target.value},180)}/><output>{appearance.themeColor.toUpperCase()}</output></label>
     {view==='messages'&&<WallpaperSettings value={draft.messageWallpaper} appearance={appearance} onChange={(messageWallpaper,delay)=>auto.update({messageWallpaper},delay)}/>}
    </section>

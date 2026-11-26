@@ -16,7 +16,7 @@ run(process.execPath,['scripts/build-pet-previews.mjs'])
 run(process.execPath,['scripts/build-library-reader.mjs'])
 // A private candidate bypasses only pending redistribution reviews, not portability.
 run(process.execPath,['scripts/build-plugins.mjs','--release'])
-run('npx',['--no-install','electron-vite','build'],{AGENTS_COMPANY_RELEASE:'1'})
+run('npx',['--no-install','electron-vite','build'],{AEXUS_BOT_RELEASE:'1'})
 // Do not ship a developer-specific global CLI wrapper; regenerate a portable one.
 fs.mkdirSync(path.join(root,'build/cli'),{recursive:true})
 const cliRoot=path.join(root,'build/cli')
@@ -24,7 +24,7 @@ for(const name of ['agents','agents.cmd','aexus-bot','aexus-bot.cmd','avalon','a
 if(platform==='win'){
   for(const name of ['agents.cmd','aexus-bot.cmd','avalon.cmd','anexus.cmd'])fs.writeFileSync(path.join(cliRoot,name),'@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"%~dp0..\\..\\Avalon.exe" "%~dp0..\\app.asar\\bin\\agents" %*\r\n'.replace('Avalon.exe',pkg.productName+'.exe'))
 }else{
-  const program=platform==='mac'?'$ROOT/MacOS/'+pkg.productName:'$ROOT/agents-company'
+  const program=platform==='mac'?'$ROOT/MacOS/'+pkg.productName:'$ROOT/aexus-bot'
   const script=platform==='mac'?'$ROOT/Resources/app.asar/bin/agents':'$ROOT/resources/app.asar/bin/agents'
   const cli=`#!/bin/sh\nROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"\nexec env ELECTRON_RUN_AS_NODE=1 "${program}" "${script}" "$@"\n`
   for(const name of ['agents','aexus-bot','avalon','anexus'])fs.writeFileSync(path.join(cliRoot,name),cli,{mode:0o755})

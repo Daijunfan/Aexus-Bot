@@ -8,10 +8,10 @@ import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),root=path.resolve(import.meta.dirname,'..'),run=promisify(execFile)
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-init-ui-'))),control=path.join(temp,'fixture');fs.mkdirSync(control)
 const claudeHome=path.join(temp,'claude');fs.mkdirSync(claudeHome);fs.writeFileSync(path.join(claudeHome,'settings.json'),JSON.stringify({env:{ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic'}}))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1300',AGENTS_COMPANY_HEIGHT:'950'}
-delete env.ELECTRON_RUN_AS_NODE;for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||key==='AGENTS_COMPANY_EMPLOYEE')delete env[key]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1300',AEXUS_BOT_HEIGHT:'950'}
+delete env.ELECTRON_RUN_AS_NODE;for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||key==='AEXUS_BOT_EMPLOYEE')delete env[key]
 env.CLAUDE_CONFIG_DIR=claudeHome
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[]
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const cli=async(...args)=>{const result=JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:15000,maxBuffer:2e6})).stdout);assert.ok(result.ok,result.error);return result.data}
 try{

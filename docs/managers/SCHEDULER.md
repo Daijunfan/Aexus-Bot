@@ -1,7 +1,7 @@
 ---
 
 持续目标与原有排期不同：`mission.*` 保存需要明确验收成功才结束的目标，支持秘书监督/独立完成、多名执行人和提醒时间；`schedule.*` 保持本文件所述的定时、重复与事件运行语义。原生运行成功不等于目标成功。私聊/群聊中的持久选择题使用 `question.*`，跨布局筛选及清理使用 `plan.preferences`。完整说明可通过 `agents api docs core/missions` 或 [持续任务与聊天选择题](../../docs/MISSIONS_AND_QUESTIONS.md) 阅读。
-schema: agents-company.cli/v1
+schema: aexus-bot.cli/v1
 module: host-scheduler
 version: '1'
 workspace: employee
@@ -124,7 +124,7 @@ Governor 目标还必须提供 `--view VIEW_ID`，见下文“Governor 任务的
   "rule": {"kind":"weekly","time":"09:00","days":[1,2,3,4,5],"timezone":"Asia/Shanghai"},
   "window": {"start":"09:00","end":"18:00","timezone":"Asia/Shanghai","days":[1,2,3,4,5]},
   "timeoutSeconds": 1800,
-  "graceSeconds": 60
+  "graceSeconds": 43200
 }
 ```
 
@@ -135,25 +135,25 @@ Governor 目标还必须提供 `--view VIEW_ID`，见下文“Governor 任务的
 
 ## Files
 
-- `$AGENTS_COMPANY_HOME/schedules.json`：版本 1 配置与有界运行记录，原子替换写入。
+- `$AEXUS_BOT_HOME/schedules.json`：版本 1 配置与有界运行记录，原子替换写入。
 - 员工原有 transcript：包含定时任务的指令与输出，可用 `agents session transcript EMPLOYEE_ID` 读取。
 - 每次记录含 jobId、执行时的 action、scheduledAt、startedAt、finishedAt、sessionId、status、message。
 - 源码：`src/shared/scheduler.ts`、`src/main/scheduler/{time,execute,service}.ts`。
 
 ## Errors
 
-- 员工忙碌或被另一任务占用：记录 `skipped`，不会打断人工对话，也不排无限队列。
+- 员工忙碌、初始化中或被另一任务占用：自动排期在 `graceSeconds` 窗口内等待员工空闲后按最新到期优先顺序自动执行，不会打断人工对话，也不排无限队列；手动 `schedule run` 若遇忙碌则直接记为 `skipped`，若自动排期在超过 `graceSeconds` 时仍忙碌同样记为 `skipped`。
 - 执行期间：可读取/查看同一会话；发送新指令、修改模型/权限/引擎或目录需要先取消任务。
 - `failed`：引擎报错、目录/引擎改变、连接失败等；不自动重试有副作用的命令。
 - `timed_out`：达到 timeoutSeconds，或自动执行时抵达 window/until 截止；终止当前轮。
 - `cancelled`：显式取消、任务删除或正常服务关闭。`interrupted`：上次进程异常结束。
 - 删除员工或 Team：关闭会话，相关任务自动停用并标记 employee_removed，不能再次运行。
-- 超过 graceSeconds（默认 60 秒）的过期触发记为 skipped，一次推进到未来；不连续补跑。
+- 超过 `graceSeconds`（`weekly`/`monthly` 日历周期默认 43200 秒即 12 小时，`once`/`interval` 默认 60 秒）的过期触发记为 `skipped`，一次推进到未来；不跨日连续补跑。
 - 先保存执行声明，再启动员工。重启后不重放已声明的任务；这不是外部命令“恰好一次”的保证。
   崩溃、网络断开时应先检查工作文件，再决定手动重跑。
 - 时段开始包含、结束不包含；夏令时缺失时刻向后平移，重复时刻只取较早一次。
   带窗口的未来匹配最多查找 366 天，不匹配的启用排期会被拒绝。
-- 系统休眠、关机或没有服务进程时不能执行。恢复后按 graceSeconds 跳过或执行，**不会自动唤醒 Mac**。
+- 系统休眠、关机或没有服务进程时不能执行。桌面端在 Mac 唤醒期间通过 `prevent-app-suspension` 防止 App Nap 挂起后台计时器，并在系统合盖唤醒时立即按 `graceSeconds` 补跑当日到期任务或跳过隔夜过期任务，**不会自动唤醒 Mac**。
   此版本不自动修改 launchd 或登录项。损坏的调度文件停止调度并通过 status 报错，不重置文件。
 
 ## Compatibility
@@ -212,7 +212,7 @@ Plan is now a first-class view over this same scheduler. `afterSeconds`, `employ
 
 `schedule.create/update/preview/run/resume/trigger` 等目标操作均受同一权限边界保护。撤权后旧自动授权保持停用；合法调用者显式 update/resume 才重新授权，manual run/signal trigger 使用当前调用者的本次授权，不能借用原作者凭据，manual run 也不会重新启用旧自动委派。后台到期运行复核保存的授权，实际执行和异步准备之后再次复核。新增 `action.channelId` 明确关联员工引擎频道，要求目标持续具有发布成员身份。旧 UI 的 `source:channel:ID` 仅迁移为经过校验的频道引用，不授予权限。移除成员会停用关联任务。
 
-事件规则现支持 `signal`、`channel.posted`、`message.received`、`session.completed`、`monitor.output`、`monitor.exited`。来源分别使用 channelId、conversation、employeeId 或 monitorId，只有对应字段可填写。先保存事件再执行委派/启动监测程序。忙碌、冷却和工作时间窗将事件持久排队，每次最多合并 100 条，其余继续等待；稳定 ID 去重，重启保留队列，已开始后中断的执行不盲目重做。Dot 的首条确认或安静间隔不表示整个任务完成。见 [事件计划与程序监控](../../docs/EVENT_TASKS.md) 和 [外部 Worker](../../docs/BOT_WORKERS.md)。
+事件规则现支持 `signal`、`channel.posted`、`news.arrived`、`message.received`、`session.completed`、`monitor.output`、`monitor.exited`。其中 `news.arrived`（及扩展后的 `channel.posted`）原生支持全库总数满 N 条、按频道/平台/博主独立计数（`countBy: total|channel|platform|source`）、平台/博主/关键词/媒体/链接筛选、超时兜底（`maxWaitSeconds`）、跨源标题去重（`dedupeBy: post|title`）以及最多 8 条子分支的 `matchMode: any|all` 复杂 OR/AND 共振唤醒，并在唤醒时为该批触发文章自动授予内存级临时阅读授权（零收藏夹污染）。先保存事件再执行委派/启动监测程序。忙碌、阈值积攒、冷却和工作时间窗将事件持久排队，每次最多合并 100 条，其余桶继续独立等待；稳定 ID 去重，重启保留队列，已开始后中断的执行不盲目重做。Dot 的首条确认或安静间隔不表示整个任务完成。见 [事件计划与程序监控](../../docs/EVENT_TASKS.md) 和 [外部 Worker](../../docs/BOT_WORKERS.md)。
 
 事件计划立即出现在 Plan，等待时 nextAt 为 null；预览不虚构日期，日历展示真实执行记录。事件与定时任务共用原有持久化、保留策略、执行器和取消入口，不另建计时器或员工会话。频道表单复用完整 PlanEditor，尚未配置发布计划时明确显示自动发布未配置。详细字段和 CLI 示例见 PLAN.md 的 Unified automation 章节。
 

@@ -1,4 +1,5 @@
 import type {AssetNode} from './asset-schema'
+import {formatAssetBytes} from './format/bytes'
 export const ASSET_KINDS=['all','folder','document','image','audio','video','code','archive','other'] as const
 export function assetFileKind(name:string){
  const ext=name.split('.').at(-1)?.toLowerCase()??''
@@ -12,4 +13,4 @@ export function assetFileKind(name:string){
 }
 export const assetNodeId=(asset:string,path:string)=>!path||path==='.'?asset:asset+'|'+encodeURIComponent(path)
 export const assetTitle=(node:AssetNode)=>node.label||node.name
-export const assetSize=(bytes?:number)=>bytes===undefined?'':bytes<1024?bytes+' B':bytes<1024**2?(bytes/1024).toFixed(1)+' KB':bytes<1024**3?(bytes/1024**2).toFixed(1)+' MB':(bytes/1024**3).toFixed(1)+' GB'
+export const assetSize=formatAssetBytes

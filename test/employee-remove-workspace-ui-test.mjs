@@ -7,9 +7,9 @@ import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-delete-ui-'))),control=path.join(temp,'fixture')
 fs.mkdirSync(control);fs.writeFileSync(path.join(control,'release-all'),'')
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_HIDDEN:'1',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT'].includes(key))delete env[key]
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_HIDDEN:'1',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT'].includes(key))delete env[key]
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[]
 page.on('pageerror',error=>errors.push(error.message))
 const cli=async(...args)=>{const result=JSON.parse((await promisify(execFile)(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:20000,maxBuffer:8e6})).stdout);assert.ok(result.ok,result.error);return result.data}
 const create=async(title,extra=[])=>{const card=await cli('card','create','--title',title,'--group','Team','--model','gpt-6-luna',...extra);await expect.poll(async()=>(await cli('session','status','--employee',card.id))[0].initialization.status).toBe('ready');return card}

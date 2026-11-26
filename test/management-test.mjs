@@ -27,7 +27,7 @@ try{
  await f.call(token,'session','send','--employee',worker.id,'--text','Held turn')
  await f.call(token,'session','enqueue','--employee',worker.id,'--text','Must be cancelled')
  await f.cli('session','enqueue','--employee',worker.id,'--text','User survives')
- const follow=spawn(process.execPath,[f.root+'/bin/agents','session','follow','--employee',worker.id,'--raw','--json'],{env:{...f.env,AGENTS_COMPANY_TOKEN:token},stdio:['ignore','pipe','pipe']});let events='';follow.stdout.on('data',part=>events+=part);const closed=new Promise(resolve=>follow.once('exit',resolve));await f.until(()=>events.includes('snapshot'),'subscription')
+ const follow=spawn(process.execPath,[f.root+'/bin/agents','session','follow','--employee',worker.id,'--raw','--json'],{env:{...f.env,AEXUS_BOT_TOKEN:token},stdio:['ignore','pipe','pipe']});let events='';follow.stdout.on('data',part=>events+=part);const closed=new Promise(resolve=>follow.once('exit',resolve));await f.until(()=>events.includes('snapshot'),'subscription')
  await f.cli('card','management-role',manager.id,'employee');await closed;fs.unlinkSync(hold)
  await f.until(async()=>!(await f.status(worker.id)).busy,'revoked turn')
  await assert.rejects(()=>f.call(token,'session','transcript','--employee',worker.id))

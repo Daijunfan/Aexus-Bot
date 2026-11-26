@@ -13,7 +13,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 const require=createRequire(import.meta.url),root=path.resolve(import.meta.dirname,'..')
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-discussion-claude-native-'))),out=path.join(root,'artifacts/discussion-claude-native')
 const sdk=require.resolve('@anthropic-ai/claude-agent-sdk'),binary=require.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/${process.platform==='win32'?'claude.exe':'claude'}`)
-const toolName='mcp__agents_company__agents_company_discussion_post',documentationName='mcp__agents_company__agents_company_documentation',marker=path.join(temp,'forbidden-write'),privateFile=path.join(temp,'private-read.txt'),privateContents='FIXTURE_READ_CONTENT_MUST_STAY_PRIVATE'
+const toolName='mcp__aexus_bot__aexus_bot_discussion_post',documentationName='mcp__aexus_bot__aexus_bot_documentation',marker=path.join(temp,'forbidden-write'),privateFile=path.join(temp,'private-read.txt'),privateContents='FIXTURE_READ_CONTENT_MUST_STAY_PRIVATE'
 const cases=new Map([['initialization',{step:0}]]),requests=[],results=new Map(),workRequests=[],checks=[]
 let f,fixtureError,requestNumber=0
 fs.writeFileSync(privateFile,privateContents)

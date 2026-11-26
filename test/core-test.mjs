@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url)
-const temp = mkdtempSync(join(tmpdir(), 'agents-company-core-'))
+const temp = mkdtempSync(join(tmpdir(), 'aexus-bot-core-'))
 let checks = 0
 const ok = (test, label) => { assert.ok(test, label); checks++; console.log(`PASS  ${label}`) }
 try {

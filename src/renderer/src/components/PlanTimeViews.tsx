@@ -1,12 +1,14 @@
 import {AppSelect} from './AppSelect'
 import {translate as uiText,useI18n,interfaceLocale} from '../i18n'
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent,type RefObject} from 'react'
 import {Temporal} from '@js-temporal/polyfill'
 import {createPortal} from 'react-dom'
 import type {PlanFilter,PlanTimeEvent,PlanTimeline,PlanViewOptions} from '../../../shared/plan'
 import {api} from '../api'
+import {isOsWindowHidden} from '../chat/surfaceMotion'
 import {Icon} from './Icon'
 import {EmployeePortrait} from './EmployeePortrait'
+import {isSurfaceNodeActive} from './TeamViews'
 import {useDialogFocus} from '../office/useDialogFocus'
 import '../styles/plan-time-views.css'
 
@@ -16,9 +18,9 @@ const timeLabel=(value:string,zone:string,seconds=false,withZone=true)=>new Date
 const midnight=(date:Temporal.PlainDate,zone:string)=>date.toZonedDateTime({timeZone:zone,plainTime:'00:00'})
 const zones=(host:string,current:string)=>[...new Set([host,current,'UTC','Asia/Shanghai','America/New_York','Europe/London','Asia/Tokyo'])]
 const LANE_HEIGHT=80
-function useClock(){
+function useClock(surfaceRef:RefObject<HTMLElement|null>){
   const [now,setNow]=useState(Date.now())
-  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(timer)},[])
+  useEffect(()=>{const tick=()=>{if(!document.hidden&&document.documentElement.dataset.windowHidden!=='true'&&!isOsWindowHidden()&&(!surfaceRef.current||isSurfaceNodeActive(surfaceRef.current)))setNow(Date.now())};const timer=setInterval(tick,30000);document.addEventListener('visibilitychange',tick);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick)}},[surfaceRef])
   return now
 }
 function eventDuration(event:PlanTimeEvent,now:number){
@@ -52,8 +54,9 @@ export function PlanTimelineView(props:Props){
   useI18n()
 
   const {filter,options,hostZone,generation,onOptions,onOpen}=props,zone=options.timezone??hostZone,scale=options.timelineScale??'week'
+  const sectionRef=useRef<HTMLElement>(null)
   const [anchor,setAnchor]=useState(()=>Temporal.Now.plainDateISO(zone).toString()),[error,setError]=useState('')
-  const now=useClock()
+  const now=useClock(sectionRef)
   const [move,setMove]=useState<{event:PlanTimeEvent;at:string}|null>(null),[saving,setSaving]=useState(false),[drag,setDrag]=useState<{id:string;dx:number}|null>(null)
   const scroller=useRef<HTMLDivElement>(null),positioned=useRef('')
   const pointer=useRef<{event:PlanTimeEvent;x:number;dx:number}|null>(null),suppressed=useRef(false)
@@ -91,7 +94,7 @@ export function PlanTimelineView(props:Props){
     setMove({event:value.event,at});setError('')
   }
   const confirm=async()=>{if(!move||saving)return;setSaving(true);try{await api.call('schedule.update',{id:move.event.jobId,patch:{rule:{kind:'once',at:move.at}},expectedRevision:move.event.jobRevision});setMove(null);setError('')}catch(cause){setError((cause as Error).message)}finally{setSaving(false)}}
-  return <section className={`plan-timeline-view plan-time-workspace scale-${scale}`} aria-label={uiText("Schedule timeline")} aria-busy={loading}>
+  return <section ref={sectionRef} className={`plan-timeline-view plan-time-workspace scale-${scale}`} aria-label={uiText("Schedule timeline")} aria-busy={loading}>
     <RangeControls zone={zone} hostZone={hostZone} anchor={anchor} setAnchor={setAnchor} step={scale} onZone={timezone=>onOptions({timezone})}><AppSelect aria-label={uiText("Timeline scale")} value={scale} onChange={event=>onOptions({timelineScale:event.target.value as typeof scale})}><option value="day">{uiText("Day · 15-minute moves")}</option><option value="week">{uiText("Week")}</option><option value="month">{uiText("Month")}</option></AppSelect><button disabled={!data.events.length} onClick={firstEvent}>{uiText("First occurrence")}</button></RangeControls>
     <div className="plan-time-legend" title={uiText("Timeout is a safety limit, not a duration. Drag only future one-time tasks; recurring rules open in the editor.")}><span><i className="estimate"/>{uiText("Estimated duration")}</span><span><i className="actual"/>{uiText("Recorded run attempt")}</span><span>{uiText("◆ No estimate · instant only")}</span></div>
     {error&&<p className="plan-error" role="alert">{error}</p>}{loadError&&<div className="plan-error plan-time-error" role="alert"><span>{loadError}</span><button onClick={retry}>{uiText('Retry')}</button></div>}{loading&&<div className="plan-time-loading" role="status"><Icon name="loading"/>{uiText('Loading…')}</div>}{data.truncated&&<p className="plan-calendar-warning">{uiText("Bounded results. Narrow the date range or filter to inspect every occurrence.")}</p>}
@@ -134,15 +137,16 @@ export function PlanTimelineView(props:Props){
 export function PlanPlannerView({filter,options,hostZone,generation,onOptions,onOpen}:Props){
   useI18n()
 
+  const sectionRef=useRef<HTMLElement>(null)
   const zone=options.timezone??hostZone,mode=options.plannerMode??'week'
-  const [anchor,setAnchor]=useState(()=>Temporal.Now.plainDateISO(zone).toString()),now=useClock()
+  const [anchor,setAnchor]=useState(()=>Temporal.Now.plainDateISO(zone).toString()),now=useClock(sectionRef)
   const date=Temporal.PlainDate.from(anchor),first=mode==='week'?date.subtract({days:date.dayOfWeek-1}):date,count=mode==='day'?1:7,last=first.add({days:count})
   const {data,error,loading,retry}=useTimeData(filter,midnight(first,zone).toInstant().toString(),midnight(last,zone).toInstant().toString(),zone,generation)
   const scroller=useRef<HTMLDivElement>(null),positioned=useRef('')
   const focusDay=()=>{const root=scroller.current,day=root?.querySelector<HTMLElement>('.is-today')??root?.querySelector('.plan-planner-event')?.closest<HTMLElement>('.plan-planner-day');if(root&&day)root.scrollLeft+=day.getBoundingClientRect().left-root.getBoundingClientRect().left}
   useLayoutEffect(()=>{const scope=JSON.stringify([first.toString(),zone,mode,filter]);if(!loading&&!error&&positioned.current!==scope){positioned.current=scope;focusDay()}},[first.toString(),zone,mode,JSON.stringify(filter),loading,error])
   const eventList=(day:Temporal.PlainDate)=>{const begin=midnight(day,zone).epochMilliseconds,end=midnight(day.add({days:1}),zone).epochMilliseconds;return data.events.filter(event=>{const start=Date.parse(event.startAt),finish=event.endAt?Date.parse(event.endAt):event.durationKind==='elapsed'?now:start;return start<end&&(finish>begin||start>=begin)})}
-  return <section className={`plan-planner-view plan-time-workspace mode-${mode}`} aria-label={uiText("Day and week planner")} aria-busy={loading}>
+  return <section ref={sectionRef} className={`plan-planner-view plan-time-workspace mode-${mode}`} aria-label={uiText("Day and week planner")} aria-busy={loading}>
     <RangeControls zone={zone} hostZone={hostZone} anchor={anchor} setAnchor={value=>value===anchor?focusDay():setAnchor(value)} step={mode==='day'?'day':'week'} onZone={timezone=>onOptions({timezone})}><AppSelect aria-label={uiText("Planner mode")} value={mode} onChange={event=>onOptions({plannerMode:event.target.value as typeof mode})}><option value="day">{uiText("Day")}</option><option value="week">{uiText("Week")}</option><option value="agenda">{uiText("Agenda · next seven days")}</option></AppSelect></RangeControls>
     {error&&<div className="plan-error plan-time-error" role="alert"><span>{error}</span><button onClick={retry}>{uiText('Retry')}</button></div>}{loading&&<div className="plan-time-loading" role="status"><Icon name="loading"/>{uiText('Loading…')}</div>}{data.truncated&&<p className="plan-calendar-warning">{uiText("Some high-frequency occurrences are omitted. Narrow the date range or filters.")}</p>}
     {!error&&(!loading||data.events.length>0)&&<div className="plan-planner-scroll" ref={scroller}><div className="plan-planner-days">{Array.from({length:count},(_,i)=>first.add({days:i})).map(day=>{const events=eventList(day),today=day.toString()===Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(zone).toPlainDate().toString();return <section className={`plan-planner-day ${today?'is-today':''}`} key={day.toString()} data-planner-date={day.toString()}><header><strong>{new Date(midnight(day,zone).epochMilliseconds).toLocaleDateString(interfaceLocale(),{timeZone:zone,weekday:'short',month:'short',day:'numeric'})}</strong><span>{events.length} {uiText("occurrences")}</span></header>{events.map(event=><button className={`plan-planner-event ${event.kind} event-${event.status}`} data-time-event={event.id} key={event.id} disabled={!event.jobAvailable} onClick={()=>onOpen(event.jobId)} title={eventDescription(event,zone,now)}><time dateTime={event.startAt}>{Date.parse(event.startAt)<midnight(day,zone).epochMilliseconds?uiText("Continues"):timeLabel(event.startAt,zone,event.kind==='run',false)}</time><span className="plan-planner-event-main"><strong>{event.name}</strong><span className="plan-person">{event.employee?<EmployeePortrait employeeId={event.employee.id} avatar={event.employee.avatar as any} color={event.employee.color}/>:<span className="plan-person-missing" aria-hidden="true"><Icon name="person"/></span>}<span>{event.employee?.title??uiText("Removed employee")}</span></span></span><span className="plan-planner-event-meta"><EventBadge event={event}/><small>{eventDuration(event,now)}</small></span>{event.message&&<span className="plan-planner-event-message">{event.message}</span>}{!event.jobAvailable&&<span className="plan-planner-event-message">{uiText("Schedule removed · history preserved")}</span>}</button>)}{!events.length&&<p className="plan-column-empty">{uiText("No scheduled work")}</p>}</section>})}</div></div>}

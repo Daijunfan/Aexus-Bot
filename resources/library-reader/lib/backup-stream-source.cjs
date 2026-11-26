@@ -18,7 +18,7 @@ async function inventory(store, destination) {
     for (const entry of entries) {
       const rel = relative ? relative + '/' + entry.name : entry.name;
       const protectedName=S.protectedName(entry.name);
-      if (rel === destination || /\.mrbackup$/i.test(entry.name) || entry.name==='.DS_Store' || ['.agents-company','.git'].includes(protectedName)) continue;
+      if (rel === destination || /\.mrbackup$/i.test(entry.name) || entry.name==='.DS_Store' || ['.aexus-bot','.git'].includes(protectedName)) continue;
       if (protectedName === '.margin-reader' && relative) continue;
       S.assert(protectedName!=='.margin-reader'||entry.name==='.margin-reader','SCOPE_DENIED','The reader metadata directory must retain its canonical name.');
       if (rel.startsWith('.margin-reader/')) {

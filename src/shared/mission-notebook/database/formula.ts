@@ -743,14 +743,36 @@ export function evaluateFormula(expression: string, context: FormulaContext): Fo
         {
           const style = count > 1 ? str(1).toLowerCase() : 'number';
           const digits = count > 2 ? n(2) : undefined;
-          return new Intl.NumberFormat('en-US', {
-            ...(style === 'percent'
-              ? { style: 'percent' }
-              : style === 'number' || style === 'comma'
-                ? {}
-                : { style: 'currency', currency: style.toUpperCase() }),
-            ...(digits === undefined ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }),
-          }).format(n(0));
+          const currencyMap: Record<string, string> = {
+            dollar: 'USD',
+            usd: 'USD',
+            yuan: 'CNY',
+            rmb: 'CNY',
+            cny: 'CNY',
+            euro: 'EUR',
+            eur: 'EUR',
+            yen: 'JPY',
+            jpy: 'JPY',
+            pound: 'GBP',
+            gbp: 'GBP',
+            rupee: 'INR',
+            inr: 'INR',
+            won: 'KRW',
+            krw: 'KRW',
+          };
+          const currencyCode = currencyMap[style] || style.toUpperCase();
+          try {
+            return new Intl.NumberFormat('en-US', {
+              ...(style === 'percent'
+                ? { style: 'percent' }
+                : style === 'number' || style === 'comma'
+                  ? {}
+                  : { style: 'currency', currency: currencyCode }),
+              ...(digits === undefined ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }),
+            }).format(n(0));
+          } catch {
+            throw new Error(`Unsupported number format "${style}"`);
+          }
         }
       case 'minute':
       case 'hour':

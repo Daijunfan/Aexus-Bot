@@ -16,8 +16,8 @@ import {remoteTarget,type RemoteTarget} from '../shared/remote'
 import {childEnv,resolveBinary} from './exec'
 import type {Engine} from '../shared/types'
 
-export function tunnelDirectory(){return process.env.AGENTS_COMPANY_TUNNEL_DIR||(process.resourcesPath&&fs.existsSync(path.join(process.resourcesPath,'Modules/Tunnel'))?path.join(process.resourcesPath,'Modules/Tunnel'):path.join(applicationRoot(),'Modules/Tunnel'))}
-export const python=()=>{const candidate=resolveBinary('python3',process.env.AGENTS_COMPANY_PYTHON);return process.platform==='win32'&&candidate==='python3'?resolveBinary('python',process.env.AGENTS_COMPANY_PYTHON):candidate}
+export function tunnelDirectory(){return process.env.AEXUS_BOT_TUNNEL_DIR||(process.resourcesPath&&fs.existsSync(path.join(process.resourcesPath,'Modules/Tunnel'))?path.join(process.resourcesPath,'Modules/Tunnel'):path.join(applicationRoot(),'Modules/Tunnel'))}
+export const python=()=>{const candidate=resolveBinary('python3',process.env.AEXUS_BOT_PYTHON);return process.platform==='win32'&&candidate==='python3'?resolveBinary('python',process.env.AEXUS_BOT_PYTHON):candidate}
 export function tunnelConfig(target:RemoteTarget){
   const value:Record<string,unknown>={host:target.host,directory:target.directory,os:target.os,cli_bin:target.cliBin,port:target.port,proxy_jump:target.jump}
   for(const [key,field] of [['identityFile','identity_file'],['knownHosts','known_hosts'],['sshConfig','ssh_config']] as const){
@@ -38,7 +38,7 @@ function remoteError(message:string){
 function bridge(operation:string,input:Record<string,unknown>):Promise<any>{
   return new Promise((resolve,reject)=>{
     const child=spawn(python(),[path.join(tunnelDirectory(),'bridge.py'),operation],{env:childEnv(),stdio:['pipe','pipe','pipe']});let out='',error=''
-    const timer=setTimeout(()=>{child.kill('SIGTERM');reject(new Error('SSH 连接超时，请检查主机、密钥和 known_hosts'))},25000)
+    const timer=setTimeout(()=>{terminateTree(child,true);child.kill('SIGTERM');reject(new Error('SSH 连接超时，请检查主机、密钥和 known_hosts'))},25000);timer.unref?.()
     child.stdout.on('data',v=>out+=v);child.stderr.on('data',v=>error+=v);child.stdin.on('error',()=>{})
     child.on('error',e=>{clearTimeout(timer);reject(e)});child.on('close',code=>{clearTimeout(timer);if(code!==0)return reject(remoteError(error.trim()||'Tunnel 连接失败'));try{resolve(JSON.parse(out))}catch{reject(new Error('Tunnel 返回无效响应'))}})
     child.stdin.end(JSON.stringify(input))
@@ -49,32 +49,229 @@ export function pingRemote(value:unknown){const target=remoteTarget(value);if(!t
 export function prepareRemote(id:string,engine:Engine,target:RemoteTarget):Promise<RemoteLaunch>{
   return bridge('prepare',{engine,target:tunnelConfig(target),session:path.join(APP_HOME,'tunnel',id)})
 }
+const MAX_CONSECUTIVE_REMOTE_TIMEOUTS = 3
+const FATAL_TUNNEL_ERROR_CODES = new Set([
+  'TUNNEL_CIRCUIT_OPEN',
+  'EPIPE',
+  'ECONNRESET',
+  'ERR_STREAM_DESTROYED',
+  'ERR_STREAM_WRITE_AFTER_END',
+])
+
+export function isFatalTunnelError(error: unknown, client?: { isAlive(): boolean }): boolean {
+  if (client && !client.isAlive()) return true
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string' && FATAL_TUNNEL_ERROR_CODES.has(code)) return true
+  const msg = String((error as Error | undefined)?.message ?? error ?? '').trim()
+  return msg === 'SSH 连接已断开' || msg === 'SSH 文件连接已关闭'
+}
+
 /** One SSH-backed RPC connection per employee's file browser, separate from agent cwd changes. */
 class RemoteFiles {
   child:ChildProcessWithoutNullStreams
+  rl?:ReturnType<typeof createInterface>
+  killTimer?:ReturnType<typeof setTimeout>
+  exitGuard:()=>void
   sequence=0;pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();error='';ready:Promise<any>
+  consecutiveTimeouts=0;closed=false;onBroken?:()=>void
   constructor(launch:RemoteLaunch){
     this.child=spawn(launch.server.command,launch.server.args,{env:childEnv(),stdio:['pipe','pipe','pipe'],detached:true})
-    this.child.stderr.on('data',v=>this.error=(this.error+v).slice(-4000));this.child.stdin.on('error',e=>this.fail(e))
-    this.child.on('error',e=>this.fail(e));this.child.on('close',()=>this.fail(remoteError(this.error.trim()||'SSH 连接已断开')))
-    createInterface({input:this.child.stdout}).on('line',line=>{try{const reply=JSON.parse(line),pending=this.pending.get(reply.id);if(!pending)return;clearTimeout(pending.timer);this.pending.delete(reply.id);if(reply.error)pending.reject(new Error(reply.error.message));else pending.resolve(reply.result)}catch{}})
-    this.ready=this.request('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'agents-company-files',version:'1'}})
+    this.exitGuard=()=>{terminateTree(this.child,true)}
+    process.on('exit',this.exitGuard)
+    const cleanupProcessTracking=()=>{
+      process.off('exit',this.exitGuard)
+      if(this.killTimer){clearTimeout(this.killTimer);this.killTimer=undefined}
+    }
+    this.child.once('exit',cleanupProcessTracking)
+    this.child.stderr.on('data',v=>this.error=(this.error+v).slice(-4000))
+    this.child.stdin.on('error',e=>{this.closed=true;this.fail(e);this.onBroken?.()})
+    this.child.on('error',e=>{cleanupProcessTracking();this.closed=true;this.fail(e);this.onBroken?.()})
+    this.child.on('close',()=>{cleanupProcessTracking();this.closed=true;this.fail(remoteError(this.error.trim()||'SSH 连接已断开'));this.onBroken?.()})
+    this.rl=createInterface({input:this.child.stdout})
+    this.rl.on('line',line=>{
+      let reply:any
+      try{reply=JSON.parse(line)}catch{return}
+      if(!reply||typeof reply!=='object'||(reply.jsonrpc!=='2.0'&&reply.id===undefined))return
+      this.consecutiveTimeouts=0
+      const pending=this.pending.get(reply.id)
+      if(!pending)return
+      clearTimeout(pending.timer);this.pending.delete(reply.id)
+      if(reply.error)pending.reject(new Error(reply.error.message))
+      else pending.resolve(reply.result)
+    })
+    this.ready=this.request('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'aexus-bot-files',version:'1'}})
+    void this.ready.catch(()=>this.close())
+  }
+  isAlive():boolean{
+    return (
+      !this.closed&&
+      !this.child.killed&&
+      this.child.exitCode===null&&
+      this.child.signalCode===null&&
+      Boolean(this.child.stdin)&&
+      !this.child.stdin.destroyed&&
+      this.child.stdin.writable
+    )
   }
   fail(error:Error){for(const item of this.pending.values()){clearTimeout(item.timer);item.reject(error)}this.pending.clear()}
-  request(method:string,params:Record<string,unknown>,timeout=25000):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.sequence,timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('远程文件操作超时'));this.close()},timeout);this.pending.set(id,{resolve,reject,timer});this.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n')})}
-  async call(operation:string,args:Record<string,unknown>){await this.ready;return this.request('tools/call',{name:'workspace',arguments:{operation,args}})}
-  close(){terminateTree(this.child);this.fail(new Error('SSH 文件连接已关闭'))}
+  request(method:string,params:Record<string,unknown>,timeout=25000):Promise<any>{
+    if(!this.isAlive()){
+      return Promise.reject(remoteError(this.error.trim()||'SSH 连接已断开'))
+    }
+    return new Promise((resolve,reject)=>{
+      const id=++this.sequence
+      const timer=setTimeout(()=>{
+        if(!this.pending.delete(id))return
+        this.consecutiveTimeouts+=1
+        const circuitBroken=this.consecutiveTimeouts>=MAX_CONSECUTIVE_REMOTE_TIMEOUTS||!this.isAlive()
+        const err=Object.assign(new Error('远程文件操作超时'),{
+          code:circuitBroken?'TUNNEL_CIRCUIT_OPEN':'TUNNEL_REQUEST_TIMEOUT',
+        })
+        reject(err)
+        if(circuitBroken)this.close()
+      },timeout)
+      timer.unref?.()
+      this.pending.set(id,{resolve,reject,timer})
+      this.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n',writeErr=>{
+        if(writeErr&&this.pending.delete(id)){
+          clearTimeout(timer)
+          reject(writeErr)
+          if(!this.isAlive())this.close()
+        }
+      })
+    })
+  }
+  async call(operation:string,args:Record<string,unknown>,timeout=25000){await this.ready;return this.request('tools/call',{name:'workspace',arguments:{operation,args}},timeout)}
+  terminateProcess(force=false){
+    if(this.killTimer){clearTimeout(this.killTimer);this.killTimer=undefined}
+    try{this.rl?.close()}catch{}
+    try{this.child.stdin?.end();this.child.stdin?.destroy()}catch{}
+    if(this.child.exitCode!==null||this.child.signalCode!==null){
+      process.off('exit',this.exitGuard)
+      return
+    }
+    terminateTree(this.child,force)
+    if(!force){
+      const t=setTimeout(()=>{
+        this.killTimer=undefined
+        if(this.child.exitCode===null&&this.child.signalCode===null){
+          terminateTree(this.child,true)
+        }
+      },80)
+      t.unref?.()
+      this.killTimer=t
+    }else{
+      try{this.child.stdout?.destroy();this.child.stderr?.destroy()}catch{}
+    }
+    this.child.unref?.()
+  }
+  close(force=false){
+    if(this.closed){
+      if(force)this.terminateProcess(true)
+      return
+    }
+    this.closed=true
+    this.fail(new Error('SSH 文件连接已关闭'))
+    this.terminateProcess(force)
+    this.onBroken?.()
+  }
 }
-const connections=new Map<string,{key:string;client:Promise<RemoteFiles>}>()
-export async function remoteFiles(id:string,target:RemoteTarget,operation:string,args:Record<string,unknown>){
+function cleanupTunnelSessionDir(sessionId: string) {
+  try {
+    fs.rmSync(path.join(APP_HOME, 'tunnel', sessionId), { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
+type ConnectionEntry={key:string;sessionId:string;evicted:boolean;client:Promise<RemoteFiles>;instance?:RemoteFiles}
+const connections=new Map<string,ConnectionEntry>()
+function evictConnection(id:string,expected?:ConnectionEntry){
+  const item=connections.get(id)
+  if(!item||(expected&&item!==expected))return
+  item.evicted=true
+  connections.delete(id)
+  if(item.instance){
+    item.instance.close()
+    cleanupTunnelSessionDir(item.sessionId)
+  }else{
+    void item.client
+      .then(client=>client.close())
+      .catch(()=>{})
+      .finally(()=>cleanupTunnelSessionDir(item.sessionId))
+  }
+}
+export async function remoteFiles(id:string,target:RemoteTarget,operation:string,args:Record<string,unknown>,timeout=25000){
   const key=JSON.stringify(target);let item=connections.get(id)
-  if(item?.key!==key){closeRemote(id);const client=prepareRemote(id+'-files','codex',target).then(launch=>new RemoteFiles(launch));item={key,client};connections.set(id,item)}
+  if(!item||item.evicted||item.key!==key||(item.instance&&!item.instance.isAlive())){
+    if(item)evictConnection(id,item)
+    const sessionId=`${id}-files-${randomUUID()}`
+    const entry:ConnectionEntry={
+      key,
+      sessionId,
+      evicted:false,
+      client:Promise.resolve().then(async()=>{
+        let launch:RemoteLaunch
+        try{
+          launch=await prepareRemote(sessionId,'codex',target)
+        }catch(err){
+          cleanupTunnelSessionDir(sessionId)
+          throw err
+        }
+        if(entry.evicted||connections.get(id)!==entry){
+          entry.evicted=true
+          cleanupTunnelSessionDir(sessionId)
+          throw new Error('SSH 文件连接已关闭')
+        }
+        const rf=new RemoteFiles(launch)
+        entry.instance=rf
+        rf.onBroken=()=>evictConnection(id,entry)
+        try{
+          await rf.ready
+        }catch(err){
+          rf.close()
+          cleanupTunnelSessionDir(sessionId)
+          throw err
+        }
+        if(entry.evicted||connections.get(id)!==entry){
+          entry.evicted=true
+          rf.close()
+          cleanupTunnelSessionDir(sessionId)
+          throw new Error('SSH 文件连接已关闭')
+        }
+        return rf
+      }),
+    }
+    item=entry
+    connections.set(id,entry)
+  }
+  const activeEntry=item
+  let client:RemoteFiles
+  try{
+    client=await activeEntry.client
+  }catch(error){
+    evictConnection(id,activeEntry)
+    throw error
+  }
   let reply:any
-  try{reply=await (await item!.client).call(operation,args)}catch(error){closeRemote(id);throw error}
+  try{
+    reply=await client.call(operation,args,timeout)
+  }catch(error){
+    if(client.consecutiveTimeouts>=MAX_CONSECUTIVE_REMOTE_TIMEOUTS||isFatalTunnelError(error,client)){
+      evictConnection(id,activeEntry)
+    }
+    throw error
+  }
   const value=JSON.parse(reply.content[0].text);if(reply.isError)throw remoteError(value.error||'远程文件操作失败');return value
 }
-export function closeRemote(id:string){const item=connections.get(id);connections.delete(id);if(item)void item.client.then(client=>client.close()).catch(()=>{})}
-export function closeRemoteFiles(){for(const id of connections.keys())closeRemote(id)}
+const activeTunnelTools=new Set<()=>void>()
+export function closeRemote(id:string){evictConnection(id)}
+export function closeRemoteFiles(){
+  for(const id of [...connections.keys()])closeRemote(id)
+  closeRemoteExecPool()
+  for(const closeToolSet of [...activeTunnelTools]){try{closeToolSet()}catch{}}
+  activeTunnelTools.clear()
+}
+export const stopTunnel=closeRemoteFiles
 
 export const hostConnectionId=(hostId:string)=>'host-'+createHash('sha256').update(hostId).digest('hex').slice(0,20)
 /** Employee creation uses the same directory contract locally and under centralized workspaces or a selected Cloud Host. */
@@ -96,39 +293,301 @@ export async function resolveEmployeeWorkspace(store:Store,opts:{title:string;fo
   return {cwd:result.path,remoteRoot:targetHost.directory,remote:{...targetHost,directory:result.path}}
 }
 
-/** A fresh remote MCP connection per management command; no local shell or fallback. */
+const EXEC_POOL_IDLE_MS = 5 * 60_000
+const EXEC_POOL_MAX_PER_HOST = 2
+
+type PooledExecEntry = {
+  id: string
+  key: string
+  generation: number
+  client: RemoteFiles
+  busy: boolean
+  idleTimer?: ReturnType<typeof setTimeout>
+}
+
+const execPool = new Map<string, PooledExecEntry[]>()
+const execInflight = new Map<string, number>()
+const execWaiters = new Map<string, Array<() => void>>()
+let poolGeneration = 0
+let execPoolPreparedTotal = 0
+let execPoolReusedTotal = 0
+
+function notifyExecWaiter(key: string) {
+  const queue = execWaiters.get(key)
+  if (!queue || queue.length === 0) return
+  const next = queue.shift()!
+  if (queue.length === 0) execWaiters.delete(key)
+  next()
+}
+
+function destroyExecEntry(entry: PooledExecEntry) {
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer)
+    entry.idleTimer = undefined
+  }
+  const bucket = execPool.get(entry.key)
+  if (bucket) {
+    const idx = bucket.indexOf(entry)
+    if (idx >= 0) bucket.splice(idx, 1)
+    if (bucket.length === 0) execPool.delete(entry.key)
+  }
+  try {
+    entry.client.close()
+  } catch {
+    /* ignore */
+  }
+  cleanupTunnelSessionDir(entry.id)
+  notifyExecWaiter(entry.key)
+}
+
+function scheduleExecIdleEviction(entry: PooledExecEntry) {
+  if (entry.idleTimer) clearTimeout(entry.idleTimer)
+  entry.idleTimer = setTimeout(() => {
+    if (!entry.busy) destroyExecEntry(entry)
+  }, EXEC_POOL_IDLE_MS)
+  entry.idleTimer.unref?.()
+}
+
+export function closeRemoteExecPool() {
+  poolGeneration += 1
+  for (const bucket of [...execPool.values()]) {
+    for (const entry of [...bucket]) {
+      destroyExecEntry(entry)
+    }
+  }
+  execPool.clear()
+  for (const [key, queue] of [...execWaiters.entries()]) {
+    execWaiters.delete(key)
+    for (const wake of queue) wake()
+  }
+}
+
+export function remoteExecPoolStats() {
+  let pooled = 0
+  let busy = 0
+  for (const bucket of execPool.values()) {
+    pooled += bucket.length
+    busy += bucket.filter((e) => e.busy).length
+  }
+  let inflight = 0
+  for (const count of execInflight.values()) inflight += count
+  let queued = 0
+  for (const queue of execWaiters.values()) queued += queue.length
+  return {
+    hosts: execPool.size,
+    pooled,
+    busy,
+    idle: pooled - busy,
+    inflight,
+    queued,
+    generation: poolGeneration,
+    preparedTotal: execPoolPreparedTotal,
+    reusedTotal: execPoolReusedTotal,
+  }
+}
+
+async function acquireExecEntry(
+  target: RemoteTarget,
+  expectedGen = poolGeneration,
+): Promise<{ entry: PooledExecEntry; reused: boolean }> {
+  const key = JSON.stringify(target)
+  const startGen = expectedGen
+  while (true) {
+    if (poolGeneration !== startGen) {
+      throw new Error('SSH 文件连接已关闭')
+    }
+    const bucket = execPool.get(key)
+    if (bucket) {
+      for (const stale of bucket.filter((e) => !e.busy && !e.client.isAlive())) {
+        destroyExecEntry(stale)
+      }
+    }
+    const liveBucket = execPool.get(key) ?? []
+    const idle = liveBucket.find((e) => !e.busy && e.generation === startGen && e.client.isAlive())
+    if (idle) {
+      if (idle.idleTimer) {
+        clearTimeout(idle.idleTimer)
+        idle.idleTimer = undefined
+      }
+      idle.busy = true
+      execPoolReusedTotal += 1
+      return { entry: idle, reused: true }
+    }
+    const inflightCount = execInflight.get(key) ?? 0
+    if (liveBucket.length + inflightCount < EXEC_POOL_MAX_PER_HOST) {
+      execInflight.set(key, inflightCount + 1)
+      break
+    }
+    await new Promise<void>((resolve) => {
+      const queue = execWaiters.get(key) ?? []
+      queue.push(resolve)
+      execWaiters.set(key, queue)
+    })
+  }
+
+  const id = 'host-cmd-' + randomUUID()
+  execPoolPreparedTotal += 1
+  let registered = false
+  try {
+    const launch = await prepareRemote(id, 'codex', target)
+    if (poolGeneration !== startGen) {
+      cleanupTunnelSessionDir(id)
+      throw new Error('SSH 文件连接已关闭')
+    }
+    const client = new RemoteFiles(launch)
+    try {
+      await client.ready
+    } catch (error) {
+      client.close()
+      cleanupTunnelSessionDir(id)
+      throw error
+    }
+    if (poolGeneration !== startGen) {
+      client.close()
+      cleanupTunnelSessionDir(id)
+      throw new Error('SSH 文件连接已关闭')
+    }
+    const entry: PooledExecEntry = { id, key, generation: startGen, client, busy: true }
+    client.child.once('close', () => {
+      const list = execPool.get(key)
+      if (!list) return
+      const idx = list.indexOf(entry)
+      if (idx >= 0) {
+        if (entry.idleTimer) clearTimeout(entry.idleTimer)
+        list.splice(idx, 1)
+        if (list.length === 0) execPool.delete(key)
+        cleanupTunnelSessionDir(entry.id)
+        notifyExecWaiter(key)
+      }
+    })
+    const currentBucket = execPool.get(key) ?? []
+    currentBucket.push(entry)
+    execPool.set(key, currentBucket)
+    registered = true
+    return { entry, reused: false }
+  } finally {
+    const rem = (execInflight.get(key) ?? 1) - 1
+    if (rem <= 0) execInflight.delete(key)
+    else execInflight.set(key, rem)
+    if (!registered) notifyExecWaiter(key)
+  }
+}
+
+function releaseExecEntry(entry: PooledExecEntry, healthy: boolean) {
+  entry.busy = false
+  const bucket = execPool.get(entry.key)
+  if (
+    !healthy ||
+    entry.generation !== poolGeneration ||
+    !bucket ||
+    !bucket.includes(entry) ||
+    !entry.client.isAlive() ||
+    bucket.length > EXEC_POOL_MAX_PER_HOST
+  ) {
+    destroyExecEntry(entry)
+    return
+  }
+  scheduleExecIdleEviction(entry)
+  notifyExecWaiter(entry.key)
+}
+
+/** Pooled persistent SSH MCP connection per host; reuses authenticated Tunnel sessions instead of cold-starting Python + SSH handshake on every command. */
 export async function executeRemote(target:RemoteTarget,command:string,timeout=120){
   if(!command.trim()||!Number.isFinite(timeout)||timeout<.1||timeout>600)throw new Error('command 非空，timeout 必须为 0.1–600 秒')
-  const id='host-command-'+randomUUID();let client:RemoteFiles|undefined
-  try{
-    client=new RemoteFiles(await prepareRemote(id,'codex',target));await client.ready
-    const reply=await client.request('tools/call',{name:'execute',arguments:{command,timeout}},(timeout+10)*1000)
-    const result=JSON.parse(reply.content[0].text);if(reply.isError&&typeof result.exit_code!=='number')throw remoteError(result.error||'远程命令失败');return result
-  }finally{client?.close();fs.rmSync(path.join(APP_HOME,'tunnel',id),{recursive:true,force:true})}
+  const startGen = poolGeneration
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { entry, reused } = await acquireExecEntry(target, startGen)
+    let healthy = false
+    try {
+      const reply = await entry.client.request('tools/call', { name: 'execute', arguments: { command, timeout } }, (timeout + 10) * 1000)
+      healthy = true
+      const result = JSON.parse(reply.content[0].text)
+      if (reply.isError && typeof result.exit_code !== 'number') throw remoteError(result.error || '远程命令失败')
+      return result
+    } catch (error) {
+      const droppedIdle =
+        reused &&
+        attempt === 0 &&
+        entry.generation === poolGeneration &&
+        poolGeneration === startGen &&
+        isFatalTunnelError(error, entry.client)
+      releaseExecEntry(entry, false)
+      // Transparently recover once if an idle pooled SSH connection dropped before completing.
+      if (droppedIdle) {
+        continue
+      }
+      throw error
+    } finally {
+      if (healthy) releaseExecEntry(entry, true)
+    }
+  }
+  throw new Error('远程命令失败')
 }
 
 /** Engine-owned MCP connection, separate from the file browser and host commands. */
 export async function openTunnelTools(launch:RemoteLaunch){
   const allowed=['execute','read_file','write_file','edit_file','list_files']
   let client:RemoteFiles|undefined,closed=false,queue:Promise<unknown>=Promise.resolve()
-  const connection=async()=>{if(closed)throw Error('Tunnel connection closed');const current=client??(client=new RemoteFiles(launch));await current.ready;return current}
-  const close=()=>{closed=true;const current=client;client=undefined;current?.close()}
+  const liveClients=new Set<RemoteFiles>()
+  const abortedClients=new WeakSet<RemoteFiles>()
+  const spawnClient=():RemoteFiles=>{
+    const created=new RemoteFiles(launch)
+    liveClients.add(created)
+    const unregister=()=>liveClients.delete(created)
+    created.child.once('exit',unregister)
+    created.child.once('close',unregister)
+    if(created.child.exitCode!==null||created.child.signalCode!==null)liveClients.delete(created)
+    return created
+  }
+  const connection=async()=>{
+    if(closed)throw Error('Tunnel connection closed')
+    const current=client??(client=spawnClient())
+    try{
+      await current.ready
+    }catch(err){
+      if(client===current)client=undefined
+      current.close(true)
+      throw err
+    }
+    if(closed){
+      if(client===current)client=undefined
+      current.close(true)
+      throw Error('Tunnel connection closed')
+    }
+    return current
+  }
+  const close=()=>{
+    closed=true
+    activeTunnelTools.delete(close)
+    client=undefined
+    for(const tracked of [...liveClients]){
+      tracked.close(abortedClients.has(tracked))
+    }
+  }
+  activeTunnelTools.add(close)
   try{
     const catalog=await (await connection()).request('tools/list',{})
     const tools=(catalog.tools as {name:string;description:string;inputSchema:Record<string,unknown>}[]).filter(tool=>allowed.includes(tool.name))
     if(allowed.some(name=>!tools.some(tool=>tool.name===name)))throw Error('Tunnel workspace tools are missing')
     const perform=async(name:string,args:Record<string,unknown>,signal?:AbortSignal)=>{
       if(!allowed.includes(name))throw Error('Only Tunnel workspace tools are permitted')
+      if(closed)throw Error('Tunnel connection closed')
       if(signal?.aborted)throw Error('Interrupted')
       const current=await connection()
+      if(closed){current.close(true);throw Error('Tunnel connection closed')}
       if(signal?.aborted)throw Error('Interrupted')
       let cancelled=false
       const cancel=()=>{
         if(cancelled)return;cancelled=true
+        abortedClients.add(current)
         if(client===current)client=undefined
+        if(closed||!current.isAlive()){
+          current.close(true)
+          return
+        }
         // Deliver cancellation before closing SSH. The ordered ping acknowledges
         // that the remote command settled; a later call starts a fresh connection.
-        try{current.child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/cancelled',params:{}})+'\n');void current.request('ping',{},2500).catch(()=>{}).finally(()=>current.close())}catch{current.close()}
+        try{current.child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/cancelled',params:{}})+'\n');void current.request('ping',{},2500).catch(()=>{}).finally(()=>current.close(closed))}catch{current.close(true)}
       }
       signal?.addEventListener('abort',cancel,{once:true})
       try{return await current.request('tools/call',{name,arguments:args},name==='execute'?(Math.min(600,Math.max(.1,Number(args.timeout)||120))+10)*1000:30000)}
@@ -137,6 +596,6 @@ export async function openTunnelTools(launch:RemoteLaunch){
     }
     // The remote workspace has a shared cwd. Queue here so aborted operations
     // never reach the remote server after an earlier command is cancelled.
-    return {tools,close,call(name:string,args:Record<string,unknown>,signal?:AbortSignal){const result=queue.then(()=>perform(name,args,signal));queue=result.catch(()=>{});return result}}
+    return {tools,close,call(name:string,args:Record<string,unknown>,signal?:AbortSignal){if(closed)return Promise.reject(Error('Tunnel connection closed'));const result=queue.then(()=>perform(name,args,signal));queue=result.catch(()=>{});return result}}
   }catch(error){close();throw error}
 }

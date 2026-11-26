@@ -3,7 +3,7 @@ import {controlChanged} from './conversation-policy'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
-import {APP_HOME} from '../shared/protocol'
+import {APP_HOME,DEFAULT_APP_HOME} from '../shared/core-paths'
 import type {ChatGroup,ChatMessage} from '../shared/chat-groups'
 import type {BotFile,BotProvider,BotIssue} from '../shared/bot-workers'
 import {DEFAULT_DOT_AVATAR} from '../shared/bot-workers'
@@ -13,14 +13,15 @@ import {atomicJson,readJson} from './atomic-file'
 import {readStore} from './store'
 import {isAppAdministrator,requireAppAdministrator} from './application-authority'
 import {requestContext,operatorContext,withCaller,callerEmployee} from './authorization'
-import {catalog,indexFile,messages,historyFile,emitChatChange,advanceGroupRead} from './chat-group-store'
+import {catalog,catalogReadOnly,indexFile,messages,messagesReadOnly,saveChatMessages,flushGroupIfNotInFlight,cancelGroupPersist,restoreGroupFileFromDisk,reviveGroupCache,emitChatChange,advanceGroupRead} from './chat-group-store'
 import {conversationFileEndpoint} from './conversation-workspaces'
 import {workspaceFiles} from './files'
 import {remoteFiles} from './tunnel'
 import type {FileEndpoint} from './transfers'
 import {SingleFlight} from './single-flight'
 import {removeIndexedConversation} from './message-index-client'
-import {remoteBots,remoteCreate,remoteMessages,remoteRead,remoteSend,remoteUpload,remoteStatus,prepareRemote,watchRemote,type RemoteBot,type RemoteMessage} from './bot-bridge/client'
+import {hasBotFixture,remoteBots,remoteCreate,remoteMessages,remoteRead,remoteSend,remoteUpload,remoteStatus,prepareRemote,watchRemote,type RemoteBot,type RemoteMessage} from './bot-bridge/client'
+import {clearCredentialCache,prewarmCredentialCache} from './bot-bridge/credentials'
 import {localBotHosts} from './bot-bridge/local-hosts'
 import {manageBotRequest} from './bot-management'
 import type {NativeBotProfile} from '../shared/bot-management'
@@ -30,12 +31,13 @@ const flights=new SingleFlight<any>(),watches=new Map<string,()=>void>(),syncing
 const removedFile=path.join(APP_HOME,'bot-removed.json')
 const removedBots=()=>readJson<Record<string,{group:ChatGroup;removedAt:number}>>(removedFile,()=>({}))
 let timer:NodeJS.Timeout|undefined,stopped=true
-export const botGroup=(id:unknown)=>typeof id==='string'?catalog().groups.find(g=>g.id===id&&g.bot):undefined
+export const botGroup=(id:unknown)=>typeof id==='string'?catalogReadOnly().groups.find(g=>g.id===id&&g.bot):undefined
 export function requireBot(id:unknown){const g=botGroup(id);if(!g)throw Error('Unknown external Worker');if(!isAppAdministrator()&&!g.memberIds.includes(callerEmployee()!.id))throw Error('External Worker access required; ask the user or Secretary to grant it');return g}
 export function botDirectTarget(command:string,args:Record<string,any>){return ['direct.send','direct.history','direct.send-status','direct.acknowledge'].includes(command)?botGroup(args.employee):undefined}
-function mutate(id:string,fn:(g:ChatGroup)=>void){const store=catalog(),g=store.groups.find(g=>g.id===id);if(!g?.bot)throw Error('External Worker no longer exists');fn(g);g.revision++;g.updatedAt=Date.now();atomicJson(indexFile,store,true);emitChatChange(id);return g}
+function mutate(id:string,fn:(g:ChatGroup)=>void){const store=catalog(),g=store.groups.find(g=>g.id===id);if(!g?.bot)throw Error('External Worker no longer exists');fn(g);g.revision++;g.updatedAt=Date.now();atomicJson(indexFile,store,true,'background');emitChatChange(id);return g}
 function saveMessages(id:string,rows:ChatMessage[],changed:ChatMessage,incoming=false){
- atomicJson(historyFile(id),rows,true)
+ if(!botGroup(id))throw Error('External Worker no longer exists')
+ saveChatMessages(id,rows,'coalesced')
  mutate(id,g=>{const latest=rows.at(-1)!;g.lastMessage={id:latest.id,sequence:latest.sequence,text:(latest.text||latest.attachments?.map(f=>f.name).join(', ')||'').slice(0,240),createdAt:latest.createdAt,author:latest.author,authorName:latest.authorName};if(incoming)g.lastIncomingSequence=Math.max(g.lastIncomingSequence,changed.sequence)})
  emitChatChange(id,undefined,incoming?changed.id:undefined)
 }
@@ -43,6 +45,7 @@ function importBot(remote:RemoteBot){
  const current=catalog().groups.find(g=>g.bot?.provider===remote.provider&&g.bot.remoteId===remote.id)
  if(current)return mutate(current.id,g=>{g.name=g.bot!.displayName??remote.name;g.bot={...g.bot!,nativeId:remote.nativeId??g.bot!.nativeId,kind:remote.kind,participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor}})
  const now=Date.now(),group:ChatGroup={id:'cg_'+randomUUID(),name:remote.name,ownerId:null,adminIds:[],memberIds:[],createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,bot:{provider:remote.provider,remoteId:remote.id,nativeId:remote.nativeId,kind:remote.kind,role:'worker',participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor}}
+ reviveGroupCache(group.id)
  const store=catalog();store.groups.push(group);atomicJson(indexFile,store,true);emitChatChange(group.id);return group
 }
 export function listBots(includeRemoved=false){if(includeRemoved)requireAppAdministrator();return [...catalog().groups.filter(g=>g.bot&&(isAppAdministrator()||g.memberIds.includes(callerEmployee()!.id))),...(includeRemoved?Object.values(removedBots()).map(r=>({...r.group,removed:true})):[])].map(g=>({...g,bot:{...g.bot!,localComputer:localBotHosts.status(g.bot!.provider)},conversation:'group:'+g.id,directEmployeeId:g.bot!.kind==='private'?g.id:undefined,workerRole:'worker',automaticRoles:['secretary']}))}
@@ -56,6 +59,7 @@ async function connectManagedBot(profile:NativeBotProfile){
  if(record&&!catalog().groups.some(group=>group.id===record.group.id)){
   const restored={...record.group,memberIds:[],ownerId:null,adminIds:[],mutes:{},bot:{...record.group.bot!,accessRevision:(record.group.bot!.accessRevision??1)+1}}
   const store=catalog();store.groups.push(restored);atomicJson(indexFile,store,true);delete removed[restored.id];atomicJson(removedFile,removed,true)
+  restoreGroupFileFromDisk(restored.id)
  }
  const group=importBot(asRemote(profile));await syncMessages(group.id);await connect(group.id);await connectLocalComputers();requireAppAdministrator();return botGroup(group.id)!
 }
@@ -63,7 +67,7 @@ export function botDirectRequest(command:string,args:Record<string,any>):any{
  const g=requireBot(args.employee)
  if(g.bot!.kind!=='private')throw Error('Use chat.* for native Grok groups')
  if(command==='direct.send')return sendBotMessage({...args,id:g.id})
- const all=messages(g.id),incoming=[...all].reverse().find(m=>m.author.kind==='agent'&&m.author.employeeId===g.id)
+ const all=messagesReadOnly(g.id),incoming=[...all].reverse().find(m=>m.author.kind==='agent'&&m.author.employeeId===g.id)
  if(command==='direct.send-status'){
   const principal=requestContext().principal,entry=all.find(m=>m.clientMessageId===args.clientMessageId&&JSON.stringify(m.author)===JSON.stringify(principal))
   if(!entry)throw Error('Unknown bot send receipt for this caller')
@@ -149,9 +153,11 @@ async function connect(id:string){
  }catch{watches.delete(id)}
  })
 }
+const canPrewarmNative=()=>!hasBotFixture()&&process.env.AEXUS_BOT_HIDDEN!=='1'&&APP_HOME===DEFAULT_APP_HOME
 export function startBotWorkers(){
  stopped=false
  for(const g of catalog().groups.filter(g=>g.bot)){const all=messages(g.id);let changed=false;for(const m of all)if(m.bot?.delivery==='sending'){m.bot.delivery='uncertain';m.bot.error='Core stopped before delivery confirmation; inspect native history before sending again';changed=true}if(changed)saveMessages(g.id,all,all.at(-1)!)}
+ const warm=setTimeout(()=>{if(!stopped&&canPrewarmNative())void prewarmCredentialCache({includeKeychain:catalogReadOnly().groups.some(g=>g.bot?.provider==='grok')})},50);warm.unref?.()
  const tick=()=>{void connectLocalComputers().catch(error=>console.error('[Bot computer]',error.message));const groups=catalog().groups.filter(g=>g.bot);for(const [id,close]of watches)if(!groups.some(g=>g.id===id)){watches.delete(id);close()}for(const g of groups)void withCaller(operatorContext(),async()=>{await syncMessages(g.id);await connect(g.id)}).catch(()=>{})}
  tick();timer=setInterval(tick,15000);timer.unref()
 }
@@ -172,22 +178,25 @@ export async function botRequest(command:string,args:Record<string,any>){
   return mutate(g.id,g=>{g.name=args.name.trim();g.bot!.displayName=g.name;g.bot!.profileRevision=(g.bot!.profileRevision??1)+1})
  }
  if(command==='bot.delete'){
-  const removed=removedBots();if(removed[args.id])return {removed:true,id:args.id}
+  const removed=removedBots();if(removed[args.id]){cancelGroupPersist(String(args.id));return {removed:true,id:args.id}}
   const g=requireBot(args.id),store=catalog();removed[g.id]={group:g,removedAt:Date.now()};atomicJson(removedFile,removed,true)
-  watches.get(g.id)?.();watches.delete(g.id);store.groups=store.groups.filter(item=>item.id!==g.id);atomicJson(indexFile,store,true);removeIndexedConversation('group:'+g.id);emitChatChange(g.id);controlChanged('group:'+g.id)
+  watches.get(g.id)?.();watches.delete(g.id);flushGroupIfNotInFlight(g.id);cancelGroupPersist(g.id);store.groups=store.groups.filter(item=>item.id!==g.id);atomicJson(indexFile,store,true);removeIndexedConversation('group:'+g.id);clearCredentialCache();emitChatChange(g.id);controlChanged('group:'+g.id)
   await connectLocalComputers()
   return {removed:true,id:g.id}
  }
  if(command==='bot.restore'){
   if(botGroup(args.id))return botGroup(args.id)
+  clearCredentialCache({prewarm:canPrewarmNative(),includeKeychain:canPrewarmNative()&&catalogReadOnly().groups.some(g=>g.bot?.provider==='grok')})
   const removed=removedBots(),record=removed[args.id];if(!record?.group.bot)throw Error('Unknown removed bot')
   if(record.group.bot.nativeId)return botRequest('bot.connect',{provider:record.group.bot.provider,nativeId:record.group.bot.nativeId})
   const remote=(await remoteBots(record.group.bot.provider)).find(b=>b.id===record.group.bot!.remoteId);if(!remote)throw Error('The native bot no longer exists')
   const group={...record.group,memberIds:[],ownerId:null,adminIds:[],mutes:{},bot:{...record.group.bot,accessRevision:(record.group.bot.accessRevision??1)+1}}
   const store=catalog();store.groups.push(group);atomicJson(indexFile,store,true);delete removed[args.id];atomicJson(removedFile,removed,true)
+  restoreGroupFileFromDisk(group.id)
   importBot(remote);await syncMessages(group.id);await connect(group.id);await connectLocalComputers();emitChatChange(group.id);controlChanged('group:'+group.id);return botGroup(group.id)
  }
  if(command==='bot.sync'){
+  clearCredentialCache({prewarm:canPrewarmNative(),includeKeychain:canPrewarmNative()&&catalogReadOnly().groups.some(g=>g.bot?.provider==='grok')})
   const providers=await Promise.all((['dots','grok'] as BotProvider[]).map(async provider=>{
    try{const remote=await remoteBots(provider),removed=Object.values(removedBots()),bots=remote.filter(b=>!removed.some(r=>r.group.bot?.provider===b.provider&&r.group.bot.remoteId===b.id)),groups=bots.map(importBot);await Promise.allSettled(groups.map(async g=>{await syncMessages(g.id);await connect(g.id)}));return {provider,connected:true,count:bots.length}}
    catch(error){return {provider,connected:false,error:(error as Error).message}}
@@ -272,9 +281,12 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
    void syncMessages(id).catch(()=>{});await connect(id)
    return {message:saved,sent:true,status:'accepted',directMessageId:saved.id,clientMessageId:key}
   }catch(error){
-   const current=messages(id),saved=current.find(m=>m.id===entry.id)!
-   // An uncertain network outcome is never retried automatically with a new remote identity.
-   saved.bot={...saved.bot!,delivery:'uncertain',error:(error as Error).message};saveMessages(id,current,saved);throw error
+   if(botGroup(id)){
+    const current=messages(id),saved=current.find(m=>m.id===entry.id)
+    // An uncertain network outcome is never retried automatically with a new remote identity.
+    if(saved){saved.bot={...saved.bot!,delivery:'uncertain',error:(error as Error).message};saveMessages(id,current,saved)}
+   }
+   throw error
   }
  })
 }

@@ -1,6 +1,6 @@
 import {AVATAR_CATALOG,displayAvatar,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
 import {DEFAULT_AVATAR,currentAvatar,type AvatarKind} from '../shared/office'
-import {readStore,writeStore} from './store'
+import {readStore,transactStore,STORE_NO_WRITE} from './store'
 
 export const activeAvatarIds=()=>enabledAvatarIds(readStore().avatarCatalog)
 export function avatarCatalog(args:{id?:string;query?:string;style?:string;status?:string;all?:boolean}={}){
@@ -23,12 +23,14 @@ export function updateAvatar(args:{id:string;enabled:boolean;expectedRevision?:n
  if(typeof args.enabled!=='boolean')throw Error('enabled must be true or false')
  const item=AVATAR_CATALOG.find(item=>item.id===currentAvatar(args.id as AvatarKind))
  if(!item)throw Error('Unknown character; discover current IDs with avatar.list --all')
- const store=readStore(),before=enabledAvatarIds(store.avatarCatalog),revision=store.avatarCatalog?.revision??0
- if(args.expectedRevision!==undefined&&args.expectedRevision!==revision)throw Error('Character catalog changed; read avatar.get and retry with its revision')
- if(before.includes(item.id)===args.enabled)return getAvatar(item.id)
- const enabled=args.enabled?[...before,item.id]:before.filter(id=>id!==item.id)
- if(!enabled.length)throw Error('Keep at least one enabled character; enable its replacement before archiving this one')
- store.avatarCatalog={revision:revision+1,enabled} satisfies AvatarCatalogState
- writeStore(store)
+ transactStore(store=>{
+  const before=enabledAvatarIds(store.avatarCatalog),revision=store.avatarCatalog?.revision??0
+  if(args.expectedRevision!==undefined&&args.expectedRevision!==revision)throw Error('Character catalog changed; read avatar.get and retry with its revision')
+  if(before.includes(item.id)===args.enabled)return STORE_NO_WRITE
+  const enabled=args.enabled?[...before,item.id]:before.filter(id=>id!==item.id)
+  if(!enabled.length)throw Error('Keep at least one enabled character; enable its replacement before archiving this one')
+  store.avatarCatalog={revision:revision+1,enabled} satisfies AvatarCatalogState
+  return true
+ })
  return getAvatar(item.id)
 }

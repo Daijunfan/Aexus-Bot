@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r))
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
 const out=path.join(f.root,'artifacts','opensource-tests-0.49.0');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
 let browser,checks=0;const errors=[],passed=[],cspViolations=[],consoleErrors=[]
 const pass=label=>{console.log('PASS '+label);passed.push(label);checks++}
@@ -15,7 +15,7 @@ try{
   const engine=await f.cli('engine','list');assert.deepEqual(engine.map(item=>item.engine).sort(),Object.keys(ENGINE_DEFINITIONS).sort());await f.cli('settings','set','--language','en')
   await f.cli('group','add','Engineering');await f.cli('group','add','Research')
   const governor=await f.create('Governor','Engineering','governor'),worker=await f.create('Builder','Engineering'),researcher=await f.create('Researcher','Research')
-  const url='http://127.0.0.1:'+port,token=fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim()
+  const url='http://127.0.0.1:'+port,token=fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim()
   browser=await chromium.launch({...(process.env.AGENTS_BROWSER_CHANNEL?{channel:process.env.AGENTS_BROWSER_CHANNEL}:process.platform==='darwin'?{channel:'chrome'}:{}),headless:true})
   const context=await browser.newContext({viewport:{width:1540,height:1050}})
   await context.exposeBinding('recordAexusCspViolation',({frame},record)=>{cspViolations.push({...record,frame:frame.url()})})
@@ -25,13 +25,13 @@ try{
   await page.goto(url);await page.locator('.web-login input').fill(token);await page.getByRole('button',{name:'Enter workspace'}).click()
   await expect(page.locator('.agent-board')).toBeVisible();await expect(page.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(3);for(const person of [governor,worker,researcher])await expect(page.locator('.agent-board-panel[data-employee="'+person.id+'"]')).toBeVisible()
   await expect(page.locator('.web-login-overlay')).toHaveCount(0);pass('real browser renders existing office after authenticated login')
-  assert.equal(await page.evaluate(()=>localStorage.getItem('agents-company-token')),null)
-  const client=await page.evaluate(()=>sessionStorage.getItem('agents-company-client'));assert.ok(client)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('aexus-bot-token')),null)
+  const client=await page.evaluate(()=>sessionStorage.getItem('aexus-bot-client'));assert.ok(client)
   await page.screenshot({path:path.join(out,'web-office.png')})
   const rpc=(cmd,args)=>page.evaluate(([cmd,args])=>window.agents.call(cmd,args),[cmd,args])
   const views=await rpc('team-view.create',{name:'Focus Engineering',teams:['Engineering']})
   await expect(page.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(2);await expect(page.locator('.agent-board-panel[data-employee="'+researcher.id+'"]')).toBeHidden()
-  const second=await context.newPage();watch(second);await second.goto(url);await expect(second.locator('.agent-board')).toBeVisible();await expect(second.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(3);await expect(second.locator('.agent-board-panel[data-employee="'+researcher.id+'"]')).toBeVisible();assert.notEqual(await second.evaluate(()=>sessionStorage.getItem('agents-company-client')),client);await expect(page.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(2);pass('second browser tab keeps an independent active Team view')
+  const second=await context.newPage();watch(second);await second.goto(url);await expect(second.locator('.agent-board')).toBeVisible();await expect(second.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(3);await expect(second.locator('.agent-board-panel[data-employee="'+researcher.id+'"]')).toBeVisible();assert.notEqual(await second.evaluate(()=>sessionStorage.getItem('aexus-bot-client')),client);await expect(page.locator('.agent-board-panel[data-employee]:visible')).toHaveCount(2);pass('second browser tab keeps an independent active Team view')
   await rpc('team-view.select',{id:'all'})
   await page.locator('.agent-board-panel[data-employee="'+worker.id+'"]').getByRole('button',{name:'Open full conversation with Builder',exact:true}).click()
   await expect(page.locator('.conversation-dialog')).toBeVisible()
@@ -55,7 +55,7 @@ try{
     }[id]
     await expect(content.locator(ready)).toBeVisible({timeout:25000})
     if(id==='mininotion'){
-      assert.equal((await notionCall('fs.info')).root,path.join(f.env.AGENTS_COMPANY_WORKSPACES,'mini-notion-workspace'))
+      assert.equal((await notionCall('fs.info')).root,path.join(f.env.AEXUS_BOT_WORKSPACES,'mini-notion-workspace'))
       await notionCall('page.open',{pageId:notionPage.id})
       await expect(content.getByRole('textbox',{name:'页面标题',exact:true})).toHaveValue(notionPage.title)
       await content.getByRole('textbox',{name:'页面标题',exact:true}).fill('Browser and CLI share the same page')

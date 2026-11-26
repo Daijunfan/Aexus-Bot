@@ -17,7 +17,7 @@
 .shared-files .file-row.selected,.shared-files .file-row:hover { background:var(--bg-hover); }
 .shared-files .file-row small { color:var(--fg-faint); }
 .shared-files .file-empty { color:var(--fg-faint); }
-.app:has(.shared-drawer) .conversation-dialog { box-shadow:none; }
+.app[data-shared-open=true] .conversation-dialog { box-shadow:none; }
 .shared-files .file-toolbar { flex-wrap:wrap;padding:8px;gap:5px; }
 .shared-files .file-toolbar nav { font-size:12px; }
 .shared-files .file-split { display:flex;min-height:0; }
@@ -36,11 +36,12 @@
 .shared-files .file-open span { font-size:12px; }
 .file-row[draggable=true] { cursor:grab; }
 .file-row[draggable=true]:active { cursor:grabbing; }
-.file-list:has(.file-row:hover) .file-row:hover { background:var(--bg-hover); }
+.file-list .file-row.file-row:hover { background:var(--bg-hover); }
 .app .conversation-layer,.app .office-panel-wrap,.app .team-workspace-wrap { left:calc(var(--directory-width) + var(--shared-width,0px)); }
 .directory-transfer-error { position:fixed;left:calc(var(--directory-width) + 8px);bottom:16px;max-width:320px;padding:12px;border:1px solid var(--red);border-radius:8px;background:var(--bg);color:var(--red);font-size:12px;z-index:100;overflow-wrap:anywhere; }
 
 /* Vector icons preserve the existing em-sized Icon contract. */
+:where(.codicon[class*='codicon-']){font-size:16px;line-height:1;text-align:center;user-select:none;-webkit-user-select:none}
 .codicon.vector-icon{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}.codicon.vector-icon::before{display:none}.vector-icon>svg{display:block;width:1em;height:1em;flex:none}
 
 .file-list[data-drop-active=true] { outline:2px solid var(--accent);outline-offset:-3px;background:color-mix(in srgb,var(--accent) 6%,var(--bg-alt)); }

@@ -798,6 +798,38 @@
   {
     "args": [
       "channel",
+      "download",
+      "post-1",
+      "--media",
+      "media-1"
+    ],
+    "expected": {
+      "cmd": "channel.download",
+      "args": {
+        "id": "post-1",
+        "mediaId": "media-1"
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
+      "download",
+      "post-1",
+      "--mode",
+      "article"
+    ],
+    "expected": {
+      "cmd": "channel.download",
+      "args": {
+        "id": "post-1",
+        "mode": "article"
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
       "collectors"
     ],
     "expected": {

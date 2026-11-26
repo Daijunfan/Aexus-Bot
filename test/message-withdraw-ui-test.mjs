@@ -7,19 +7,19 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/message-withdraw/'+(native?'desktop':'web')),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/message-withdraw/'+(native?'desktop':'web')),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,app,browser,page
 try{
- f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+ f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
  const core=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,result.error);return result.data}
  await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}});await core('group.add',{name:'Recall review'});const a=await f.create('Alice','Recall review'),b=await f.create('Bob','Recall review')
  const group=await core('chat.create',{name:'Quiet withdrawal',members:[a.id,b.id],ownerId:a.id}),id=group.id,conversation='group:'+id
  const before=await core('chat.post',{id,text:'Keep the earlier message.',clientMessageId:'before'}),target=await core('chat.post',{id,text:'Withdraw this update.',clientMessageId:'target'}),reply=await core('chat.post',{id,text:'Withdraw this thread reply.',replyTo:before.id,clientMessageId:'reply'}),after=await core('chat.post',{id,text:'Keep the latest message.',clientMessageId:'after'})
  await f.until(async()=>(await core('session.status')).every(row=>!row.busy&&!row.pending),'fixture idle');for(const row of await core('session.status'))if(row.sessionId)await core('session.close',{id:row.sessionId})
  const original=(await core('chat.history',{id,limit:50})).messages.find(message=>message.id===target.id)
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:desktopExecutable(process.env.AGENTS_COMPANY_TEST_APP)||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,channel:'chrome'});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:desktopExecutable(process.env.AEXUS_BOT_TEST_APP)||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,channel:'chrome'});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));page.on('dialog',async dialog=>{errors.push('Unexpected confirmation: '+dialog.message());await dialog.dismiss()});await page.locator('.company-navigation').waitFor();await page.emulateMedia({reducedMotion:'reduce'})
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),pass=text=>{checks.push(text);console.log('PASS '+text)},row=key=>page.locator('[data-group-message="'+key+'"]'),history=async key=>(await rpc('chat.history',{id,around:key,limit:1})).messages[0]
  await rpc('view.open',{kind:'messages'});await page.locator('[data-sort-key="'+conversation+'"] .message-contact').click();const view=page.locator('.group-conversation'),composer=view.locator('.group-compose-box:not(.message-edit-box) textarea')

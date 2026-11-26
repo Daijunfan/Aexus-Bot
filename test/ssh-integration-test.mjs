@@ -16,8 +16,8 @@ fs.copyFileSync(path.join(temp,'client.pub'),path.join(temp,'authorized_keys'))
 fs.writeFileSync(path.join(temp,'known_hosts'),`[127.0.0.1]:${port} `+fs.readFileSync(path.join(temp,'host.pub'),'utf8'))
 fs.writeFileSync(path.join(temp,'sshd_config'),`Port ${port}\nListenAddress 127.0.0.1\nHostKey ${temp}/host\nPidFile ${temp}/sshd.pid\nAuthorizedKeysFile ${temp}/authorized_keys\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nLogLevel ERROR\n`)
 const sshd=spawn('/usr/sbin/sshd',['-D','-e','-f',path.join(temp,'sshd_config')],{stdio:'ignore'}),sshDone=new Promise(r=>sshd.once('exit',r))
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_TUNNEL_DIR:process.env.AGENTS_COMPANY_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel')}
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_TUNNEL_DIR:process.env.AEXUS_BOT_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel')}
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 let daemon,done,liveCard;const cli=async(...args)=>{const reply=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:35000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 const until=async(fn,timeout=20000)=>{const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,120))}throw new Error('Timed out')}
 let n=0;const ok=(value,label)=>{assert.ok(value,label);n++;console.log('PASS '+label)}
@@ -28,7 +28,7 @@ try{
  const check=await cli('remote','check','--employee',liveCard.id);ok(check.info.includes(remote),'real OpenSSH public-key authentication verifies the target working directory')
  await cli('workspace','write','encrypted.txt','--employee',liveCard.id,'--content','REAL_SSH_FILES');ok((await cli('workspace','read','encrypted.txt','--employee',liveCard.id)).content==='REAL_SSH_FILES','file editor API round-trips through the actual SSH server')
  const terminal=await cli('terminal','open','--employee',liveCard.id);await cli('terminal','input',terminal.id,'--data','printf REAL_SSH_PTY > encrypted-terminal.txt','--enter');await until(()=>fs.existsSync(path.join(remote,'encrypted-terminal.txt'))&&fs.readFileSync(path.join(remote,'encrypted-terminal.txt'),'utf8')==='REAL_SSH_PTY');ok(true,'interactive terminal runs through an actual SSH PTY')
- if(process.env.AGENTS_COMPANY_LIVE_CODEX==='1'){
+ if(process.env.AEXUS_BOT_LIVE_CODEX==='1'){
   const token='LUNA_REMOTE_'+randomUUID(),file='native-codex-proof.txt',session=await cli('session','open',liveCard.id)
   await cli('session','send',session.sessionId,`Write ${JSON.stringify(token)} to ${file} in the working directory, read the file back, and reply with that exact token. Do not change any other files.`)
   await until(async()=>!(await cli('session','snapshot',session.sessionId)).busy,180000)
@@ -43,7 +43,7 @@ try{
   ok(after.items.slice(after.items.findLastIndex(item=>item.role==='user')+1).filter(item=>item.role==='assistant').flatMap(item=>item.blocks).some(block=>block.kind==='tool'&&!block.isError&&block.result?.includes(token))&&after.threadId===snapshot.threadId,'resumed native Codex conversation retains its remote tools and original thread identity')
   await cli('session','close',resumed.sessionId)
  }
- if(process.env.AGENTS_COMPANY_NATIVE_CLAUDE==='1'){
+ if(process.env.AEXUS_BOT_NATIVE_CLAUDE==='1'){
   Object.assign(process.env,env)
   const require=createRequire(import.meta.url),sdkPath=require.resolve('@anthropic-ai/claude-agent-sdk'),bundle=path.join(temp,'options.cjs')
   await build({stdin:{contents: "export {buildOptions,AsyncQueue} from './src/main/sessions';export {prepareRemote} from './src/main/tunnel'",resolveDir:project,loader:'ts'},bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@anthropic-ai/claude-agent-sdk':sdkPath},external:[sdkPath],logLevel:'silent'})
@@ -57,7 +57,7 @@ try{
  }
  await cli('card','remove',liveCard.id);liveCard=null
  ok(!(await cli('terminal','list')).length&&fs.existsSync(path.join(remote,'encrypted.txt')),'removal cleans up terminals and native session metadata while retaining target files')
- console.log(`PASS=${n} FAIL=0 — real encrypted SSH; live Codex=${process.env.AGENTS_COMPANY_LIVE_CODEX==='1'}`)
+ console.log(`PASS=${n} FAIL=0 — real encrypted SSH; live Codex=${process.env.AEXUS_BOT_LIVE_CODEX==='1'}`)
 }finally{
  if(liveCard&&daemon?.exitCode===null)try{for(const s of await cli('session','list','--live'))await cli('session','close',s.id);await cli('card','remove',liveCard.id)}catch(e){console.error('Test session cleanup:',e.message)}
  if(daemon?.exitCode===null){daemon.kill('SIGTERM');await done}sshd.kill('SIGTERM');await sshDone;fs.rmSync(temp,{recursive:true,force:true})

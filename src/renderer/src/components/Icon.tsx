@@ -1,3 +1,21 @@
-import {iconPaths} from './iconPaths'
-/** Keep the established name/size contract; accessible labels belong on the control. */
-export function Icon({name,className=''}:{name:string;className?:string}){const path=iconPaths[name];return <span className={`codicon codicon-${name}${path?' vector-icon':''}${className?' '+className:''}`} aria-hidden="true">{path&&<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>}</span>}
+import { iconSpecs, type IconSpec } from './iconPaths'
+
+/** Precision vector icon renderer; preserves .codicon / .codicon-<name> / .vector-icon DOM contract. */
+export function Icon({ name, className = '' }: { name: string; className?: string }) {
+  const spec: IconSpec | undefined = Object.prototype.hasOwnProperty.call(iconSpecs, name) ? iconSpecs[name] : undefined
+  return (
+    <span
+      className={`codicon codicon-${name}${spec ? ' vector-icon' : ''}${className ? ' ' + className : ''}`}
+      aria-hidden="true"
+    >
+      {spec ? (
+        <spec.component
+          strokeWidth={spec.strokeWidth ?? 1.75}
+          fill={spec.filled ? 'currentColor' : 'none'}
+          aria-hidden="true"
+          focusable="false"
+        />
+      ) : null}
+    </span>
+  )
+}

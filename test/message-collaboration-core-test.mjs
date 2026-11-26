@@ -12,7 +12,7 @@ const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync.native(fs
 const inside=(base,file)=>{const relative=path.relative(fs.realpathSync.native(base),fs.realpathSync.native(file));return !!relative&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative)}
 fs.mkdirSync(cloud);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
-const f=await fixtureCore({AGENTS_COMPANY_TUNNEL_DIR:localTunnel(path.join(temp,'tunnel'),root)},entry),report={passed:false,checks:[],paidModelCalls:0,productionDataUsed:false},pass=text=>{report.checks.push(text);console.log('PASS '+text)}
+const f=await fixtureCore({AEXUS_BOT_TUNNEL_DIR:localTunnel(path.join(temp,'tunnel'),root)},entry),report={passed:false,checks:[],paidModelCalls:0,productionDataUsed:false},pass=text=>{report.checks.push(text);console.log('PASS '+text)}
 const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
 const deny=async(cmd,args,token)=>{const value=await f.request(token,cmd,args);assert.equal(value.ok,false,cmd+' should reject');return value.error}
 const policy=(conversation,token)=>rpc('conversation.policy',{conversation},token)
@@ -41,7 +41,7 @@ try{
  await rpc('conversation.file',{conversation:g,operation:'write',path:notes+'/result.md',content:'# Result',create:true},rt)
  await rpc('conversation.file',{conversation:g,operation:'write',path:notes+'/result.md',content:'Secretary revision'},st)
  const trashed=await rpc('conversation.file',{conversation:g,operation:'trash',path:'original.txt'},st);await rpc('conversation.file',{conversation:g,operation:'restore',id:trashed.id},rt)
- for(const target of ['../escape.txt',notes+'/../../escape.txt','/tmp/escape.txt',notes+'/.agents-company/secret'])await deny('conversation.file',{conversation:g,operation:'write',path:target,content:'no'},rt)
+ for(const target of ['../escape.txt',notes+'/../../escape.txt','/tmp/escape.txt',notes+'/.aexus-bot/secret'])await deny('conversation.file',{conversation:g,operation:'write',path:target,content:'no'},rt)
  await deny('conversation.file',{conversation:g,operation:'trash',path:'.'},rt)
  pass('Every group peer and Secretary can edit, trash and restore shared files; shared root identity and path boundaries remain protected.')
  const host=await rpc('host.create',{name:'Fixture document host',host:'fixture',os:fixtureOS,defaultDirectory:cloud}),collector=await rpc('channel.collector-add',{name:'Fixture document source',sourceIds:[source.id]})

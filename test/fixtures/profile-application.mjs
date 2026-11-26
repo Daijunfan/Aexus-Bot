@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {build} from 'electron-vite'
 export async function profileApplication(){
- const root=path.resolve(import.meta.dirname,'../..'),external=process.env.AGENTS_COMPANY_PROFILE_APPLICATION
+ const root=path.resolve(import.meta.dirname,'../..'),external=process.env.AEXUS_BOT_PROFILE_APPLICATION
  if(external)return {directory:fs.realpathSync(external),dispose:()=>{}}
  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-profile-app-'))),dispose=()=>fs.rmSync(directory,{recursive:true,force:true})
  try{

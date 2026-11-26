@@ -16,14 +16,14 @@ try{
 
   // 1. Auto-migration of legacy MarginReader workspace & plugin-access grants
   await f.stop()
-  const readerRoot=path.join(f.env.AGENTS_COMPANY_HOME,'library-reader')
-  const legacyReaderDir=path.join(f.env.AGENTS_COMPANY_HOME,'workspaces','margin-reader-workspace','default')
+  const readerRoot=path.join(f.env.AEXUS_BOT_HOME,'library-reader')
+  const legacyReaderDir=path.join(f.env.AEXUS_BOT_HOME,'workspaces','margin-reader-workspace','default')
   fs.rmSync(readerRoot,{recursive:true,force:true})
-  fs.rmSync(path.join(f.env.AGENTS_COMPANY_HOME,'library-reader-access.json'),{force:true})
-  fs.rmSync(path.join(f.env.AGENTS_COMPANY_HOME,'host-access.json'),{force:true})
+  fs.rmSync(path.join(f.env.AEXUS_BOT_HOME,'library-reader-access.json'),{force:true})
+  fs.rmSync(path.join(f.env.AEXUS_BOT_HOME,'host-access.json'),{force:true})
   fs.mkdirSync(legacyReaderDir,{recursive:true})
   fs.writeFileSync(path.join(legacyReaderDir,'MigratedGuide.md'),'# Migrated Study Guide\n\nMIGRATED_READER_TOKEN')
-  fs.writeFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'plugin-access.json'),JSON.stringify({
+  fs.writeFileSync(path.join(f.env.AEXUS_BOT_HOME,'plugin-access.json'),JSON.stringify({
     '/legacy/margin-reader':{
       plugin:'margin-reader',
       workspace:'/legacy/workspaces/margin-reader-workspace/default',
@@ -46,11 +46,11 @@ try{
   assert.match(fs.readFileSync(path.join(readerSt.root,'MigratedGuide.md'),'utf8'),/MIGRATED_READER_TOKEN/)
 
   const readerAcl=await rpc('reader.access')
-  assert.ok(fs.existsSync(path.join(f.env.AGENTS_COMPANY_HOME,'library-reader-access.json')),'library-reader-access.json must be written')
+  assert.ok(fs.existsSync(path.join(f.env.AEXUS_BOT_HOME,'library-reader-access.json')),'library-reader-access.json must be written')
   assert.ok(readerAcl.grants.some(g=>g.employeeId===a.id&&g.resourceId==='@root'&&g.read&&g.create),'migrated reader grant preserved')
 
   const hostAcl=await rpc('host.access')
-  assert.ok(fs.existsSync(path.join(f.env.AGENTS_COMPANY_HOME,'host-access.json')),'host-access.json must be written')
+  assert.ok(fs.existsSync(path.join(f.env.AEXUS_BOT_HOME,'host-access.json')),'host-access.json must be written')
   assert.ok(hostAcl.grants.some(g=>g.employeeId===a.id&&g.resourceId==='@root'&&g.create),'migrated host grant preserved')
   console.log('PASS legacy MarginReader + CloudHosts storage and ACL migration preserved grants')
 
@@ -88,8 +88,8 @@ try{
   const nbPage=await rpc('notebook.call',{method:'page.create',params:{title:'Core Architecture Memo',color:'white'}})
   await rpc('notebook.call',{method:'page.write-markdown',params:{pageId:nbPage.id,markdown:'# Core Memo\n\nUNIFIED_NOTEBOOK_SEARCH_TOKEN'}})
 
-  fs.mkdirSync(f.env.AGENTS_COMPANY_SHARED_DIR,{recursive:true})
-  fs.writeFileSync(path.join(f.env.AGENTS_COMPANY_SHARED_DIR,'SharedSpec.md'),'# Shared Spec\n\nSHARED_SPEC_CONTENT_TOKEN')
+  fs.mkdirSync(f.env.AEXUS_BOT_SHARED_DIR,{recursive:true})
+  fs.writeFileSync(path.join(f.env.AEXUS_BOT_SHARED_DIR,'SharedSpec.md'),'# Shared Spec\n\nSHARED_SPEC_CONTENT_TOKEN')
 
   const host=await rpc('host.create',{
     name:'Prod Linux',

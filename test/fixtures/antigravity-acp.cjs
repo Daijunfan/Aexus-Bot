@@ -11,7 +11,7 @@ const options=()=>[{id:'model',category:'model',name:'Model',type:'select',curre
 const save=()=>fs.writeFileSync(file,JSON.stringify({session,model,effort}))
 const ask=tool=>new Promise(resolve=>{const id='permission-'+crypto.randomUUID();permissions.set(id,resolve);send({jsonrpc:'2.0',id,method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:id,...tool},options:[{optionId:'allow',kind:'allow_once'},{optionId:'deny',kind:'reject_once'}]}})})
 async function mcp(name,args){
- const descriptor=servers.find(server=>server.name==='agents-company');if(!descriptor)throw Error('No application MCP in this connection')
+ const descriptor=servers.find(server=>server.name==='aexus-bot');if(!descriptor)throw Error('No application MCP in this connection')
  if(!await ask({title:name,kind:'other',rawInput:args}))throw Error('Core denied '+name)
  const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'}
  const call=async(method,params,id)=>{const response=await fetch(descriptor.url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id,method,params})});if(response.headers.get('mcp-session-id'))headers['Mcp-Session-Id']=response.headers.get('mcp-session-id');const text=await response.text();if(!text)return {};return JSON.parse(text.trim().startsWith('data:')||text.includes('\ndata:')?text.split('\n').filter(line=>line.startsWith('data:')).at(-1).slice(5):text)}
@@ -22,7 +22,7 @@ async function prompt(request){
  const content=request.params.prompt,text=content.map(part=>part.text??'').join('');fs.appendFileSync(inputs,JSON.stringify({text,content,session,model,effort,servers})+'\n')
  if(text.includes('HOLD_FIXTURE')){pendingTurn=request;return}
  if(text.includes('FAIL_FIXTURE'))return error(request.id,'Antigravity fixture failed')
- if(text.includes('[Aexus initialization]')){await mcp('agents_company_documentation',{operation:'identity'});await mcp('agents_company_documentation',{operation:'index'})}
+ if(text.includes('[Aexus initialization]')){await mcp('aexus_bot_documentation',{operation:'identity'});await mcp('aexus_bot_documentation',{operation:'index'})}
  if(text.includes('WRITE_FIXTURE')){const target=path.join(process.cwd(),'approval.txt'),allow=await ask({title:'Write approval.txt',kind:'edit',rawInput:{path:target,content:'approved'}});if(allow)fs.writeFileSync(target,'approved')}
  update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:text.includes('[Aexus initialization]')?'OK':'ANTIGRAVITY_REPLY '+text}})
  update({sessionUpdate:'usage_update',used:42,size:1000});reply(request.id,{stopReason:'end_turn'});save()

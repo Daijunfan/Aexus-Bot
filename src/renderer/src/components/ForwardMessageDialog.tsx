@@ -16,7 +16,7 @@ export function ForwardMessageDialog({store,groups}:{store:Store;groups:ChatGrou
  useI18n()
  const messenger=useMessenger()!,reply=messenger.replyTarget
  const requested=useRef(messenger.forward),saved=reply?undefined:messenger.state.pendingForward
- const [draft,setDraft]=useState<ForwardDraftInput>(()=>saved?(({updatedAt:_,...value})=>value)(saved):{clientMessageId:crypto.randomUUID(),messages:reply?[{conversation:reply.conversation,id:reply.id}]:messenger.forward!.messages,comment:'',textOnly:false,preview:{text:Array.from(reply?.quote?.text??reply?.text??messenger.forward!.text).slice(0,1200).join(''),images:reply?.images??messenger.forward!.images},attempted:false})
+ const [draft,setDraft]=useState<ForwardDraftInput>(()=>saved?(({updatedAt:_,...value})=>value)(saved):{clientMessageId:crypto.randomUUID(),messages:reply?[{conversation:reply.conversation,id:reply.id}]:messenger.forward!.messages,comment:'',textOnly:Boolean(reply&&reply.conversation.startsWith('channel:')&&reply.images>0&&!reply.quote),preview:{text:Array.from(reply?.quote?.text??reply?.text??messenger.forward!.text).slice(0,1200).join(''),images:reply?.images??messenger.forward!.images},attempted:false})
  const [query,setQuery]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState<ForwardStatus|null>(null)
  const latest=useRef(draft),dirty=useRef(!reply&&!saved),writing=useRef<Promise<void>|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),alive=useRef(true)
  const flush=useCallback(async()=>{

@@ -8,10 +8,10 @@ import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),root=path.resolve(import.meta.dirname,'..')
 const run=promisify(execFile)
 const sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'ac-start-')),home=path.join(sandbox,'state'),manager=path.join(sandbox,'Agents-Managers'),fixtureControl=path.join(sandbox,'fixture')
-fs.mkdirSync(manager);fs.writeFileSync(path.join(manager,'.agents-company-manager'),'agents-company-manager/v1\n')
+fs.mkdirSync(manager);fs.writeFileSync(path.join(manager,'.aexus-bot-manager'),'aexus-bot-manager/v1\n')
 fs.mkdirSync(fixtureControl);fs.writeFileSync(path.join(fixtureControl,'release-all'),'')
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_SHARED_DIR:path.join(sandbox,'shared'),AGENTS_COMPANY_PROJECTS:path.join(sandbox,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(sandbox,'work'),AGENTS_COMPANY_HIDDEN:'1',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(sandbox,'codex'),AC_INIT_FIXTURE:fixtureControl};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env})
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_SHARED_DIR:path.join(sandbox,'shared'),AEXUS_BOT_PROJECTS:path.join(sandbox,'projects'),AEXUS_BOT_WORKSPACES:path.join(sandbox,'work'),AEXUS_BOT_HIDDEN:'1',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(sandbox,'codex'),AC_INIT_FIXTURE:fixtureControl};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env})
 let closed=false
 try{
  const page=await app.firstWindow();await page.locator('.office-layout').waitFor();await expect(page.getByRole('tab',{name:'Characters',exact:true})).toBeVisible();await expect(page.getByRole('tab',{name:'Engineering',exact:true})).toBeVisible();await expect(page.getByRole('tab',{name:'Research',exact:true})).toBeVisible()

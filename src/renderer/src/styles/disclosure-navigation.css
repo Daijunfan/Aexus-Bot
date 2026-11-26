@@ -1,9 +1,5 @@
 /* Primary destinations stay centered; only Team has a disclosure row. */
 .company-navigation .app-view-button>.primary-nav-chevron{font-size:12px!important;margin-left:2px;opacity:.78;flex:none}
 .mission-workspace{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
-.mission-plan-panel{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}.mission-plan-panel>.plan-view{flex:1;min-width:0;min-height:0}
-.plan-heading-copy h1{font-size:22px}.mission-plan-panel .plan-view-tabs{margin-bottom:4px}.mission-plan-panel .plan-heading{min-height:55px}.plan-editor-section>label>small{display:block;margin-top:5px;color:var(--fg-dim);font-size:11px;line-height:1.6}
 @media(max-width:700px){.company-navigation .app-view-button>.primary-nav-chevron{font-size:10px!important;margin-left:0}}
-.plan-form-view .plan-editor :is(input,textarea,.app-select,.mission-assignee-list>label){scroll-margin-block:20px 90px}.plan-editor .mission-reminder-control{grid-template-columns:minmax(0,1fr) 110px}.plan-editor .mission-reminder-control .app-select-trigger>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:650px){.mission-plan-panel .plan-heading-actions{display:flex;flex-wrap:wrap}.mission-plan-panel .plan-heading-actions .plan-new{width:auto}}
 @media(max-width:600px){html[data-presentation] .app.in-office .company-navigation .app-view-button{flex:none;padding-inline:10px;gap:6px}.company-navigation .app-view-button>span:not(.codicon){flex:none}}

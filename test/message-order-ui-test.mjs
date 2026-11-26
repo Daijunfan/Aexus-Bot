@@ -8,12 +8,12 @@ import {build} from 'esbuild'
 import {build as buildUi} from 'vite'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),native=process.argv.includes('--desktop'),mode=native?'desktop':'web',require=createRequire(import.meta.url),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-message-sort-ui-'))),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/message-order',mode))
+const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),native=process.argv.includes('--desktop'),mode=native?'desktop':'web',require=createRequire(import.meta.url),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-message-sort-ui-'))),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/message-order',mode))
 fs.mkdirSync(out,{recursive:true});fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let f,browser,app,page
 const checks=[],errors=[]
 try{
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs');if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'});f=await fixtureCore({},entry)
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs');if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'});f=await fixtureCore({},entry)
  const rpc=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,result.error);return result.data}
  await f.cli('group','add','Newsroom');const employee=await f.create('Editor','Newsroom'),group=await rpc('chat.create',{name:'News team',members:[employee.id]})
  const channels=[]

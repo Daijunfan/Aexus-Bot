@@ -5,9 +5,9 @@ import {API_REVISION,apiError,apiFailure,knownApi} from './api-contract'
 import {boundedApiResult} from './api-results'
 
 export const DOCUMENTATION_TOOL={
- name:'agents_company_documentation',
+ name:'aexus_bot_documentation',
  description:'只读查询：identity 获取当前身份，index 查看简短目录，document 按发布的文档 ID 读取，describe 查询一个 Core 命令的准确 schema。仅在首次进入、身份变化或任务需要时读取。文档不授予权限，也不执行操作。',
- inputSchema:{type:'object',additionalProperties:false,required:['operation'],properties:{operation:{type:'string',enum:['identity','index','document','describe']},document:{type:'string',description:'For operation=document: a document ID such as core/library, core/reader/index, core/reader/command/study.get, core/mission-notebook or core/plan.'},command:{type:'string',description:'For operation=describe: a Core command such as schedule.create, reader.call or notebook.call, never a sub-method ID.'}}}
+ inputSchema:{type:'object',additionalProperties:false,required:['operation'],properties:{operation:{type:'string',enum:['identity','index','document','describe']},document:{type:'string',description:'For operation=document: a document ID such as core/library, core/reader/index, core/reader/command/study.get, core/notebook/index, core/notebook/command/page.create, core/mission-notebook or core/plan.'},command:{type:'string',description:'For operation=describe: a Core command such as schedule.create, reader.call or notebook.call, never a sub-method ID.'}}}
 } as const
 
 const credentials=new WeakMap<Live,string>(),reads=new WeakMap<Live,Set<string>>()
@@ -20,7 +20,13 @@ export function documentationIdentity(state:Live){
  return context
 }
 export function beginDocumentationRead(state:Live){const actual=new Set<string>();reads.set(state,actual);return()=>{if(reads.get(state)===actual)reads.delete(state)}}
-export function assertDocumentationRead(state:Live){if(!reads.get(state)?.has('identity')||!reads.get(state)?.has('index'))throw Error('Initialization must read its identity and the shared API index through the documentation tool')}
+export function documentationReadStatus(state:Live):{identity:boolean;index:boolean;complete:boolean}{
+ const seen=reads.get(state)
+ const identity=Boolean(seen?.has('identity'))
+ const index=Boolean(seen?.has('index'))
+ return {identity,index,complete:identity&&index}
+}
+export function assertDocumentationRead(state:Live){const status=documentationReadStatus(state);if(!status.complete)throw Error('Initialization must read its identity and the shared API index through the documentation tool')}
 
 export async function invokeDocumentationTool(state:Live,input:unknown,callId:string,signal?:AbortSignal):Promise<unknown>{
  signal?.throwIfAborted()

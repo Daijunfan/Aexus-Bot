@@ -73,15 +73,27 @@ function accentTokens(accent: string, background: string, ink: string) {
     '--accent-contrast': readableInk(accent),
   };
 }
+export function contentColorStyle(theme: Tone): CSSProperties {
+  return Object.fromEntries(
+    Object.entries(blockBackgrounds).flatMap(([color, tones]) => [
+      [`--content-${color}-text`, iconColors[color as keyof typeof iconColors][theme]],
+      [`--content-${color}-background`, tones[theme]],
+    ]),
+  ) as CSSProperties;
+}
+function hasCustomAppAppearance(a: AppAppearance | null | undefined): boolean {
+  return Boolean(
+    (a?.palette && a.palette !== 'classic') ||
+      (a?.surface && a.surface !== 'neutral') ||
+      (a?.accentColor && a.accentColor !== 'default'),
+  );
+}
 export function appAppearanceStyle(a: AppAppearance | null | undefined, theme: Tone): Record<string, string> {
   const { bg, sidebar, accent, companion } = themeSurface(a, theme),
     ink = theme === 'dark' ? '#d4d4d4' : '#37352f';
   const agent = appearanceColor(a?.agentColor, theme) || bg;
   return {
-    ...Object.fromEntries(Object.entries(blockBackgrounds).flatMap(([color, tones]) => [
-      [`--content-${color}-text`, iconColors[color as keyof typeof iconColors][theme]],
-      [`--content-${color}-background`, tones[theme]],
-    ])),
+    ...(contentColorStyle(theme) as Record<string, string>),
     '--bg': bg,
     '--sidebar': sidebar,
     '--menu': theme === 'dark' ? mix(bg, '#ffffff', 0.04) : bg,
@@ -103,7 +115,7 @@ export function appAppearanceStyle(a: AppAppearance | null | undefined, theme: T
     ...accentTokens(accent, bg, ink),
     '--agent-canvas': agent,
     '--agent-ink': readableInk(agent),
-    '--agent-muted': mix(readableInk(agent), agent, 0.4),
+    '--agent-muted': readableAccent(mix(readableInk(agent), agent, 0.4), agent),
     '--agent-link': readableAccent(accent, agent),
     '--agent-soft': mix(agent, readableInk(agent), 0.05),
     '--agent-line': mix(agent, readableInk(agent), 0.14),
@@ -117,17 +129,32 @@ export function pageAppearanceStyle(
   application?: AppAppearance | null,
 ): CSSProperties {
   const value = normalizePageColors(page || {});
-  const { bg: canvas, accent } = themeSurface(application, theme);
   const color = appearanceColor(value.color, theme)!;
-  const ink = appearanceColor(value.textColor, theme, true) || readableInk(canvas);
+  const coverHeight = `${{ compact: 144, standard: 224, large: 320 }[value.appearance?.coverSize || 'standard']}px`;
+  const customApp = hasCustomAppAppearance(application);
+  const customInk = appearanceColor(value.textColor, theme, true);
+  if (!customApp && !customInk) {
+    return {
+      '--page-color': color,
+      '--page-color-ink': readableInk(color),
+      '--page-canvas': 'var(--bg)',
+      '--page-paper': 'var(--bg)',
+      '--page-ink': 'var(--text)',
+      '--page-muted': 'var(--muted)',
+      '--page-cover-height': coverHeight,
+      '--page-link': 'var(--blue)',
+    } as CSSProperties;
+  }
+  const { bg: canvas, accent } = themeSurface(application, theme);
+  const ink = customInk || readableInk(canvas);
   return {
     '--page-color': color,
     '--page-color-ink': readableInk(color),
     '--page-canvas': canvas,
     '--page-paper': canvas,
     '--page-ink': ink,
-    '--page-muted': mix(ink, canvas, 0.4),
-    '--page-cover-height': `${{ compact: 144, standard: 224, large: 320 }[value.appearance?.coverSize || 'standard']}px`,
+    '--page-muted': readableAccent(mix(ink, canvas, 0.4), canvas),
+    '--page-cover-height': coverHeight,
     '--page-link': readableAccent(accent, canvas),
     ...accentTokens(accent, canvas, ink),
   } as CSSProperties;
@@ -170,10 +197,21 @@ export function viewAppearanceStyle(
 export function recordAppearanceStyle(page: PageColors, theme: Tone, application?: AppAppearance | null): CSSProperties {
   const value = normalizePageColors(page);
   const color = appearanceColor(value.color, theme)!;
+  const customApp = hasCustomAppAppearance(application);
+  const customInk = appearanceColor(value.textColor, theme, true);
+  if (!customApp && !customInk) {
+    return {
+      '--record-accent': value.color === 'white' ? 'var(--strong-line)' : color,
+      '--record-accent-width': value.color === 'white' ? '1px' : '3px',
+      '--view-card-bg': 'var(--theme-card, var(--menu))',
+      '--view-card-ink': 'var(--text)',
+      '--view-card-muted': 'var(--muted)',
+    } as CSSProperties;
+  }
   const surface = themeSurface(application, theme).bg;
   const bg = theme === 'dark' ? mix(surface, '#ffffff', .035) : '#ffffff';
-  const ink = appearanceColor(value.textColor, theme, true) || readableInk(bg),
-    muted = mix(ink, bg, 0.4);
+  const ink = customInk || readableInk(bg),
+    muted = readableAccent(mix(ink, bg, 0.4), bg);
   return {
     '--record-accent': value.color === 'white' ? 'var(--strong-line)' : color,
     '--record-accent-width': value.color === 'white' ? '1px' : '3px',

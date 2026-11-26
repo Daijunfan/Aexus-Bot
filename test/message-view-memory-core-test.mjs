@@ -5,8 +5,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-message-view-')),home=path.join(temp,'state'),previous=process.env.AGENTS_COMPANY_HOME,require=createRequire(import.meta.url)
-process.env.AGENTS_COMPANY_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-message-view-')),home=path.join(temp,'state'),previous=process.env.AEXUS_BOT_HOME,require=createRequire(import.meta.url)
+process.env.AEXUS_BOT_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({groups:['Studio'],rooms:{},sessions:[{id:'worker',title:'Worker',engine:'codex',kind:'worker',group:'Studio',cwd:temp,createdAt:1,initialization:{status:'ready'},managementRole:'employee'}]}))
 let core,restored
 try{
@@ -21,4 +21,4 @@ try{
  await call('chat.delete',{id:group.id},'B',restored);const cleared=await call('view.select',{id:'messages'},'B',restored);assert.equal(cleared.kind,'messages');assert.equal(cleared.chatId,undefined)
  await call('view.close',{},'A',restored);assert.equal((await call('view.select',{id:'messages'},'A',restored)).channelId,undefined,'explicit Back remembers the list')
  console.log('PASS channel/group/employee memory, repeated Messages click, independent clients, restarted Core and deleted destinations; no models')
-}finally{core?.closeChannels();restored?.closeChannels();if(previous===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{core?.closeChannels();restored?.closeChannels();if(previous===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}

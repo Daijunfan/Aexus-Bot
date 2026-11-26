@@ -27,9 +27,9 @@ export function nativeAcpClient(options:{nativeWorker?:boolean;onProcess?:(child
  if(config){
   copyNativeConnection(config.authFile,path.join(data,engine,'auth.json'))
   const permission=Object.fromEntries([...new Set(['*','read','edit','glob','grep','list','bash','external_directory','todowrite','question','webfetch','websearch','lsp','doom_loop','skill',...Object.keys(config.data.permission??{})])].map(name=>[name,'ask']))
-  if(!options.nativeWorker){permission.task='deny';permission['agents-company_*']='ask'}
+  if(!options.nativeWorker){permission.task='deny';permission['aexus-bot_*']='ask'}
   const content=JSON.parse(process.env[engine.toUpperCase()+'_CONFIG_CONTENT']||'{}')
-  env={...env,XDG_DATA_HOME:data,XDG_STATE_HOME:path.join(directory,'state'),[engine.toUpperCase()+'_CONFIG_CONTENT']:JSON.stringify(options.nativeWorker?{...content,...(options.permissionMode==='bypassPermissions'?{permission:'allow'}:options.permissionMode==='acceptEdits'?{permission:{...content.permission,read:'allow',edit:'allow',glob:'allow',grep:'allow',list:'allow',bash:'ask',external_directory:'ask'}}:{})}:{...content,permission,agent:{...content.agent,plan:{...content.agent?.plan,permission:{...content.agent?.plan?.permission,'agents-company_*':'ask'}}}})}
+  env={...env,XDG_DATA_HOME:data,XDG_STATE_HOME:path.join(directory,'state'),[engine.toUpperCase()+'_CONFIG_CONTENT']:JSON.stringify(options.nativeWorker?{...content,...(options.permissionMode==='bypassPermissions'?{permission:'allow'}:options.permissionMode==='acceptEdits'?{permission:{...content.permission,read:'allow',edit:'allow',glob:'allow',grep:'allow',list:'allow',bash:'ask',external_directory:'ask'}}:{})}:{...content,permission,agent:{...content.agent,plan:{...content.agent?.plan,permission:{...content.agent?.plan?.permission,'aexus-bot_*':'ask'}}}})}
   secrets.push(...Object.values(config.auth).flatMap((a:any)=>[a.key,a.access,a.refresh].filter(v=>typeof v==='string'&&v.length>8)),...Object.values(config.providers).map(p=>codeCredential(p.options?.apiKey)).filter((v):v is string=>!!v&&v.length>8))
  }else env={...env,...native!.env}
  secrets.push(...Object.entries(env).filter(([name,value])=>/key|token|password/i.test(name)&&value&&value.length>8).map(([,value])=>value!))

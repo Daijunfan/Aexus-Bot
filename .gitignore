@@ -16,7 +16,7 @@ PlugIns/*/release.noindex/
 PlugIns/*/build/
 PlugIns/*/.local-data/
 PlugIns/*/workspaces/
-PlugIns/*/.agents-company/
+PlugIns/*/.aexus-bot/
 PlugIns/*/.tunnel/
 /Agents-Managers/*/
 /Shared/*

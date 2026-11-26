@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/team-grid/core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true});const f=await fixtureCore(),checks=[],call=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},deny=async(cmd,args,token=null)=>assert.equal((await f.request(token,cmd,args)).ok,false)
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/team-grid/core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true});const f=await fixtureCore(),checks=[],call=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},deny=async(cmd,args,token=null)=>assert.equal((await f.request(token,cmd,args)).ok,false)
 const overlap=(a,b)=>a.x<b.x+b.width+59&&a.x+a.width+59>b.x&&a.y<b.y+b.height+59&&a.y+a.height+59>b.y
 const clear=rooms=>{for(const room of rooms){assert.equal(room.bounds.x,room.placement.column*225);assert.equal(room.bounds.y,room.placement.row*285);for(const other of rooms)if(other.name!==room.name)assert.equal(overlap(room.bounds,other.bounds),false,'Team frames keep their clearance')}}
 try{

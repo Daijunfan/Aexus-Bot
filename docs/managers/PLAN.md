@@ -51,7 +51,7 @@ agents schedule create --name 'Check three times' --employee self --every-second
 
 `maxOccurrences` is optional (1–1,000,000 or null). It counts claimed scheduled occurrences, including accepted event triggers and missed/busy skips; manual runs do not consume it. `occurrences` is Core-owned. Once the limit is reached, nextAt becomes null; increase/clear the limit before resuming. Editing a job preserves its consumed count. `until` is an exclusive absolute end instant; when both limits exist, the earlier condition stops future scheduling.
 
-`window:{start,end,timezone,days?}` limits scheduled execution to a local work window. It may cross midnight, belongs to its starting weekday and excludes its end. `window:null` clears it. `timeoutSeconds` defaults to 1800; `graceSeconds` defaults to 60. Both accept integers 1–86,400. A task is stopped when its permitted window, timeout or until ends. Invalid dates, zones, ranges and enabled schedules with no future occurrence fail before persistence.
+`window:{start,end,timezone,days?}` limits scheduled execution to a local work window. It may cross midnight, belongs to its starting weekday and excludes its end. `window:null` clears it. `timeoutSeconds` defaults to 1800; `graceSeconds` defaults to 43,200 (12 hours) for `weekly`/`monthly` calendar rules and 60 for `once`/`interval`. Both accept integers 1–86,400. A task is stopped when its permitted window, timeout or until ends. Invalid dates, zones, ranges and enabled schedules with no future occurrence fail before persistence.
 
 ## Create and edit safely
 

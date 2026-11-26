@@ -140,7 +140,7 @@ class RoutingTests(unittest.TestCase):
                 error = process.stderr.read().decode()
                 self.assertIn('Target working directory does not exist:', error)
                 self.assertNotIn('Fatal Python error', error)
-                self.assertNotIn('.agents-company-tmp-', error)
+                self.assertNotIn('.aexus-bot-tmp-', error)
                 self.assertFalse(Path(cfg['directory']).exists())
             finally:
                 if process.poll() is None:

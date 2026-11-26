@@ -9,24 +9,62 @@ const M = require('./study-model.cjs');
 const history = require('./study-history.cjs');
 const review = require('./study-review.cjs');
 const content = require('./study-content.cjs');
+const clipCodePoints = (str, max) => Array.from(str.trim()).slice(0, max).join('');
+const BATCH_NOTE_KEYS = new Set(['clientId', 'parentClientId', 'parentId', 'title', 'text', 'note', 'color', 'tags', 'trace', 'submap', 'x', 'y', 'zoneId']);
+function normalizeTrace(raw) {
+  if (raw === undefined || raw === null) return null;
+  assert(typeof raw === 'object' && !Array.isArray(raw), 'INVALID_PARAMS', 'trace must be an object.');
+  const t = {};
+  if (typeof raw.documentId === 'string' && raw.documentId.trim()) t.documentId = clipCodePoints(raw.documentId, 160);
+  if (typeof raw.page === 'number' && Number.isInteger(raw.page) && raw.page >= 1 && raw.page <= 50000) t.page = raw.page;
+  if (typeof raw.section === 'number' && Number.isInteger(raw.section) && raw.section >= 0 && raw.section <= 50000) t.section = raw.section;
+  if (typeof raw.quote === 'string' && raw.quote.trim()) t.quote = clipCodePoints(raw.quote, 2000);
+  if (typeof raw.quoteOffset === 'number' && Number.isFinite(raw.quoteOffset) && raw.quoteOffset >= 0 && Math.floor(raw.quoteOffset) <= 1000000) {
+    t.quoteOffset = Math.floor(raw.quoteOffset);
+  }
+  if (typeof raw.channelId === 'string' && raw.channelId.trim()) t.channelId = clipCodePoints(raw.channelId, 160);
+  if (typeof raw.channelPostId === 'string' && raw.channelPostId.trim()) t.channelPostId = clipCodePoints(raw.channelPostId, 160);
+  if (typeof raw.channelName === 'string' && raw.channelName.trim()) t.channelName = clipCodePoints(raw.channelName, 200);
+  if (typeof raw.author === 'string' && raw.author.trim()) t.author = clipCodePoints(raw.author, 200);
+  if (raw.url !== undefined && raw.url !== null) {
+    assert(typeof raw.url === 'string', 'INVALID_PARAMS', 'trace.url must be a string.');
+    if (raw.url.trim()) {
+      const url = clipCodePoints(raw.url, 2048);
+      assert(/^(?:https?:\/\/|aexus:\/\/)[^\s]*$/i.test(url), 'INVALID_PARAMS', 'trace.url must start with https://, http://, or aexus://.');
+      t.url = url;
+    }
+  }
+  if (typeof raw.conversation === 'string' && raw.conversation.trim()) t.conversation = clipCodePoints(raw.conversation, 200);
+  if (typeof raw.conversationTitle === 'string' && raw.conversationTitle.trim()) t.conversationTitle = clipCodePoints(raw.conversationTitle, 200);
+  if (typeof raw.messageId === 'string' && raw.messageId.trim()) t.messageId = clipCodePoints(raw.messageId, 160);
+  if (typeof raw.missionPageId === 'string' && raw.missionPageId.trim()) t.missionPageId = clipCodePoints(raw.missionPageId, 160);
+  if (typeof raw.missionBlockId === 'string' && raw.missionBlockId.trim()) t.missionBlockId = clipCodePoints(raw.missionBlockId, 160);
+  if (typeof raw.missionPageTitle === 'string' && raw.missionPageTitle.trim()) t.missionPageTitle = clipCodePoints(raw.missionPageTitle, 200);
+  return Object.keys(t).length > 0 ? t : null;
+}
 function listOfStrings(value, label, max=500) {
   assert(Array.isArray(value) && value.length && value.length<=max && value.every(v=>typeof v==='string'&&v), 'INVALID_PARAMS', `${label} must contain 1–${max} strings.`);
   return [...new Set(value)];
 }
 function createStudies(store,localReading) {
-  const capture = createCapture(store), media = require('./study-media.cjs').createMedia(store), exports = require('./study-export.cjs').createExports(store);
-  const av=require('./av-document.cjs').createAV(store,media);
+  const capture = createCapture(store);
+  let _media, _exports, _av;
+  const getMedia = () => (_media ??= require('./study-media.cjs').createMedia(store));
+  const getExports = () => (_exports ??= require('./study-export.cjs').createExports(store));
+  const getAv = () => (_av ??= require('./av-document.cjs').createAV(store, getMedia()));
   async function request(method,p) {
+    if(method==='study.list')return {sets:Object.values((await store.load()).studySets).filter(s=>p.includeTrashed||!s.deletedAt).map(M.summary),colors:M.COLORS};
+    if(method==='study.get'){const state=await store.load();return M.describe(store,state,M.findSet(state,p.setId));}
     if(method.startsWith('study.mindmap.tasks.'))return require('./mindmap-tasks.cjs').request(store,method,p);
     if(method==='study.excerpt.repair')return capture.repair(p);
-    if(method==='study.av.excerpt')return av.excerpt(p);
-    if(method==='document.av.info')return av.info(p);
+    if(method==='study.av.excerpt')return getAv().excerpt(p);
+    if(method==='document.av.info')return getAv().info(p);
     if(method==='study.notebook.list')return require('./study-notebooks.cjs').read(store,p);
     if(method==='study.speech.attach'){
       const state=await store.load(),set=M.findSet(state,p.setId);M.revision(set,p.expectedRevision);const card=M.effective(state,set,M.card(set,p.cardId)),field=p.field||'text';
       const text=field==='front'||field==='back'?card.review?.[field]:card[field==='text'&&card.editedText!==undefined?'editedText':field];
       const audio=await localReading.speech({text,voice:p.voice,rate:p.rate});
-      return request('study.media.import',{setId:set.id,expectedRevision:p.expectedRevision,cardId:card.id,kind:'audio',mimeType:'audio/wav',name:'朗读-'+card.title.slice(0,60)+'.wav',text:'本地朗读 · '+audio.voice,contentBase64:audio.contentBase64});
+      return request('study.media.import',{setId:set.id,expectedRevision:p.expectedRevision,cardId:card.id,kind:'audio',mimeType:'audio/wav',name:'朗读-'+clipCodePoints(card.title,60)+'.wav',text:'本地朗读 · '+audio.voice,contentBase64:audio.contentBase64});
     }
     if(method.startsWith('study.clipboard.'))return require('./study-clipboard.cjs').request(store,method,p);
     if(method==='study.workspace.query')return require('./study-workspace.cjs').query(store,p);
@@ -38,8 +76,8 @@ function createStudies(store,localReading) {
     if(learning.reads.has(method))return learning.read(store,method,p);
     if(learning.writes.has(method))return learning.request(store,method,p);
     if(method==='study.map.geometry')return require('./study-geometry.cjs').geometry(M.findSet(await store.load(),p.setId),p.scope);
-    if(method==='study.export.file')return exports.study(p);
-    if(method==='document.pdf.export')return exports.document(p);
+    if(method==='study.export.file')return getExports().study(p);
+    if(method==='document.pdf.export')return getExports().document(p);
     if(method==='study.package.export')return require('./study-package.cjs').exportPackage(store,p);
     if(method==='study.package.import')return require('./study-package.cjs').importPackage(store,p);
     if(method==='study.package.inspect')return require('./study-package.cjs').inspect(store,p);
@@ -56,9 +94,6 @@ function createStudies(store,localReading) {
     if(method==='study.excerpt.append'||method==='study.excerpt.revise')return capture.edit(method,p);
     if(method==='study.excerpt.remove')return capture.removePart(p);
     if(method==='study.card.create')return capture.create(p);
-    if(method==='study.list')return {sets:Object.values((await store.load()).studySets).filter(s=>p.includeTrashed||!s.deletedAt).map(M.summary),colors:M.COLORS};
-    if(method==='study.get'){const state=await store.load();return M.describe(store,state,M.findSet(state,p.setId));}
-    if(method==='study.review.render'){const state=await store.load(),set=M.findSet(state,p.setId),raw=M.card(set,p.cardId);let shown=[];if(p.sessionId){const view=require('./study-learning.cjs').sessionView(set,state);assert(view?.id===p.sessionId&&view.current?.cardId===p.cardId,'CONFLICT','The review session changed.');assert(!p.variantId||view.current.variantId===p.variantId,'CONFLICT','The current review group changed.');shown=view.current.revealedGroups;p={...p,variantId:view.current.variantId};}return require('./review-content.cjs').render(state,set,raw,{variantId:p.variantId,shown});}
     if(method==='study.review.queue')return review.queue(M.findSet(await store.load(),p.setId),new Date(),p.deckId);
     if(method==='study.review.stats')return review.stats(M.findSet(await store.load(),p.setId));
     if(method==='study.search') {
@@ -86,7 +121,7 @@ function createStudies(store,localReading) {
     if(method==='study.card.image'){const image=await cardImage(store,p.setId,p.cardId);return {mimeType:image.mimeType,contentBase64:image.bytes.toString('base64')};}
     let documentIds;
     const preparedMappings=method==='study.review.generate'&&p.rules?.documentHighlighter!==false?await capture.prepareMappings(p):null;
-    const preparedMedia=method==='study.media.import'?await media.prepare(p):null;
+    const preparedMedia=method==='study.media.import'?await getMedia().prepare(p):null;
     if(method==='study.documents.add') {
       const set=M.findSet(await store.load(),p.setId);M.revision(set,p.expectedRevision);
       const paths=listOfStrings(p.paths,'paths');paths.forEach(v=>relative(v));
@@ -134,7 +169,7 @@ function createStudies(store,localReading) {
       else if(method==='study.card.insert'){assert((p.text||'').length<=20000,'INVALID_PARAMS','Card body exceeds 20000 characters.');require('./study-tree.cjs').insert(set,p);}
       else if(method==='study.map.preferences'){const {setId,expectedRevision,...patch}=p;assert(Object.keys(patch).length,'INVALID_PARAMS','Supply a map preference.');set.map={...set.map,tools:{...set.map?.tools,...patch}};}
       else if(require('./study-notebooks.cjs').writes.has(method))await require('./study-notebooks.cjs').request(store,state,set,method,p,rollback);
-      else if(content.writes.has(method))await content.request(media,state,set,method,p,preparedMedia,rollback);
+      else if(content.writes.has(method))await content.request(getMedia(),state,set,method,p,preparedMedia,rollback);
       else if(['study.cards.batch','study.cards.copy','study.cards.organize','study.card.position','study.cards.sort','study.submap.configure','study.submap.open','study.summary.create','study.card.split','study.board.save','study.board.remove','study.board.materialize','study.capture.settings','study.appearance.set'].includes(method))await require('./study-organize.cjs').request(store,state,set,method,p,rollback);
       else if(method==='study.annotation.update') require('./study-navigation.cjs').updateAnnotation(set,p);
       else if(method==='study.card.emphasis.set')require('./study-emphasis.cjs').update(state,set,p);
@@ -148,8 +183,49 @@ function createStudies(store,localReading) {
       else if(method==='study.note.create') {
         assert(set.cards.length<10000,'TOO_LARGE','A study set supports at most 10000 cards.');
         assert((p.text||'').length<=20000,'INVALID_PARAMS','Note exceeds 20000 characters.');
-        const now=new Date().toISOString(),node={id:randomUUID(),kind:'note',title:M.title(p.title),text:p.text||'',note:'',tags:M.tags(p.tags||[]),color:M.color(p.color||'yellow'),source:null,image:null,parentId:null,collapsed:false,createdAt:now,updatedAt:now};
-        if(p.x!==undefined||p.y!==undefined){assert(!p.parentId&&Number.isFinite(p.x)&&Number.isFinite(p.y),'INVALID_PARAMS','Floating placement requires x and y and no parent.');node.position={x:p.x,y:p.y};}if(p.submap)node.submap=true;set.cards.push(node);if(p.parentId)M.move(set,node,p.parentId);require('./mindmap-zones.cjs').attach(set,p.zoneId,node);
+        assert(p.note===undefined||(typeof p.note==='string'&&p.note.length<=20000),'INVALID_PARAMS','Card note exceeds 20000 characters.');
+        const trace=normalizeTrace(p.trace);
+        const now=new Date().toISOString(),node={id:randomUUID(),kind:'note',title:M.title(p.title),text:p.text||'',note:p.note||'',tags:M.tags(p.tags||[]),color:M.color(p.color||'yellow'),source:null,image:null,parentId:null,collapsed:false,createdAt:now,updatedAt:now,...(trace?{trace}:{})};
+        if(p.x!==undefined||p.y!==undefined){assert(!p.parentId&&Number.isFinite(p.x)&&Number.isFinite(p.y),'INVALID_PARAMS','Floating placement requires x and y and no parent.');node.position={x:p.x,y:p.y};}if(p.submap)node.submap=true;set.cards.push(node);if(p.parentId)M.move(set,node,p.parentId);require('./mindmap-zones.cjs').attach(set,p.zoneId,node);set.lastInsertedCard=node.id;
+      } else if(method==='study.notes.batchCreate') {
+        assert(Array.isArray(p.items)&&p.items.length>=1&&p.items.length<=500,'INVALID_PARAMS','items must contain 1–500 note definitions.');
+        assert(set.cards.length+p.items.length<=10000,'TOO_LARGE','A study set supports at most 10000 cards.');
+        const now=new Date().toISOString(),knownIds=new Set(set.cards.map(c=>c.id)),clientIdMap=new Map(),createdNodes=[],zones=require('./mindmap-zones.cjs');
+        for(const raw of p.items){
+          assert(raw&&typeof raw==='object'&&!Array.isArray(raw),'INVALID_PARAMS','Each batch note item must be an object.');
+          for(const k of Object.keys(raw))assert(BATCH_NOTE_KEYS.has(k),'INVALID_PARAMS',`Unknown batch note field: ${k}`);
+          let cid=null;
+          if(raw.clientId!==undefined){
+            assert(typeof raw.clientId==='string'&&raw.clientId.trim()&&Array.from(raw.clientId.trim()).length<=160,'INVALID_PARAMS','clientId must be a non-empty string of at most 160 characters.');
+            cid=raw.clientId.trim();
+            assert(!clientIdMap.has(cid),'INVALID_PARAMS',`Duplicate clientId in batch: ${cid}`);
+          }
+          assert(!(raw.parentClientId!==undefined&&raw.parentClientId!==null&&raw.parentId!==undefined&&raw.parentId!==null),'INVALID_PARAMS','Specify either parentClientId or parentId, not both.');
+          let resolvedParentId=null;
+          if(raw.parentClientId!==undefined&&raw.parentClientId!==null){
+            assert(typeof raw.parentClientId==='string'&&clientIdMap.has(raw.parentClientId.trim()),'INVALID_PARAMS','parentClientId must reference an earlier item clientId in the same batch.');
+            resolvedParentId=clientIdMap.get(raw.parentClientId.trim());
+          }else if(raw.parentId!==undefined&&raw.parentId!==null){
+            assert(typeof raw.parentId==='string'&&knownIds.has(raw.parentId),'NOT_FOUND','Parent card is not in this study set.');
+            resolvedParentId=raw.parentId;
+          }
+          assert(raw.text===undefined||(typeof raw.text==='string'&&raw.text.length<=20000),'INVALID_PARAMS','Note exceeds 20000 characters.');
+          assert(raw.note===undefined||(typeof raw.note==='string'&&raw.note.length<=20000),'INVALID_PARAMS','Card note exceeds 20000 characters.');
+          const trace=normalizeTrace(raw.trace);
+          const id=randomUUID();
+          const node={id,kind:'note',title:M.title(raw.title),text:raw.text||'',note:raw.note||'',tags:M.tags(raw.tags||[]),color:M.color(raw.color||'yellow'),source:null,image:null,parentId:resolvedParentId,collapsed:false,createdAt:now,updatedAt:now,...(trace?{trace}:{})};
+          if(raw.x!==undefined||raw.y!==undefined){
+            assert(!resolvedParentId&&Number.isFinite(raw.x)&&Number.isFinite(raw.y),'INVALID_PARAMS','Floating placement requires x and y and no parent.');
+            node.position={x:raw.x,y:raw.y};
+          }
+          if(raw.submap)node.submap=true;
+          if(raw.zoneId)zones.attach(set,raw.zoneId,node);
+          if(cid)clientIdMap.set(cid,id);
+          knownIds.add(id);
+          createdNodes.push(node);
+        }
+        set.cards=M.order([...set.cards,...createdNodes]);
+        set.lastInsertedCard=createdNodes[0].id;
       } else if(method==='study.link.add') {
         const target=p.toSetId?M.findSet(state,p.toSetId):set;M.card(set,p.from);M.card(target,p.to);assert(target.id!==set.id||p.from!==p.to,'INVALID_PARAMS','Choose two different cards.');
         assert((p.label||'').length<=200,'INVALID_PARAMS','Link label exceeds 200 characters.');set.links??=[];
@@ -197,7 +273,7 @@ function createStudies(store,localReading) {
         } else if(method==='study.card.ink.remove') {
           const stroke=card.ink?.find(s=>s.id===p.strokeId);assert(stroke,'NOT_FOUND','Card stroke not found.');require('./study-advanced.cjs').editable(set,stroke.layerId);card.ink=card.ink.filter(s=>s.id!==p.strokeId);
         } else if(method==='study.card.update') {
-          assert(['title','note','text','editedText','tags','color','collapsed'].some(k=>p[k]!==undefined),'INVALID_PARAMS','Provide a card field to update.');
+          assert(['title','note','text','editedText','tags','color','collapsed','trace'].some(k=>p[k]!==undefined),'INVALID_PARAMS','Provide a card field to update.');
           if(p.title!==undefined){if(card.title!==p.title&&card.mindmap?.runs)delete card.mindmap.runs;card.title=M.title(p.title);}
           if(p.note!==undefined){assert(p.note.length<=20000,'INVALID_PARAMS','Note exceeds 20000 characters.');card.note=p.note;}
           if(p.editedText!==undefined){assert(p.editedText.length<=20000,'INVALID_PARAMS','Edited text exceeds 20000 characters.');card.editedText=p.editedText;}
@@ -205,6 +281,10 @@ function createStudies(store,localReading) {
           if(p.collapsed!==undefined)card.collapsed=p.collapsed;
           if(p.tags!==undefined)card.tags=M.tags(p.tags);
           if(p.text!==undefined){assert(!card.source,'INVALID_PARAMS','Excerpt text is immutable; edit its note instead.');assert(p.text.length<=20000,'INVALID_PARAMS','Text exceeds 20000 characters.');card.text=p.text;}
+          if(p.trace!==undefined){
+            if(p.trace===null)delete card.trace;
+            else{const nextTrace=normalizeTrace(p.trace);if(nextTrace)card.trace=nextTrace;else delete card.trace;}
+          }
           card.updatedAt=new Date().toISOString();
         } else if(method==='study.card.move'){M.move(set,card,p.parentId??null,p.index);if(p.x!==undefined||p.y!==undefined){assert(p.x!==undefined&&p.y!==undefined&&(!card.parentId||M.card(set,card.parentId).submap),'INVALID_PARAMS','Free positions require a root or submap child and both coordinates.');card.position={x:p.x,y:p.y};}else delete card.position;}
         else if(method==='study.card.remove') {
@@ -218,7 +298,7 @@ function createStudies(store,localReading) {
     if(set.deletedAt)return M.summary(set);
     return M.describe(store,state,set);
   }
-  return {request,close:async()=>{await av.close();await Promise.all([capture.close(),media.close(),exports.close()]);},readAsset:async asset=>{
+  return {request,close:async()=>{await Promise.all([_av?_av.close():undefined,capture.close(),_media?_media.close():undefined,_exports?_exports.close():undefined]);},readAsset:async asset=>{
     const attachment=/^study-media\/([0-9a-f-]{36})\/([0-9a-f-]{36})\.(png|wav|mp3|m4a|ogg|webm)$/.exec(asset);
     if(attachment){const result=await require('./study-media.cjs').readMedia(store,attachment[1],attachment[2]);assert(result.metadata.extension===attachment[3],'SCOPE_DENIED','Attachment extension mismatch.');return result;}
     const m=/^study-card\/([0-9a-f-]{36})\/([0-9a-f-]{36})\.png$/.exec(asset);assert(m,'SCOPE_DENIED','Invalid study card asset.');return cardImage(store,m[1],m[2]);

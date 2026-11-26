@@ -2,7 +2,7 @@
 
 This guide separates three things: the schedule definition, its actual execution record, and the content saved by the employee. A green/succeeded engine turn alone does not prove that a report or database record was written.
 
-All automated cases use a new `AGENTS_COMPANY_HOME`, temporary employee workspaces and deterministic engine/provider fixtures. They never create demonstration schedules in the user's company. Screenshots contain only fixture names and content. Plan controls use configurable UI labels while Mission Notebook exposes the integrated Notion-grade workflow canvas.
+All automated cases use a new `AEXUS_BOT_HOME`, temporary employee workspaces and deterministic engine/provider fixtures. They never create demonstration schedules in the user's company. Screenshots contain only fixture names and content. Plan controls use configurable UI labels while Mission Notebook exposes the integrated block-based workflow canvas.
 
 ## A. Sunday project review across time zones
 
@@ -95,6 +95,6 @@ node test/mission-notebook-core-test.mjs
 node test/mission-notebook-ui-test.mjs
 ```
 
-`AGENTS_COMPANY_TEST_APP` selects a built/installed app for UI tests.
+`AEXUS_BOT_TEST_APP` selects a built/installed app for UI tests.
 
 Evidence is written beneath `artifacts/plan-polish/` and `artifacts/mission-notebook/`. The regular Core, UI, scheduler, engine, plugin and Tunnel suites remain independent regression gates. Real SSH/live-host tests require separate authorization and must be reported as skipped when not run.

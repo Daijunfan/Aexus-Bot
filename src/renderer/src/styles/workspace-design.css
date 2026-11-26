@@ -29,10 +29,6 @@
 .message-contact .message-avatar,.message-contact>.group-avatar,.message-contact .message-list-avatar{width:42px;height:42px;border-radius:10px}
 .message-contact>.channel-avatar,.message-contact>.message-native-avatar{width:42px;height:42px}
 .message-contact-wrap .message-row-menu{width:26px;height:26px;top:6px;right:6px;border-radius:6px}
-.message-sidebar-footer{padding:10px 16px;gap:9px;min-height:46px;background:var(--bg-elev)}
-.message-footer-mark{width:26px;height:26px;border-radius:7px;background:var(--bg-alt);border:1px solid var(--border-soft)}
-.message-sidebar-footer strong{font-size:10px;color:var(--fg-dim)}
-.message-sidebar-footer small{color:var(--fg-dim)}
 .message-stage,.message-stage .group-conversation{--thread-width:940px;background:transparent}
 .message-stage .message-thread-header,.group-conversation>.message-thread-header{min-height:56px;margin:20px;padding:8px 16px;border:1px solid color-mix(in srgb,var(--message-accent,var(--accent)) 9%,var(--border-soft));border-radius:20px;background:color-mix(in srgb,var(--bg-elev) 97%,#f2ede6);box-shadow:0 2px 12px #0000000a;gap:10px}
 .message-thread-header .message-header-avatar,.message-thread-header>.group-avatar{width:34px;height:34px;border-radius:9px}
@@ -46,8 +42,6 @@
 .message-conversation .composer-box,.group-compose-box{border-radius:23px;box-shadow:none}
 .message-conversation .composer-box.task-composer{border-radius:23px}
 .message-conversation .composer-box:focus-within,.group-compose-box:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 10%,transparent)}
-.messenger-menu{border-radius:9px;backdrop-filter:none;background:var(--bg-elev);box-shadow:0 8px 28px #00000018}
-.messenger-menu button{border-radius:6px}
 .plan-view{background:linear-gradient(135deg,var(--theme-wash),var(--theme-wash-alt))}
 .plan-view .plan-heading{background:var(--bg-elev);border-radius:20px}
 .plan-view .plan-table{background:var(--bg-elev)}

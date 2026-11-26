@@ -88,7 +88,7 @@ try{
  assert.equal((await rpc('plan.query',{filter:{}})).rows.find(row=>row.id===listener.id).status,'attention')
  note('PASS Core 频道：拒绝已退役的员工发布频道，独立阅读授权、原生发布事件、重投/编辑去重、伪造触发拒绝，以及撤销读取后停止旧委派。')
  const legacy=await rpc('schedule.create',{spec:spec(b)},tokens.get(g.id));await f.stop()
- const statePath=path.join(f.env.AGENTS_COMPANY_HOME,'schedules.json'),state=JSON.parse(fs.readFileSync(statePath,'utf8')),row=state.jobs.find(item=>item.id===legacy.id)
+ const statePath=path.join(f.env.AEXUS_BOT_HOME,'schedules.json'),state=JSON.parse(fs.readFileSync(statePath,'utf8')),row=state.jobs.find(item=>item.id===legacy.id)
  row.action={...row.action,employeeId:peerGovernor.id,viewId:'all'};row.enabled=true;row.nextAt=future();delete row.delegation.schedule;fs.writeFileSync(statePath,JSON.stringify(state))
  await f.start();const migrated=await rpc('schedule.get',{id:legacy.id});assert.equal(migrated.enabled,false);assert.equal(migrated.disabledReason,'authorization_revoked');assert.ok(migrated.delegation.schedule)
  assert.deepEqual(await rpc('terminal.list'),[])

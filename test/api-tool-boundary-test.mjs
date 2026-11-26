@@ -5,8 +5,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-boundary-'))),home=path.join(temp,'state'),previous=process.env.AGENTS_COMPANY_HOME
-fs.mkdirSync(home);process.env.AGENTS_COMPANY_HOME=home;fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-boundary-'))),home=path.join(temp,'state'),previous=process.env.AEXUS_BOT_HOME
+fs.mkdirSync(home);process.env.AEXUS_BOT_HOME=home;fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core
 try{
  fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({sessions:[{id:'secretary',title:'Secretary',engine:'codex',kind:'worker',group:'A',cwd:temp,createdAt:1,initialization:{status:'ready'},managementRole:'secretary'}],groups:['A'],teamRoots:{A:temp},rooms:{}}))
@@ -35,4 +35,4 @@ try{
  request=call('settings.set',{language:'zh-CN'});rejected=assert.rejects(request,/revoked|Invalid|credential/i);approval=await pending();core.revokeAgentCredential('secretary');allow(approval);await rejected
  await assert.rejects(call('settings.get'),/revoked|Invalid|credential/i);assert.equal(fs.existsSync(path.join(home,'agent-access/secretary/token')),false)
  console.log('PASS API boundary: idle/init/awareness denied; raw identity injection and human-only APIs denied; Ask/dontAsk/Plan enforced; changed turn, planning, role, token and abort rechecked before writes; settings unchanged')
-}finally{core?.closeChannels();if(previous===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{core?.closeChannels();if(previous===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}

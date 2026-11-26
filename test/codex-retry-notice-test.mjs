@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
 
 const temp=fs.mkdtempSync(path.resolve('artifacts/codex-retry-'))
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'core')
+process.env.AEXUS_BOT_HOME=path.join(temp,'core')
 const binary=path.join(temp,'codex.cjs'),entry=path.join(temp,'native.cjs')
 fs.writeFileSync(binary,`#!/usr/bin/env node
 const readline=require('node:readline'),send=value=>process.stdout.write(JSON.stringify(value)+'\\n');

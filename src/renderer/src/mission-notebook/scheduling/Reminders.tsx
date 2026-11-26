@@ -6,6 +6,7 @@ import { IconButton, Modal } from '../ui';
 import { dateParts, localTimeZone, zonedDate } from '../../../../shared/mission-notebook/database/dateValue';
 import { reminderDue, reminderTimeZone } from '../../../../shared/mission-notebook/scheduling/engine';
 import type { Reminder } from '../../../../shared/mission-notebook/scheduling/types';
+import { mt, useI18n } from '../i18nCatalog';
 
 export function DateReminderField({
   pageId,
@@ -16,27 +17,28 @@ export function DateReminderField({
   propertyId: string;
   onManage: () => void;
 }) {
-  const { workspace, command, setModal, notify } = useWorkspace();
+  useI18n();
+  const { workspace, runCommand, setModal, notify } = useWorkspace();
   const page = workspace!.pages.find((page) => page.id === pageId)!;
   if (!page) return null;
   const reminder = page.reminders?.find(
     (reminder) => reminder.propertyId === propertyId && !reminder.deletedAt,
   );
   const timed = !!dateParts(page.values[propertyId])?.start.includes('T');
-  const options = timed
+  const options: [string, number, string][] = timed
     ? [
-        ['准时', 0, 'minutes'],
-        ['提前 5 分钟', 5, 'minutes'],
-        ['提前 15 分钟', 15, 'minutes'],
-        ['提前 30 分钟', 30, 'minutes'],
-        ['提前 1 小时', 60, 'minutes'],
-        ['提前 1 天', 1, 'days'],
+        [mt('On time', '准时'), 0, 'minutes'],
+        [mt('5 minutes before', '提前 5 分钟'), 5, 'minutes'],
+        [mt('15 minutes before', '提前 15 分钟'), 15, 'minutes'],
+        [mt('30 minutes before', '提前 30 分钟'), 30, 'minutes'],
+        [mt('1 hour before', '提前 1 小时'), 60, 'minutes'],
+        [mt('1 day before', '提前 1 天'), 1, 'days'],
       ]
     : [
-        ['当天 09:00', 0, 'days'],
-        ['提前 1 天', 1, 'days'],
-        ['提前 2 天', 2, 'days'],
-        ['提前 1 周', 7, 'days'],
+        [mt('Same day at 09:00', '当天 09:00'), 0, 'days'],
+        [mt('1 day before', '提前 1 天'), 1, 'days'],
+        [mt('2 days before', '提前 2 天'), 2, 'days'],
+        [mt('1 week before', '提前 1 周'), 7, 'days'],
       ];
   const defaultZone = dateParts(page.values[propertyId])?.timeZone || localTimeZone();
   const standard =
@@ -49,15 +51,15 @@ export function DateReminderField({
     <div className="date-reminder-field">
       <label>
         <Bell size={14} />
-        <span>提醒</span>
+        <span>{mt('Reminder', '提醒')}</span>
         <AppSelect
-          aria-label="日期提醒"
+          aria-label={mt('Date reminder', '日期提醒')}
           value={
             (standard && options.some(([, n, unit]) => `${unit}:${n}` === value)) || value === 'none'
               ? value
               : 'custom'
           }
-          onChange={(event) => {
+          onChange={async (event) => {
             if (event.target.value === 'custom') {
               onManage();
               setModal({ type: 'reminder', pageId });
@@ -66,7 +68,7 @@ export function DateReminderField({
             try {
               if (event.target.value === 'none') {
                 if (reminder)
-                  command('reminder.update', {
+                  await runCommand('reminder.update', {
                     pageId,
                     reminderId: reminder.id,
                     changes: { enabled: false },
@@ -81,7 +83,7 @@ export function DateReminderField({
                   dayTime: '09:00',
                   timeZone: undefined,
                 };
-                command(reminder ? 'reminder.update' : 'reminder.add', {
+                await runCommand(reminder ? 'reminder.update' : 'reminder.add', {
                   pageId,
                   reminderId: reminder?.id,
                   changes,
@@ -92,23 +94,24 @@ export function DateReminderField({
             }
           }}
         >
-          <option value="none">无</option>
+          <option value="none">{mt('None', '无')}</option>
           {options.map(([name, n, unit]) => (
             <option key={`${unit}:${n}`} value={`${unit}:${n}`}>
               {name}
             </option>
           ))}
-          <option value="custom">自定义…</option>
+          <option value="custom">{mt('Custom…', '自定义…')}</option>
         </AppSelect>
       </label>
       {reminder?.enabled && !reminderDue(page, reminder, workspace!) && (
-        <small>填写日期后生效；模板中的提醒随新页面创建。</small>
+        <small>{mt('Takes effect after a date is filled in; template reminders follow new pages.', '填写日期后生效；模板中的提醒随新页面创建。')}</small>
       )}
     </div>
   );
 }
 export function ReminderDialog() {
-  const { workspace, modal, setModal, command, notify } = useWorkspace();
+  useI18n();
+  const { workspace, modal, setModal, runCommand, notify } = useWorkspace();
   const page = workspace!.pages.find((page) => page.id === modal?.pageId)!;
   const columns =
     workspace!.pages
@@ -131,9 +134,9 @@ export function ReminderDialog() {
     [deleted, setDeleted] = useState(false);
   if (!page) return null;
   const update = (value: Partial<typeof draft>) => setDraft({ ...draft, ...value });
-  const action = (method: string, params: Record<string, unknown>) => {
+  const action = async (method: string, params: Record<string, unknown>) => {
     try {
-      return command(method, { pageId: page.id, ...params });
+      return await runCommand(method, { pageId: page.id, ...params });
     } catch (error) {
       notify(String(error));
       return null;
@@ -159,7 +162,7 @@ export function ReminderDialog() {
   };
   return (
     <Modal
-      title={`提醒 · ${page.title || '无标题'}`}
+      title={mt(`Reminders · ${page.title || 'Untitled'}`, `提醒 · ${page.title || '无标题'}`)}
       onClose={() => setModal(null)}
       className="reminder-dialog"
     >
@@ -174,16 +177,16 @@ export function ReminderDialog() {
                 <div className="reminder-row" key={reminder.id}>
                   <Bell size={15} />
                   <div>
-                    <strong>{reminder.text || '页面提醒'}</strong>
+                    <strong>{reminder.text || mt('Page reminder', '页面提醒')}</strong>
                     <small>
                       {reminder.propertyId
-                        ? `跟随「${columns.find((column) => column.id === reminder.propertyId)?.name || '已移除的属性'}」`
-                        : '固定时间'}{' '}
+                        ? mt(`Follows "${columns.find((column) => column.id === reminder.propertyId)?.name || 'Removed property'}"`, `跟随「${columns.find((column) => column.id === reminder.propertyId)?.name || '已移除的属性'}」`)
+                        : mt('Fixed time', '固定时间')}{' '}
                       ·{' '}
                       {!reminder.enabled
-                        ? '已停用'
+                        ? mt('Disabled', '已停用')
                         : runtime?.key === due && runtime.deliveredAt
-                          ? '已提醒'
+                          ? mt('Delivered', '已提醒')
                           : due
                             ? zonedDate(
                                 (runtime?.key === due && runtime.snoozedUntil) || due,
@@ -194,13 +197,13 @@ export function ReminderDialog() {
                                 .replace('T', ' ') +
                               ' ' +
                               reminderTimeZone(page, reminder)
-                            : '等待日期'}
+                            : mt('Waiting for a date', '等待日期')}
                     </small>
                   </div>
                   {reminder.deletedAt ? (
                     <IconButton
-                      label="恢复提醒"
-                      onClick={() => action('reminder.restore', { reminderId: reminder.id })}
+                      label={mt('Restore reminder', '恢复提醒')}
+                      onClick={() => void action('reminder.restore', { reminderId: reminder.id })}
                     >
                       <RotateCcw size={14} />
                     </IconButton>
@@ -208,25 +211,25 @@ export function ReminderDialog() {
                     <>
                       <input
                         type="checkbox"
-                        aria-label={`启用 ${reminder.text || '页面提醒'}`}
+                        aria-label={mt(`Enable ${reminder.text || 'page reminder'}`, `启用 ${reminder.text || '页面提醒'}`)}
                         checked={reminder.enabled}
                         onChange={(event) =>
-                          action('reminder.update', {
+                          void action('reminder.update', {
                             reminderId: reminder.id,
                             changes: { enabled: event.target.checked },
                           })
                         }
                       />
-                      <IconButton label="编辑提醒" onClick={() => edit(reminder)}>
+                      <IconButton label={mt('Edit reminder', '编辑提醒')} onClick={() => edit(reminder)}>
                         <Pencil size={14} />
                       </IconButton>
                       <IconButton
-                        label="删除提醒"
-                        onClick={() => {
-                          if (action('reminder.delete', { reminderId: reminder.id }))
-                            notify('提醒已删除', () =>
-                              action('reminder.restore', { reminderId: reminder.id }),
-                            );
+                        label={mt('Delete reminder', '删除提醒')}
+                        onClick={async () => {
+                          if (await action('reminder.delete', { reminderId: reminder.id }))
+                            notify(mt('Reminder deleted', '提醒已删除'), () => {
+                              void action('reminder.restore', { reminderId: reminder.id });
+                            });
                         }}
                       >
                         <Trash2 size={14} />
@@ -238,11 +241,11 @@ export function ReminderDialog() {
             })}
         </div>
         <button className="text-button" onClick={() => setDeleted(!deleted)}>
-          {deleted ? '查看当前提醒' : '查看已删除提醒'}
+          {deleted ? mt('View current reminders', '查看当前提醒') : mt('View deleted reminders', '查看已删除提醒')}
         </button>
         <form
           className="reminder-form"
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
             const changes = {
               ...(editing ? {} : { enabled: true }),
@@ -257,27 +260,27 @@ export function ReminderDialog() {
                     dayTime: draft.dayTime,
                   }),
             };
-            if (action(editing ? 'reminder.update' : 'reminder.add', { reminderId: editing, changes })) {
+            if (await action(editing ? 'reminder.update' : 'reminder.add', { reminderId: editing, changes })) {
               setEditing(null);
               setDraft(fresh());
-              notify('提醒已保存');
+              notify(mt('Reminder saved', '提醒已保存'));
             }
           }}
         >
-          <h4>{editing ? '编辑提醒' : '添加提醒'}</h4>
+          <h4>{editing ? mt('Edit reminder', '编辑提醒') : mt('Add reminder', '添加提醒')}</h4>
           <label className="field-label">
-            提醒内容
+            {mt('Reminder text', '提醒内容')}
             <input
-              aria-label="提醒内容"
+              aria-label={mt('Reminder text', '提醒内容')}
               value={draft.text}
-              placeholder="该查看这页笔记了"
+              placeholder={mt('Time to look at this note', '该查看这页笔记了')}
               onChange={(event) => update({ text: event.target.value })}
             />
           </label>
           <label className="field-label">
-            提醒方式
+            {mt('Reminder type', '提醒方式')}
             <AppSelect
-              aria-label="提醒方式"
+              aria-label={mt('Reminder type', '提醒方式')}
               value={draft.mode}
               onChange={(event) =>
                 update({
@@ -286,16 +289,16 @@ export function ReminderDialog() {
                 })
               }
             >
-              <option value="at">固定时间</option>
-              {!!columns.length && <option value="property">跟随日期属性</option>}
+              <option value="at">{mt('Fixed time', '固定时间')}</option>
+              {!!columns.length && <option value="property">{mt('Follow a date property', '跟随日期属性')}</option>}
             </AppSelect>
           </label>
           {draft.mode === 'at' ? (
             <label className="field-label">
-              提醒时间
+              {mt('Reminder time', '提醒时间')}
               <input
                 type="datetime-local"
-                aria-label="提醒时间"
+                aria-label={mt('Reminder time', '提醒时间')}
                 required
                 value={draft.at}
                 onChange={(event) => update({ at: event.target.value })}
@@ -304,9 +307,9 @@ export function ReminderDialog() {
           ) : (
             <>
               <label className="field-label">
-                日期属性
+                {mt('Date property', '日期属性')}
                 <AppSelect
-                  aria-label="提醒日期属性"
+                  aria-label={mt('Reminder date property', '提醒日期属性')}
                   value={draft.propertyId}
                   onChange={(event) => update({ propertyId: event.target.value })}
                 >
@@ -319,46 +322,46 @@ export function ReminderDialog() {
               </label>
               <div className="schedule-field-row">
                 <label className="field-label">
-                  提前量
+                  {mt('Lead time', '提前量')}
                   <input
                     type="number"
-                    aria-label="提醒提前量"
+                    aria-label={mt('Reminder lead time', '提醒提前量')}
                     value={draft.offset}
                     onChange={(event) => update({ offset: Number(event.target.value) })}
                   />
                 </label>
                 <label className="field-label">
-                  单位
+                  {mt('Unit', '单位')}
                   <AppSelect
-                    aria-label="提醒提前单位"
+                    aria-label={mt('Reminder lead unit', '提醒提前单位')}
                     value={draft.unit}
                     onChange={(event) => update({ unit: event.target.value })}
                   >
-                    <option value="minutes">分钟</option>
-                    <option value="days">日历天</option>
+                    <option value="minutes">{mt('Minutes', '分钟')}</option>
+                    <option value="days">{mt('Calendar days', '日历天')}</option>
                   </AppSelect>
                 </label>
               </div>
               <label className="field-label">
-                未包含时间时
+                {mt('When no time is set', '未包含时间时')}
                 <input
                   type="time"
-                  aria-label="全天提醒时间"
+                  aria-label={mt('All-day reminder time', '全天提醒时间')}
                   value={draft.dayTime}
                   onChange={(event) => update({ dayTime: event.target.value })}
                 />
-                <small>负的提前量表示日期之后。</small>
+                <small>{mt('A negative lead time means after the date.', '负的提前量表示日期之后。')}</small>
               </label>
             </>
           )}
           <label className="field-label">
-            时区
+            {mt('Time zone', '时区')}
             <AppSelect
-              aria-label="提醒时区"
+              aria-label={mt('Reminder time zone', '提醒时区')}
               value={draft.timeZone}
               onChange={(event) => update({ timeZone: event.target.value })}
             >
-              {draft.mode === 'property' && <option value="">跟随日期属性</option>}
+              {draft.mode === 'property' && <option value="">{mt('Follow the date property', '跟随日期属性')}</option>}
               {[...new Set([draft.timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])]
                 .filter(Boolean)
                 .map((zone) => (
@@ -378,10 +381,10 @@ export function ReminderDialog() {
                   setDraft(fresh());
                 }}
               >
-                取消编辑
+                {mt('Cancel edit', '取消编辑')}
               </button>
             )}
-            <button className="primary-button">保存提醒</button>
+            <button className="primary-button">{mt('Save reminder', '保存提醒')}</button>
           </div>
         </form>
       </div>

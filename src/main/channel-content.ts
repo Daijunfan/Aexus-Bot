@@ -3,14 +3,17 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {APP_HOME} from '../shared/protocol'
 import {db,one,all,run,changed,mediaDirectory,transaction,archiveSources,archiveAvatars,canonicalChannelId,type Row} from './channel-store'
-import {CHANNEL_CONTENT_KEYS,contentChanges,acknowledgeContent,hydrateContent,markChannelContent,purgeUnsavedDiskContent,persistSavedPost,persistSavedChannelMessage,forgetCachedPosts,readPersistedReads} from './channel-persistence'
+import {CHANNEL_CONTENT_KEYS,contentChanges,hasContentChanges,acknowledgeContent,hydrateContent,markChannelContent,purgeUnsavedDiskContent,persistSavedPost,persistSavedChannelMessage,forgetCachedPosts,readPersistedReads} from './channel-persistence'
+import {clearEphemeralChannelEntryAccess,ephemeralProtectedPostIds} from './channel-content-policy'
 import {channelStorageSettings,channelStorageRpc} from './channel-storage-transport'
 import {readJson} from './atomic-file'
 
 const bytes=new Map<string,{data:Buffer;mimeType:string}>(),pendingAssets=new Map<string,{data:Buffer;mimeType:string}>()
 let routeKey=''
 let byteCount=0,ready:Promise<void>|undefined,hydrated=false,flushing:Promise<void>|undefined,lastError='',summaryAt=0,summaryPending:Promise<void>|undefined
-const LIMIT=32*1024*1024,touched=new Map<string,number>(),imageRequests=new Map<string,Promise<{data:Buffer;mimeType:string}>>(),postRequests=new Map<string,Promise<void>>()
+const LIMIT=32*1024*1024,ABSENT_TTL_MS=60000,touched=new Map<string,number>(),absentPosts=new Map<string,number>(),imageRequests=new Map<string,Promise<{data:Buffer;mimeType:string}>>(),postRequests=new Map<string,Promise<void>>()
+export function clearAbsentChannelPost(id:string){absentPosts.delete(id)}
+function markAbsentChannelPost(id:string,now=Date.now()){if(absentPosts.size>=4096)absentPosts.delete(absentPosts.keys().next().value!);absentPosts.set(id,now)}
 export const channelContentStatus=()=>({ready:hydrated,error:lastError||undefined,memoryBytes:byteCount,cachedPosts:Number(one('SELECT COUNT(*) n FROM posts')?.n??0),textBytes:Number(one('SELECT COALESCE(SUM(length(CAST(body AS BLOB))+length(CAST(title AS BLOB))),0) n FROM posts')?.n??0),rssBytes:process.memoryUsage().rss,policy:'memory-unless-saved',retentionDays:null,platformCapacityBytes:{telegram:1e12,x:1e12,youtube:1e12,zhihu:1e12,linkedin:1e12,reddit:1e12}})
 export function channelAsset(id:string){const value=bytes.get(id);if(value){bytes.delete(id);bytes.set(id,value)}return value}
 export function cacheChannelAsset(id:string,data:Buffer,mimeType:string,pending=false){
@@ -25,7 +28,7 @@ function unwire(row:Row){return Object.fromEntries(Object.entries(row).map(([key
 async function flushRows(){
  if(!channelStorageSettings())return
  for(const [id,asset] of pendingAssets){const linked=await channelStorageRpc<{missing:string[]}>('assets-import',{assets:[{id,sha256:createHash('sha256').update(asset.data).digest('hex'),bytes:asset.data.length,mimeType:asset.mimeType}]});if(linked.missing.length)await channelStorageRpc('asset-put',{id,data:asset.data.toString('base64'),mimeType:asset.mimeType});if(pendingAssets.get(id)===asset)pendingAssets.delete(id)}
- for(;;){const pending=contentChanges(db()).slice(0,100);if(!pending.length)return
+ for(;;){const pending=contentChanges(db(),100);if(!pending.length)return
   const receipt=await channelStorageRpc<{evicted?:string[]}>('write',{changes:pending.map(value=>({...value,row:value.row?wire(value.row):null}))})
   acknowledgeContent(db(),pending)
   if(receipt.evicted?.length){forgetCachedPosts(db(),receipt.evicted);changed('posts',{postIds:receipt.evicted})}
@@ -34,7 +37,7 @@ async function flushRows(){
 }
 export async function flushChannelContent(){
  if(!channelStorageSettings())return
- do{await(flushing??=(async()=>{try{await flushRows();lastError=''}catch(error){lastError=(error as Error).message;throw error}})().finally(()=>{flushing=undefined}))}while(pendingAssets.size||contentChanges(db()).length)
+ do{await(flushing??=(async()=>{try{await flushRows();lastError=''}catch(error){lastError=(error as Error).message;throw error}})().finally(()=>{flushing=undefined}))}while(pendingAssets.size||hasContentChanges(db()))
  trimChannelContent()
 }
 export function ensureChannelContent(){
@@ -95,11 +98,21 @@ export async function beforeChannelRequest(command:string,args:Record<string,any
  const id=args.postId??(typeof args.entryId==='string'&&args.entryId.startsWith('np_')?args.entryId:undefined)??(typeof args.id==='string'&&args.id.startsWith('np_')?args.id:undefined)
  if(id)await loadChannelPost(id)
  if(['channel.publish','channel.media-put','channel.media-register'].includes(command)&&args.sourceId&&args.externalId){const id='np_'+createHash('sha256').update(JSON.stringify([args.sourceId,args.externalId])).digest('hex');await loadChannelPost(id)}
+ if(command==='channel.publish-batch'&&Array.isArray(args.items)){
+  const ids:string[]=[]
+  for(const entry of args.items){
+   const post=entry?.post
+   if(post&&typeof post.sourceId==='string'&&typeof post.externalId==='string'){
+    ids.push('np_'+createHash('sha256').update(JSON.stringify([post.sourceId.trim(),post.externalId.trim()])).digest('hex'))
+   }
+  }
+  if(ids.length)await loadChannelPosts(ids)
+ }
  if(command==='channel.source-image')await loadChannelSourceAvatar(args.sourceId)
  if(typeof args.entryId==='string'&&args.entryId.startsWith('cm_'))await loadChannelMessage(args.id,args.entryId)
  if(command==='channel.history'){const page=await channelStorageRpc<any>('history-page',{id:args.id,before:args.before,around:args.around,limit:args.limit??100});acceptArchiveRows(page)}
 }
-export function resetChannelContent(){ready=undefined;hydrated=false;lastError='';bytes.clear();pendingAssets.clear();byteCount=0;summaryAt=0;archiveSources.clear();archiveAvatars.clear();touched.clear()}
+export function resetChannelContent(){ready=undefined;hydrated=false;lastError='';bytes.clear();pendingAssets.clear();byteCount=0;summaryAt=0;archiveSources.clear();archiveAvatars.clear();touched.clear();absentPosts.clear();clearEphemeralChannelEntryAccess()}
 
 export function invalidateChannelSummaries(){summaryAt=0}
 export async function refreshChannelSummaries(force=false){
@@ -111,15 +124,40 @@ export async function refreshChannelSummaries(force=false){
 }
 function acceptArchiveRows(value:{rows:{table:string;row:Row}[];readStates?:Row[]}){
  hydrateContent(db(),value.rows.map(value=>({...value,row:unwire(value.row)})))
- for(const item of value.rows)if(item.table==='posts')touched.set(item.row.id,Date.now())
+ for(const item of value.rows)if(item.table==='posts'){absentPosts.delete(String(item.row.id));touched.set(item.row.id,Date.now())}
  if(value.readStates?.length)transaction(()=>{for(const row of value.readStates!)run('INSERT INTO channel_user_reads VALUES(?,?) ON CONFLICT(entry_id) DO UPDATE SET read_at=excluded.read_at',row.entry_id,row.read_at)})
 }
 export async function channelArchivePage(args:Record<string,any>){await ensureChannelContent();const page=await channelStorageRpc<any>('posts-page',args);acceptArchiveRows(page);trimChannelContent(new Set(page.postIds));return page as {postIds:string[];total:number;nextCursor:string|null}}
 export async function channelArchiveTimeline(args:Record<string,any>){await ensureChannelContent();const page=await channelStorageRpc<any>('timeline-page',args);acceptArchiveRows(page);trimChannelContent(new Set(page.postIds));return page}
 export async function loadChannelPost(id:string){
  if(!channelStorageSettings())return
- if(one('SELECT id FROM posts WHERE id=?',id)){touched.set(id,Date.now());return}
- let request=postRequests.get(id);if(!request){request=channelStorageRpc<any>('post-get',{id}).then(page=>{acceptArchiveRows(page);trimChannelContent(new Set([id]))}).finally(()=>postRequests.delete(id));postRequests.set(id,request)}await request
+ if(one('SELECT id FROM posts WHERE id=?',id)){absentPosts.delete(id);touched.set(id,Date.now());return}
+ const checkedAt=absentPosts.get(id)
+ if(checkedAt!==undefined&&Date.now()-checkedAt<ABSENT_TTL_MS)return
+ let request=postRequests.get(id);if(!request){request=channelStorageRpc<any>('post-get',{id}).then(page=>{acceptArchiveRows(page);if(!one('SELECT id FROM posts WHERE id=?',id))markAbsentChannelPost(id);trimChannelContent(new Set([id]))}).finally(()=>postRequests.delete(id));postRequests.set(id,request)}await request
+}
+export async function loadChannelPosts(ids:string[]){
+ if(!channelStorageSettings()||!ids.length)return
+ const now=Date.now(),needed:string[]=[]
+ for(const id of new Set(ids)){
+  if(one('SELECT id FROM posts WHERE id=?',id)){absentPosts.delete(id);touched.set(id,now);continue}
+  const checkedAt=absentPosts.get(id)
+  if(checkedAt!==undefined&&now-checkedAt<ABSENT_TTL_MS)continue
+  needed.push(id)
+ }
+ if(!needed.length)return
+ for(let offset=0;offset<needed.length;offset+=100){
+  const slice=needed.slice(offset,offset+100)
+  try{
+   const page=await channelStorageRpc<any>('posts-get',{ids:slice})
+   acceptArchiveRows(page)
+   for(const id of slice)if(!one('SELECT id FROM posts WHERE id=?',id))markAbsentChannelPost(id)
+   trimChannelContent(new Set(slice))
+  }catch(error){
+   if(String((error as Error).message).includes('Unsupported archive query')){await Promise.all(slice.map(id=>loadChannelPost(id)));continue}
+   throw error
+  }
+ }
 }
 export async function loadChannelMessage(channelId:string,id:string){if(!channelStorageSettings()||one('SELECT 1 FROM channel_messages WHERE id=?',id))return;const page=await channelStorageRpc<any>('history-page',{id:channelId,around:id,limit:1});acceptArchiveRows(page)}
 export async function loadChannelSourceAvatar(sourceId:string){
@@ -130,8 +168,9 @@ export async function loadChannelSourceAvatar(sourceId:string){
 }
 export function trimChannelContent(protectedIds=new Set<string>()){
  if(!one("SELECT 1 FROM metadata WHERE key='content_memory_migrated'"))return
+ const pinned=ephemeralProtectedPostIds()
  const rows=all('SELECT id,COALESCE(length(CAST(body AS BLOB)),0)+COALESCE(length(CAST(title AS BLOB)),0)+500 AS bytes FROM posts');let bytes=rows.reduce((n,row)=>n+row.bytes,0),count=rows.length
  const drop:string[]=[]
- for(const row of rows.sort((a,b)=>(touched.get(a.id)??0)-(touched.get(b.id)??0))){if(count<=384&&bytes<=8*1024*1024)break;if(protectedIds.has(row.id))continue;drop.push(row.id);touched.delete(row.id);bytes-=row.bytes;count--}
+ for(const row of rows.sort((a,b)=>(touched.get(a.id)??0)-(touched.get(b.id)??0))){if(count<=384&&bytes<=8*1024*1024)break;if(protectedIds.has(row.id)||pinned.has(row.id))continue;drop.push(row.id);touched.delete(row.id);bytes-=row.bytes;count--}
  forgetCachedPosts(db(),drop)
 }

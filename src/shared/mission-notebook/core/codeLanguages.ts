@@ -1,5 +1,5 @@
 /** Language IDs shared by persistence, the editor menu and local highlighting. */
-export const codeLanguages = ['text', 'javascript', 'typescript', 'python', 'json', 'html', 'css', 'shellscript', 'sql', 'swift', 'rust', 'go', 'yaml', 'markdown'] as const;
+export const codeLanguages = ['text', 'javascript', 'typescript', 'python', 'json', 'html', 'css', 'shellscript', 'sql', 'swift', 'rust', 'go', 'yaml', 'markdown', 'mermaid'] as const;
 export const codeLanguageAliases: Record<string, string> = {
   js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript',
   py: 'python', sh: 'shellscript', bash: 'shellscript', zsh: 'shellscript', shell: 'shellscript',

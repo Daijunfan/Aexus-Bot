@@ -3,7 +3,7 @@ import {SnapshotEncoder,snapshotCommand} from '../../shared/snapshot-wire'
 import {apiReadOnly} from '../../shared/api-effects'
 import {mediaResponse} from '../media-response'
 import {mediaAvailable,closeMedia} from '../media'
-import {Readable as NodeReadable} from 'node:stream'
+import {Readable as NodeReadable,pipeline} from 'node:stream'
 import {rendererDirectory} from '../resources'
 import http from 'node:http'
 import net from 'node:net'
@@ -18,7 +18,7 @@ import {withCaller,requestContext} from '../request-context'
 import {getView} from '../presentation'
 import {managementActivity} from '../management-activity'
 import {pluginWindows,setPluginWindowDriver} from '../plugins/windows'
-import {readerSessions} from '../library-reader'
+import {readerSessions,readLibraryReaderAsset,statLibraryReaderAsset} from '../library-reader'
 import {runtimeInfo} from '../platform'
 import {createWebAuth,type WebSession} from './auth'
 import {readMissionNotebookAsset} from '../mission-notebook'
@@ -28,7 +28,7 @@ import {APP_HOME,SOCKET_PATH,type Request} from '../../shared/protocol'
 import type {RequestContext} from '../../shared/management'
 
 type Options={host?:string;port?:number;publicUrl?:string;allowInsecure?:boolean;renderer?:string}
-const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.ico':'image/x-icon'}
+const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.bcmap':'application/octet-stream','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.ico':'image/x-icon'}
 const failure=(message:string,status=400,code='BAD_REQUEST')=>Object.assign(Error(message),{status,code})
 async function body(req:http.IncomingMessage,limit=16*1024*1024){
   if(!req.headers['content-type']?.startsWith('application/json'))throw failure('Content-Type must be application/json',415)
@@ -108,7 +108,7 @@ export async function startWebServer(options:Options={}){
     }
   })
 
-  setViewGuard(async (nextKind,nextMissionTab)=>{if(requestContext().clientId&&peers.has(requestContext().clientId!))await ask('flush',{nextKind,nextMissionTab})})
+  setViewGuard(async (nextKind)=>{if(requestContext().clientId&&peers.has(requestContext().clientId!))await ask('flush',{nextKind})})
   const server=http.createServer(async(req,res)=>{
     res.setHeader('referrer-policy','no-referrer')
     try{
@@ -149,10 +149,69 @@ export async function startWebServer(options:Options={}){
       checkOrigin(req,req.method==='POST'&&!req.headers.authorization)
       if(url.pathname==='/api/login'&&req.method==='POST'){const data=await body(req,4096);json(res,{ok:true,data:auth.login(req,res,data.token)});return}
       if(url.pathname==='/api/bootstrap'&&req.method==='GET'){const session=auth.session(req);json(res,{ok:true,data:{csrf:session.csrf,expires:session.expires,server:runtimeInfo()}});return}
-      if(url.pathname==='/api/health'){json(res,{ok:true,data:{service:'agents-company',apiVersion:1}});return}
+      if(url.pathname==='/api/health'){json(res,{ok:true,data:{service:'aexus-bot',apiVersion:1}});return}
       if(url.pathname.startsWith('/api/')){
         const requestId=String(req.headers['x-request-id']??randomUUID())
         if(!/^[\w-]{1,100}$/.test(requestId))throw failure('Invalid request ID')
+        if((url.pathname.startsWith('/api/notebook-asset/')||url.pathname.startsWith('/api/reader-asset/'))&&['GET','HEAD'].includes(req.method??'')){
+          const assetPrincipal=req.headers.authorization?auth.context(req,requestId).context.principal:(auth.session(req),{kind:'operator' as const})
+          if(!isAppAdministrator(assetPrincipal))throw failure('Only the user or Secretary may read workspace assets',403)
+          if(url.pathname.startsWith('/api/notebook-asset/')){
+            const rel=url.pathname.slice('/api/notebook-asset/'.length).replace(/^\/+/,'')
+            if(!rel)throw failure('Missing asset path',404)
+            try{
+              const asset=await readMissionNotebookAsset(rel)
+              res.writeHead(200,{'content-type':asset.mimeType,'content-length':String(asset.bytes.length),'cache-control':'private, max-age=3600','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin'})
+              if(req.method==='HEAD')res.end();else res.end(asset.bytes)
+            }catch{
+              throw failure('Notebook asset not found',404)
+            }
+            return
+          }
+          const rel=url.pathname.slice('/api/reader-asset/'.length).replace(/^\/+/,'')
+          if(!rel)throw failure('Missing asset path',404)
+          const ws=url.searchParams.get('workspace')||undefined
+          try{
+            const statInfo=await statLibraryReaderAsset(ws,rel)
+            if(statInfo?.filePath){
+              const size=statInfo.size
+              const baseHeaders:Record<string,string>={
+                'content-type':statInfo.mimeType,
+                'accept-ranges':'bytes',
+                'x-total-bytes':String(size),
+                'access-control-expose-headers':'Accept-Ranges, Content-Range, Content-Length, X-Total-Bytes',
+                'cache-control':'private, max-age=300',
+                'x-content-type-options':'nosniff',
+                'cross-origin-resource-policy':'same-origin',
+              }
+              const queryRange=url.searchParams.get('range')
+              const rangeHeader=req.headers.range ?? (queryRange ? `bytes=${queryRange}` : undefined)
+              if(rangeHeader && /^bytes=/i.test(rangeHeader) && size>0){
+                const spec=rangeHeader.replace(/^bytes=/i,'').split(',')[0].trim()
+                const [startStr,endStr]=spec.split('-')
+                let start=startStr?Number.parseInt(startStr,10):NaN
+                let end=endStr?Number.parseInt(endStr,10):size-1
+                if(Number.isNaN(start)&&!Number.isNaN(end)){start=Math.max(0,size-end);end=size-1}
+                if(Number.isNaN(start)||Number.isNaN(end)||start<0||start>=size||end<start){
+                  res.writeHead(416,{...baseHeaders,'content-range':`bytes */${size}`});res.end();return
+                }
+                end=Math.min(end,size-1)
+                res.writeHead(206,{...baseHeaders,'content-range':`bytes ${start}-${end}/${size}`,'content-length':String(end-start+1)})
+                if(req.method==='HEAD'){res.end();return}
+                pipeline(fs.createReadStream(statInfo.filePath,{start,end}),res,()=>{res.destroy()});return
+              }
+              res.writeHead(200,{...baseHeaders,'content-length':String(size)})
+              if(req.method==='HEAD'){res.end();return}
+              pipeline(fs.createReadStream(statInfo.filePath),res,()=>{res.destroy()});return
+            }
+            const asset=await readLibraryReaderAsset(ws,rel)
+            res.writeHead(200,{'content-type':asset.mimeType,'content-length':String(asset.bytes.length),'cache-control':'private, max-age=300','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin'})
+            if(req.method==='HEAD')res.end();else res.end(asset.bytes)
+          }catch{
+            throw failure('Reader asset not found',404)
+          }
+          return
+        }
         if((url.pathname==='/api/download'||url.pathname.startsWith('/api/media/'))&&['GET','HEAD'].includes(req.method??''))req.headers['x-agents-client']=url.searchParams.get('client')??''
         const current=auth.context(req,requestId)
         if(url.pathname.startsWith('/api/media/')){
@@ -164,20 +223,6 @@ export async function startWebServer(options:Options={}){
           if(!response.body){res.end();return}
           const source=NodeReadable.fromWeb(response.body as any);trackStream(res,valid,()=>{source.destroy();res.end()});pipeAuthorized(source,res,valid);return
         }
-        if(url.pathname.startsWith('/api/notebook-asset/')){
-          if(!isAppAdministrator(current.context.principal))throw failure('Only the user or Secretary may read notebook assets',403)
-          if(!['GET','HEAD'].includes(req.method??''))throw failure('Method not allowed',405)
-          const rel=url.pathname.slice('/api/notebook-asset/'.length)
-          if(!rel)throw failure('Missing asset path',404)
-          try{
-            const asset=await readMissionNotebookAsset(rel)
-            res.writeHead(200,{'content-type':asset.mimeType,'content-length':String(asset.bytes.length),'cache-control':'private, max-age=3600','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin'})
-            if(req.method==='HEAD')res.end();else res.end(asset.bytes)
-          }catch{
-            throw failure('Notebook asset not found',404)
-          }
-          return
-        }
         if(url.pathname==='/api/download'&&req.method==='GET'){
           if(!isAppAdministrator(current.context.principal))throw failure('Only the user may download a file',403)
           let from:any;try{from=JSON.parse(url.searchParams.get('from')??'null')}catch{throw failure('Invalid download source')}
@@ -185,15 +230,16 @@ export async function startWebServer(options:Options={}){
           const name=info.name??(String(from?.path??'download').split(/[\\/]/).pop()||'download')
           res.writeHead(200,{'content-type':'application/octet-stream','content-length':String(info.bytes),'cache-control':'no-store','content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(name),'x-content-type-options':'nosniff'})
           let stopped=false;res.on('close',()=>{stopped=true})
-          for(let offset=0;offset<info.bytes&&!stopped;){
+          for(let offset=0;offset<info.bytes&&!stopped&&!res.destroyed;){
             if(current.session&&!auth.valid(current.session))throw failure('Login expired during download',401)
             const chunk=await handleRequest({cmd:'transfer.download-chunk',args:{from,offset,modifiedAt:info.modifiedAt}},current.context)
+            if(stopped||res.destroyed)return
             const bytes=Buffer.from(chunk.data,'base64')
             if(!bytes.length)throw Error('File ended before the advertised size')
             offset+=bytes.length
-            if(!res.write(bytes))await new Promise<void>(resolve=>{const done=()=>{res.off('drain',done);res.off('close',done);resolve()};res.once('drain',done);res.once('close',done)})
+            if(!res.write(bytes)&&!stopped&&!res.destroyed)await new Promise<void>(resolve=>{const done=()=>{res.off('drain',done);res.off('close',done);resolve()};res.once('drain',done);res.once('close',done)})
           }
-          res.end();return
+          if(!res.destroyed)res.end();return
         }
 
         if(url.pathname==='/api/logout'&&req.method==='POST'){
@@ -246,21 +292,47 @@ export async function startWebServer(options:Options={}){
       if(!actual.startsWith(base+path.sep))throw failure('Resource outside renderer',403)
       const isNotebookFrame=actual===path.join(base,'mission-notebook.html')
       const csp=isNotebookFrame
-        ?"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
-        :"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+        ?"default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+        :"default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
       res.writeHead(200,{'content-type':mime[path.extname(file)]??'application/octet-stream','cache-control':file.endsWith('index.html')||isNotebookFrame?'no-cache':'public, max-age=3600','x-content-type-options':'nosniff','content-security-policy':csp})
-      if(req.method==='HEAD')res.end();else fs.createReadStream(file).pipe(res)
+      if(req.method==='HEAD')res.end();else pipeline(fs.createReadStream(file),res,()=>res.destroy())
     }catch(error){if(!res.headersSent)json(res,{ok:false,error:(error as Error).message,code:(error as any).code??'REQUEST_FAILED'},(error as any).status??400);else res.destroy()}
   })
   server.requestTimeout=30000;server.headersTimeout=10000
   server.on('connection',socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket))})
   const wss=new WebSocketServer({noServer:true,maxPayload:2*1024*1024})
+  const WS_COALESCE_MS=50
+  const WS_RING_CAPACITY=512
+  const WS_SOFT_BACKPRESSURE_BYTES=2*1024*1024
+  const WS_HARD_BACKPRESSURE_BYTES=16*1024*1024
+  let eventSeq=0
+  const recentEvents:Array<{seq:number;clientId?:string;channel:string;payload:any}>=[]
+  const stopEventRing=onCoreEvent(event=>{
+    eventSeq++
+    recentEvents.push({seq:eventSeq,clientId:event.clientId,channel:event.channel,payload:event.payload})
+    if(recentEvents.length>WS_RING_CAPACITY)recentEvents.splice(0,recentEvents.length-WS_RING_CAPACITY)
+  })
+  const projectWsEvent=(event:{channel:string;payload:any},id:string,session:WebSession)=>{
+    const payload=event.channel==='store:changed'?{revision:event.payload?.revision,changes:event.payload?.changes}:event.channel==='plugin:windows'?projectPluginView(event.payload?.filter((v:any)=>(v.clientId??'desktop')===id)??[],session):['session:message','session:codex','session:agent'].includes(event.channel)?{sessionId:event.payload?.sessionId,cardId:event.payload?.cardId}:event.payload
+    return {channel:event.channel,payload}
+  }
+  const coalesceKey=(channel:string,payload:any):string|null=>{
+    if(channel==='store:changed'||channel==='view:changed'||channel==='management:activity'||channel==='plugin:windows')return channel
+    if(channel==='session:patch'&&payload?.sessionId)return 'session:patch:'+payload.sessionId
+    if((channel==='session:message'||channel==='session:codex'||channel==='session:agent')&&payload?.sessionId)return channel+':'+payload.sessionId
+    if(channel==='terminal:data'&&payload?.id)return 'terminal:data:'+payload.id
+    return null
+  }
+  const isSheddableChannel=(channel:string)=>channel==='session:message'||channel==='session:codex'||channel==='session:agent'||channel==='session:context-event'||channel==='terminal:data'
   server.on('upgrade',(req,socket,head)=>{
     try{
       checkOrigin(req,true);const url=new URL(req.url??'/',origin)
       if(url.pathname!=='/api/events')throw failure('Unknown stream',404)
       const session=auth.session(req),client=String(url.searchParams.get('client')??'')
       if(!/^[a-zA-Z0-9_-]{8,80}$/.test(client))throw failure('Invalid client')
+      const batchMode=url.searchParams.get('batch')==='1'
+      const rawSince=Number(url.searchParams.get('since')??0)
+      const sinceSeq=Number.isSafeInteger(rawSince)&&rawSince>0?rawSince:0
       const context:RequestContext={principal:{kind:'operator'},requestId:randomUUID(),clientId:'web-'+client}
       wss.handleUpgrade(req,socket,head,ws=>{
         const id=context.clientId!,previous=peers.get(id)
@@ -268,19 +340,88 @@ export async function startWebServer(options:Options={}){
         // replacing the original socket would discard its navigation and save guards.
         if(previous?.socket.readyState===WebSocket.OPEN){ws.close(4000,'Client already connected');return}
         const peer={socket:ws,session,context};peers.set(id,peer)
-        const send=(data:unknown)=>{if(ws.readyState===WebSocket.OPEN){if(ws.bufferedAmount>8*1024*1024){ws.close(1013,'Resync required');return};ws.send(JSON.stringify(data))}}
-        send({type:'ready'})
+        const send=(data:unknown)=>{
+          if(ws.readyState!==WebSocket.OPEN)return
+          if(ws.bufferedAmount>WS_HARD_BACKPRESSURE_BYTES){ws.close(1013,'Resync required');return}
+          ws.send(JSON.stringify(data))
+        }
+        const queue:Array<{channel:string;payload:any;seq:number}>=[]
+        const keyIndex=new Map<string,number>()
+        let flushTimer:ReturnType<typeof setTimeout>|undefined
+        const flush=()=>{
+          if(flushTimer){clearTimeout(flushTimer);flushTimer=undefined}
+          if(!queue.length||ws.readyState!==WebSocket.OPEN)return
+          if(!auth.valid(session)){ws.close(4001,'Session expired');queue.length=0;keyIndex.clear();return}
+          let items=queue.splice(0,queue.length)
+          keyIndex.clear()
+          // Under soft backpressure (>2 MB queued), shed high-frequency streaming deltas into lightweight resync signals instead of dropping the connection.
+          if(ws.bufferedAmount>WS_SOFT_BACKPRESSURE_BYTES){
+            const shedTerminals=new Set<string>()
+            let shedSessions=false
+            const compacted:typeof items=[]
+            for(const item of items){
+              if(item.channel==='terminal:data'&&item.payload?.id){shedTerminals.add(item.payload.id);continue}
+              if(isSheddableChannel(item.channel)){shedSessions=true;continue}
+              compacted.push(item)
+            }
+            const tailSeq=items[items.length-1].seq
+            for(const tid of shedTerminals)compacted.push({channel:'terminal:data',payload:{id:tid,resync:true},seq:tailSeq})
+            if(shedSessions)compacted.push({channel:'store:changed',payload:{resync:true},seq:tailSeq})
+            items=compacted
+          }
+          if(!items.length)return
+          if(batchMode&&items.length>1){
+            send({type:'events',events:items,seq:items[items.length-1].seq})
+          }else{
+            for(const item of items)send({type:'event',channel:item.channel,payload:item.payload,seq:item.seq})
+          }
+        }
+        const enqueue=(channel:string,payload:any,seq:number)=>{
+          const key=coalesceKey(channel,payload)
+          if(key&&keyIndex.has(key)){
+            const idx=keyIndex.get(key)!
+            const prev=queue[idx]
+            if(channel==='terminal:data'&&!prev.payload?.resync&&!payload?.resync&&typeof prev.payload?.chunk==='string'&&typeof payload?.chunk==='string'&&prev.payload.cursor+payload.chunk.length===payload.cursor&&(prev.payload.chunk.length+payload.chunk.length)<=65536){
+              queue[idx]={channel,payload:{...payload,chunk:prev.payload.chunk+payload.chunk},seq}
+            }else if(channel==='terminal:data'){
+              queue[idx]={channel,payload:{id:payload.id,resync:true,running:payload.running,cursor:payload.cursor},seq}
+            }else if(channel==='store:changed'&&prev.payload?.resync){
+              queue[idx]={channel,payload:{...payload,resync:true},seq}
+            }else if(channel==='session:patch'&&prev.payload?.closed){
+              queue[idx]={channel,payload:prev.payload,seq}
+            }else{
+              queue[idx]={channel,payload,seq}
+            }
+          }else{
+            if(key)keyIndex.set(key,queue.length)
+            queue.push({channel,payload,seq})
+          }
+          if(!flushTimer){flushTimer=setTimeout(flush,WS_COALESCE_MS);flushTimer.unref()}
+        }
+        const baselineSeq=eventSeq
+        send({type:'ready',seq:baselineSeq})
         const off=onCoreEvent(event=>{
           if(event.clientId&&event.clientId!==id)return
           if(!auth.valid(session)){ws.close(4001,'Session expired');return}
-          const payload=event.channel==='store:changed'?{revision:event.payload?.revision,changes:event.payload?.changes}:event.channel==='plugin:windows'?projectPluginView(event.payload?.filter((v:any)=>(v.clientId??'desktop')===id)??[],session):['session:message','session:codex','session:agent'].includes(event.channel)?{sessionId:event.payload?.sessionId,cardId:event.payload?.cardId}:event.payload
-          send({type:'event',channel:event.channel,payload})
+          const projected=projectWsEvent(event,id,session)
+          enqueue(projected.channel,projected.payload,eventSeq)
         })
-        withCaller(context,()=>{send({type:'event',channel:'view:changed',payload:getView()});send({type:'event',channel:'management:activity',payload:managementActivity()})})
-        send({type:'event',channel:'plugin:windows',payload:projectPluginView(pluginWindows().filter(value=>value.clientId===id),session)})
-        send({type:'event',channel:'store:changed',payload:{resync:true}})
+        if(sinceSeq>0&&recentEvents.length&&sinceSeq>=recentEvents[0].seq-1&&sinceSeq<=baselineSeq){
+          // Replay missed events in order from the ring buffer without forcing a full reload.
+          const missed=recentEvents
+            .filter(entry=>entry.seq>sinceSeq&&entry.seq<=baselineSeq&&(!entry.clientId||entry.clientId===id))
+            .map(entry=>({...projectWsEvent(entry,id,session),seq:entry.seq}))
+          if(missed.length){
+            if(batchMode&&missed.length>1)send({type:'events',events:missed,seq:baselineSeq})
+            else for(const item of missed)send({type:'event',channel:item.channel,payload:item.payload,seq:item.seq})
+          }
+        }else{
+          withCaller(context,()=>{send({type:'event',channel:'view:changed',payload:getView(),seq:baselineSeq});send({type:'event',channel:'management:activity',payload:managementActivity(),seq:baselineSeq})})
+          send({type:'event',channel:'plugin:windows',payload:projectPluginView(pluginWindows().filter(value=>value.clientId===id),session),seq:baselineSeq})
+          send({type:'event',channel:'store:changed',payload:{resync:true},seq:baselineSeq})
+        }
         ws.on('message',raw=>{try{const answer=JSON.parse(raw.toString()),item=pending.get(answer.id);if(answer.type!=='ui:response'||!item||item.clientId!==id)return;clearTimeout(item.timer);pending.delete(answer.id);answer.error?item.reject(Error(String(answer.error))):item.resolve(answer.data)}catch{ws.close(1008,'Invalid response')}})
-        ws.on('close',()=>{off();if(peers.get(id)===peer){peers.delete(id);for(const [key,item] of pending)if(item.clientId===id){clearTimeout(item.timer);pending.delete(key);item.reject(Error('Browser disconnected before acknowledgement'))}}})
+        ws.on('close',()=>{if(flushTimer)clearTimeout(flushTimer);off();if(peers.get(id)===peer){peers.delete(id);for(const [key,item] of pending)if(item.clientId===id){clearTimeout(item.timer);pending.delete(key);item.reject(Error('Browser disconnected before acknowledgement'))}}})
         ws.on('error',()=>{})
       })
     }catch{socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')}
@@ -289,5 +430,5 @@ export async function startWebServer(options:Options={}){
   const bound=(server.address() as net.AddressInfo).port
   origin=configured?.origin??`http://${host==='::1'?'[::1]':host}:${bound}`
   const heartbeat=setInterval(()=>{snapshots.prune();pruneStreams();for(const [id,grant] of mediaSessions)if(!auth.valid(grant.session)||!mediaAvailable(id)){withCaller(grant.context,()=>{try{closeMedia(id)}catch{}});mediaSessions.delete(id)};for(const [id,grant] of grants)if(!auth.valid(grant.session))grants.delete(id);for(const peer of peers.values()){if(!auth.valid(peer.session))peer.socket.close(4001,'Session expired');else peer.socket.ping()}},30000);heartbeat.unref()
-  return {url:origin,port:bound,async close(){clearInterval(heartbeat);snapshots.clear();auth.clear();for(const peer of peers.values())peer.socket.terminate();wss.close();for(const socket of sockets)socket.destroy();await new Promise<void>(resolve=>server.close(()=>resolve()))}}
+  return {url:origin,port:bound,async close(){stopEventRing();clearInterval(heartbeat);snapshots.clear();auth.clear();for(const peer of peers.values())peer.socket.terminate();wss.close();for(const socket of sockets)socket.destroy();await new Promise<void>(resolve=>server.close(()=>resolve()))}}
 }

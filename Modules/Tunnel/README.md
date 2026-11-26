@@ -1,5 +1,5 @@
 ---
-schema: agents-company.cli/v1
+schema: aexus-bot.cli/v1
 module: tunnel
 version: 0.15.0
 ---
@@ -87,7 +87,7 @@ Claude 暂时保留原有五种 MCP 工具：`execute`、`read_file`、`write_fi
 - `workspace_files.py`：与宿主一致的目录、文本、哈希冲突及可恢复删除协议。
 - `terminal.py`：POSIX PTY 与 SSH 交互终端，不需要 Electron 原生扩展。
 - `src/main/tunnel.ts`、`terminals.ts`：宿主的生命周期和 CLI/API 接口。
-- `~/AgentsCompany/tunnel/`、`terminals/`：本机会话连接配置，权限 `0600`；不复制私钥。
+- `~/.aexus-bot/tunnel/`、`terminals/`：本机会话连接配置，权限 `0600`；不复制私钥。
 
 打包时仅包括模块源码、文档及示例配置；排除原项目 `.tunnel/`、私有 profiles、凭证、测试日志和缓存。
 
@@ -124,16 +124,16 @@ Claude 使用已安装 Agent SDK 的 `mcpServers`、`strictMcpConfig`、`tools:[
 ```sh
 npm run test:remote                 # PTY、远端协议 fixture 和隐藏 UI，无模型推理
 npm run test:ssh                    # 临时本机 OpenSSH 服务，真实加密通道，无模型推理
-AGENTS_COMPANY_LIVE_CODEX=1 npm run test:ssh  # 仅 gpt-5.6-luna / low
-AGENTS_COMPANY_NATIVE_CLAUDE=1 npm run test:ssh # 原生 SDK 的 MCP 连接检查，无推理
+AEXUS_BOT_LIVE_CODEX=1 npm run test:ssh  # 仅 gpt-5.6-luna / low
+AEXUS_BOT_NATIVE_CLAUDE=1 npm run test:ssh # 原生 SDK 的 MCP 连接检查，无推理
 ```
 
 
 实机验收入口（会运行真实的 `gpt-5.6-luna / low`，只对已授权主机使用）：
 
 ```sh
-AGENTS_COMPANY_LIVE_HOST='user@ssh-alias' \
-AGENTS_COMPANY_LIVE_ROOT='/home/user' npm run test:cloud-live
+AEXUS_BOT_LIVE_HOST='user@ssh-alias' \
+AEXUS_BOT_LIVE_ROOT='/home/user' npm run test:cloud-live
 ```
 
 测试通过宿主 CLI 创建隔离的 cloud Team/员工，给模型普通的计算与报告任务，

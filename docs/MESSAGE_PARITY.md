@@ -381,7 +381,7 @@ in artifacts/group-delivery, artifacts/chat-editing, artifacts/chat-editing-proj
 artifacts/message-receipts and artifacts/message-sidebar. Actual Codex 0.156.1 environment probes
 also confirm ordinary shell/patch denial during an isolated acknowledgment turn and same-thread
 workspace restoration. The Core acknowledgment lifecycle holds formal work until the employee
-explicitly confirms through the bound `agents_company_discussion_post` native tool or authenticated
+explicitly confirms through the bound `aexus_bot_discussion_post` native tool or authenticated
 post API. Ordinary text, JSON, thoughts and final output never become public messages or read
 receipts. The default tool submission is null; visible text must be an actual reply to participants,
 not internal planning. An already-recorded receipt is not repeated in the response stage. The

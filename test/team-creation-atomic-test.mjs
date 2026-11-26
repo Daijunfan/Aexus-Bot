@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const f=await fixtureCore(),call=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data}
 try{
- await call('group.add',{name:'Existing'});const before=await call('session.list'),layoutBefore=await call('room.layout',{name:'Existing'}),directories=fs.readdirSync(f.env.AGENTS_COMPANY_PROJECTS).sort()
- for(const [name,appearance] of [['Invalid design',{design:{background:'invalid'}}],['Invalid frame',{bounds:{width:1,height:1}}]]){const r=await f.request(null,'group.add',{name,...appearance});assert.equal(r.ok,false);assert.equal((await call('session.list')).groups.includes(name),false);assert.deepEqual(fs.readdirSync(f.env.AGENTS_COMPANY_PROJECTS).sort(),directories)}
+ await call('group.add',{name:'Existing'});const before=await call('session.list'),layoutBefore=await call('room.layout',{name:'Existing'}),directories=fs.readdirSync(f.env.AEXUS_BOT_PROJECTS).sort()
+ for(const [name,appearance] of [['Invalid design',{design:{background:'invalid'}}],['Invalid frame',{bounds:{width:1,height:1}}]]){const r=await f.request(null,'group.add',{name,...appearance});assert.equal(r.ok,false);assert.equal((await call('session.list')).groups.includes(name),false);assert.deepEqual(fs.readdirSync(f.env.AEXUS_BOT_PROJECTS).sort(),directories)}
  const args={name:'Atomic Team',mode:'build',design:{background:'#e7edf7',subtitle:'Atomic project'},clientRequestId:'atomic-team-create'}
  const result=await f.cli('group','add',args.name,'--mode','build','--design',JSON.stringify(args.design),'--client-request-id',args.clientRequestId)
  assert.equal(result.revision,before.revision+1,'Team, frame, design and retry receipt use one state commit');assert.equal(result.teamCreations,undefined)

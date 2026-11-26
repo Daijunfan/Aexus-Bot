@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/team-categories/core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/team-categories/core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
 const f=await fixtureCore(),checks=[],call=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},deny=async(cmd,args,token=null)=>{assert.equal((await f.request(token,cmd,args)).ok,false,cmd+' must fail')}
 try{
  await call('group.add',{name:'Studio'});await call('group.add',{name:'Research'});const a=await f.create('Mira','Studio'),b=await f.create('Rowan','Research'),secretary=await f.create('Secretary','Studio','secretary'),governor=await f.create('Governor','Research','governor'),admin=await f.token(secretary.id),ordinary=await f.token(a.id),global=await f.token(governor.id)

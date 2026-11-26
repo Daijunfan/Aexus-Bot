@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/team-refactor/room-controls-core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/team-refactor/room-controls-core');fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
 const f=await fixtureCore(),checks=[],call=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
 try{
  for(const name of ['Studio','Research','Office'])await call('group.add',{name})

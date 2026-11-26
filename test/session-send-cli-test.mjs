@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {COMMANDS} from '../src/shared/api-registry.ts'
 
-const options={cwd:new URL('..',import.meta.url),env:{...process.env,AGENTS_COMPANY_PARSE_ONLY:'1'},encoding:'utf8'}
+const options={cwd:new URL('..',import.meta.url),env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'}
 const parse=(method,...args)=>JSON.parse(execFileSync(process.execPath,['bin/agents','session',method,...args,'--json'],options))
 const quote={text:'Original quote',offset:0}
 const flags=['--client-message-id','stable-request','--images','["image.png"]','--files','["report.pdf"]','--view','team-view','--reply-to','source-message','--reply-quote',JSON.stringify(quote),'--reply-conversation','group:source','--reply-text-only']

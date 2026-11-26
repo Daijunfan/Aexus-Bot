@@ -4,14 +4,14 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.join(root,'artifacts/employee-profile'),built=await profileApplication(),entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY||path.join(built.directory,'out/main/daemon.js'),f=await fixtureCore({},entry),checks=[]
+const root=path.resolve(import.meta.dirname,'..'),out=path.join(root,'artifacts/employee-profile'),built=await profileApplication(),entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY||path.join(built.directory,'out/main/daemon.js'),f=await fixtureCore({},entry),checks=[]
 const rpc=async(cmd,args={},token=null)=>{const result=await f.request(token,cmd,args);assert.ok(result.ok,result.error);return result.data}
 try{
  await f.cli('group','add','Design');await f.cli('group','add','Engineering')
  const a=await f.create('Alex','Design','manager'),b=await f.create('Alex','Engineering'),outside=await f.create('Observer','Engineering'),ta=await f.token(a.id),tb=await f.token(b.id),to=await f.token(outside.id)
  const group=await rpc('chat.create',{name:'Release studio',members:[a.id,b.id]}),privateGroup=await rpc('chat.create',{name:'Private notes',members:[b.id]}),channel=await rpc('channel.create',{name:'Release dispatch',engine:{kind:'external',location:'local',name:'Profile fixture collector'}})
  const access=await rpc('channel.access',{id:channel.id});await rpc('channel.access',{id:channel.id,employeeIds:[a.id,b.id],expectedRevision:access.revision})
- const home=f.env.AGENTS_COMPANY_HOME,folder=path.join(home,'conversation-workspaces'),before=fs.readFileSync(path.join(home,'sessions.json'))
+ const home=f.env.AEXUS_BOT_HOME,folder=path.join(home,'conversation-workspaces'),before=fs.readFileSync(path.join(home,'sessions.json'))
  assert.equal(fs.existsSync(folder),true,'group creation resolves its storage, without creating personal member folders');const storedRoots=[group.storage.directory,privateGroup.storage.directory],beforeFiles=storedRoots.map(root=>fs.readdirSync(root).sort())
  let profile=await rpc('card.profile',{id:b.id})
  assert.equal(profile.company.team,'Engineering');assert.equal(profile.employee.managementRole,'employee');assert.equal(profile.employee.engine,'codex');assert.equal(profile.company.workspace,b.cwd)

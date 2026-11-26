@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto'
 import {build} from 'esbuild'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'grok-execution-')),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/grok-recovery/core')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'grok-execution-')),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/grok-recovery/core')
 fs.mkdirSync(out,{recursive:true})
 const agentId=randomUUID(),rows=[],streams=new Set(),calls=[],checks=[],reset=Date.now()+86400000
 let quota=false,failNext=true,watches=0,sequence=0,f
@@ -53,7 +53,7 @@ try{
   b.onResolve({filter:/^\.\/http$/},args=>/bot-bridge\/(grok|client)\.ts$/.test(args.importer.replaceAll('\\','/'))?{path:'transport',namespace:'grok-wire'}:undefined)
   b.onLoad({filter:/.*/,namespace:'grok-wire'},()=>({contents:`import * as wire from ${JSON.stringify(transport)};const target=url=>process.env.AC_GROK_PROTOCOL_URL+'/'+new URL(url).pathname.split('/').at(-1);export const httpJson=(url,opts)=>wire.httpJson(target(url),opts);export const httpStream=(url,opts)=>wire.httpStream(target(url),opts);`,loader:'js',resolveDir:root}))
  }}]})
- f=await fixtureCore({AGENTS_COMPANY_TEST_BOTS_URL:'',AC_GROK_PROTOCOL_URL:'http://127.0.0.1:'+server.address().port},entry)
+ f=await fixtureCore({AEXUS_BOT_TEST_BOTS_URL:'',AC_GROK_PROTOCOL_URL:'http://127.0.0.1:'+server.address().port},entry)
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data},pass=text=>{checks.push(text);console.log('PASS '+text)}
  await rpc('bot.sync');const bot=(await rpc('bot.list')).find(bot=>bot.bot.provider==='grok');assert.ok(bot)
  await Promise.all([rpc('bot.sync'),rpc('bot.sync')]);assert.equal(watches,1)

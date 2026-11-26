@@ -1,11 +1,15 @@
 import {AppSelect} from '../components/AppSelect';
 import { useState } from 'react';
+import { interfaceLanguage, useI18n } from '../../i18n';
+import { missionLocale } from '../i18nCatalog';
 import { DateReminderField } from '../scheduling/Reminders';
 import { Calendar, ChevronLeft, ChevronRight, Clock, Globe2, X } from 'lucide-react';
 import type { DateValue } from '../../../../shared/mission-notebook/types';
 import { IconButton, Popover } from '../ui';
 import { addDays, dateKey, parseDay } from '../../../../shared/mission-notebook/database/dates';
 import { dateParts, dateText, dateWall, hasTime, localTimeZone, makeDateValue, zonedDate } from '../../../../shared/mission-notebook/database/dateValue';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
 type Props = {
   value: unknown;
@@ -18,6 +22,7 @@ type Props = {
   compact?: boolean;
 };
 export function DateInput({ value, onChange, label, disabled, required, pageId, propertyId, compact }: Props) {
+  useI18n();
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const short = (text: string) => text ? `${Number(text.slice(5, 7))}/${Number(text.slice(8, 10))}${text.includes('T') ? ` ${text.slice(11, 16)}` : ''}` : '';
   const start = dateWall(value), end = dateParts(value)?.end ? dateWall(value, 'end') : '';
@@ -36,12 +41,12 @@ export function DateInput({ value, onChange, label, disabled, required, pageId, 
         }}
       >
         <Calendar size={13} />
-        <span>{display || '空'}</span>
+        <span>{display || mt('Empty', '空')}</span>
       </button>
       {required && (
         <input
           className="date-required-input"
-          aria-label={`${label}（必填）`}
+          aria-label={mt(`${label} (required)`, `${label}（必填）`)}
           tabIndex={-1}
           required
           value={dateWall(value)}
@@ -73,6 +78,7 @@ function DatePicker({
   pageId,
   propertyId,
 }: Pick<Props, 'value' | 'onChange' | 'pageId' | 'propertyId'> & { onClose: () => void }) {
+  useI18n();
   const parts = dateParts(value);
   const [draft, setDraft] = useState({
     start: dateWall(value) || dateKey(new Date()),
@@ -116,9 +122,9 @@ function DatePicker({
     >
       <div className="date-picker-fields">
         <label>
-          开始日期
+          {mt('Start date', '开始日期')}
           <input
-            aria-label="开始日期"
+            aria-label={mt('Start date', '开始日期')}
             type={timed ? 'datetime-local' : 'date'}
             value={draft.start}
             onFocus={() => setTarget('start')}
@@ -131,9 +137,9 @@ function DatePicker({
         </label>
         {draft.end && (
           <label>
-            结束日期
+            {mt('End date', '结束日期')}
             <input
-              aria-label="结束日期"
+              aria-label={mt('End date', '结束日期')}
               type={timed ? 'datetime-local' : 'date'}
               value={draft.end}
               onFocus={() => setTarget('end')}
@@ -144,24 +150,26 @@ function DatePicker({
       </div>
       <div className="date-picker-month">
         <strong>
-          {month.getFullYear()} 年 {month.getMonth() + 1} 月
+          {interfaceLanguage() === 'zh-CN'
+            ? `${month.getFullYear()} 年 ${month.getMonth() + 1} 月`
+            : new Intl.DateTimeFormat(missionLocale(), { month: 'long', year: 'numeric' }).format(month)}
         </strong>
         <IconButton
-          label="上个月"
+          label={mt('Previous month', '上个月')}
           onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
         >
           <ChevronLeft size={15} />
         </IconButton>
         <IconButton
-          label="下个月"
+          label={mt('Next month', '下个月')}
           onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
         >
           <ChevronRight size={15} />
         </IconButton>
       </div>
       <div className="date-picker-calendar">
-        {['一', '二', '三', '四', '五', '六', '日'].map((day) => (
-          <small key={day}>{day}</small>
+        {mt('M,T,W,T,F,S,S', '一,二,三,四,五,六,日').split(',').map((day, index) => (
+          <small key={index}>{day}</small>
         ))}
         {days.map((day) => {
           const key = dateKey(day),
@@ -171,7 +179,7 @@ function DatePicker({
             <button
               type="button"
               key={key}
-              aria-label={`选择 ${key}`}
+              aria-label={mt(`Select ${key}`, `选择 ${key}`)}
               className={`${day.getMonth() !== month.getMonth() ? 'outside' : ''} ${key === start || key === end ? 'selected' : ''} ${key > start && key < end ? 'in-range' : ''} ${key === dateKey(new Date()) ? 'today' : ''}`}
               onClick={() => {
                 const endpoint = draft.end ? target : 'start',
@@ -193,10 +201,10 @@ function DatePicker({
       <div className="date-picker-options">
         <label>
           <Calendar size={14} />
-          结束日期
+          {mt('End date', '结束日期')}
           <input
             type="checkbox"
-            aria-label="包含结束日期"
+            aria-label={mt('Include end date', '包含结束日期')}
             checked={!!draft.end}
             onChange={(event) => {
               update({ end: event.target.checked ? draft.start : '' });
@@ -206,10 +214,10 @@ function DatePicker({
         </label>
         <label>
           <Clock size={14} />
-          包含时间
+          {mt('Include time', '包含时间')}
           <input
             type="checkbox"
-            aria-label="包含时间"
+            aria-label={mt('Include time', '包含时间')}
             checked={timed}
             onChange={(event) =>
               update({
@@ -222,9 +230,9 @@ function DatePicker({
         {timed && (
           <label className="date-timezone">
             <Globe2 size={14} />
-            <span>时区</span>
+            <span>{mt('Time zone', '时区')}</span>
             <AppSelect
-              aria-label="日期时区"
+              aria-label={mt('Date time zone', '日期时区')}
               value={draft.timeZone}
               onChange={(event) => setZone(event.target.value)}
             >
@@ -255,10 +263,10 @@ function DatePicker({
           }}
         >
           <X size={13} />
-          清空
+          {mt('Clear', '清空')}
         </button>
         <button type="button" className="primary-button" disabled={!!error} onClick={onClose}>
-          完成
+          {mt('Done', '完成')}
         </button>
       </div>
     </div>

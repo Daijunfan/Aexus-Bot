@@ -27,6 +27,9 @@ type ReaderRuntime = {
   ) => Promise<any>;
   subscribe?: (listener: (event: any) => void, options?: { stateMode?: string; initialState?: boolean }) => Promise<() => void>;
   readAsset?: (asset: string) => Promise<{ bytes: Buffer | Uint8Array; mimeType: string }>;
+  resolveAssetFile?: (
+    asset: string,
+  ) => Promise<{ filePath: string; size: number; mimeType: string } | null>;
   close?: () => Promise<void>;
 };
 
@@ -46,6 +49,7 @@ const runtimes = new Map<string, Promise<ReaderRuntime>>();
 const httpSessions = new Map<string, ReaderHttpSession>();
 const sessionListeners = new Set<(sessions: Array<{ id: string; workspace: string }>) => void>();
 let cachedSchema: { version: string; commands: Array<Record<string, any>> } | null = null;
+let cachedCommandMap: Map<string, Record<string, any>> | null = null;
 let lastMigratedHome: string | null = null;
 
 function notifySessionListeners() {
@@ -70,8 +74,18 @@ export function readerSessions(): Array<{ id: string; workspace: string }> {
   return [...httpSessions.values()].map(({ id, workspace }) => ({ id, workspace }));
 }
 
+const canonicalWorkspaceCache = new Map<string, { at: number; value: string }>();
+
 function canonicalWorkspace(workspace: string): string {
-  return fs.existsSync(workspace) ? fs.realpathSync(workspace) : path.resolve(workspace);
+  const now = Date.now();
+  const hit = canonicalWorkspaceCache.get(workspace);
+  if (hit && now - hit.at < 30_000) return hit.value;
+  const resolved = fs.existsSync(workspace) ? fs.realpathSync(workspace) : path.resolve(workspace);
+  canonicalWorkspaceCache.set(workspace, { at: now, value: resolved });
+  if (canonicalWorkspaceCache.size > 128) {
+    canonicalWorkspaceCache.delete(canonicalWorkspaceCache.keys().next().value!);
+  }
+  return resolved;
 }
 
 function accessFile(home = APP_HOME): string {
@@ -101,7 +115,7 @@ function ensureMigratedWorkspace(home = APP_HOME): string {
           throw error;
         }
       }
-      const legacyMeta = path.join(target, '.agents-company');
+      const legacyMeta = path.join(target, '.aexus-bot');
       if (fs.existsSync(legacyMeta)) fs.rmSync(legacyMeta, { recursive: true, force: true });
       break;
     }
@@ -213,18 +227,28 @@ function grantCreatedResources(workspace: string, employeeId: string, created: P
 }
 
 function resolveTargetWorkspace(workspace?: string): string {
-  const defaultRoot = ensureMigratedWorkspace(APP_HOME);
+  const defaultRoot = canonicalWorkspace(ensureMigratedWorkspace(APP_HOME));
   if (!workspace || !workspace.trim()) return defaultRoot;
-  const candidate = path.resolve(workspace.trim());
+  const candidate = canonicalWorkspace(path.resolve(workspace.trim()));
   const homeReal = canonicalWorkspace(APP_HOME);
-  const defaultParent = path.dirname(canonicalWorkspace(defaultRoot));
+  const defaultParent = path.dirname(defaultRoot);
   if (candidate === homeReal || candidate === defaultParent || candidate.startsWith(homeReal + path.sep)) {
-    // Allow internal Library reader directory and temporary reader-cache roots; reject arbitrary Core internal folders outside them.
-    const cachePrefix = path.join(homeReal, 'reader-cache');
-    const sharedPrefix = path.join(homeReal, 'Shared');
-    const convPrefix = path.join(homeReal, 'conversation-workspaces');
-    const channelPrefix = path.join(homeReal, 'channels');
-    const allowedPrefixes = [defaultRoot, cachePrefix, sharedPrefix, convPrefix, channelPrefix];
+    // Allow mounted Library content roots under APP_HOME while rejecting APP_HOME itself and internal credential/config folders.
+    const allowedSubdirs = [
+      'library-reader',
+      'reader-cache',
+      'Shared',
+      'shared',
+      'workspaces',
+      'conversation-workspaces',
+      'channels',
+      'mission-notebook',
+      'plan-assets',
+      'group-media',
+      'direct-media',
+      'messenger',
+    ];
+    const allowedPrefixes = [defaultRoot, ...allowedSubdirs.map((sub) => path.join(homeReal, sub))];
     if (
       candidate !== defaultRoot &&
       !allowedPrefixes.some((prefix) => candidate === prefix || candidate.startsWith(prefix + path.sep))
@@ -235,14 +259,20 @@ function resolveTargetWorkspace(workspace?: string): string {
   if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) {
     throw Error('Study Reader workspace must be an existing directory');
   }
-  return canonicalWorkspace(candidate);
+  return candidate;
 }
 
 function readSchema() {
   if (cachedSchema) return cachedSchema;
   const file = path.join(libraryReaderDirectory(), 'schema.json');
   cachedSchema = JSON.parse(fs.readFileSync(file, 'utf8'));
+  cachedCommandMap = new Map(cachedSchema!.commands.map((cmd) => [cmd.method, cmd]));
   return cachedSchema!;
+}
+
+function schemaCommand(method: string): Record<string, any> | undefined {
+  if (!cachedCommandMap) readSchema();
+  return cachedCommandMap?.get(method);
 }
 
 async function runtimeFor(workspace?: string): Promise<{ workspace: string; runtime: ReaderRuntime }> {
@@ -296,14 +326,32 @@ export async function readerCall(
     reply = clean;
   }
 
+  const declared = schemaCommand(method);
+  const isMutation = declared
+    ? Boolean(declared.mutates) && method !== 'reader.position.set'
+    : /^(study\.(create|update|remove|restore|note\.create|undo|redo|documents\.|card\.|cards\.|review\.|link\.|toc\.import|mindmap\.|ink\.|comment\.|excerpt\.|notebook\.)|document\.(open|remove|restore|rename|move|import|export|meta\.|fold|region\.|layout\.)|import\.(begin|chunk|finish|abort)|fs\.(mkdir|write|delete|rename|move|copy|trash|restore|batch)|web\.import|bookmark\.|toc\.)/.test(
+        method,
+      );
+  if (!reply?.error && isMutation) {
+    emitCoreEvent({
+      channel: 'reader:changed',
+      payload: {
+        workspace,
+        method,
+        ...(typeof params?.setId === 'string' && params.setId ? { setId: params.setId } : {}),
+        ...(typeof params?.id === 'string' && params.id ? { documentId: params.id } : {}),
+      },
+    });
+  }
   if (options.includeEnvelope) return reply;
-  if (reply?.error) throw Error(`${reply.error.message} (${reply.error.code})`);
-  if (
-    /^(study\.(create|update|remove|restore|documents\.|card\.|cards\.)|document\.(open|remove|restore|rename|move|import|export)|import\.commit|fs\.(mkdir|write|delete|rename|move|copy)|web\.import)/.test(
-      method,
-    )
-  ) {
-    emitCoreEvent({ channel: 'reader:changed', payload: { workspace } });
+  if (reply?.error) {
+    const err = new Error(`${reply.error.message} (${reply.error.code})`) as Error & {
+      code?: string;
+      details?: unknown;
+    };
+    err.code = reply.error.code;
+    err.details = reply.error.details;
+    throw err;
   }
   return reply?.result;
 }
@@ -332,21 +380,60 @@ export async function readerStatus(workspace?: string) {
   };
 }
 
+const READER_QUICK_GUIDES: Record<string, string> = {
+  cli: [
+    '# Aexus Study (Study Studio) CLI Quickstart',
+    '',
+    '核心命令组：`agents reader <subcommand> [--json]`（也支持 `aexus_bot_api`）。',
+    '',
+    '1. `agents reader status --json` — 查看文献库路径、文档数、学习集数、卡片数与待复习数。',
+    '2. `agents reader resources --json` — 发现当前身份可访问的文档（`document:<id>`）与学习集（`study:<id>`）及 `read/write/create` 权限。',
+    '3. `agents reader methods [QUERY | --query QUERY] --json` — 检索全部 275 个精读/摘录/脑图/FSRS 复习子方法及参数 schema。',
+    '4. `agents reader call <method> --params JSON|@file --json` — 执行具体操作，例如：',
+    '   - 文档：`document.list`, `document.open`, `document.get`, `document.content`, `document.search`, `document.meta.update`, `toc.list`, `bookmark.list/add/update`',
+    '   - 学习集与摘录卡：`study.list`, `study.create`, `study.get`, `study.update`, `study.documents.add`, `study.note.create`, `study.card.create/update/move/remove/restore`, `study.cards.batch/merge/query`, `study.comment.add/update`, `study.link.add/remove`',
+    '   - 思维导图：`study.mindmap.catalog`, `study.mindmap.configure`, `study.mindmap.topics.update`, `study.mindmap.decoration.set/remove`, `study.mindmap.template.apply`, `study.mindmap.outline.import`, `study.mindmap.arrange`, `study.mindmap.collapse`, `study.mindmap.query`, `study.mindmap.pitch.plan`',
+    '   - FSRS 闪卡复习：`study.review.configure`, `study.review.queue`, `study.review.grade`, `study.review.stats`, `study.review.preview`',
+    '5. `agents reader access [--resources JSON --employees JSON | --updates JSON] --expected-revision N --json` — 仅用户与 Secretary 可用：为员工授予/撤销指定文档、学习集或 `@root` 的 `read/write/create` 权限。',
+    '',
+    'Secretary 始终拥有用户级完整权限；普通员工只能操作经 `reader.access` 明确授权的文档与学习集。',
+  ].join('\n'),
+  access: [
+    '# Study Reader Per-Resource Authorization',
+    '',
+    '- User & Secretary automatically have full access to all Study Reader documents, study sets, mindmaps, FSRS decks, exports, and `reader.access`.',
+    '- Ordinary employees (Employee / Manager / Governor) start with zero access and must be explicitly granted `read`, `write`, or `create` on `@root`, `document:<id>`, or `study:<id>` via `agents reader access`.',
+    '- Creating a document or study set under `@root` (`create: true`) automatically grants the creator `read/write/create` on the new resource.',
+    '- Inspect current revision first: `agents reader access --json`, then update atomically with `--expected-revision N`.',
+  ].join('\n'),
+};
+
 export function readerGuide(topic?: string) {
   const file = path.join(libraryReaderDirectory(), 'API.md');
   const markdown = fs.readFileSync(file, 'utf8');
-  if (!topic || !topic.trim()) {
+  const needle = (topic ?? '').trim().toLowerCase();
+  if (!needle || needle === 'overview' || needle === 'start') {
+    const combined = `${READER_QUICK_GUIDES.cli}\n\n---\n\n${markdown}`;
     return {
-      topic: 'overview',
-      markdown: markdown.slice(0, 24000),
-      truncated: markdown.length > 24000,
+      topic: needle || 'overview',
+      topics: ['overview', 'cli', 'access', 'document', 'study', 'mindmap', 'review', 'bookmark', 'toc', 'ink', 'export'],
+      markdown: combined.slice(0, 24000),
+      truncated: combined.length > 24000,
     };
   }
-  const needle = topic.trim().toLowerCase();
+  if (Object.hasOwn(READER_QUICK_GUIDES, needle)) {
+    return {
+      topic: needle,
+      topics: ['overview', 'cli', 'access', 'document', 'study', 'mindmap', 'review', 'bookmark', 'toc', 'ink', 'export'],
+      markdown: READER_QUICK_GUIDES[needle],
+      truncated: false,
+    };
+  }
   const sections = markdown.split(/\n(?=## )/);
   const matched = sections.filter((sec) => sec.toLowerCase().includes(needle));
   return {
     topic,
+    topics: ['overview', 'cli', 'access', 'document', 'study', 'mindmap', 'review', 'bookmark', 'toc', 'ink', 'export'],
     markdown: (matched.length ? matched.join('\n\n') : markdown.slice(0, 12000)).slice(0, 24000),
   };
 }
@@ -355,14 +442,23 @@ export function readerMethods(query?: string) {
   const schema = readSchema();
   const needle = (query ?? '').trim().toLowerCase();
   const items = schema.commands
-    .filter((cmd) => !needle || cmd.method.toLowerCase().includes(needle) || String(cmd.summary ?? '').toLowerCase().includes(needle))
-    .map((cmd) => ({
-      method: cmd.method,
-      summary: cmd.summary ?? '',
-      mutates: Boolean(cmd.mutates),
-      options: cmd.options ?? {},
-    }));
-  return { version: schema.version, total: items.length, methods: items.slice(0, 200) };
+    .filter((cmd) => {
+      if (!needle) return true;
+      const desc = String(cmd.description ?? cmd.summary ?? '').toLowerCase();
+      return cmd.method.toLowerCase().includes(needle) || desc.includes(needle);
+    })
+    .map((cmd) => {
+      const description = String(cmd.description ?? cmd.summary ?? '');
+      return {
+        method: cmd.method,
+        description,
+        summary: description,
+        agentAccess: cmd.agentAccess ?? 'full',
+        mutates: Boolean(cmd.mutates),
+        options: cmd.options ?? {},
+      };
+    });
+  return { version: schema.version, total: items.length, methods: items.slice(0, 500) };
 }
 
 export async function readerResources(workspace?: string) {
@@ -518,16 +614,15 @@ function safeUiFile(uiRoot: string, relative: string): string {
 }
 
 function uniqueImportPath(workspace: string, fileName: string): string {
-  const dir = path.join(workspace, 'Imports');
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
   const ext = path.extname(fileName);
   const stem = path.basename(fileName, ext) || 'document';
   for (let i = 0; i < 10000; i++) {
     const candidateName = i === 0 ? `${stem}${ext}` : `${stem} (${i + 1})${ext}`;
-    const full = path.join(dir, candidateName);
-    if (!fs.existsSync(full)) return path.posix.join('Imports', candidateName);
+    const full = path.join(workspace, candidateName);
+    if (!fs.existsSync(full)) return candidateName;
   }
-  return path.posix.join('Imports', `${stem}-${randomUUID().slice(0, 8)}${ext}`);
+  return `${stem}-${randomUUID().slice(0, 8)}${ext}`;
 }
 
 export async function openLibraryReaderSession(args: {
@@ -571,10 +666,10 @@ export async function openLibraryReaderSession(args: {
 
   if (relativeDocPath) {
     openedDocument = await readerCall('document.open', { path: relativeDocPath, activate: true }, { workspace: targetWorkspace });
-    await readerCall('settings.set', { activeStudySet: null, homeSection: 'library' }, { workspace: targetWorkspace });
+    void readerCall('settings.set', { activeStudySet: null, homeSection: 'library' }, { workspace: targetWorkspace }).catch(() => {});
   } else if (args.documentId) {
     openedDocument = await readerCall('document.get', { id: args.documentId }, { workspace: targetWorkspace });
-    await readerCall('settings.set', { lastDocument: args.documentId, activeStudySet: null, homeSection: 'library' }, { workspace: targetWorkspace });
+    void readerCall('settings.set', { lastDocument: args.documentId, activeStudySet: null, homeSection: 'library' }, { workspace: targetWorkspace }).catch(() => {});
   } else if (args.studySetId) {
     openedStudySet = await readerCall('study.open', { setId: args.studySetId }, { workspace: targetWorkspace });
   } else {
@@ -782,6 +877,46 @@ export async function closeLibraryReaderSession(id: string) {
     notifySessionListeners();
   }
   return { closed: true, id };
+}
+
+function cleanReaderAssetPath(assetPath: string): string {
+  const clean = assetPath.replace(/^\/+/, '').split('/').map(decodeURIComponent).join('/');
+  // Re-check after decoding so encoded separators cannot smuggle traversal.
+  if (
+    !clean ||
+    clean.includes('\0') ||
+    clean.split('/').some((seg) => seg === '..' || seg === '.')
+  ) {
+    throw Error('Invalid Study Reader asset path');
+  }
+  return clean;
+}
+
+export async function readLibraryReaderAsset(
+  workspace: string | undefined,
+  assetPath: string,
+): Promise<{ bytes: Buffer; mimeType: string }> {
+  const { runtime } = await runtimeFor(workspace);
+  if (!runtime.readAsset) throw Error('Study Reader asset reader unavailable');
+  const clean = cleanReaderAssetPath(assetPath);
+  const asset = await runtime.readAsset(clean);
+  return { bytes: Buffer.from(asset.bytes), mimeType: asset.mimeType };
+}
+
+// Resolve a reader asset to its local file so HTTP hosts (agents-media://reader
+// and /api/reader-asset/) can stream PDFs/media with 206 Range requests rather
+// than loading the entire document into memory. Returns null for virtual or
+// study assets, whose bytes are generated or small.
+export async function statLibraryReaderAsset(
+  workspace: string | undefined,
+  assetPath: string,
+): Promise<{ filePath?: string; size: number; mimeType: string } | null> {
+  const { runtime } = await runtimeFor(workspace);
+  if (!runtime.resolveAssetFile) return null;
+  const clean = cleanReaderAssetPath(assetPath);
+  const resolved = await runtime.resolveAssetFile(clean);
+  if (!resolved) return null;
+  return { filePath: resolved.filePath, size: resolved.size, mimeType: resolved.mimeType };
 }
 
 export async function closeLibraryReader() {

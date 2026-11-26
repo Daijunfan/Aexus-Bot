@@ -1,7 +1,7 @@
 import type {AgentsApi} from '../api'
 import type {FileLocation} from '../../../shared/transfers'
+import {bytesToBase64 as base64} from '../utils/base64'
 const join=(a:string,b:string)=>[a==='.'?'':a,b].filter(Boolean).join('/')
-function base64(bytes:Uint8Array){let value='';for(let i=0;i<bytes.length;i+=8192)value+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(value)}
 export async function uploadBrowserFile(api:AgentsApi,file:File,to:FileLocation){
   const upload=await api.call<{id:string;chunkBytes:number}>('transfer.upload-begin',{to,name:file.name,bytes:file.size})
   try{
@@ -16,7 +16,7 @@ export async function dropBrowserFiles(api:AgentsApi,data:DataTransfer,to:FileLo
     if(++count>10000)throw Error('一次最多导入 10000 个文件和文件夹，请分批上传')
     if(entry.isFile){const file=await new Promise<File>((resolve,reject)=>entry.file(resolve,reject));results.push(await uploadBrowserFile(api,file,destination));return}
     if(!entry.isDirectory)return
-    if(!entry.name||/[\\/]/.test(entry.name)||entry.name==='.'||entry.name==='..'||entry.name==='.agents-company')throw Error('无效的文件夹名称')
+    if(!entry.name||/[\\/]/.test(entry.name)||entry.name==='.'||entry.name==='..'||entry.name==='.aexus-bot')throw Error('无效的文件夹名称')
     const next={...destination,path:join(destination.path,entry.name)}
     const {path:parent,...scope}=destination
     const children=await api.call<any>('workspace.list',{...scope,path:parent})
@@ -31,7 +31,7 @@ export async function dropBrowserFiles(api:AgentsApi,data:DataTransfer,to:FileLo
   return results
 }
 export function downloadBrowserFile(from:FileLocation){
-  const client=sessionStorage.getItem('agents-company-client')
+  const client=sessionStorage.getItem('aexus-bot-client')
   if(!client)throw Error('Browser session is not ready')
   const url=new URL('/api/download',location.href);url.searchParams.set('from',JSON.stringify(from));url.searchParams.set('client',client)
   const link=document.createElement('a');link.href=url.href;link.download=from.path.split(/[\\/]/).at(-1)??'download';link.rel='noreferrer';link.click()

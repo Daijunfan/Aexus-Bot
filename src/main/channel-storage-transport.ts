@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {ChannelCollector} from '../shared/channels'
 import {one,run} from './channel-store'
-import {requestContext,requireAppAdministrator} from './authorization'
+import {requireAppAdministrator} from './authorization'
 import {cloudHostTarget} from './cloud-hosts'
 
 export type ChannelStorageSettings={collectorId:string;hostId:string;directory:string;retentionDays:null;platformCapacityBytes:Record<string,number>}
@@ -24,26 +24,43 @@ export function channelStorageRpc<T=any>(operation:string,args:Record<string,any
  const activity=one('SELECT last_seen_at FROM collector_activity WHERE collector_id=?',storage.collectorId)
  if(activity?.last_seen_at&&Date.now()-activity.last_seen_at>90000)return Promise.reject(fail('Channel storage collector is offline; inspect channel.subscription-status and channel.settings before retrying. Nothing was cached on this Mac'))
  return new Promise((resolve,reject)=>{
-  const id=randomUUID(),timer=setTimeout(()=>{jobs.delete(id);reject(fail('Channel storage server did not respond; nothing was cached on this Mac'))},timeout)
-  jobs.set(id,{id,operation,args,collector:storage.collectorId,state:'queued',resolve,reject,timer});for(const wake of listeners)wake()
+  const id=randomUUID(),timer=setTimeout(()=>{jobs.delete(id);reject(fail('Channel storage server did not respond; nothing was cached on this Mac'))},timeout);timer.unref?.()
+  jobs.set(id,{id,operation,args,collector:storage.collectorId,state:'queued',resolve,reject,timer})
+  const next=listeners.values().next().value;if(next)next()
  })
 }
 function storageCollector(collector:ChannelCollector){if(collector.sourceIds!=='all'||channelStorageSettings()?.collectorId!==collector.id)throw fail('This collector is not the channel storage server','STORAGE_FORBIDDEN',403)}
 export async function exchangeChannelStorage(collector:ChannelCollector,args:Record<string,any>){
  storageCollector(collector)
  if(Object.keys(args).some(key=>key!=='waitMs')||args.waitMs!==undefined&&(!Number.isInteger(args.waitMs)||args.waitMs<0||args.waitMs>15000))throw fail('Invalid storage wait','INVALID_REQUEST',400)
- const pending=()=>[...jobs.values()].filter(job=>job.collector===collector.id&&job.state==='queued').sort((a,b)=>Number(['asset-put','assets-import','write'].includes(a.operation))-Number(['asset-put','assets-import','write'].includes(b.operation)))[0]
- if(!pending()&&args.waitMs)await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);listeners.delete(done);resolve()},timer=setTimeout(done,args.waitMs);listeners.add(done)})
- storageCollector(collector);const job=pending()
- if(!job)return {jobs:[]}
- job.state='sent';return {jobs:[{id:job.id,operation:job.operation,args:job.args}]}
+ const queued=()=>[...jobs.values()].filter(job=>job.collector===collector.id&&job.state==='queued').sort((a,b)=>Number(['asset-put','assets-import','write'].includes(a.operation))-Number(['asset-put','assets-import','write'].includes(b.operation)))
+ if(!queued().length&&args.waitMs)await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);listeners.delete(done);resolve()},timer=setTimeout(done,args.waitMs);timer.unref?.();listeners.add(done)})
+ storageCollector(collector);const available=queued()
+ if(!available.length)return {jobs:[]}
+ const share=Math.max(1,Math.min(16,Math.ceil(available.length/Math.max(1,listeners.size+1))))
+ const batch=available.slice(0,share)
+ for(const job of batch)job.state='sent'
+ if(available.length>batch.length){const next=listeners.values().next().value;if(next)next()}
+ return {jobs:batch.map(job=>({id:job.id,operation:job.operation,args:job.args}))}
 }
 export function completeChannelStorage(collector:ChannelCollector,args:Record<string,any>){
  storageCollector(collector)
+ if(Array.isArray(args.results)){
+  if(Object.keys(args).some(key=>key!=='results')||args.results.length>64)throw fail('Invalid storage batch response','INVALID_REQUEST',400)
+  let accepted=0
+  for(const entry of args.results){
+   if(!entry||typeof entry!=='object'||Array.isArray(entry)||Object.keys(entry).some(key=>!['id','result','error'].includes(key)))throw fail('Unknown storage response field','INVALID_REQUEST',400)
+   const job=jobs.get(entry.id);if(!job)continue
+   if(job.collector!==collector.id||job.state!=='sent')throw fail('Storage result belongs to another request','STORAGE_FORBIDDEN',403)
+   jobs.delete(entry.id);clearTimeout(job.timer);accepted++
+   entry.error?job.reject(fail(String(entry.error))):job.resolve(entry.result)
+  }
+  return {accepted:accepted>0,count:accepted}
+ }
  if(Object.keys(args).some(key=>!['id','result','error'].includes(key)))throw fail('Unknown storage response field','INVALID_REQUEST',400)
  const job=jobs.get(args.id);if(!job)return {accepted:false}
  if(job.collector!==collector.id||job.state!=='sent')throw fail('Storage result belongs to another request','STORAGE_FORBIDDEN',403)
- jobs.delete(job.id);clearTimeout(job.timer)
+ jobs.delete(args.id);clearTimeout(job.timer)
  args.error?job.reject(fail(String(args.error))):job.resolve(args.result)
  return {accepted:true}
 }

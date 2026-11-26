@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {workerWorkbenchFixture,workerEngines} from './fixtures/worker-workbench.mjs'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/team-direct/clean-context');fs.mkdirSync(out,{recursive:true})
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/team-direct/clean-context');fs.mkdirSync(out,{recursive:true})
 const f=await workerWorkbenchFixture(),{core}=f,checks=[],pass=text=>{checks.push(text);console.log('PASS '+text)}
 const rows=file=>fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[]
 try{
@@ -15,9 +15,9 @@ try{
   const text='Only my explicit Worker task.\n'+engine+'：不要混入其他成员的历史。';await core('worker.send',{id,text,clientMessageId:'clean-'+engine});await f.until(async()=>!(await core('worker.snapshot',{id})).worker.busy,engine+' native completion')
   const snapshot=await core('worker.snapshot',{id});assert.equal(snapshot.receipts[0].state,'completed');assert.equal(snapshot.receipts.length,1);assert.deepEqual(snapshot.items.filter(item=>item.role==='user').map(item=>item.text),[text]);assert.equal(snapshot.worker.team,'Studio');assert.ok(snapshot.worker.nativeSessionId)
   if(engine==='codex'){const turns=rows(path.join(f.control,'workbench-codex-native-turns.jsonl'));assert.deepEqual(turns.map(turn=>turn.text),[text]);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.control,'workbench-codex-process.json'),'utf8')).controllerEnvironment,[])}
-  else if(engine==='cline'){const wire=rows(path.join(f.env.AGENTS_COMPANY_HOME,'native-worker-profiles',id,'fixture-protocol.jsonl'));assert.deepEqual(wire.filter(turn=>turn.method==='session/prompt').map(turn=>turn.params.prompt.map(part=>part.text??'').join('')),[text])}
-  else if(['opencode','kilo','deepseek'].includes(engine)){assert.deepEqual(rows(path.join(f.env.AGENTS_COMPANY_HOME,'native-worker-profiles',id,...(engine==='deepseek'?[]:['state']),'native-inputs.jsonl')).map(turn=>turn.text),[text])}
-  else if(engine==='pi'){const wire=rows(path.join(f.env.AGENTS_COMPANY_HOME,'native-worker-profiles',id,'fixture-protocol.jsonl'));assert.deepEqual(wire.filter(turn=>turn.type==='prompt').map(turn=>turn.message),[text])}
+  else if(engine==='cline'){const wire=rows(path.join(f.env.AEXUS_BOT_HOME,'native-worker-profiles',id,'fixture-protocol.jsonl'));assert.deepEqual(wire.filter(turn=>turn.method==='session/prompt').map(turn=>turn.params.prompt.map(part=>part.text??'').join('')),[text])}
+  else if(['opencode','kilo','deepseek'].includes(engine)){assert.deepEqual(rows(path.join(f.env.AEXUS_BOT_HOME,'native-worker-profiles',id,...(engine==='deepseek'?[]:['state']),'native-inputs.jsonl')).map(turn=>turn.text),[text])}
+  else if(engine==='pi'){const wire=rows(path.join(f.env.AEXUS_BOT_HOME,'native-worker-profiles',id,'fixture-protocol.jsonl'));assert.deepEqual(wire.filter(turn=>turn.type==='prompt').map(turn=>turn.message),[text])}
   else{const wire=rows(path.join(worker.cwd,'fixture-protocol.jsonl'));const open=wire.find(turn=>turn.method==='open');assert.ok(open);assert.equal(open.hasCompanyPrompt,false);assert.equal(open.hasCompanyTools,false);assert.deepEqual(wire.filter(turn=>turn.method==='send').map(turn=>typeof turn.input==='string'?turn.input:turn.input.filter(part=>part.type==='text').map(part=>part.text).join('')),[text])}
   await core('worker.stop',{id});pass(engine+': Team membership retains one independent native conversation, with exact user input and no role initialization')
  }

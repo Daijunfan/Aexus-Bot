@@ -4,7 +4,7 @@ import type {MessageViewportHandle} from './MessageViewport'
 
 export type ReadingPosition={following:boolean;messageId?:string;offset?:number}
 const positions=new Map<string,ReadingPosition>(),writes=new Map<string,ReturnType<typeof setTimeout>>()
-const storageKey=(identity:string)=>'aexus-reading-position-'+(api.mode==='web'?sessionStorage.getItem('agents-company-client'):'desktop')+':'+identity
+const storageKey=(identity:string)=>'aexus-reading-position-'+(api.mode==='web'?sessionStorage.getItem('aexus-bot-client'):'desktop')+':'+identity
 export function readingPosition(identity?:string){
  if(!identity)return
  if(positions.has(identity))return positions.get(identity)
@@ -19,14 +19,37 @@ export function useReadingPosition({identity,initial,ready,items,root,viewport,s
  if(status.identity!==identity)setStatus({identity,done:false})
  const restoring=!!identity&&!!initial&&!skip&&(status.identity!==identity||!status.done)
  const callbacks=useRef({ready,restoring,onRestore});callbacks.current={ready,restoring,onRestore}
- const remember=useCallback(()=>{
+ const rememberRaf=useRef(0)
+ const rememberNow=useCallback(()=>{
+  if(rememberRaf.current){cancelAnimationFrame(rememberRaf.current);rememberRaf.current=0}
   const el=root.current,current=callbacks.current
   if(!identity||!el||el.dataset.readingKey!==identity||!current.ready||current.restoring)return
   if(el.scrollHeight-el.clientHeight-el.scrollTop<6){save(identity,{following:true});return}
   const box=el.getBoundingClientRect(),style=getComputedStyle(el),scale=box.height/parseFloat(style.height)||1,fade=(parseFloat(style.getPropertyValue('--message-read-inset'))||0)*scale
-  const row=[...el.querySelectorAll<HTMLElement>('[data-chat-item]')].find(node=>{const rect=node.getBoundingClientRect();return rect.bottom>box.top+el.clientTop*scale+fade+1&&rect.top<box.bottom})
+  const minBottom=box.top+el.clientTop*scale+fade+1
+  const nodes=el.querySelectorAll<HTMLElement>('[data-chat-item]')
+  let row:HTMLElement|undefined
+  if(nodes.length>16){
+   // Binary-search monotonically ordered transcript rows to avoid O(N) layout forced reads per scroll frame.
+   let lo=0,hi=nodes.length-1,candidate=-1
+   while(lo<=hi){
+    const mid=(lo+hi)>>1,rect=nodes[mid].getBoundingClientRect()
+    if(rect.bottom>minBottom){candidate=mid;hi=mid-1}
+    else lo=mid+1
+   }
+   if(candidate>=0){
+    const rect=nodes[candidate].getBoundingClientRect()
+    if(rect.top<box.bottom)row=nodes[candidate]
+   }
+  }else{
+   for(let i=0;i<nodes.length;i++){const rect=nodes[i].getBoundingClientRect();if(rect.bottom>minBottom&&rect.top<box.bottom){row=nodes[i];break}}
+  }
   if(row?.dataset.chatItem)save(identity,{following:false,messageId:row.dataset.chatItem,offset:(row.getBoundingClientRect().top-box.top)/scale-el.clientTop})
  },[identity,root])
+ const remember=useCallback(()=>{
+  if(rememberRaf.current)return
+  rememberRaf.current=requestAnimationFrame(()=>{rememberRaf.current=0;rememberNow()})
+ },[rememberNow])
  const anchorPresent=!!initial?.messageId&&items.some(item=>item.id===initial.messageId)
  useLayoutEffect(()=>{
   if(!identity)return
@@ -49,12 +72,12 @@ export function useReadingPosition({identity,initial,ready,items,root,viewport,s
  useLayoutEffect(()=>{if(ready&&!restoring)remember()},[identity,ready,restoring,items,remember])
  useLayoutEffect(()=>{
   const el=root.current;if(!identity||!el)return
-  const leave=()=>{remember();flush(identity)}
-  const action=(event:Event)=>{if(!el.contains(event.target as Node))remember()}
+  const leave=()=>{rememberNow();flush(identity)}
+  const action=(event:Event)=>{if(!el.contains(event.target as Node))rememberNow()}
   const key=(event:KeyboardEvent)=>{if(['Enter',' '].includes(event.key)&&!(event.target as Element)?.closest('input,textarea,[contenteditable=true]'))action(event)}
   window.addEventListener('pagehide',leave)
   document.addEventListener('pointerdown',action,true);document.addEventListener('keydown',key,true)
-  return()=>{remember();window.removeEventListener('pagehide',leave);document.removeEventListener('pointerdown',action,true);document.removeEventListener('keydown',key,true);flush(identity)}
- },[identity,ready,root,remember])
+  return()=>{if(rememberRaf.current){cancelAnimationFrame(rememberRaf.current);rememberRaf.current=0}rememberNow();window.removeEventListener('pagehide',leave);document.removeEventListener('pointerdown',action,true);document.removeEventListener('keydown',key,true);flush(identity)}
+ },[identity,ready,root,rememberNow])
  return {restoring,remember,cancelRestore:()=>{if(restoring)setStatus({identity,done:true})}}
 }

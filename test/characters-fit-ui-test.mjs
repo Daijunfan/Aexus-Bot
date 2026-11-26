@@ -7,26 +7,26 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/characters-fit/'+mode),source=path.resolve('artifacts/characters-fit/source-scene.json')
+const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/characters-fit/'+mode),source=path.resolve('artifacts/characters-fit/source-scene.json')
 const fallback={groups:['Studio','Research','Office'],rooms:{Studio:{col:0,row:0,w:1,h:1,bounds:{x:-480,y:470,width:760,height:792,shape:'rounded',arrangement:'free',pinned:true}},Research:{col:0,row:0,w:1,h:1,bounds:{x:432,y:909,width:760,height:520,shape:'rounded',arrangement:'free',pinned:true}},Office:{col:0,row:0,w:1,h:1,bounds:{x:925,y:314,width:760,height:520,shape:'rounded',arrangement:'free',pinned:true}}},employees:Array.from({length:8},(_,i)=>({id:'source-'+i,title:'Companion '+i,group:i<6?'Studio':i===6?'Research':'Office',managementRole:i===7?'secretary':'employee',position:{x:i<6?48+(i%3)*216:48,y:i<6?206+Math.floor(i/3)*288:206},unread:i>2})),relations:[]}
 const scene=fs.existsSync(source)?JSON.parse(fs.readFileSync(source,'utf8')):fallback
 assert.equal(scene.employees.length,8);assert.equal(scene.groups.length,3);fs.mkdirSync(out,{recursive:true})
 const listener=net.createServer();await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=listener.address().port;await new Promise(resolve=>listener.close(resolve))
 let f,app,browser,page;const errors=[],checks=[]
 try{
- f=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ f=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  const core=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  await core('settings.set',{language:'en',boardMaxColumns:3})
  for(const name of scene.groups)await core('group.add',{name})
  const ids=new Map()
  for(const person of scene.employees){const card=await f.create(person.title,person.group,person.managementRole??'employee');ids.set(person.id,card.id);if(person.unread){fs.writeFileSync(path.join(f.control,card.id+'.reply.txt'),'A completed work update. Open the conversation to read the full response. '.repeat(5));await core('session.enqueue',{employee:card.id,text:'A disposable unread reply'});await f.until(async()=>(await core('session.status',{employee:card.id}))[0].busy===false&&(await core('session.list')).sessions.find(value=>value.id===card.id).lastReply,'unread fixture')}}
  for(const relation of scene.relations??[])if(ids.has(relation.managerId)&&ids.has(relation.employeeId))await core('management.bind',{manager:ids.get(relation.managerId),employee:ids.get(relation.employeeId)})
- await f.stop();const stateFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(stateFile,'utf8'));state.rooms=scene.rooms
+ await f.stop();const stateFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(stateFile,'utf8'));state.rooms=scene.rooms
  for(const person of scene.employees){const card=state.sessions.find(card=>card.id===ids.get(person.id));for(const field of ['avatar','color','accessory','position'])if(person[field]!==undefined)card[field]=person[field]}
  fs.writeFileSync(stateFile,JSON.stringify(state));await f.start()
  const archive=store=>({rooms:store.rooms,connectorAnchors:store.connectorAnchors,access:store.access,groups:store.groups,teamRoots:store.teamRoots,sessions:store.sessions.map(({id,cwd,engine,threadId,group,managementRole,seatNumber,position,avatar,color,accessory})=>({id,cwd,engine,threadId,group,managementRole,seatNumber,position,avatar,color,accessory}))}),preserved=archive(await core('session.list'))
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1406,height:1056}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1406',AGENTS_COMPANY_HEIGHT:'1056'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1406,height:1056}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1406',AEXUS_BOT_HEIGHT:'1056'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.agent-board')).toBeVisible();if(web)await expect(page.locator('.web-connection')).toContainText('Connected to Core')
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  const board=page.locator('.agent-board'),sidebar=board.locator('.board-sidebar'),scroll=board.locator('.agent-board-scroll'),panel=id=>board.locator('.agent-board-panel[data-employee="'+id+'"]')

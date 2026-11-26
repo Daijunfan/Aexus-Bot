@@ -5,7 +5,7 @@ import os from 'node:os'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-if(process.env.AGENTS_COMPANY_DEEPSEEK_HARNESS_LIVE!=='1')throw Error('Explicit real-provider authorization is required')
+if(process.env.AEXUS_BOT_DEEPSEEK_HARNESS_LIVE!=='1')throw Error('Explicit real-provider authorization is required')
 const native=process.env.AGENTS_TEST_DEEPSEEK_HOME||path.join(os.homedir(),'.dsh'),binary=process.env.AGENTS_TEST_DEEPSEEK_BIN
 if(!binary)throw Error('Choose the installed official dsh launcher')
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-harness-live-')),profile=path.join(temp,'native-profile'),out=path.resolve('artifacts/deepseek/live');fs.mkdirSync(profile);fs.mkdirSync(out,{recursive:true})

@@ -93,7 +93,7 @@ export function hostCommandAllowed(
   if (isAppAdministrator(principal)) return true;
   if (command === 'host.list' || command === 'host.resources') return true;
   if (command === 'host.create') return hostRights('@root', principal).create;
-  if (command === 'host.remove' || command === 'host.access') return false;
+  if (command === 'host.remove' || command === 'host.access' || command === 'host.reorder') return false;
   const rights = hostRights(String(args.id), principal);
   if (command === 'host.files') {
     const op = String(args.operation ?? 'list');

@@ -11,11 +11,11 @@ import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {TITAN_AVATARS,AVATAR_LABELS} from '../src/shared/office.ts'
 
-const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),mode=native?'desktop':'web',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??path.join(root,'artifacts/message-refinement',mode)),application=await profileApplication(),require=createRequire(import.meta.url),packaged=process.env.AGENTS_COMPANY_TEST_APP
+const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),mode=native?'desktop':'web',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??path.join(root,'artifacts/message-refinement',mode)),application=await profileApplication(),require=createRequire(import.meta.url),packaged=process.env.AEXUS_BOT_TEST_APP
 fs.mkdirSync(out,{recursive:true});const server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve))
 let f,app,browser,page;const errors=[],checks=[],geometry=[]
 try{
- f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
+ f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={},token=null)=>{const result=await f.request(token,cmd,args);assert.ok(result.ok,result.error);return result.data}
  await rpc('settings.set',{language:'en',theme:'violet'});await f.cli('group','add','Message studio')
  const employee=await f.create('Mira','Message studio'),agent=await f.token(employee.id)
@@ -35,8 +35,8 @@ try{
   posts.push(await rpc('channel.publish',{sourceId:source.id,externalId,publishedAt,title:i%3===0?'Research edition '+i+'.pdf':'Observation '+i,body:i%3===0?'':'**A closer look.**\n\nPreserve the context and make room for careful reading. '.repeat(i%2?6:2),mediaIds,...(i%3===0?{files:[{id:'edition',name:'Research edition '+i+'.pdf',mimeType:'application/pdf',bytes:6400000,deferred:true}],telegram:{views:128,reactions:[{emoji:'👍',count:3}]}}:{})}))
  }}
  if(!native)await seedPosts()
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1560',AGENTS_COMPANY_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:packaged?desktopExecutable(packaged):require('electron'),args:packaged?[]:[application.directory],env});page=await app.firstWindow();await page.locator('.company-navigation').waitFor();await seedPosts()}
- else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1560,height:1050}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1560',AEXUS_BOT_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:packaged?desktopExecutable(packaged):require('electron'),args:packaged?[]:[application.directory],env});page=await app.firstWindow();await page.locator('.company-navigation').waitFor();await seedPosts()}
+ else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1560,height:1050}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor()
  await page.getByRole('button',{name:'Message',exact:true}).click()
  const contact=id=>page.locator('.message-contact[data-channel="'+id+'"]'),channel=page.locator('.channel-conversation'),feed=channel.locator('.channel-feed'),options=()=>page.getByRole('menu',{name:'Channel options',exact:true})

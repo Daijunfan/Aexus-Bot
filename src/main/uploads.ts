@@ -7,31 +7,54 @@ import {remoteFiles,closeRemote} from './tunnel'
 import {requestContext} from './request-context'
 import type {FileLocation} from '../shared/transfers'
 const CHUNK=256*1024
+const UPLOAD_IDLE_TTL_MS=15*60*1000
 const owner=()=>JSON.stringify([requestContext().principal,requestContext().clientId??'cli'])
 type Upload={id:string;owner:string;target:FileEndpoint;to:FileLocation;name:string;bytes:number;offset:number;stage:string;busy:boolean;updatedAt:number;reservation?:string}
 const uploads=new Map<string,Upload>(),reservations=new Set<string>()
 const join=(a:string,b:string)=>[a==='.'?'':a,b].filter(Boolean).join('/')
-const call=async(id:string,end:FileEndpoint,operation:string,args:Record<string,unknown>)=>{await end.validate?.(operation,args);const result=operation==='copy-commit'&&end.commit?await end.commit(args):end.read?await end.read(operation,args):end.remote?await remoteFiles('upload-'+id+'-'+createHash('sha256').update(JSON.stringify(end.remote)).digest('hex').slice(0,16),end.remote,operation,args):workspaceFiles(end.root,operation,args);if(operation==='copy-commit')end.changed?.();return result}
+const uploadRemoteKey=(id:string,end:FileEndpoint)=>'upload-'+id+'-'+createHash('sha256').update(JSON.stringify(end.remote??null)).digest('hex').slice(0,16)
+const call=async(id:string,end:FileEndpoint,operation:string,args:Record<string,unknown>)=>{await end.validate?.(operation,args);const result=operation==='copy-commit'&&end.commit?await end.commit(args):end.read?await end.read(operation,args):end.remote?await remoteFiles(uploadRemoteKey(id,end),end.remote,operation,args):workspaceFiles(end.root,operation,args);if(operation==='copy-commit')end.changed?.();return result}
 const get=(id:string)=>{const value=uploads.get(id);if(!value||value.owner!==owner())throw Error('Unknown upload');return value}
+async function pruneStaleUploads(){
+  const cutoff=Date.now()-UPLOAD_IDLE_TTL_MS
+  for(const [id,value] of uploads){
+    if(value.busy||value.updatedAt>=cutoff)continue
+    uploads.delete(id)
+    if(value.reservation)reservations.delete(value.reservation)
+    try{await call(id,value.target,'copy-remove',{path:value.stage})}catch{}
+    closeRemote(uploadRemoteKey(id,value.target))
+  }
+}
 export async function beginUpload(to:FileLocation,target:FileEndpoint,name:string,bytes:number,unique=false){
+  await pruneStaleUploads()
   if(uploads.size>=64)throw Error('Too many uploads; finish or cancel existing uploads')
-  if(typeof name!=='string'||!name||name==='.'||name==='..'||/[\\/\0\r\n]/.test(name)||name==='.agents-company'||name.startsWith('.agents-transfer-'))throw Error('Invalid upload filename')
+  if(typeof name!=='string'||!name||name==='.'||name==='..'||/[\\/\0\r\n]/.test(name)||name==='.aexus-bot'||name.startsWith('.agents-transfer-'))throw Error('Invalid upload filename')
   if(!Number.isSafeInteger(bytes)||bytes<0||bytes>2*1024*1024*1024)throw Error('Files must be at most 2 GiB')
-  const id=randomUUID(),info=await call(id,target,'copy-info',{path:target.path})
-  if(!info.directory||info.symlink)throw Error('Upload destination must be an existing directory')
-  let reservation:string|undefined
-  if(unique){const extension=path.extname(name),stem=name.slice(0,name.length-extension.length);let index=1
-    while(true){const key=JSON.stringify([target.remote??null,target.root,target.path,name]),exists=await call(id,target,'copy-info',{path:join(target.path,name)})
-      if(!exists.exists&&!reservations.has(key)){reservations.add(key);reservation=key;break}
-      name=stem+' ('+(++index)+')'+extension
-    }
-  }else if((await call(id,target,'copy-info',{path:join(target.path,name)})).exists)throw Error('A file with this name already exists')
+  const id=randomUUID()
+  let reservation:string|undefined,stageCreated=false
   const stage=join(target.path,'.agents-transfer-'+id)
-  try{await call(id,target,'mkdir',{path:stage})}catch(error){if(reservation)reservations.delete(reservation);throw error}
-  const value={id,owner:owner(),target,to,name,bytes,offset:0,stage,busy:false,updatedAt:Date.now(),reservation}
-  uploads.set(id,value)
-  if(bytes===0)await call(id,target,'copy-write',{path:stage+'/payload',offset:0,data:'',final:true,mode:0o600})
-  return {id,chunkBytes:CHUNK,size:bytes,name}
+  try{
+    const info=await call(id,target,'copy-info',{path:target.path})
+    if(!info.directory||info.symlink)throw Error('Upload destination must be an existing directory')
+    if(unique){const extension=path.extname(name),stem=name.slice(0,name.length-extension.length);let index=1
+      while(true){const key=JSON.stringify([target.remote??null,target.root,target.path,name]),exists=await call(id,target,'copy-info',{path:join(target.path,name)})
+        if(!exists.exists&&!reservations.has(key)){reservations.add(key);reservation=key;break}
+        name=stem+' ('+(++index)+')'+extension
+      }
+    }else if((await call(id,target,'copy-info',{path:join(target.path,name)})).exists)throw Error('A file with this name already exists')
+    await call(id,target,'mkdir',{path:stage})
+    stageCreated=true
+    const value={id,owner:owner(),target,to,name,bytes,offset:0,stage,busy:false,updatedAt:Date.now(),reservation}
+    uploads.set(id,value)
+    if(bytes===0)await call(id,target,'copy-write',{path:stage+'/payload',offset:0,data:'',final:true,mode:0o600})
+    return {id,chunkBytes:CHUNK,size:bytes,name}
+  }catch(error){
+    uploads.delete(id)
+    if(reservation)reservations.delete(reservation)
+    if(stageCreated){try{await call(id,target,'copy-remove',{path:stage})}catch{}}
+    closeRemote(uploadRemoteKey(id,target))
+    throw error
+  }
 }
 export async function uploadChunk(id:string,offset:number,data:string){
   const value=get(id)
@@ -51,13 +74,13 @@ export async function commitUpload(id:string){
     const destination=join(value.target.path,value.name)
     await call(id,value.target,'copy-commit',{path:value.stage+'/payload',to:destination})
     await call(id,value.target,'copy-remove',{path:value.stage})
-    uploads.delete(id);if(value.reservation)reservations.delete(value.reservation);closeRemote('upload-'+id+'-'+createHash('sha256').update(JSON.stringify(value.target.remote??null)).digest('hex').slice(0,16))
+    uploads.delete(id);if(value.reservation)reservations.delete(value.reservation);closeRemote(uploadRemoteKey(id,value.target))
     return {id,state:'completed',destination:value.target.referencePrefix?value.target.referencePrefix+'/'+destination:destination,bytes:value.bytes}
   }finally{value.busy=false}
 }
 export async function abortUpload(id:string){
   const value=get(id);if(value.busy)throw Error('Wait for the active chunk before cancellation')
-  await call(id,value.target,'copy-remove',{path:value.stage});uploads.delete(id);if(value.reservation)reservations.delete(value.reservation);closeRemote('upload-'+id+'-'+createHash('sha256').update(JSON.stringify(value.target.remote??null)).digest('hex').slice(0,16));return {cancelled:true}
+  await call(id,value.target,'copy-remove',{path:value.stage});uploads.delete(id);if(value.reservation)reservations.delete(value.reservation);closeRemote(uploadRemoteKey(id,value.target));return {cancelled:true}
 }
 export async function downloadInfo(target:FileEndpoint){
   const result=await call('download',target,'copy-info',{path:target.path})

@@ -1,11 +1,16 @@
-import { surfacePosition } from './presentation';
-import { lazy, Suspense, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes } from 'react';
+import { hasVisibleOverlay, isMissionSurfaceActive, queryVisibleOverlays, resolveMissionPortalRoot, surfacePosition } from './presentation';
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { File, X, Check, ChevronRight } from 'lucide-react';
-import { useContext } from 'react';
 import { AppearanceTheme } from './appearance';
 import { parseIcon } from '../../../shared/mission-notebook/core/icons';
-const SymbolIcon = lazy(() => import('./components/SymbolIcon').then(module => ({ default: module.SymbolIcon })));
+import { missionLocale, mt, useI18n } from './i18nCatalog';
+import { useSurfaceMotion } from '../chat/surfaceMotion';
+import { SymbolIcon } from './components/SymbolIcon';
+
+export function missionPortalRoot(): HTMLElement {
+  return resolveMissionPortalRoot();
+}
 
 type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean };
 export function IconButton({ children, label, active, className = '', ...props }: IconButtonProps) {
@@ -20,9 +25,9 @@ export const PageIcon = memo(function PageIcon({ icon, size = 18 }: { icon?: str
   const theme = useContext(AppearanceTheme);
   const glyph = parseIcon(icon);
   if (glyph) {
-    return <Suspense fallback={<File size={size} strokeWidth={1.8} className="page-default-icon page-symbol-pending" aria-hidden="true" />}><SymbolIcon {...glyph} size={size} theme={theme} /></Suspense>;
+    return <SymbolIcon {...glyph} size={size} theme={theme} />;
   }
-  if (icon && /^(asset:|https?:\/\/|data:image\/)/i.test(icon))
+  if (icon && /^(agents-media:|asset:|\.?\/api\/notebook-asset\/|https?:\/\/|data:image\/)/i.test(icon))
     return failed === icon
       ? <File size={size} strokeWidth={1.8} className="page-default-icon" aria-hidden="true" />
       : <img className="page-image-icon" decoding="async" loading="lazy" src={icon} width={size} height={size} alt="" draggable={false} onError={() => setFailed(icon)} />;
@@ -89,19 +94,42 @@ export function Popover({
   label?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [position, setPosition] = useState(() => surfacePosition(x, y, width, 0, { width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
     const dismiss = (event: KeyboardEvent) => {
-      const layers = document.querySelectorAll('.popover-layer');
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !document.querySelector('.app-select-menu') && ref.current?.parentElement === layers[layers.length - 1]) {
+      if (!isMissionSurfaceActive(ref.current)) return;
+      const layers = queryVisibleOverlays('.popover-layer:not([data-message-exit])');
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !hasVisibleOverlay('.app-select-menu:not([data-message-exit])') && ref.current?.parentElement === layers[layers.length - 1]) {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
+    const checkSurface = () => {
+      if (!isMissionSurfaceActive(ref.current)) {
+        onCloseRef.current();
+      }
+    };
+    const onSurfaceInactive = () => onCloseRef.current();
+    const observer = typeof MutationObserver === "function" ? new MutationObserver(checkSurface) : null;
+    if (observer && typeof document !== "undefined") {
+      if (document.documentElement) {
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-presentation'] });
+      }
+      for (let cur: Element | null = ref.current ?? missionPortalRoot(); cur; cur = cur.parentElement) {
+        observer.observe(cur, { attributes: true, attributeFilter: ['hidden', 'inert', 'data-view-frozen'] });
+      }
+    }
     window.addEventListener('keydown', dismiss, true);
-    return () => window.removeEventListener('keydown', dismiss, true);
-  }, [onClose]);
+    window.addEventListener('mini:surface-inactive', onSurfaceInactive);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('keydown', dismiss, true);
+      window.removeEventListener('mini:surface-inactive', onSurfaceInactive);
+    };
+  }, []);
   useLayoutEffect(() => {
     if (!ref.current) return;
     const place = () => {
@@ -114,7 +142,11 @@ export function Popover({
     const observer = new ResizeObserver(place);
     observer.observe(ref.current);
     window.addEventListener('resize', place);
-    const input = ref.current.querySelector<HTMLElement>('input, button');
+    const input =
+      ref.current.querySelector<HTMLElement>('[autofocus]') ||
+      ref.current.querySelector<HTMLElement>(
+        'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)',
+      );
     input?.focus({ preventScroll: true });
     return () => {
       observer.disconnect();
@@ -122,6 +154,7 @@ export function Popover({
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, [x, y, width]);
+  useSurfaceMotion<HTMLDivElement>('menu', ref);
   return createPortal(
     <div
       className="popover-layer"
@@ -134,7 +167,7 @@ export function Popover({
         if (role === 'dialog' && e.key === 'Tab') {
           const controls = Array.from(
             ref.current?.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+              'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
             ) || [],
           ).filter(element => element.getClientRects().length);
           if (controls.length && (e.shiftKey ? document.activeElement === controls[0] : document.activeElement === controls.at(-1))) {
@@ -143,13 +176,16 @@ export function Popover({
           }
         }
         if (
-          role === 'menu' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+          role === 'menu' && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') &&
           !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')
         ) {
           e.preventDefault();
           const items = Array.from(
             ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [],
           );
+          if (!items.length) return;
+          if (e.key === 'Home') { items[0]?.focus(); return; }
+          if (e.key === 'End') { items.at(-1)?.focus(); return; }
           const index = items.indexOf(document.activeElement as HTMLButtonElement);
           items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
         }
@@ -166,7 +202,7 @@ export function Popover({
         {children}
       </div>
     </div>,
-    document.body,
+    missionPortalRoot(),
   );
 }
 export function Modal({
@@ -182,7 +218,31 @@ export function Modal({
   className?: string;
   wide?: boolean;
 }) {
+  useI18n();
+  const overlayRef = useSurfaceMotion<HTMLDivElement>('dialog');
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (!isMissionSurfaceActive(ref.current)) return;
+      if (
+        event.key === 'Escape' &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !hasVisibleOverlay('.popover-layer:not([data-message-exit]), .app-select-menu:not([data-message-exit])')
+      ) {
+        const overlays = queryVisibleOverlays('.modal-overlay:not([data-message-exit])');
+        if (ref.current?.parentElement === overlays[overlays.length - 1]) {
+          event.preventDefault();
+          event.stopPropagation();
+          onCloseRef.current();
+        }
+      }
+    };
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     const frame = requestAnimationFrame(() => {
@@ -200,19 +260,20 @@ export function Modal({
   }, []);
   return createPortal(
     <div
+      ref={overlayRef}
       className="modal-overlay"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
           e.stopPropagation();
           onClose();
         }
         if (e.key === 'Tab') {
           const controls = Array.from(
             ref.current?.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled), select, textarea, [tabindex="0"]',
+              'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
             ) || [],
           ).filter((el) => el.getClientRects().length);
           if (e.shiftKey && document.activeElement === controls[0]) {
@@ -235,14 +296,14 @@ export function Modal({
       >
         <div className="modal-header">
           <h2>{title}</h2>
-          <IconButton label="关闭" onClick={onClose}>
+          <IconButton label={mt('Close', '关闭')} onClick={onClose}>
             <X size={18} />
           </IconButton>
         </div>
         {children}
       </div>
     </div>,
-    document.body,
+    missionPortalRoot(),
   );
 }
 export function linkify(text: string): ReactNode[] {
@@ -286,7 +347,7 @@ export function EmptyState({
   );
 }
 export const formatDate = (time: number) =>
-  new Intl.DateTimeFormat('zh-CN', {
+  new Intl.DateTimeFormat(missionLocale(), {
     month: 'long',
     day: 'numeric',
     hour: '2-digit',
@@ -294,9 +355,9 @@ export const formatDate = (time: number) =>
   }).format(time);
 export function relativeDate(time: number) {
   const minutes = Math.floor((Date.now() - time) / 60000);
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
-  if (minutes < 10080) return `${Math.floor(minutes / 1440)} 天前`;
-  return new Date(time).toLocaleDateString('zh-CN');
+  if (minutes < 1) return mt('Just now', '刚刚');
+  if (minutes < 60) return mt(`${minutes}m ago`, `${minutes} 分钟前`);
+  if (minutes < 1440) return mt(`${Math.floor(minutes / 60)}h ago`, `${Math.floor(minutes / 60)} 小时前`);
+  if (minutes < 10080) return mt(`${Math.floor(minutes / 1440)}d ago`, `${Math.floor(minutes / 1440)} 天前`);
+  return new Date(time).toLocaleDateString(missionLocale());
 }

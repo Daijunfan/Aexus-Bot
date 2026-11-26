@@ -15,7 +15,7 @@ export function EditMessageComposer({groupId,message,onSaved,onCancel}:{groupId:
   const [base,setBase]=useState(message),[text,setText]=useState(message.text),[error,setError]=useState(''),[latest,setLatest]=useState<ChatMessage|null>(null),[saving,setSaving]=useState(false)
   const input=useRef<HTMLTextAreaElement>(null),alive=useRef(true),busy=useRef(false)
   const conflict=error===conflictError,label=conflict?'Save my version':error?'Retry save':'Save changes'
-  useComposerHeight(input,text,true,message.id)
+  useComposerHeight(input,text,true,message.id,true)
   useEffect(()=>{alive.current=true;input.current?.focus();input.current?.setSelectionRange(message.text.length,message.text.length);return()=>{alive.current=false}},[])
   const readLatest=async()=>{const page=await api.call<ChatHistory>('chat.history',{id:groupId,around:message.id,limit:1}),current=page.messages.find(item=>item.id===message.id);if(!current)throw Error('Original message unavailable');return current}
   const save=async()=>{

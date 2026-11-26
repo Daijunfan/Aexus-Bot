@@ -18,7 +18,7 @@ try{
  const host=await rpc('host.create',{name:'Disposable SSH fixture',host:'fixture',os:'linux',defaultDirectory:cloud})
  await f.stop()
  // A ready, isolated actor supplies the execution binding. Only the transport is under test.
- const storeFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),store=JSON.parse(fs.readFileSync(storeFile,'utf8')),cwd=path.join(cloud,'editor');fs.mkdirSync(cwd)
+ const storeFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),store=JSON.parse(fs.readFileSync(storeFile,'utf8')),cwd=path.join(cloud,'editor');fs.mkdirSync(cwd)
  Object.assign(store.sessions.find(s=>s.id===employee.id),{cwd,kind:'cloud-native-worker',workEnvironment:'team'})
  store.teamSettings['Remote file team']={mode:'cloud',hostId:host.id,directory:cloud,remote:{host:'fixture',os:'linux',directory:cloud}};store.teamRoots['Remote file team']=cloud
  fs.writeFileSync(storeFile,JSON.stringify(store));await f.start()

@@ -10,11 +10,11 @@ import {createRequire} from 'node:module'
 import {_electron as electron,chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/avatar-rework-2026-11-07/'+(web?'web':'desktop')),checks=[],errors=[],avatarRows=[]
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/avatar-rework-2026-11-07/'+(web?'web':'desktop')),checks=[],errors=[],avatarRows=[]
 fs.mkdirSync(out,{recursive:true});const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));let f,app,browser,page
 const pass=label=>{checks.push(label);console.log('PASS '+label)}
 try{
- f=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ f=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  await rpc('group.add',{name:'Character Studio'});const a=await f.create('lancer','Character Studio'),b=await f.create('Reviewer','Character Studio','manager')
  const available=await rpc('avatar.list');assert.deepEqual(available.map(item=>item.id).sort(),[...SELECTABLE_AVATARS].sort())
@@ -22,8 +22,8 @@ try{
  const identities=(await rpc('session.list')).sessions.map(x=>({id:x.id,engine:x.engine,cwd:x.cwd,nativeSessions:x.nativeSessions,threadId:x.threadId,claudeSessionId:x.claudeSessionId,managementRole:x.managementRole}))
  await rpc('schedule.create',{spec:{name:'Review design delivery',enabled:false,action:{type:'agent',employeeId:a.id,prompt:'Review the delivered files and list the next steps.'},rule:{kind:'interval',everySeconds:3600}}})
  await rpc('settings.set',{language:'en',viewAppearance:{company:{theme:'white'},messages:{theme:'white'},plan:{theme:'white'}}})
- if(web){browser=await chromium.launch({headless:true,channel:'chrome'});page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'no-preference'});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const target=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:target?desktopExecutable(target):require('electron'),args:target?[]:[root],env});page=await app.firstWindow();await page.emulateMedia({reducedMotion:'no-preference'})}
+ if(web){browser=await chromium.launch({headless:true,channel:'chrome'});page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'no-preference'});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const target=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:target?desktopExecutable(target):require('electron'),args:target?[]:[root],env});page=await app.firstWindow();await page.emulateMedia({reducedMotion:'no-preference'})}
  page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.locator('.agent-board').waitFor();for(const surface of [page.locator('.agent-board-panel[data-employee="'+a.id+'"]>header'),page.locator('.board-roster-row[data-member-key="employee:'+a.id+'"]')])await expect(surface.locator('[data-portrait]')).toHaveAttribute('data-portrait','fate-diarmuid-chibi');assert.equal((await page.evaluate(()=>window.agents.call('session.list',{}))).sessions.find(x=>x.id===a.id).avatar,'fate-diarmuid-anime')
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),shot=name=>page.screenshot({path:out+'/'+name+'.png'}),picker=page.getByRole('dialog',{name:'Choose character',exact:true})
  await page.getByRole('button',{name:/^Add employee$/i}).click();const form=page.locator('.employee-form');await expect(form).toBeVisible();await form.locator('[name=title]').fill('A retained creation draft')

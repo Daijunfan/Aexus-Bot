@@ -6,10 +6,11 @@ import {apiReadOnly} from '../shared/api-effects'
 import {allowedCommands,withCaller} from './authorization'
 import {documentationIdentity} from './documentation-tool'
 import {approvalHandler} from './approvals'
+import {dispatchCoreRequest} from './core/dispatch/port'
 import type {Live} from './sessions'
 
 export const API_TOOL={
- name:'agents_company_api',
+ name:'aexus_bot_api',
  description:'以当前员工身份执行既有 Core API。先按需 api.list 缩小范围，再 api.describe 查询准确参数；插件先读对应方法文档。参数只用 command 与 args，不传身份或 token。读取文档不增加权限，写入仍受 Core 与原生批准检查。成功结果出现 api-result-page 时按 nextCall 续读，不重复写操作。普通 Team 回复使用原生正文，私聊 direct.post，群聊显式 chat.post。',
  inputSchema:{type:'object',additionalProperties:false,required:['command'],properties:{command:{type:'string',minLength:1,description:'Exact existing Core command, e.g. plan.query, schedule.delete or plugin.call'},args:{type:'object',additionalProperties:true,description:'That command’s API arguments; no token, identity or wrapper. Omit for {}.'}}}
 } as const
@@ -43,12 +44,11 @@ export async function invokeApiTool(state:Live,input:unknown,callId:string,signa
    if(state.planMode||['plan','dontAsk'].includes(state.permissionMode))throw Error('Execution permissions changed while awaiting approval')
   }
  }
- const {handleRequest}=await import('./server')
  active();available()
  if(writing&&(state.planMode||['plan','dontAsk'].includes(state.permissionMode)||state.permissionMode!=='bypassPermissions'&&!approved))throw Error('Execution permissions changed before dispatch')
  // Dispatcher binds authors, rechecks target authorization and validates all domain arguments.
  try{
-  const data=await handleRequest({cmd:command,args},{...context,requestId:'native:'+state.cardId+':'+callId,...(signal?{signal}:{})})
+  const data=await dispatchCoreRequest({cmd:command,args},{...context,requestId:'native:'+state.cardId+':'+callId,...(signal?{signal}:{})})
   return command==='api.result'?{ok:true,data}:boundedApiResult(context,command,{ok:true,data})
  }catch(error){throw apiFailure(error,command)}
 }

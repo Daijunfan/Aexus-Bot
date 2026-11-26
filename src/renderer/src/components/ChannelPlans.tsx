@@ -6,7 +6,7 @@ import type {PlanQuery} from '../../../shared/plan'
 import {api} from '../api'
 import {translate as uiText,useI18n,interfaceLocale} from '../i18n'
 import {PlanEditor} from './PlanEditor'
-import {scheduleLabel} from './PlanView'
+import {scheduleLabel} from '../utils/scheduleLabel'
 import {Icon} from './Icon'
 import '../styles/channel-plans.css'
 

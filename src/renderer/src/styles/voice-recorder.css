@@ -3,7 +3,7 @@
 .message-record-voice:hover{background:var(--bg-elev);color:var(--accent)}
 .message-record-voice:disabled{opacity:.35;cursor:default}
 .voice-recorder-overlay{position:fixed;inset:0;z-index:10065;display:grid;place-items:center;padding:22px;color:var(--fg)}
-.voice-recorder-backdrop{position:absolute;inset:0;background:color-mix(in srgb,var(--theme-wash,#d8c9ee) 60%,transparent);backdrop-filter:blur(13px)}
+.voice-recorder-backdrop{position:absolute;inset:0;background:color-mix(in srgb,var(--theme-wash,#d8c9ee) 60%,transparent);backdrop-filter:none}
 .voice-recorder-dialog{position:relative;width:min(470px,100%);max-height:calc(100vh - 44px);overflow:auto;border:1px solid #e0e8e1;border-radius:25px;background:var(--bg-elev);box-shadow:0 22px 85px #3e594326,0 3px 12px #30402f0a;outline:none;border-color:#d9e4d5}
 .voice-recorder-dialog>header{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:24px 26px 0}
 .voice-recorder-dialog header span{font-size:9px;font-weight:600;letter-spacing:1.6px;color:var(--fg-dim)}
@@ -12,8 +12,8 @@
 .voice-recorder-dialog button:hover{background:var(--bg-elev)}
 .voice-recorder-dialog button:active{transform:scale(.96)}
 .voice-recorder-dialog button:focus-visible,.voice-recorder-dialog input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.voice-recorder-dialog header>button{width:36px;padding:0;background:var(--bg-elev);color:#98a596}
-.voice-recorder-body{text-align:center;padding:25px 28px 19px;background:radial-gradient(ellipse at 50% 35%,#f0f5e980,transparent 68%)}
+.voice-recorder-dialog header>button{width:36px;padding:0;background:var(--bg-elev);color:var(--fg-dim)}
+.voice-recorder-body{text-align:center;padding:25px 28px 19px;background:radial-gradient(ellipse at 50% 35%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 68%)}
 .voice-recorder-emblem{display:grid;place-items:center;width:62px;height:62px;margin:0 auto 16px;border:1px solid #dce7da;border-radius:21px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 10%,var(--bg-elev)),color-mix(in srgb,var(--accent) 24%,var(--bg-elev)));color:var(--accent);box-shadow:0 4px 15px #5d845809;border-color:color-mix(in srgb,var(--accent) 25%,var(--bg-elev))}
 .voice-recorder-emblem .codicon{font-size:27px}
 .voice-recorder-status{display:flex;align-items:center;justify-content:center;gap:7px;font-size:12px;color:var(--fg-dim);min-height:18px}
@@ -26,8 +26,8 @@
 .paused .voice-waveform>i{background:#b9c9b5}
 .voice-recorder-caption{font-size:12px;line-height:1.9;color:var(--fg-dim);max-width:315px;margin:16px auto 0}
 .voice-recorder-error,.voice-recorder-notice{font-size:11px;line-height:1.75;margin:12px 0 0}
-.voice-recorder-error{color:#ad7664}
-.voice-recorder-notice{color:#8d9777}
+.voice-recorder-error{color:color-mix(in srgb,var(--red,#dc2626) 60%,var(--fg))}
+.voice-recorder-notice{color:var(--fg-dim)}
 .voice-recorder-preview{display:flex;align-items:center;gap:10px;padding:11px 13px;margin-top:12px;border:1px solid #e0e9dc;border-radius:14px;background:var(--bg-elev)}
 .voice-recorder-preview audio{display:none}
 .voice-recorder-preview button{width:34px;min-height:34px;flex:none;padding:0;border-radius:50%;background:color-mix(in srgb,var(--accent) 15%,var(--bg-elev))}
@@ -42,7 +42,7 @@
 .voice-recorder-dialog footer>div{display:flex;gap:7px}
 .voice-recorder-dialog .primary{background:var(--accent);color:var(--button-ink,#fff);box-shadow:0 3px 9px #4c764321}
 .voice-recorder-dialog .primary:hover{background:color-mix(in srgb,var(--accent) 88%,#243047)}
-.voice-recorder-dialog .voice-discard{color:#858171;padding-inline:8px}
+.voice-recorder-dialog .voice-discard{color:var(--fg-dim);padding-inline:8px}
 @keyframes voice-recording-pulse {
   50%{box-shadow:0 0 0 5px #e9c5b844}
 }

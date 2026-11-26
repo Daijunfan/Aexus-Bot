@@ -14,7 +14,7 @@ Original file: YouTube_Icon/Digital/01 Red/yt_icon_red_digital.png (unmodified)
 Guidelines: https://brand.youtube/color/
 Application attribution guidance: https://developers.google.com/youtube/terms/branding-guidelines
 
-These marks identify collected content sources, not Agents Company or an endorsed
+These marks identify collected content sources, not Aexus Bot or an endorsed
 partnership. Their owners retain trademark and artwork rights; they are not
 relicensed under the host project's GPL license. File hashes and provenance are
 recorded in src/renderer/src/assets/channel-icons/sources.json. Public redistribution

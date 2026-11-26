@@ -41,7 +41,7 @@ export type PlanViewOptions={
 export type PlanViewSpec={name:string;layout:PlanLayout;groupBy:'status'|'employee'|'priority';filter:PlanFilter;sort:'nextAt'|'name'|'updatedAt'|'priority';direction:'asc'|'desc';options?:PlanViewOptions}
 export type PlanView=PlanViewSpec&{id:string;owner?:PrincipalRef;revision:number;builtin?:boolean}
 export type PlanEmployee={id:string;title:string;avatar?:string;color?:string;engine:string;role?:import('./roles').ManagementRole}
-export type PlanRow=ScheduledJob&{status:PlanState;employee:PlanEmployee|null;assignees?:PlanEmployee[];lastRun?:ScheduleRun;target?:{id:string;exists:boolean;role:string|null;title:string|null;engine:string};timing?:{timezone:string|null;kind:ScheduledJob['rule']['kind'];nextAt:string|null;until:string|null;window:ScheduledJob['window']};allowedActions?:string[];blockedActions?:Record<string,string>}
+export type PlanRow=ScheduledJob&{status:PlanState;employee:PlanEmployee|null;assignees?:PlanEmployee[];lastRun?:ScheduleRun;eventProgress?:import('./news-events').EventProgressSummary|null;target?:{id:string;exists:boolean;role:string|null;title:string|null;engine:string};timing?:{timezone:string|null;kind:ScheduledJob['rule']['kind'];nextAt:string|null;until:string|null;window:ScheduledJob['window']};allowedActions?:string[];blockedActions?:Record<string,string>}
 export type PlanQuery={now?:string;hostTimezone?:string;rows:PlanRow[];total:number;offset:number;hasMore:boolean;counts:Record<PlanState,number>;facets?:{tags:string[]}}
 export type PlanTimeEvent={
   id:string;jobId:string;runId?:string;name:string;employeeId:string;employee:PlanEmployee|null
@@ -55,8 +55,13 @@ export type PlanFeedEntry=ScheduleRun&{activity?:'mission-reminder';employee:Pla
 export type PlanFeed={entries:PlanFeedEntry[];hasMore:boolean;nextCursor:string|null;retainedHistoryLimit:number}
 export type PlanAnalytics={metric:'schedules'|'runs';groupBy:'status'|'employee'|'priority';total:number;buckets:{key:string;label:string;value:number}[];scope:string;retainedHistoryLimit?:number}
 export function planState(job:ScheduledJob,run?:ScheduleRun):PlanState{
-  if(job.mission?.engineering){const project=job.mission.engineering;return project.status==='completed'?'completed':['blocked','setup_failed'].includes(project.status)?'attention':project.status==='running'?'running':project.status==='paused'||project.status==='draft'?'paused':'scheduled'}
-  if(job.mission)return job.mission.status==='succeeded'?'completed':job.mission.status==='failed'||job.mission.deliveryError?'attention':'scheduled'
+  if(job.mission){
+    if(job.mission.status==='succeeded'||job.mission.status==='cancelled')return 'completed'
+    if(job.mission.status==='paused')return job.mission.pauseReason==='circuit_breaker'?'attention':'paused'
+    if(job.mission.status==='failed'||job.mission.deliveryError)return 'attention'
+    if(job.mission.archivedAt)return 'paused'
+    return 'scheduled'
+  }
   if(run?.status==='running')return 'running'
   if(job.disabledReason)return 'attention'
   if(!job.enabled)return 'paused'

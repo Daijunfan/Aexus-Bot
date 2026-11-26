@@ -13,8 +13,8 @@ const wrapper=path.join(temp,'codex-guard'),binary=path.join(os.homedir(),'.npm-
 fs.writeFileSync(wrapper,`#!/usr/bin/env node
 const {spawn}=require('node:child_process'),{createInterface}=require('node:readline');const child=spawn(${JSON.stringify(binary)},['--disable','apps','--disable','plugins','--disable','hooks','--disable','memories',...process.argv.slice(2)],{stdio:['pipe','pipe','pipe']});child.stdout.pipe(process.stdout);child.stderr.pipe(process.stderr);createInterface({input:process.stdin}).on('line',line=>{const message=JSON.parse(line);if(message.method==='turn/start'&&(message.params.model!=='gpt-6-luna'||message.params.effort!=='low')){process.stdout.write(JSON.stringify({id:message.id,error:{code:-32000,message:'Acceptance tests require exactly gpt-6-luna / low'}})+'\\n');return}child.stdin.write(line+'\\n')}).on('close',()=>child.stdin.end());child.on('close',code=>process.exit(code??1));process.on('SIGTERM',()=>child.kill('SIGTERM'));
 `,{mode:0o755})
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),CODEX_HOME:profile,CODEX_BIN:wrapper}
-for(const key of ['AGENTS_COMPANY_TOKEN','AGENTS_COMPANY_TOKEN_FILE','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT'])delete env[key]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),CODEX_HOME:profile,CODEX_BIN:wrapper}
+for(const key of ['AEXUS_BOT_TOKEN','AEXUS_BOT_TOKEN_FILE','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT'])delete env[key]
 const service=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:['ignore','ignore','pipe']}),ended=new Promise(resolve=>service.once('exit',resolve));let log=''
 service.stderr.on('data',data=>log=(log+data).slice(-10000))
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:25000,maxBuffer:16*1024*1024})).stdout);assert.ok(reply.ok,reply.error);return reply.data}

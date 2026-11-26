@@ -1,10 +1,10 @@
-import {createContext,useEffect,useMemo,useRef,useState} from 'react'
+import {createContext,useCallback,useEffect,useRef,useState} from 'react'
 import type {BotCatalog,NativeBotSummary} from '../../../shared/bot-management'
 import type {BotBinding} from '../../../shared/bot-workers'
 import {api} from '../api'
-import {createRefreshQueue} from '../snapshot'
+import {createRefreshQueue,retainEqual} from '../snapshot'
 import {translate as t} from '../i18n'
-import {BotAvatar,botProviderLabel} from './BotWorkerParts'
+import {BotAvatar,botProviderLabel} from './BotAvatar'
 import {Icon} from './Icon'
 import '../styles/bot-directory.css'
 
@@ -18,30 +18,127 @@ export function NativeBotAvatar({item,items}:{item:NativeBotSummary;items:Native
  return <span className="native-bot-group-avatar" data-member-count={members.length}>{members.length?members.map(member=><span key={member.nativeId} data-native-member={member.nativeId}><BotAvatar provider={member.provider} bot={binding(member)}/></span>):<Icon name="organization"/>}</span>
 }
 
+type DirectorySubscriber={
+ isActive:()=>boolean
+ notify:()=>void
+}
+
+let cachedBotCatalog:BotCatalog|null=null
+let cachedBotError=''
+let cachedBotLoading=true
+let cachedBotCheckedAt=0
+let moduleListenerBound=false
+const directorySubscribers=new Set<DirectorySubscriber>()
+
+function isValidBotCatalog(value:unknown):value is BotCatalog{
+ if(!value||typeof value!=='object')return false
+ const candidate=value as BotCatalog
+ return Array.isArray(candidate.providers)&&Array.isArray(candidate.items)&&Boolean(candidate.totals)
+}
+
+function notifyActiveBotSubscribers(){
+ for(const sub of directorySubscribers){
+  if(sub.isActive())sub.notify()
+ }
+}
+
+const runSharedBotRefresh=createRefreshQueue(async()=>{
+ cachedBotLoading=cachedBotCatalog===null
+ notifyActiveBotSubscribers()
+ try{
+  const value=await api.call<BotCatalog>('bot.catalog')
+  if(isValidBotCatalog(value)){
+   cachedBotCatalog=cachedBotCatalog?retainEqual(cachedBotCatalog,value):value
+   cachedBotError=''
+   cachedBotCheckedAt=Date.now()
+  }
+ }catch(cause){
+  cachedBotError=(cause as Error).message
+ }finally{
+  cachedBotLoading=false
+  notifyActiveBotSubscribers()
+ }
+})
+
+function ensureBotDirectoryListener(){
+ if(moduleListenerBound||typeof window==='undefined')return
+ moduleListenerBound=true
+ api.onEvent(event=>{
+  if(event.channel==='bot:changed'){
+   if(isValidBotCatalog(event.payload)){
+    cachedBotCatalog=cachedBotCatalog?retainEqual(cachedBotCatalog,event.payload):event.payload
+    cachedBotError=''
+    cachedBotLoading=false
+    cachedBotCheckedAt=Date.now()
+    notifyActiveBotSubscribers()
+   }else{
+    void runSharedBotRefresh()
+   }
+  }else if(event.channel==='client:connected'){
+   void runSharedBotRefresh()
+  }
+ })
+}
+
 /** Metadata only. No histories, connections, model turns or remote mutations on listing. */
-export function useNativeBotDirectory(){
- const [catalog,setCatalog]=useState<BotCatalog|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),active=useRef(false),checked=useRef(0)
- const refresh=useMemo(()=>createRefreshQueue(async()=>{
-  if(!active.current)return
-  setLoading(true)
-  try{const value=await api.call<BotCatalog>('bot.catalog');if(active.current){setCatalog(value);setError('');checked.current=Date.now()}}
-  catch(cause){if(active.current)setError((cause as Error).message)}
-  finally{if(active.current)setLoading(false)}
- }),[])
+export function useNativeBotDirectory(surfaceActive=true){
+ ensureBotDirectoryListener()
+ const [,setVersion]=useState(0)
+ const surfaceRef=useRef(surfaceActive)
+ surfaceRef.current=surfaceActive
+ const frozenRef=useRef<{catalog:BotCatalog|null;loading:boolean;error:string}>({
+  catalog:cachedBotCatalog,
+  loading:cachedBotLoading,
+  error:cachedBotError,
+ })
+
  useEffect(()=>{
-  active.current=true;void refresh()
-  const focus=()=>{if(document.visibilityState==='visible'&&Date.now()-checked.current>30_000)void refresh()},off=api.onEvent(event=>{if(event.channel==='client:connected')void refresh()})
+  const subscriber:DirectorySubscriber={
+   isActive:()=>surfaceRef.current,
+   notify:()=>setVersion(v=>v+1),
+  }
+  directorySubscribers.add(subscriber)
+  if(surfaceRef.current&&!cachedBotCheckedAt){
+   void runSharedBotRefresh()
+  }
+  const focus=()=>{
+   if(!surfaceRef.current)return
+   if(!document.hidden&&document.documentElement.dataset.windowHidden!=='true'&&Date.now()-cachedBotCheckedAt>30_000){
+    void runSharedBotRefresh()
+   }
+  }
   window.addEventListener('focus',focus)
-  return()=>{active.current=false;off();window.removeEventListener('focus',focus)}
- },[refresh])
- return {catalog,loading,error,refresh}
+  return()=>{
+   directorySubscribers.delete(subscriber)
+   window.removeEventListener('focus',focus)
+  }
+ },[])
+
+ const wasActiveRef=useRef(surfaceActive)
+ useEffect(()=>{
+  const becameActive=!wasActiveRef.current&&surfaceActive
+  wasActiveRef.current=surfaceActive
+  if(surfaceActive&&(becameActive||!cachedBotCheckedAt)){
+   void runSharedBotRefresh()
+  }
+ },[surfaceActive])
+
+ const resolved=surfaceActive
+  ?{catalog:cachedBotCatalog,loading:cachedBotLoading,error:cachedBotError}
+  :frozenRef.current
+ if(surfaceActive){
+  frozenRef.current=resolved
+ }
+
+ const refresh=useCallback(()=>runSharedBotRefresh(),[])
+ return {catalog:resolved.catalog,loading:resolved.loading,error:resolved.error,refresh}
 }
 
 export function NativeBotRows({items,directory,opening,disabled,onOpen,onManage}:{items:NativeBotSummary[];directory:NativeBotSummary[];opening:string|null;disabled?:boolean;onOpen:(item:NativeBotSummary)=>void;onManage:(item:NativeBotSummary)=>void}){
  return <>{items.map(item=><div key={nativeBotKey(item)} role="listitem" className="message-contact-wrap message-native-contact" data-native-key={nativeBotKey(item)}>
   <button className="message-contact" data-native-id={item.nativeId} data-native-provider={item.provider} disabled={disabled||opening===nativeBotKey(item)} aria-label={t('Open native conversation {0}',[item.name])} onClick={()=>onOpen(item)}>
    <span className="message-native-avatar"><NativeBotAvatar item={item} items={directory}/></span>
-   <span className="message-contact-content"><span className="message-contact-line"><strong>{item.name}</strong></span><span className="message-contact-preview message-snippet">{t(opening===nativeBotKey(item)?'Opening…':item.removed?'Disconnected from Aexus':'Open conversation')}</span><span className="message-contact-subtitle">{botProviderLabel(item.provider)} · {t(item.kind==='group'?'Native group':'Native bot')}{item.kind==='group'&&<> · {t(item.members.length===1?'{0} native bot member':'{0} native bot members',[item.members.length])}</>}</span></span>
+   <span className="message-contact-content"><span className="message-contact-line"><strong>{item.name}</strong><span className="message-role-pill">{botProviderLabel(item.provider)}</span></span><span className="message-contact-line message-contact-preview"><span className="message-snippet">{t(opening===nativeBotKey(item)?'Opening…':item.removed?'Disconnected from Aexus':item.kind==='group'?'Native group':'Native bot')}{item.kind==='group'&&<> · {t(item.members.length===1?'{0} native bot member':'{0} native bot members',[item.members.length])}</>}</span></span></span>
   </button>
   <button className="message-row-menu" disabled={opening===nativeBotKey(item)} aria-label={t('Manage native {0}',[item.name])} title={t('Native bot settings')} onClick={()=>onManage(item)}><Icon name="settings-gear"/></button>
  </div>)}</>

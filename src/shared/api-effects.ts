@@ -4,7 +4,6 @@ import {readerMethodReadOnly} from './library-api.ts'
 /** Shared read-only classification. Unknown commands require write approval and replay protection; Core authorization is independent. */
 export const READ_ONLY_APIS=new Set(`
 mission.get mission.list mission.summary question.get question.list question.wait
-engineering.get engineering.list engineering.activity engineering.context engineering.export engineering.parse engineering.artifact
 workspace.catalog conversation.files conversation.entry conversation.download-status channel.post-trigger-list channel.post-trigger-history channel.post-trigger-batch
 conversation.upload-status
 direct.history direct.send-status direct.files direct.search direct.storage
@@ -17,8 +16,9 @@ system.info system.directories settings.get engine.list engine.providers engine.
 session.list session.status session.info session.snapshot session.activity session.transcript session.inbox session.queue session.background session.search commands.list commands.complete
 card.profile
 plan.schema plan.query plan.views plan.calendar plan.timeline plan.analytics plan.feed
-library.overview library.search reader.status reader.guide reader.methods reader.resources host.resources
-notebook.status notebook.guide notebook.methods notebook.resources notebook.asset
+library.overview library.search library.agent-presets library.agent-tasks library.agent-get library.agent-sync-context reader.status reader.guide reader.methods reader.resources host.resources
+capture.read storage.my-usage storage.scan storage.approvals workspace.health team.radar notion.fetch
+notebook.status notebook.guide notebook.methods notebook.resources notebook.asset notebook.agent-presets notebook.agent-tasks notebook.agent-get notebook.agent-sync-context
 schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 chat.invites chat.join-requests chat.trash chat.export chat.list chat.get chat.history chat.context chat.file chat.details chat.thread chat.topic-list chat.poll-get chat.checklist-get
 channel.source-info channel.fetch-text channel.fetch-images channel.search channel.subscription-status channel.list channel.get channel.sources channel.history channel.context channel.timeline channel.read-state channel.posts channel.post channel.image channel.avatar-image channel.source-image channel.connection channel.collectors channel.collector-config channel.file-status
@@ -28,7 +28,6 @@ plugin.resources plugin.list plugin.describe plugin.windows host.list host.get h
 `.trim().split(/\s+/))
 export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='workspace.pdf')return args.operation!=='render'
- if(command==='engineering.prompts')return args.content===undefined
  if(command==='worker.command'){const text=typeof args.text==='string'?args.text.trim():'';return /^\/(help|status|model|effort|permissions|skills|mcp|account|usage|config|history|export|ps)$/.test(text)||/^\/(fast|thinking)(\s+status)?$/.test(text)}
  if(command==='worker.terminal')return ['list','read'].includes(String(args.operation))
  if(command==='worker.file')return ['list','read','image','info','chunk'].includes(String(args.operation))
@@ -53,6 +52,10 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='host.files')return ['list','read','image','info','chunk'].includes(String(args.operation))
  if(command==='channel.source-order')return args.sourceIds===undefined
  if(command==='channel.access')return args.employeeIds===undefined
+ if(command==='notion.config')return args.token===undefined&&args.workspaceName===undefined&&args.apiBase===undefined&&!args.clear
+ if(command==='governance.matrix')return (args.operation??'read')==='read'
+ if(command==='storage.my-clean'||command==='storage.execute-clean'||command==='governance.recycle')return args.dryRun!==false
+ if((command==='capture.channel-post'||command==='capture.employee-state'||command==='capture.view'||command==='visual.notebook-card'||command==='visual.reader-card'||command==='visual.board-card')&&!args.sendTo)return true
  return READ_ONLY_APIS.has(command)
 }
 export const RETIRED_APIS:Record<string,string>={

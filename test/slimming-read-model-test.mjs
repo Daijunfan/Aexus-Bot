@@ -7,7 +7,7 @@ import {build} from 'esbuild'
 import {createRequire} from 'node:module'
 import {directEntry,directFile,directImage,writeDirectLedger} from './fixtures/direct-ledger.mjs'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-slim-model-')),home=path.join(temp,'state'),require=createRequire(import.meta.url)
-Object.assign(process.env,{AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PACKAGE_ROOT:root,AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(temp,'plugins'),AGENTS_COMPANY_PLUGIN_DIRS:''})
+Object.assign(process.env,{AEXUS_BOT_HOME:home,AEXUS_BOT_PACKAGE_ROOT:root,AEXUS_BOT_BUILTIN_PLUGINS:path.join(temp,'plugins'),AEXUS_BOT_PLUGIN_DIRS:''})
 fs.mkdirSync(path.join(home,'transcripts'),{recursive:true})
 const cards=[{id:'worker',title:'Original',group:'A',engine:'codex',cwd:temp,kind:'worker',managementRole:'employee',lastReply:{id:'reply1',itemId:'a1',text:'old',createdAt:10000}}, {id:'secretary',title:'Secretary',group:'A',engine:'codex',cwd:temp,kind:'worker',managementRole:'secretary'}]
 const store={revision:0,sessions:cards,groups:['A'],rooms:{},teamRoots:{A:temp}},saveStore=()=>fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({...store,revision:++store.revision}))

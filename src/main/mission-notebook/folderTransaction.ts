@@ -3,9 +3,16 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { CommandError } from '../../shared/mission-notebook/core/errors';
 import { assertTreeAvailable } from './folderMoves';
+import { clearNotebookBackgroundSync, scheduleNotebookBackgroundSync } from './storage';
 
 export const fileHash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-export type FileChange = { file: string; content: string | Buffer | null; expected?: string | null };
+export type FileChange = {
+  file: string;
+  content: string | Buffer | null;
+  expected?: string | null;
+  sync?: boolean | 'background';
+  contentHash?: string;
+};
 
 // Parent and employee services have different metadata stores, but lock the same
 // physical document directories. Do not wait synchronously or overwrite a live writer.
@@ -34,15 +41,17 @@ function acquire(directory: string) {
   throw new CommandError('FILE_BUSY', '无法获得文件夹写入锁');
 }
 
-function replace(file: string, bytes: string | Buffer) {
+function replace(file: string, bytes: string | Buffer, sync: boolean | 'background' = 'background') {
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
   let fd: number | undefined;
   try {
     fd = fs.openSync(temporary, 'wx', 0o600);
     fs.writeFileSync(fd, bytes);
-    fs.fsyncSync(fd);
+    if (sync === true) fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
     fs.renameSync(temporary, file);
+    if (sync === 'background') scheduleNotebookBackgroundSync(file);
+    else clearNotebookBackgroundSync(file);
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
     fs.rmSync(temporary, { force: true });
@@ -74,9 +83,15 @@ export function fileTransaction(changes: FileChange[], persist: () => void = () 
         throw new CommandError('FILE_CONFLICT', `文件已发生外部修改，请同步后重试：${change.file}`);
       originals.set(change.file, bytes);
     }
-    for (const change of changes) {
-      if (change.content === null) fs.rmSync(change.file, { force: true });
-      else replace(change.file, change.content);
+    for (let idx = 0; idx < changes.length; idx++) {
+      const change = changes[idx];
+      if (change.content === null) {
+        clearNotebookBackgroundSync(change.file);
+        fs.rmSync(change.file, { force: true });
+      } else {
+        const mode = change.sync ?? 'background';
+        replace(change.file, change.content, mode);
+      }
       applied.push(change.file);
     }
     persist();
@@ -85,8 +100,10 @@ export function fileTransaction(changes: FileChange[], persist: () => void = () 
     for (const file of applied.reverse()) {
       try {
         const bytes = originals.get(file);
-        if (bytes === null) fs.rmSync(file, { force: true });
-        else if (bytes) replace(file, bytes);
+        if (bytes === null) {
+          clearNotebookBackgroundSync(file);
+          fs.rmSync(file, { force: true });
+        } else if (bytes) replace(file, bytes, 'background');
       } catch (failure) { rollbackError = failure; }
     }
     if (rollbackError)

@@ -1,14 +1,14 @@
-import { getBlock } from '../../shared/mission-notebook/core/blocks';
+import { flattenBlocks, getBlock } from '../../shared/mission-notebook/core/blocks';
 import { workspaceDelta } from '../../shared/mission-notebook/core/stateDelta';
 import { FolderWorkspace, withinFolder } from './folder';
 import { FolderStorage } from './folderStorage';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { Storage, atomicWrite, validateWorkspace, assetPath } from './storage';
+import { Storage, atomicWrite, validateWorkspace, markWorkspaceValidated, assetPath } from './storage';
 import { executeWorkspaceCommand as executeCoreCommand, requirePage } from '../../shared/mission-notebook/core/commands';
 import { commands } from '../../shared/mission-notebook/core/catalog';
-import { normalizeWorkspace } from '../../shared/mission-notebook/core/normalize';
+import { fusePageDatabaseViewSets, normalizeWorkspace } from '../../shared/mission-notebook/core/normalize';
 import { parseDay, dateKey } from '../../shared/mission-notebook/database/dates';
 import { validateDomain } from '../../shared/mission-notebook/core/validate';
 import { CommandError, requiredString } from '../../shared/mission-notebook/core/errors';
@@ -26,8 +26,138 @@ import type { ActionEffect } from '../../shared/mission-notebook/actions/types';
 import { diffWorkspace } from '../../shared/mission-notebook/core/patch';
 import { applyDependencyShifts } from '../../shared/mission-notebook/database/dependencies';
 import { finalizeProperties } from '../../shared/mission-notebook/database/propertyData';
-import { descendants, pageIndex } from '../../shared/mission-notebook/model';
-import { pageResources, pageRights, checkPageChanges, executePageAccess, type PageScope } from './pageAccess';
+import { descendants, pageIndex, restorePage, trashPage } from '../../shared/mission-notebook/model';
+import { extractPageTaskRefs } from '../../shared/mission-notebook/taskRefs';
+import { summarizeBlocks, workspaceBacklinks } from '../../shared/mission-notebook/content/pageLinksSummary';
+import {
+  pageResources,
+  pageRights,
+  checkPageChanges,
+  executePageAccess,
+  assertPageUnlocked,
+  assertLockedPagesRespected,
+  type PageScope,
+} from './pageAccess';
+
+const AUTOMATED_EXECUTION_METHODS = new Set([
+  'button.run',
+  'automation.run',
+  'scheduler.run',
+  'repeat.run',
+  'action.failure',
+]);
+
+const SCAN_BYPASS_METHODS = new Set([
+  'status',
+  'service.stop',
+  'ui.register',
+  'ui.bootstrap',
+  'page.blocks',
+  'page.backlinks',
+  'page.get',
+  'page.list',
+  'page.read-markdown',
+  'workspace.get',
+  'database.query',
+  'view.list',
+  'button.get',
+  'button.preview',
+  'search',
+  'history.list',
+  'history.operations',
+  'conflict.list',
+  'conflict.get',
+  'scheduler.status',
+  'fs.info',
+  'fs.list',
+  'fs.read',
+]);
+
+const hasTransientWireFields = (page: any) =>
+  Boolean(
+    page &&
+      (page._blocksDeferred !== undefined ||
+        page._excerpt !== undefined ||
+        page._embeddedDatabaseId !== undefined ||
+        page._charCount !== undefined ||
+        page._todos !== undefined),
+  );
+
+function stripTransientWireFields(page: any, live?: Workspace['pages'][number]): any {
+  if (!hasTransientWireFields(page)) return page;
+  const {
+    _blocksDeferred,
+    _excerpt: _dropExcerpt,
+    _embeddedDatabaseId: _dropEmbeddedDb,
+    _charCount: _dropCharCount,
+    _todos: _dropTodos,
+    ...rest
+  } = page;
+  return _blocksDeferred && live && (!Array.isArray(rest.blocks) || rest.blocks.length === 0)
+    ? { ...rest, blocks: live.blocks }
+    : rest;
+}
+
+const pageEmbeddedDbCache = new WeakMap<object, readonly string[]>();
+
+function embeddedDbIdsForBlocks(blocks: Workspace['pages'][number]['blocks']): readonly string[] {
+  let cached = pageEmbeddedDbCache.get(blocks);
+  if (!cached) {
+    const found: string[] = [];
+    for (const item of flattenBlocks(blocks)) {
+      if (item.block.type === 'databaseView' && typeof item.block.props?.databaseId === 'string' && item.block.props.databaseId) {
+        found.push(item.block.props.databaseId);
+      }
+    }
+    cached = found;
+    pageEmbeddedDbCache.set(blocks, cached);
+  }
+  return cached;
+}
+
+function embeddedDatabaseIdsInWorkspace(workspace: Workspace): Set<string> {
+  const ids = new Set<string>();
+  for (const page of workspace.pages) {
+    if (page.trashedAt || !Array.isArray(page.blocks) || page.blocks.length === 0) continue;
+    for (const dbId of embeddedDbIdsForBlocks(page.blocks)) ids.add(dbId);
+  }
+  return ids;
+}
+
+function cascadeInlineTaskDatabaseBlockChanges(previous: Workspace | null, next: Workspace): Workspace {
+  if (!previous || previous.pages === next.pages) return next;
+  const dbIdsWithTaskRows = new Set<string>();
+  for (const p of next.pages) {
+    if (p.parentId && extractPageTaskRefs(p).length > 0) dbIdsWithTaskRows.add(p.parentId);
+  }
+  const taskDbs = next.pages.filter(
+    (dbPage) =>
+      dbPage.parentId &&
+      dbPage.database &&
+      (dbPage.database.columns?.some((c) => c.id === 'task_ref') || dbIdsWithTaskRows.has(dbPage.id)),
+  );
+  if (!taskDbs.length) return next;
+  const prevEmbedded = embeddedDatabaseIdsInWorkspace(previous);
+  const nextEmbedded = embeddedDatabaseIdsInWorkspace(next);
+  let out = next;
+  let byId = pageIndex(out.pages);
+  for (const dbPage of taskDbs) {
+    const hostPage = byId.get(dbPage.parentId!);
+    if (!dbPage.trashedAt && prevEmbedded.has(dbPage.id) && !nextEmbedded.has(dbPage.id) && hostPage && !hostPage.trashedAt) {
+      out = trashPage(out, dbPage.id);
+      byId = pageIndex(out.pages);
+    } else if (dbPage.trashedAt && !prevEmbedded.has(dbPage.id) && nextEmbedded.has(dbPage.id) && hostPage && !hostPage.trashedAt) {
+      out = restorePage(out, dbPage.id);
+      byId = pageIndex(out.pages);
+    }
+  }
+  return out;
+}
+
+export type WorkspaceCommitLifecycle = {
+  beforeCommit?: (previous: Workspace | null, next: Workspace, request?: ApiRequest) => void;
+  afterCommit?: (previous: Workspace | null, next: Workspace) => void | Promise<void>;
+};
 
 export class DataService {
   private executeWorkspaceCommand = (input: Workspace | null, method: string, params: Record<string, any> = {}) => executeCoreCommand(input, method, params, { folderMode: !!this.folder, folderRootId: this.folder?.index.files['index.mininotion.json']?.id });
@@ -35,6 +165,7 @@ export class DataService {
   readonly folder?: FolderWorkspace;
   readonly changes: Changes;
   private readonly onActionEffects?: (effects: ActionEffect[]) => void | Promise<void>;
+  private readonly commitLifecycle?: WorkspaceCommitLifecycle;
   workspace: Workspace | null;
   private queue: Promise<unknown> = Promise.resolve();
   private listeners = new Set<(event: ServiceEvent) => void>();
@@ -47,6 +178,66 @@ export class DataService {
   private automationSignals: TriggerMemory = {};
   private lastSchedulerCheck = 0;
   private queuedCommitEffects: ActionEffect[] = [];
+  private pendingLifecyclePromises: Promise<unknown>[] = [];
+  private deferredBroadcasts: ServiceEvent[] = [];
+  private serializedCache = new WeakMap<Workspace, string>();
+  private serializedLiteCache = new WeakMap<Workspace, { activeId: string | null; json: string }>();
+  private lastDelta?: { base: Workspace; next: Workspace; delta: ReturnType<typeof workspaceDelta> };
+
+  get lastDeltaBase(): Workspace | undefined {
+    return this.lastDelta?.base;
+  }
+
+  serializedBootstrap(lite = false, preferredActivePageId?: string): string {
+    const dataPathJson = JSON.stringify(this.folder?.root ?? this.storage.directory);
+    if (lite) {
+      if (!this.workspace) {
+        return `{"workspace":null,"dataPath":${dataPathJson},"revision":${this.revision ?? 0},"backlinks":{}}`;
+      }
+      const effectiveActiveId =
+        preferredActivePageId &&
+        this.workspace.pages.some((p) => p.id === preferredActivePageId && !p.trashedAt)
+          ? preferredActivePageId
+          : (this.workspace.activePageId ?? null);
+      const cachedLite = this.serializedLiteCache.get(this.workspace);
+      if (cachedLite && cachedLite.activeId === effectiveActiveId) {
+        return cachedLite.json;
+      }
+      const liteWs = {
+        ...this.workspace,
+        pages: this.workspace.pages.map((page) => {
+          if (page.id === effectiveActiveId || page.syncedSource || page.blocks.length === 0) {
+            return page;
+          }
+          const summary = summarizeBlocks(page.blocks);
+          return {
+            ...page,
+            blocks: [],
+            _blocksDeferred: true,
+            _excerpt: summary.excerpt,
+            ...(summary.firstDbId ? { _embeddedDatabaseId: summary.firstDbId } : {}),
+            _charCount: summary.charCount,
+            ...(summary.todos.length ? { _todos: summary.todos } : {}),
+          };
+        }),
+      };
+      const backlinks = workspaceBacklinks(this.workspace);
+      const json = `{"workspace":${JSON.stringify(liteWs)},"dataPath":${dataPathJson},"revision":${this.revision ?? 0},"backlinks":${JSON.stringify(backlinks)}}`;
+      this.serializedLiteCache.set(this.workspace, { activeId: effectiveActiveId, json });
+      return json;
+    }
+    let serializedWorkspace = 'null';
+    if (this.workspace) {
+      const cached = this.serializedCache.get(this.workspace);
+      if (cached !== undefined) {
+        serializedWorkspace = cached;
+      } else {
+        serializedWorkspace = JSON.stringify(this.workspace);
+        this.serializedCache.set(this.workspace, serializedWorkspace);
+      }
+    }
+    return `{"workspace":${serializedWorkspace},"dataPath":${dataPathJson},"revision":${this.revision ?? 0}}`;
+  }
   startScheduler() {
     // The single writer sees every committed workspace revision. Recalculate
     // whether background work exists only when that revision changes; a normal
@@ -92,16 +283,30 @@ export class DataService {
     directory: string,
     folderRoot?: string,
     onActionEffects?: (effects: ActionEffect[]) => void | Promise<void>,
+    commitLifecycle?: WorkspaceCommitLifecycle,
   ) {
     this.storage = folderRoot ? new FolderStorage(directory) : new Storage(directory);
     this.onActionEffects = onActionEffects;
+    this.commitLifecycle = commitLifecycle;
     if (folderRoot) {
       this.folder = new FolderWorkspace(folderRoot);
-      this.storage.assetPath = (url: string) => assetPath(directory, url, this.folder!.root);
+      this.storage.assetPath = (url: string) =>
+        assetPath(directory, url, this.folder!.root, () => this.folder!.knownMetadataDirs());
     }
     this.changes = new Changes(directory, !!folderRoot);
+    const loadedFromSnapshot = this.storage instanceof FolderStorage && this.storage.initialized;
     const loaded = this.storage.load();
-    this.workspace = loaded ? normalizeWorkspace(loaded, true) : null;
+    this.workspace = loaded ? (loadedFromSnapshot ? loaded : normalizeWorkspace(loaded, true)) : null;
+    let startupMutated = false;
+    let startupFusedPages = false;
+    if (this.workspace) {
+      const fused = fusePageDatabaseViewSets(this.workspace);
+      if (fused.changed) {
+        this.workspace = fused.workspace;
+        startupMutated = true;
+        startupFusedPages = true;
+      }
+    }
     for (const space of Object.values(this.workspace?.spaces || {}))
       for (const agent of [
         space.agent,
@@ -110,13 +315,14 @@ export class DataService {
         if (agent.status === 'running') {
           agent.status = 'error';
           agent.error = '服务重启，会话已中断';
+          startupMutated = true;
         }
     const migratedAssets = new Map<string, string>();
     // Upgrade the old flat asset URLs without moving or overwriting existing bytes.
     for (const page of this.workspace?.pages || []) {
-      if (!page.space) continue;
+      if (!page.space || !page.files?.length) continue;
       fs.mkdirSync(this.storage.spaceRoot(page.id), { recursive: true, mode: 0o700 });
-      for (const file of page.files || []) {
+      for (const file of page.files) {
         if (!/^asset:\/\/local\/[^/]+$/.test(file.url) || fs.existsSync(this.storage.assetPath(file.url)))
           continue;
         const name = path.basename(this.storage.assetPath(file.url));
@@ -131,18 +337,36 @@ export class DataService {
         }
       }
     }
-    if (migratedAssets.size)
+    if (migratedAssets.size) {
+      startupMutated = true;
       this.workspace = JSON.parse(
         JSON.stringify(this.workspace, (_key, value) =>
           typeof value === 'string' ? migratedAssets.get(value) || value : value,
         ),
       );
-    if (this.workspace) validateDomain(this.workspace);
-    if (loaded && (JSON.stringify(loaded) !== JSON.stringify(this.workspace) || this.storage instanceof FolderStorage && !this.storage.initialized))
-      this.storage.save(this.workspace!);
-    for (const name of fs.readdirSync(this.conflictDirectory()).filter((name) => name.endsWith('.json'))) {
-      const item = JSON.parse(fs.readFileSync(path.join(this.conflictDirectory(), name), 'utf8'));
-      if (item.resolvedAt && item.patch?.id) this.resolvedPatches.add(item.patch.id);
+    }
+    if (this.workspace && (!loadedFromSnapshot || startupMutated)) {
+      if (loadedFromSnapshot) this.workspace = normalizeWorkspace(this.workspace, true);
+      validateDomain(this.workspace);
+    }
+    if (
+      loaded &&
+      (startupMutated ||
+        (!loadedFromSnapshot && JSON.stringify(loaded) !== JSON.stringify(this.workspace)) ||
+        (this.storage instanceof FolderStorage && !this.storage.initialized))
+    ) {
+      if (startupFusedPages && this.folder) {
+        this.folder.save(this.workspace!, loaded, () => this.storage.save(this.workspace!));
+      } else {
+        this.storage.save(this.workspace!);
+      }
+    }
+    const conflictDir = path.join(this.storage.directory, 'conflicts');
+    if (fs.existsSync(conflictDir)) {
+      for (const name of fs.readdirSync(conflictDir).filter((name) => name.endsWith('.json'))) {
+        const item = JSON.parse(fs.readFileSync(path.join(conflictDir, name), 'utf8'));
+        if (item.resolvedAt && item.patch?.id) this.resolvedPatches.add(item.patch.id);
+      }
     }
   }
   get revision() {
@@ -191,6 +415,14 @@ export class DataService {
     return result;
   };
   private async sendEffects(effects: ActionEffect[] = []) {
+    if (this.pendingLifecyclePromises.length) {
+      const tasks = this.pendingLifecyclePromises.splice(0);
+      await Promise.all(tasks);
+    }
+    if (this.deferredBroadcasts.length) {
+      const events = this.deferredBroadcasts.splice(0);
+      for (const event of events) this.broadcast(event);
+    }
     const combined = [...this.queuedCommitEffects.splice(0), ...effects];
     if (!combined.length) return;
     if (this.guiClients.size) {
@@ -211,11 +443,28 @@ export class DataService {
       await this.onActionEffects(combined);
     }
   }
+  private isHumanOperatorRequest(request: ApiRequest, internal = false): boolean {
+    if (internal || request.agentToken) return false;
+    if (request.client === 'scheduler' || request.client?.startsWith('employee:')) return false;
+    if (request.method === 'host.execute' || AUTOMATED_EXECUTION_METHODS.has(request.method)) return false;
+    return true;
+  }
   private commit(workspace: Workspace, request: ApiRequest,checkAccess?:(next:Workspace)=>void) {
+    assertLockedPagesRespected(this.workspace, workspace, {
+      allowHumanUnlock: this.isHumanOperatorRequest(request),
+      method: request.method,
+    });
+    if (workspace.pages.some(hasTransientWireFields)) {
+      const liveById = this.workspace ? pageIndex(this.workspace.pages) : undefined;
+      workspace = {
+        ...workspace,
+        pages: workspace.pages.map((p: any) => stripTransientWireFields(p, liveById?.get(p.id))),
+      };
+    }
     const previousPages = this.workspace ? pageIndex(this.workspace.pages) : undefined;
     // A duplicated main Page gets independent file bytes and a fresh Agent session.
     for (const page of workspace.pages) {
-      if (page.space && page !== previousPages?.get(page.id))
+      if (page.space && page.files?.length && page !== previousPages?.get(page.id))
         fs.mkdirSync(this.storage.spaceRoot(page.id), { recursive: true, mode: 0o700 });
       if (!page.space || this.workspace?.spaces?.[page.id] || !page.files?.length) continue;
       const replacements = new Map<string, string>();
@@ -254,7 +503,12 @@ export class DataService {
       }
     }
     if (this.folder) workspace = this.folder.materializeDirectories(workspace, this.workspace);
-    workspace = normalizeWorkspace(finalizeProperties(this.workspace, workspace, request.method), false, this.workspace);
+    workspace = cascadeInlineTaskDatabaseBlockChanges(this.workspace, workspace);
+    workspace = finalizeProperties(
+      this.workspace,
+      normalizeWorkspace(workspace, false, this.workspace, true),
+      request.method,
+    );
     validateWorkspace(workspace);
     validateDomain(workspace, this.workspace);
     if (
@@ -296,6 +550,7 @@ export class DataService {
       : this.automationSignals;
     let autoEffects: ActionEffect[] = [];
     if (this.workspace && !quiet) {
+      const beforeAuto = workspace;
       const automated = applyAutomations(
         this.workspace,
         workspace,
@@ -307,17 +562,41 @@ export class DataService {
       workspace = automated.workspace;
       signals = automated.signals;
       autoEffects = automated.effects;
+      if (workspace !== beforeAuto) {
+        assertLockedPagesRespected(beforeAuto, workspace, {
+          allowHumanUnlock: false,
+          method: 'automation.run',
+        });
+        workspace = finalizeProperties(this.workspace, workspace, request.method);
+        validateWorkspace(workspace);
+        validateDomain(workspace, this.workspace);
+      }
     }
-    workspace = finalizeProperties(this.workspace, workspace, request.method);
-    validateWorkspace(workspace);
-    validateDomain(workspace, this.workspace);
+    assertLockedPagesRespected(this.workspace, workspace, {
+      allowHumanUnlock: this.isHumanOperatorRequest(request),
+      method: request.method,
+    });
     const next = { ...workspace, revision: this.revision + 1 };
+    markWorkspaceValidated(next);
     const previous = this.workspace;
     const recordChange = previous ? this.changes.prepare(previous, next, request) : undefined;
     checkAccess?.(next);
-    if (this.folder) this.folder.save(next, previous, () => this.storage.save(next));
+    this.commitLifecycle?.beforeCommit?.(previous, next, request);
+    const backgroundSync = Boolean(request.client?.startsWith('gui-') && request.method === 'workspace.patch');
+    if (this.folder) this.folder.save(next, previous, () => this.storage.save(next), backgroundSync);
     else this.storage.save(next);
     this.workspace = next;
+    let deferBroadcast = false;
+    if (this.commitLifecycle?.afterCommit) {
+      const lifecycleResult = this.commitLifecycle.afterCommit(previous, next);
+      if (lifecycleResult && typeof (lifecycleResult as Promise<unknown>).then === 'function') {
+        deferBroadcast = true;
+        const pending = Promise.resolve(lifecycleResult).catch((err) => {
+          console.error('[mission-notebook task lifecycle]', err instanceof Error ? err.message : err);
+        });
+        this.pendingLifecyclePromises.push(pending);
+      }
+    }
     const nextPages = pageIndex(next.pages);
     for (const id of Object.keys(previous?.spaces || {})) {
       const page = nextPages.get(id);
@@ -328,14 +607,36 @@ export class DataService {
     }
     this.automationSignals = signals;
     if (autoEffects.length) this.queuedCommitEffects.push(...autoEffects);
-    recordChange?.();
-    this.broadcast({
-      type: 'state',
-      workspace: next,
-      revision: next.revision,
-      requestId: String(request.id),
-      method: request.method,
-    });
+    try {
+      recordChange?.();
+    } catch (err) {
+      console.error('[mission-notebook history]', err instanceof Error ? err.message : err);
+    }
+    const computedDelta = previous ? workspaceDelta(previous, next) : undefined;
+    if (previous && computedDelta) {
+      this.lastDelta = { base: previous, next, delta: computedDelta };
+    }
+    const emitEvent = (event: ServiceEvent) => {
+      if (deferBroadcast) this.deferredBroadcasts.push(event);
+      else this.broadcast(event);
+    };
+    emitEvent(
+      previous && computedDelta
+        ? {
+            type: 'delta',
+            delta: computedDelta,
+            revision: next.revision,
+            requestId: String(request.id),
+            method: request.method,
+          }
+        : {
+            type: 'state',
+            workspace: next,
+            revision: next.revision,
+            requestId: String(request.id),
+            method: request.method,
+          },
+    );
     if (
       ![
         'workspace.replace',
@@ -348,7 +649,7 @@ export class DataService {
     ) {
       const existing = new Set(previous?.inbox?.map((item) => item.id));
       for (const item of next.inbox || [])
-        if (!existing.has(item.id)) this.broadcast({ type: 'notification', item });
+        if (!existing.has(item.id)) emitEvent({ type: 'notification', item });
     }
   }
   private conflictDirectory() {
@@ -370,7 +671,12 @@ export class DataService {
       revision: this.revision,
       ...(changed && !request.agentToken && request.stateMode !== 'none'
         ? request.stateMode === 'delta' && responseBase && this.workspace
-          ? { delta: workspaceDelta(responseBase, this.workspace) }
+          ? {
+              delta:
+                this.lastDelta && this.lastDelta.base === responseBase && this.lastDelta.next === this.workspace
+                  ? this.lastDelta.delta
+                  : workspaceDelta(responseBase, this.workspace),
+            }
           : { workspace: this.workspace }
         : {}),
     });
@@ -390,7 +696,13 @@ export class DataService {
           await this.sendEffects();
           return response({ data: this.folder.read(input.path), created: [] });
         }
-        const before = this.workspace, value = await executePageAccess(before, scope, method, input, (workspace, name, data) => runFileCommand({ workspace } as DataService, name, data));
+        if (method === 'fs.path') {
+          const targetId = requiredString(input.pageId, 'pageId');
+          const rights = pageRights(this.workspace, scope, targetId);
+          if (!this.folder || !rights?.read) throw new CommandError('PAGE_ACCESS_DENIED', '页面未授权此操作');
+          return response({ data: this.folder.location(targetId, this.workspace), created: [] });
+        }
+        const before = this.workspace, value = await executePageAccess(before, scope, method, input, (workspace, name, data) => runFileCommand({ workspace, storage: this.storage } as DataService, name, data));
         if (value.workspace !== before) this.commit(value.workspace, { ...request, method, params: input, client: 'employee:' + scope.employeeId }, next => checkPageChanges(before, next, scope));
         await this.sendEffects(value.result?.effects || []);
         return response({ data: value.result, created: value.created });
@@ -404,7 +716,7 @@ export class DataService {
         if(['fs.draft-read','fs.draft-write'].includes(request.method)){
           const file=params.key?path.join(folder.directory,'drafts',createHash('sha256').update(String(params.key)).digest('hex')+'.json'):path.join(folder.directory,'hosted-draft.json');
           if(request.method==='fs.draft-read')return response(fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):[]);
-          if(params.draft===null)fs.rmSync(file,{force:true});else atomicWrite(file,params.draft||[]);
+          if(params.draft===null)fs.rmSync(file,{force:true});else atomicWrite(file,params.draft||[],'background');
           return response({saved:true});
         }
         if(request.method==='fs.list')return response(folder.list(params.path||''));
@@ -419,9 +731,10 @@ export class DataService {
           const key=request.method==='backup.export'?'path':'output';
           params[key]=withinFolder(folder.root,params[key]||`Exports/${params.pageId||'export'}.${params.type||'json'}`,true);
         }
-        if(request.client!=='scheduler' && !['status','service.stop','ui.register'].includes(request.method) && !(request.stateMode==='delta' && ['workspace.patch','page.open','ui.command'].includes(request.method))) {
+        const knownFsPathPage = request.method==='fs.path' && typeof params.pageId==='string' && this.workspace?.pages.some(p=>p.id===params.pageId);
+        if(request.client!=='scheduler' && !knownFsPathPage && !SCAN_BYPASS_METHODS.has(request.method) && !(request.stateMode==='delta' && ['workspace.patch','page.open','ui.command'].includes(request.method))) {
           const scanned=folder.scan(this.workspace);
-          if(scanned){folder.importing=true;try{this.commit(scanned,{...request,id:randomUUID(),method:'fs.sync'})}finally{folder.importing=false}}
+          if(scanned){folder.importing=true;try{this.commit(scanned,{...request,id:randomUUID(),method:'fs.sync'})}finally{folder.importing=false};await this.sendEffects();}
         }
         if(request.method==='fs.info')return response(folder.info(this.workspace));
         if(request.method==='fs.audit')return response(folder.audit(this.workspace!));
@@ -430,7 +743,7 @@ export class DataService {
         if(request.method==='fs.bind'){
           const result=folder.bind(requiredString(params.path,'path'),this.workspace!,params.title,params.color||'white');
           const scanned=folder.scan(this.workspace);
-          if(scanned){folder.importing=true;try{this.commit(scanned,{...request,id:randomUUID(),method:'fs.sync'})}finally{folder.importing=false}}
+          if(scanned){folder.importing=true;try{this.commit(scanned,{...request,id:randomUUID(),method:'fs.sync'})}finally{folder.importing=false};await this.sendEffects();}
           return response({...result,...folder.location(result.pageId,this.workspace!)},true);
         }
         if(request.method==='fs.organize'){
@@ -438,15 +751,51 @@ export class DataService {
           if(params.dryRun!==false)return response({dryRun:true,moves});
           folder.organizing=true;
           try{this.commit(structuredClone(this.workspace!),request)}finally{folder.organizing=false}
+          await this.sendEffects();
           return response({dryRun:false,moves},true);
         }
-        if(request.method==='fs.sync')return response({files:Object.keys(folder.index.files).length,errors:folder.errors},true);
-        if(request.method==='fs.write')return response(folder.read(params.path),true);
-        if(request.method==='fs.restore')return response({restored:params.path},true);
-        if(request.method==='fs.remove')return response({removed:params.path},true);
+        if(request.method==='fs.sync'){await this.sendEffects();return response({files:Object.keys(folder.index.files).length,errors:folder.errors},true);}
+        if(request.method==='fs.write'){await this.sendEffects();return response(folder.read(params.path),true);}
+        if(request.method==='fs.restore'){await this.sendEffects();return response({restored:params.path},true);}
+        if(request.method==='fs.remove'){await this.sendEffects();return response({removed:params.path},true);}
+      }
+      if (request.method === 'workspace.patch' && params.patch?.pages && this.workspace) {
+        const liveById = pageIndex(this.workspace.pages);
+        params.patch = {
+          ...params.patch,
+          pages: params.patch.pages.map((entry: any) => {
+            const live = liveById.get(entry.id);
+            const before = stripTransientWireFields(entry.before, live);
+            const after = stripTransientWireFields(entry.after, live);
+            return before === entry.before && after === entry.after ? entry : { ...entry, before, after };
+          }),
+        };
       }
       if (request.method === 'workspace.patch' && this.resolvedPatches.has(params.patch?.id))
         return response({ applied: params.patch.id, previouslyResolved: true }, true);
+      if (request.method === 'page.blocks') {
+        if (!this.workspace) throw new CommandError('NOT_INITIALIZED', '请先初始化工作空间');
+        const requestedIds: string[] = Array.isArray(params.pageIds)
+          ? params.pageIds.map(String)
+          : params.pageId
+            ? [String(params.pageId)]
+            : [];
+        const liveById = pageIndex(this.workspace.pages);
+        const pagesOut: Record<string, unknown> = {};
+        for (const pid of requestedIds) {
+          const found = liveById.get(pid);
+          if (found) pagesOut[pid] = found.blocks;
+        }
+        return response({ pages: pagesOut, revision: this.revision });
+      }
+      if (request.method === 'page.backlinks') {
+        if (!this.workspace) throw new CommandError('NOT_INITIALIZED', '请先初始化工作空间');
+        const all = workspaceBacklinks(this.workspace);
+        if (typeof params.pageId === 'string' && params.pageId) {
+          return response({ pageId: params.pageId, backlinks: all[params.pageId] || [], revision: this.revision });
+        }
+        return response({ backlinks: all, revision: this.revision });
+      }
       if (request.method === 'status')
         return response({
           apiVersion: 1,
@@ -460,6 +809,15 @@ export class DataService {
           desktopClients: this.desktopClients.size,
           pages: this.workspace?.pages.filter((page) => !page.trashedAt).length || 0,
         });
+      if (request.method === 'ui.bootstrap') {
+        if (request.client?.startsWith('gui-')) this.guiClients.add(request.client);
+        return response(
+          this.serializedBootstrap(
+            params.lite === true,
+            typeof params.preferredActivePageId === 'string' ? params.preferredActivePageId : undefined,
+          ),
+        );
+      }
       if (request.method === 'ui.register') {
         if (request.client?.startsWith('gui-')) {
           if (params.ready === false) this.guiClients.delete(request.client);
@@ -542,6 +900,7 @@ export class DataService {
               viewId: uiParams.viewId,
             });
             this.commit(selected.workspace!, request);
+            await this.sendEffects();
           }
         }
         this.broadcast({ type: 'ui', command, params: uiParams, requestId: String(request.id) });
@@ -588,23 +947,28 @@ export class DataService {
         const operation = this.changes.apply(this.workspace, request.method === 'history.redo', params);
         this.commit(operation.workspace, request);
         operation.committed();
+        await this.sendEffects();
         return response({ id: operation.id, undone: request.method === 'history.undo' }, true);
       }
-      if (request.method === 'conflict.list')
+      if (request.method === 'conflict.list') {
+        const conflictDir = path.join(this.storage.directory, 'conflicts');
         return response(
-          fs
-            .readdirSync(this.conflictDirectory())
-            .filter((name) => name.endsWith('.json'))
-            .map((name) => JSON.parse(fs.readFileSync(path.join(this.conflictDirectory(), name), 'utf8')))
-            .filter((item) => !item.resolvedAt)
-            .map(({ id, at, message, requestId, patch }) => ({
-              id,
-              at,
-              message,
-              requestId,
-              pageIds: patch?.pages?.map((page: any) => page.id) || [],
-            })),
+          fs.existsSync(conflictDir)
+            ? fs
+                .readdirSync(conflictDir)
+                .filter((name) => name.endsWith('.json'))
+                .map((name) => JSON.parse(fs.readFileSync(path.join(conflictDir, name), 'utf8')))
+                .filter((item) => !item.resolvedAt)
+                .map(({ id, at, message, requestId, patch }) => ({
+                  id,
+                  at,
+                  message,
+                  requestId,
+                  pageIds: patch?.pages?.map((page: any) => page.id) || [],
+                }))
+            : [],
         );
+      }
       if (request.method === 'conflict.get')
         return response(JSON.parse(fs.readFileSync(this.conflictFile(params.id), 'utf8')));
       if (request.method === 'conflict.resolve') {
@@ -618,6 +982,7 @@ export class DataService {
             force: true,
           });
           this.commit(applied.workspace!, request);
+          await this.sendEffects();
         } else if (params.strategy !== 'remote')
           throw new CommandError('INVALID_ARGUMENT', 'strategy 必须是 local 或 remote');
         atomicWrite(file, { ...item, resolvedAt: Date.now(), strategy: params.strategy });
@@ -633,10 +998,21 @@ export class DataService {
       if (request.method === 'batch') {
         if (!Array.isArray(params.operations))
           throw new CommandError('INVALID_ARGUMENT', 'operations 必须是数组');
+        const isHuman = this.isHumanOperatorRequest(request, internal);
         let candidate = this.workspace;
         const results: any[] = [];
         for (const operation of params.operations) {
+          if (operation.method === 'page.move' && candidate) {
+            assertPageUnlocked(requirePage(candidate, operation.params?.pageId));
+          }
+          const beforeStep = candidate;
           const result = this.executeWorkspaceCommand(candidate, operation.method, operation.params || {});
+          if (beforeStep && result.workspace && result.workspace !== beforeStep) {
+            assertLockedPagesRespected(beforeStep, result.workspace, {
+              allowHumanUnlock: isHuman && !AUTOMATED_EXECUTION_METHODS.has(operation.method),
+              method: operation.method,
+            });
+          }
           candidate = result.workspace;
           results.push(result.result);
         }
@@ -649,6 +1025,9 @@ export class DataService {
         });
         await this.sendEffects(batchEffects);
         return response(results, true);
+      }
+      if (request.method === 'page.move' && this.workspace) {
+        assertPageUnlocked(requirePage(this.workspace, params.pageId));
       }
       const fileResult = await runFileCommand(this, request.method, params);
       if (fileResult) {
@@ -686,7 +1065,7 @@ export class DataService {
       await this.sendEffects(explicitEffects);
       if (operation.changed && operation.result?.id && Array.isArray(operation.result?.blocks))
         operation.result =
-          this.workspace!.pages.find((page) => page.id === operation.result.id) || operation.result;
+          pageIndex(this.workspace!.pages).get(operation.result.id) || operation.result;
       return response(operation.result, operation.changed);
     } catch (error) {
       const commandError =
@@ -701,8 +1080,8 @@ export class DataService {
       ) {
         try {
           const button = request.method === 'button.run' ? findButton(this.workspace, params) : null;
-          const rule = this.workspace.pages
-            .find((page) => page.id === params.databaseId)
+          const rule = pageIndex(this.workspace.pages)
+            .get(params.databaseId)
             ?.database?.automations?.find((rule) => rule.id === params.automationId);
           this.commit(
             appendRun(this.workspace, {

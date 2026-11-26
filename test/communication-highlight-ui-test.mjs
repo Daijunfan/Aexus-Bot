@@ -9,14 +9,14 @@ import platform from '../bin/platform.cjs'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {retainedOffice} from './fixtures/retained-office.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/communication-highlight');fs.mkdirSync(output,{recursive:true})
+const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/communication-highlight');fs.mkdirSync(output,{recursive:true})
 let f,app,page,component;const errors=[],followers=[]
 const cli=(...args)=>f.cli(...args),call=(auth,...args)=>f.call(auth,...args),status=async card=>(await cli('session','status','--employee',card.id))[0]
 const create=async(title,group,role='employee')=>{const card=await cli('card','create','--title',title,'--group',group,'--management-role',role,'--engine','codex','--model','gpt-6-luna');await f.ready(card.id);return card}
 const line=(a,b)=>page.locator('#retained-office-fixture .management-connection[data-manager="'+a.id+'"][data-employee="'+b.id+'"]')
-const follow=async(auth,employee)=>{const socket=net.connect(platform.controlEndpoint(f.env.AGENTS_COMPANY_HOME));followers.push(socket);await new Promise((resolve,reject)=>{socket.once('error',reject);socket.once('connect',()=>socket.write(JSON.stringify({cmd:'session.follow',args:{employee},auth})+'\n'));socket.once('data',resolve)});return socket}
+const follow=async(auth,employee)=>{const socket=net.connect(platform.controlEndpoint(f.env.AEXUS_BOT_HOME));followers.push(socket);await new Promise((resolve,reject)=>{socket.once('error',reject);socket.once('connect',()=>socket.write(JSON.stringify({cmd:'session.follow',args:{employee},auth})+'\n'));socket.once('data',resolve)});return socket}
 try{
- component=await retainedOffice(false);f=await fixtureCore();await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1500',AGENTS_COMPANY_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message))
+ component=await retainedOffice(false);f=await fixtureCore();await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1500',AEXUS_BOT_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message))
 
  await page.locator('.agent-board').waitFor();await cli('group','add','Workers');await cli('group','add','Governors')
  const manager=await create('Manager','Workers','manager'),governor=await create('Governor','Governors','governor'),worker=await create('Bound Employee','Workers'),unbound=await create('Unbound Employee','Workers')

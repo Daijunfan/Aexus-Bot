@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { PluginRuntime } from '../../shared/plugins'
+import { atomicWrite } from '../atomic-file'
 import { PluginEventJournal } from './event-journal'
 
 // Sandboxed CLIs can exchange JSON through their writable Team folder without
@@ -11,7 +12,7 @@ export async function openMailbox(directory:string,runtime:PluginRuntime,workspa
   const root=fs.realpathSync(directory),pending=new Set<string>()
   let closed=false
   const events=new PluginEventJournal()
-  const write=(name:string,value:unknown,encoded=false)=>{const file=path.join(root,name),temporary=path.join(root,randomUUID()+'.tmp');fs.writeFileSync(temporary,encoded?String(value):JSON.stringify(value),{flag:'wx',mode:0o600});fs.renameSync(temporary,file)}
+  const write=(name:string,value:unknown,encoded=false)=>{atomicWrite(path.join(root,name),encoded?String(value):JSON.stringify(value),{fsync:false})}
   const consume=async(name:string)=>{
     if(closed||!/^[-a-f0-9]+\.request\.json$/.test(name)||pending.has(name))return
     const file=path.join(root,name)

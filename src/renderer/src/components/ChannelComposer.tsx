@@ -10,14 +10,14 @@ import {translate as uiText,useI18n} from '../i18n'
 import {useComposerHeight} from '../chat/useComposerHeight'
 import {MotionStrip} from '../chat/MotionStrip'
 import {ComposerTools} from './ComposerTools'
-import {useMessenger} from './useMessenger'
+import {useDraftEntry,useMessengerActions,useMessengerMeta} from './useMessenger'
 import {Icon} from './Icon'
 
 export type ChannelReply={id:string;author:string;text:string}
 const payloadIdentity=(text:string,mentions:string[]|'all',replyTo?:string,images:string[]=[],files:string[]=[])=>draftContent({text,mentions,replyTo,images,files},'channel')
 export function ChannelComposer({channel,store,reply,onReply,onReveal,onSent,onAdministrators,hidden=false}:{channel:ChannelView;store:Store;reply:ChannelReply|null;onReply:(reply:ChannelReply|null)=>void;onReveal:(id:string)=>void;onSent:(message:ChannelMessage)=>void;onAdministrators:()=>void;hidden?:boolean}){
  useI18n()
- const messenger=useMessenger()!,conversation='channel:'+channel.id,saved=messenger.getDraft(conversation)
+ const actions=useMessengerActions()!,meta=useMessengerMeta()!,conversation='channel:'+channel.id,liveDraft=useDraftEntry(conversation),saved=actions.getDraft(conversation)
  const [text,setText]=useState(saved?.text??''),[mentions,setMentions]=useState<string[]|'all'>(saved?.mentions??[]),[sending,setSending]=useState(false),[error,setError]=useState(''),[retryId,setRetryId]=useState<string|null>(null)
  const [images,setImages]=useState<string[]>(saved?.images??[]),[files,setFiles]=useState<string[]>(saved?.files??[]),attachments=useRef({images,files}),attachmentInput=useRef<HTMLInputElement>(null);attachments.current={images,files}
  const composer=useRef<HTMLTextAreaElement>(null),inFlight=useRef(false),alive=useRef(true),[restored,setRestored]=useState(false)
@@ -27,11 +27,11 @@ export function ChannelComposer({channel,store,reply,onReply,onReveal,onSent,onA
  useComposerHeight(composer,text,!hidden,channel.id)
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
  const restore=(draft:Omit<MessageDraft,'updatedAt'>|undefined,initial=false)=>{request.current={id:draft?.clientMessageId??crypto.randomUUID(),payload:payloadIdentity(draft?.text??'',draft?.mentions??[],draft?.replyTo,draft?.images,draft?.files),persisted:!!draft};setImages(draft?.images??[]);setFiles(draft?.files??[]);attachments.current={images:draft?.images??[],files:draft?.files??[]};setText(draft?.text??'');setMentions(draft?.mentions??[]);if(!initial||!reply)onReply(draft?.replyTo?{id:draft.replyTo,author:uiText('Original message'),text:''}:null)}
- useLayoutEffect(()=>{if(!messenger.ready||restored)return;restore(messenger.getDraft(conversation),true);setRestored(true)},[messenger.ready,conversation,restored])
+ useLayoutEffect(()=>{if(!meta.ready||restored)return;restore(actions.getDraft(conversation),true);setRestored(true)},[meta.ready,actions,conversation,restored])
  const snapshot=()=>{const payload=payloadIdentity(text,mentions,reply?.id,images,files);if(request.current.payload!==payload)request.current={id:crypto.randomUUID(),payload,persisted:false};return {text,mentions,images,files,replyTo:reply?.id,clientMessageId:request.current.id}}
- useLayoutEffect(()=>{if(!restored)return;const value=snapshot(),latest=messenger.getDraft(conversation);if(!latest&&!hasDraftContent(value))return;if(latest&&latest.text===value.text&&latest.replyTo===value.replyTo&&JSON.stringify(latest.mentions??[])===JSON.stringify(value.mentions)&&latest.clientMessageId===value.clientMessageId&&JSON.stringify(latest.images??[])===JSON.stringify(value.images)&&JSON.stringify(latest.files??[])===JSON.stringify(value.files))return;request.current.persisted=true;messenger.scheduleDraft(conversation,value)},[conversation,text,mentions,reply?.id,images,files,restored])
+ useLayoutEffect(()=>{if(!restored)return;const value=snapshot(),latest=actions.getDraft(conversation);if(!latest&&!hasDraftContent(value))return;if(latest&&latest.text===value.text&&latest.replyTo===value.replyTo&&JSON.stringify(latest.mentions??[])===JSON.stringify(value.mentions)&&latest.clientMessageId===value.clientMessageId&&JSON.stringify(latest.images??[])===JSON.stringify(value.images)&&JSON.stringify(latest.files??[])===JSON.stringify(value.files))return;request.current.persisted=true;actions.scheduleDraft(conversation,value)},[actions,conversation,text,mentions,reply?.id,images,files,restored])
  // A response from an older mounted composer may clear only this same, unchanged draft.
- useEffect(()=>{if(restored&&!sending&&request.current.persisted&&!messenger.getDraft(conversation))restore(undefined)},[messenger.state,restored,sending])
+ useEffect(()=>{if(restored&&!sending&&request.current.persisted&&!actions.getDraft(conversation))restore(undefined)},[liveDraft,actions,conversation,restored,sending])
  const uploads=useAttachmentUploads(conversation,(_conversation,path,kind)=>{const next={...attachments.current,[kind==='image'?'images':'files']:[...attachments.current[kind==='image'?'images':'files'],path]};attachments.current=next;setImages(next.images);setFiles(next.files)},images.length+files.length)
  const attach=(selected:File[])=>{if(inFlight.current)return;try{uploads.add(selected);setError('')}catch(cause){setError((cause as Error).message)}}
  const removeAttachment=(path:string)=>{setImages(value=>value.filter(file=>file!==path));setFiles(value=>value.filter(file=>file!==path))}
@@ -45,12 +45,12 @@ export function ChannelComposer({channel,store,reply,onReply,onReveal,onSent,onA
   inFlight.current=true;setSending(true);setError('')
   const value=snapshot();let attempted=false
   try{
-   try{await messenger.prepareSend(conversation,value)}catch(error){if((error as {code?:string}).code==='DRAFT_CHANGED'&&alive.current)restore(messenger.getDraft(conversation));throw error}
+   try{await actions.prepareSend(conversation,value)}catch(error){if((error as {code?:string}).code==='DRAFT_CHANGED'&&alive.current)restore(actions.getDraft(conversation));throw error}
    attempted=true
    const message=await api.call<ChannelMessage>('channel.message-send',{id:channel.id,text:value.text.trim(),images:value.images,files:value.files,mentions:value.mentions,replyTo:value.replyTo,clientMessageId:value.clientMessageId})
    if(alive.current)onSent(message)
-   const cleared=await messenger.clearDraft(conversation,value.clientMessageId)
-   if(alive.current&&request.current.id===value.clientMessageId)restore(messenger.getDraft(conversation))
+   const cleared=await actions.clearDraft(conversation,value.clientMessageId)
+   if(alive.current&&request.current.id===value.clientMessageId)restore(actions.getDraft(conversation))
    if(alive.current&&!cleared)setError('Message was sent, but its draft could not be cleared.')
   }catch(cause){if(alive.current){setError((cause as Error).message);setRetryId(attempted?value.clientMessageId:null)}}finally{inFlight.current=false;if(alive.current){setSending(false);if(!hidden)composer.current?.focus()}}
  }

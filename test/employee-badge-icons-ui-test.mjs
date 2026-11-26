@@ -13,9 +13,9 @@ sessions[0].position.x=30
 sessions[0].managementRole='governor';sessions[2].managementRole='manager';sessions[4].createdBy={kind:'agent',employeeId:sessions[2].id}
 const bounds=x=>({x,y:0,width:760,height:520,shape:'rounded',arrangement:'free',pinned:true})
 fs.writeFileSync(path.join(state,'sessions.json'),JSON.stringify({groups:['Local','Cloud'],sessions,rooms:{Local:{bounds:bounds(0)},Cloud:{bounds:bounds(790)}},teamRoots:{Local:temp,Cloud:'/home/djf'},teamSettings:{Cloud:{mode:'cloud',remote:{host:'example.invalid',directory:'/home/djf',os:'linux',distribution:'kali'}}},preferences:{theme:'white'},viewport:{x:20,y:70,zoom:1}}))
-const env={...process.env,AGENTS_COMPANY_HOME:state,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1900',AGENTS_COMPANY_HEIGHT:'1000'}
+const env={...process.env,AEXUS_BOT_HOME:state,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1900',AEXUS_BOT_HEIGHT:'1000'}
 delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env})
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env})
 try{
  const page=await app.firstWindow();await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('.infinite-canvas').waitFor()
  assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible())))

@@ -11,7 +11,7 @@ import {StringDecoder} from 'node:string_decoder'
 const target=JSON.parse(process.env.NATIVE_WORKER_REMOTE_JSON),root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-worker-ssh-')),checks=[]
 async function broker(directory,exercise){
  const file=path.join(temp,'terminal.json');fs.writeFileSync(file,JSON.stringify({cwd:root,remote:{...target.remote,directory},root:target.root,program:['codex'],cols:100,rows:28}))
- const process_=spawn(process.env.AGENTS_COMPANY_PYTHON||'python3',['-B',path.join(root,'Modules/Tunnel/terminal.py'),file],{stdio:['pipe','pipe','pipe']})
+ const process_=spawn(process.env.AEXUS_BOT_PYTHON||'python3',['-B',path.join(root,'Modules/Tunnel/terminal.py'),file],{stdio:['pipe','pipe','pipe']})
  let output='',stderr='',exitCode;const decoder=new StringDecoder('utf8')
  const ended=new Promise(resolve=>process_.once('close',resolve))
  createInterface({input:process_.stdout}).on('line',line=>{const event=JSON.parse(line);if(event.data)output+=decoder.write(Buffer.from(event.data,'base64'));if(event.exitCode!==undefined)exitCode=event.exitCode})

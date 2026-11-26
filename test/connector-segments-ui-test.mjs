@@ -7,16 +7,16 @@ import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {retainedOffice} from './fixtures/retained-office.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/connector-segments');fs.mkdirSync(output,{recursive:true})
+const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/connector-segments');fs.mkdirSync(output,{recursive:true})
 let f,app,page,component,env;const errors=[]
-const start=()=>{const application=process.env.AGENTS_COMPANY_TEST_APP;return electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:[...(application?[]:[root]),...(process.env.AC_CONNECTOR_GPU?[]:['--disable-gpu'])],env})}
+const start=()=>{const application=process.env.AEXUS_BOT_TEST_APP;return electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:[...(application?[]:[root]),...(process.env.AC_CONNECTOR_GPU?[]:['--disable-gpu'])],env})}
 const call=(token,...args)=>f.call(token,...args),cli=(...args)=>f.cli(...args),create=async(token,title,team,role)=>{const card=await call(token,'card','create','--title',title,'--group',team,'--management-role',role,'--engine','codex','--model','gpt-6-luna','--effort','low');await f.ready(card.id);return card}
 const screen=point=>page.locator('#retained-office-fixture .office-connections').evaluate((svg,point)=>{const value=new DOMPoint(point.x,point.y).matrixTransform(svg.getScreenCTM());return {x:value.x,y:value.y}},point)
 const employeePoint=async(id,side,offset)=>{const rooms=(await cli('office','layout')).rooms,room=rooms.find(room=>room.employees.some(item=>item.id===id)),employee=room.employees.find(item=>item.id===id);return {x:room.bounds.x+employee.position.x+(side==='right'?employee.width:employee.width*offset),y:room.bounds.y+employee.position.y+(side==='top'?0:employee.height*offset)}}
 const mouseDrag=async(locator,to)=>{await locator.hover();const box=await locator.boundingBox();assert.ok(box);const x=box.x+box.width/2,y=box.y+box.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(to.x,to.y,{steps:12});await page.mouse.up()}
 const closeEditor=async()=>{const button=page.getByRole('button',{name:'关闭连接点设置',exact:true});if(await button.count())await button.click()}
 try{
- component=await retainedOffice(false);f=await fixtureCore();await f.stop();env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1550',AGENTS_COMPANY_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE;app=await start();page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
+ component=await retainedOffice(false);f=await fixtureCore();await f.stop();env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1550',AEXUS_BOT_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE;app=await start();page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
 
  await page.locator('.agent-board').waitFor();await cli('settings','set','--language','zh-CN','--view','company','--theme','white','--team-overview','on');for(const name of ['A','B'])await cli('group','add',name);
  const g=await create(null,'Governor','A','governor'),token=(await cli('auth','agent-token',g.id)).token,m=await create(token,'Manager','B','manager'),mt=(await cli('auth','agent-token',m.id)).token,e=await create(mt,'Employee','B','employee');

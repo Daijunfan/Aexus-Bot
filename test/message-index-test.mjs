@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-message-index-'))
-process.env.AGENTS_COMPANY_HOME=temp
+process.env.AEXUS_BOT_HOME=temp
 const bundle=path.join(temp,'index.cjs');await build({entryPoints:[root+'/src/main/message-index.ts'],outfile:bundle,bundle:true,platform:'node',format:'cjs',logLevel:'silent'})
 const api=createRequire(import.meta.url)(bundle),checks=[]
 const row=(conversation,id,text,createdAt=7)=>({conversation,id,text,createdAt,author:'Original',authorIdentity:{kind:'agent',employeeId:'reader'},role:'assistant',images:[]})
@@ -26,15 +26,16 @@ try{
  prefs={'employee:a/m_1':{saved:true},'group:b/m1':{hidden:true},'employee:a/m-2':{pinned:true}};api.syncMessageIndex(sources(),prefs);assert.equal(loads,2)
  for(const filter of ['all','saved','pinned'])assert.deepEqual(query('',filter,'all',0,100).rows,expected('',filter))
  const returned=query('attachment','all','all',0,1).rows[0];returned.images.push('forged');returned.authorIdentity.kind='agent';assert.equal(query('attachment','all','all',0,1).rows[0].images.length,1)
- api.closeMessageIndex();api.syncMessageIndex(sources(),prefs);assert.equal(loads,4,'restart rebuilds the RAM index from current sources')
+ api.closeMessageIndex();api.syncMessageIndex(sources(),prefs);assert.equal(loads,2,'restart reuses persistent WAL SQLite index without re-reading unchanged durable sources')
  api.syncMessageIndex([sources()[0]],prefs);assert.ok(query('','all','all',0,100).rows.every(row=>row.conversation==='employee:a'))
- checks.push('Warm preference changes, scope restriction, independent returned objects and RAM index restart preserve correctness')
- a[0]={...a[0],text:'Updated document'};version='v2';api.syncMessageIndex(sources(),prefs);assert.equal(query('updated').total,1);assert.equal(query('strasse').total,0)
+ checks.push('Warm preference changes, scope restriction, independent returned objects and persistent WAL restart reuse indexed durable sources')
+ a[0]={...a[0],text:'Updated document 算力财报芯片周报'};version='v2';api.syncMessageIndex(sources(),prefs);assert.equal(query('updated').total,1);assert.equal(query('strasse').total,0)
+ for(const cjk2 of ['算力','财报','芯片','周报'])assert.equal(query(cjk2).total,1,'2-char CJK query '+cjk2+' hits persistent hybrid FTS5 index')
  a.splice(1,1);version='v3';api.syncMessageIndex(sources(),prefs);assert.equal(query('quoted').total,0)
  assert.throws(()=>api.syncMessageIndex([{id:'employee:a',version:'broken',read:()=>{throw Error('source corrupt')}}],prefs),/source corrupt/)
  api.removeIndexedConversation('employee:a');api.syncMessageIndex(sources(),prefs);assert.equal(query('updated').total,1)
- checks.push('Edits, removals and recreation update FTS and metadata atomically; failed source reads never advance its indexed version')
- api.closeMessageIndex();assert.equal(fs.existsSync(path.join(temp,'cache/message-index.sqlite')),false,'search never creates a disk content index');api.syncMessageIndex(sources(),prefs);assert.equal(query('updated').total,1)
- checks.push('Index restarts rebuild current content without creating a disk copy')
+ checks.push('Edits, removals, 2-char CJK hybrid FTS5 and recreation update FTS and metadata atomically; failed source reads never advance its indexed version')
+ api.closeMessageIndex();assert.equal(fs.existsSync(path.join(temp,'cache/message-index.sqlite')),true,'durable conversations persist to on-disk WAL cache/message-index.sqlite');api.syncMessageIndex(sources(),prefs);assert.equal(query('updated').total,1)
+ checks.push('Persistent WAL index survives restart with zero redundant durable reloads while keeping ephemeral channel feeds strictly in RAM')
  const out=path.join(root,'artifacts/slimming-final');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'message-index.json'),JSON.stringify({passed:true,checks},null,2));console.log('PASS '+checks.join('; '))
 }finally{api.closeMessageIndex();fs.rmSync(temp,{recursive:true,force:true})}

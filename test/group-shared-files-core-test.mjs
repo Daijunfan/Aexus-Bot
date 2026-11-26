@@ -46,7 +46,7 @@ try{
  const peerTrash=await file(ref,'trash',{path:`${wa.memberDirectory}/from-blake.txt`},ta)
  await file(ref,'restore',{id:peerTrash.id},tb)
  await text(ref,`${wa.memberDirectory}/from-blake.txt`,tm,'peer write')
- for(const args of [{operation:'trash',path:wb.memberDirectory},{operation:'move',path:wa.memberDirectory,to:'renamed'},{operation:'write',path:'.agents-company/workspace.json',content:'x'},{operation:'write',path:'../escape.txt',content:'x'},{operation:'write',path:path.join('/tmp','absolute.txt'),content:'x'}])await deny('conversation.file',{conversation:ref,...args},ta)
+ for(const args of [{operation:'trash',path:wb.memberDirectory},{operation:'move',path:wa.memberDirectory,to:'renamed'},{operation:'write',path:'.aexus-bot/workspace.json',content:'x'},{operation:'write',path:'../escape.txt',content:'x'},{operation:'write',path:path.join('/tmp','absolute.txt'),content:'x'}])await deny('conversation.file',{conversation:ref,...args},ta)
  const link=path.join(wa.root,'escape-link.txt');fs.symlinkSync(path.join(f.temp,'outside.txt'),link)
  await deny('conversation.file',{conversation:ref,operation:'read',path:'escape-link.txt'},ta)
  await deny('conversation.file',{conversation:ref,operation:'write',path:'escape-link.txt',content:'no'},ta);fs.unlinkSync(link)

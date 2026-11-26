@@ -6,14 +6,14 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore(),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/plugin-page-access/ui'));fs.mkdirSync(out,{recursive:true});let app
+const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore(),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/plugin-page-access/ui'));fs.mkdirSync(out,{recursive:true});let app
 try{
  await f.cli('group','add','Independent team');const person=await f.create('lancer','Independent team'),secretary=await f.create('Secretary','Independent team','secretary'),token=await f.token(person.id),secretaryToken=await f.token(secretary.id)
  const rpc=async(cmd,args={},auth=null)=>{const r=await f.request(auth,cmd,args);assert.ok(r.ok,r.error);return r.data},plugin=(id,method,params={})=>rpc('plugin.call',{id,method,params})
  const page=await plugin('mininotion','page.create',{title:'Visible note',color:'white'});await plugin('mininotion','page.write-markdown',{pageId:page.id,markdown:'UI_PERMISSION_TEXT'})
  await plugin('margin-reader','fs.write',{path:'ui-document.txt',content:'READER_PERMISSION_TEXT'});const document=await plugin('margin-reader','document.open',{path:'ui-document.txt'})
  const host=await rpc('host.create',{name:'UI host',host:'fixture.invalid',os:'linux',defaultDirectory:'/srv/work'})
- await f.stop();const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1300',AGENTS_COMPANY_HEIGHT:'950'};delete env.ELECTRON_RUN_AS_NODE
+ await f.stop();const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1300',AEXUS_BOT_HEIGHT:'950'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});const main=await app.firstWindow();main.setDefaultTimeout(20000);await main.locator('.infinite-canvas').waitFor()
  const call=(cmd,args={})=>main.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await call('settings.set',{language:'en',theme:'white'});await main.locator('.add-team').click();await expect(main.getByRole('group',{name:'Team type',exact:true}).locator('button')).toHaveCount(2);await expect(main.locator('[data-mode=work],select[name=team-plugin]')).toHaveCount(0);await main.locator('input[name=team-name]').fill('No plugin binding');await main.locator('.creation-panel').screenshot({path:path.join(out,'team-two-options.png')});await main.locator('.creation-cancel').click()

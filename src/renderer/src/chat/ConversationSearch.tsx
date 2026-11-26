@@ -2,7 +2,21 @@ import {MotionStrip} from './MotionStrip'
 import {translate as uiText,useI18n,interfaceLocale,interfaceLanguage} from '../i18n'
 import {useEffect,useMemo,useRef,useState,type RefObject} from 'react'
 import {useMessenger} from '../components/useMessenger'
+import {hasVisibleModalDialog} from './useMessageSurfaceVisible'
 import {Icon} from '../components/Icon'
+
+function isConversationSurfaceActive(host:HTMLElement|null|undefined):boolean{
+  if(!host||!host.isConnected)return false
+  if(host.closest('[hidden], [inert], [data-view-frozen="true"]'))return false
+  for(let cur:HTMLElement|null=host;cur;cur=cur.parentElement){
+    if(cur.style.display==='none')return false
+  }
+  if(host.closest('.message-view')){
+    const presentation=document.documentElement.dataset.presentation
+    if(presentation&&presentation!=='messages')return false
+  }
+  return true
+}
 
 /** Searches the conversation already loaded by Core; never fetches other employees' histories. */
 export function ConversationSearch({open,onOpen,items,transcript,onNavigate,onReveal,conversation,topicId}:{onReveal?:(id:string,signal?:AbortSignal)=>Promise<HTMLElement|null>;conversation?:string;topicId?:string;open:boolean;onOpen:(open:boolean)=>void;items:{id:string;text:string}[];transcript:RefObject<HTMLDivElement|null>;onNavigate:(distanceFromEnd:number)=>void}){
@@ -18,16 +32,17 @@ export function ConversationSearch({open,onOpen,items,transcript,onNavigate,onRe
   const toggle=useRef(onOpen);toggle.current=onOpen
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='f'&&!document.querySelector('[aria-modal="true"]')){event.preventDefault();toggle.current(true);input.current?.select()}
-      if(open&&event.key==='Escape'&&!document.querySelector('.message-image-dialog')){event.preventDefault();event.stopImmediatePropagation();toggle.current(false)}
+      if(!isConversationSurfaceActive(transcript.current))return
+      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='f'&&!hasVisibleModalDialog()){event.preventDefault();toggle.current(true);input.current?.select()}
+      if(open&&event.key==='Escape'&&!event.isComposing&&event.keyCode!==229&&!hasVisibleModalDialog()&&!document.querySelector('.message-image-dialog,.messenger-menu,.app-select-menu')){event.preventDefault();event.stopImmediatePropagation();toggle.current(false)}
     }
     window.addEventListener('keydown',key,true)
     return()=>window.removeEventListener('keydown',key,true)
-  },[open])
+  },[open,transcript])
   const wasOpen=useRef(false)
   useEffect(()=>{
-    if(open)input.current?.focus()
-    else {setQuery('');setIndex(0);if(wasOpen.current)transcript.current?.closest('.message-conversation,.group-conversation')?.querySelector<HTMLButtonElement>('[data-message-search-trigger]')?.focus()}
+    if(open){if(isConversationSurfaceActive(transcript.current))input.current?.focus()}
+    else {setQuery('');setIndex(0);if(wasOpen.current&&isConversationSurfaceActive(transcript.current))transcript.current?.closest('.message-conversation,.group-conversation')?.querySelector<HTMLButtonElement>('[data-message-search-trigger]')?.focus()}
     wasOpen.current=open
   },[open,transcript])
   // Loaded pages update counts, but only a search/step intent requests scrolling.
@@ -45,7 +60,7 @@ export function ConversationSearch({open,onOpen,items,transcript,onNavigate,onRe
   if(!open)return null
   const step=(offset:number)=>{if(matches.length){setIndex((current+offset+matches.length)%matches.length);setNavigationRequest(value=>value+1)}}
   return <MotionStrip className="conversation-search" role="search" aria-label={uiText("Search this conversation")}>
-    <Icon name="search"/><input ref={input} value={query} aria-label={uiText("Find in conversation")} placeholder={uiText("Find in this conversation…")} onChange={event=>{setQuery(event.target.value);setIndex(0)}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();step(event.shiftKey?-1:1)}}}/>
+    <Icon name="search"/><input ref={input} value={query} aria-label={uiText("Find in conversation")} placeholder={uiText("Find in this conversation…")} onChange={event=>{setQuery(event.target.value);setIndex(0)}} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing&&event.nativeEvent.keyCode!==229){event.preventDefault();step(event.shiftKey?-1:1)}}}/>
     {conversation&&<button className="conversation-search-all" title={uiText("Search all history")} aria-label={uiText("Search all history")} onClick={()=>{onOpen(false);messenger?.setLibrary({conversation,query,topicId})}}><Icon name="search-fuzzy"/></button>}
     <span role="status">{query.trim()?matches.length?uiText("{0} of {1}",[current+1,matches.length]):uiText("No results"):uiText("Loaded messages")}</span>
     <button aria-label={uiText("Previous match")} title={uiText("Previous match · Shift Enter")} disabled={!matches.length} onClick={()=>step(-1)}><Icon name="chevron-up"/></button><button aria-label={uiText("Next match")} title={uiText("Next match · Enter")} disabled={!matches.length} onClick={()=>step(1)}><Icon name="chevron-down"/></button><button aria-label={uiText("Close conversation search")} onClick={()=>onOpen(false)}><Icon name="close"/></button>

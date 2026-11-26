@@ -10,11 +10,11 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),out=path.join(root,'artifacts/message-wallpaper'),built=await profileApplication()
 fs.mkdirSync(out,{recursive:true})
-const note=text=>{console.log(text);for(const name of ['progress/Agents-company1.md','share_chat/Agents-company1-channel-views.md'])fs.appendFileSync(path.join(root,name),'\n- ['+new Date().toISOString()+'] '+text+'\n')}
+const note=text=>{console.log(text);for(const name of ['progress/Aexus-Bot1.md','share_chat/Aexus-Bot1-channel-views.md'])fs.appendFileSync(path.join(root,name),'\n- ['+new Date().toISOString()+'] '+text+'\n')}
 note('PASS 本轮独立应用构建；未覆盖根 out/，未打包安装。')
 async function run(native){
  const mode=native?'desktop':'web',server=net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve))
- const f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(built.directory,'out/main/daemon.js'))
+ const f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(built.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={})=>{const response=await f.request(null,cmd,args);assert.ok(response.ok,cmd+': '+response.error);return response.data},prefs=()=>rpc('settings.get')
  const report={passed:false,mode,platform:process.platform,checks:[],errors:[],paidModelCalls:0,productionDataUsed:false},pass=text=>{report.checks.push(text);note('PASS '+mode+'：'+text)}
  let app,browser,page
@@ -24,8 +24,8 @@ async function run(native){
   await rpc('session.send',{employee:a.id,text:'Let’s make room for better ideas.'});await f.until(async()=>!(await f.status(a.id)).busy,'fixture response')
   const group=await rpc('chat.create',{name:'Design notes',members:[a.id]}),channel=await rpc('channel.create',{name:'Inspiration journal',engine:{kind:'employees',employeeIds:[a.id]}})
   const before=await rpc('session.transcript',{employee:a.id}),identity=(await rpc('session.list')).sessions.map(c=>({id:c.id,cwd:c.cwd,threadId:c.threadId,engine:c.engine}))
-  if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
-  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+  if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
+  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
   page.setDefaultTimeout(12000);page.on('pageerror',error=>report.errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.infinite-canvas')).toBeVisible()
   const ui=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),wall=page.locator('.message-view > .message-wallpaper'),panel=page.locator('.view-preferences-panel'),settings=panel.locator('.wallpaper-settings'),shot=name=>page.screenshot({path:path.join(out,mode+'-'+name+'.png'),animations:'disabled'})
   const openSettings=async()=>{await openApplicationSettings(page);await expect(panel).toBeVisible()},closeSettings=async()=>{await panel.getByRole('button',{name:'Close settings',exact:true}).click();await expect(panel).toHaveCount(0)}

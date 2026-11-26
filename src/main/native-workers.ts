@@ -87,20 +87,123 @@ export function createWorker(args:{employee?:string;engine:string;title?:string;
  atomicJson(file,[...records(),value]);changed();return present(value)
 }
 type History={usage?:unknown;revision?:number;items:Session['items'];receipts:WorkerReceipt[]}
-type Entry={info:WorkerRuntimeInfo;session:Session;effort?:string;receipts:WorkerReceipt[];revision:number;state:WorkerState;background?:boolean;policy?:WorkerPermissionMode;error?:string;current?:WorkerReceipt;runtime?:WorkerRuntime;opening?:Promise<void>;pumping?:Promise<void>;controller?:AbortController;life:AbortController;children:ChildProcess[];closing:boolean;timer?:ReturnType<typeof setTimeout>;saveTimer?:ReturnType<typeof setTimeout>;closePromise?:Promise<void>}
-const entries=new Map<string,Entry>(),historyFile=(id:string)=>path.join(APP_HOME,'worker-conversations',id+'.json')
-function persist(id:string,entry:Entry){clearTimeout(entry.saveTimer);entry.saveTimer=undefined;const value=records().find(worker=>worker.id===id);atomicJson(historyFile(id),{revision:entry.revision,items:entry.session.items,receipts:entry.receipts,usage:entry.info.usage,...(value?{nativeSessionId:value.nativeSessionId,sessionFile:value.sessionFile,engine:value.engine,cwd:value.cwd,host:value.host,title:value.title,employee:value.employee,draft:value.draft}:{})},true)}
-function update(id:string,entry:Entry,immediate=false){entry.revision++;if(immediate){persist(id,entry);changed(id)}else{if(!entry.timer)entry.timer=setTimeout(()=>{entry.timer=undefined;changed(id)},60);if(!entry.saveTimer)entry.saveTimer=setTimeout(()=>{try{persist(id,entry)}catch(error){entry.saveTimer=undefined;entry.error='Worker history could not be saved: '+(error as Error).message;entry.state='error';changed(id)}},1000)}}
+type HistoryDelta=
+ |{op:'patch';revision:number;replaceFrom:number;items:Session['items'];receipts:WorkerReceipt[];usage?:unknown}
+ |{op:'full';revision:number;items:Session['items'];receipts:WorkerReceipt[];usage?:unknown}
+type Entry={info:WorkerRuntimeInfo;session:Session;effort?:string;receipts:WorkerReceipt[];revision:number;state:WorkerState;background?:boolean;policy?:WorkerPermissionMode;error?:string;current?:WorkerReceipt;runtime?:WorkerRuntime;opening?:Promise<void>;pumping?:Promise<void>;controller?:AbortController;life:AbortController;children:ChildProcess[];closing:boolean;timer?:ReturnType<typeof setTimeout>;saveTimer?:ReturnType<typeof setTimeout>;closePromise?:Promise<void>;persistedItems:Session['items'];deltaCount:number;persistEpoch:number;persistChain:Promise<void>}
+const WORKER_DELTA_COMPACT_THRESHOLD=32
+const entries=new Map<string,Entry>()
+const historyFile=(id:string)=>path.join(APP_HOME,'worker-conversations',id+'.json')
+const deltaFile=(id:string)=>path.join(APP_HOME,'worker-conversations',id+'.jsonl')
+function buildHistoryPayload(id:string,entry:Entry){
+ const value=records().find(worker=>worker.id===id)
+ return {revision:entry.revision,items:entry.session.items,receipts:entry.receipts,usage:entry.info.usage,...(value?{nativeSessionId:value.nativeSessionId,sessionFile:value.sessionFile,engine:value.engine,cwd:value.cwd,host:value.host,title:value.title,employee:value.employee,draft:value.draft}:{})}
+}
+async function rejectSymlinkAsync(target:string){
+ try{const st=await fs.promises.lstat(target);if(st.isSymbolicLink())throw Error('Refusing a state-file symlink')}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+}
+function rejectSymlinkSync(target:string){
+ if(fs.existsSync(target)&&fs.lstatSync(target).isSymbolicLink())throw Error('Refusing a state-file symlink')
+}
+function computeDeltaRecord(entry:Entry):HistoryDelta{
+ const prev=entry.persistedItems,curr=entry.session.items
+ let prefix=0
+ const minLen=Math.min(prev.length,curr.length)
+ while(prefix<minLen&&prev[prefix]===curr[prefix])prefix++
+ if(prefix>0&&curr.length>=prev.length){
+  return {op:'patch',revision:entry.revision,replaceFrom:prefix,items:curr.slice(prefix),receipts:entry.receipts,usage:entry.info.usage}
+ }
+ return {op:'full',revision:entry.revision,items:curr,receipts:entry.receipts,usage:entry.info.usage}
+}
+function persist(id:string,entry:Entry){
+ clearTimeout(entry.saveTimer);entry.saveTimer=undefined
+ // Bump persistEpoch so any already-queued async streaming delta becomes a no-op and can never clobber this newer snapshot.
+ entry.persistEpoch++
+ const target=historyFile(id),log=deltaFile(id)
+ rejectSymlinkSync(log)
+ atomicJson(target,buildHistoryPayload(id,entry),true,'background')
+ fs.rmSync(log,{force:true})
+ entry.persistedItems=[...entry.session.items]
+ entry.deltaCount=0
+}
+function enqueueStreamingDelta(id:string,entry:Entry){
+ const target=historyFile(id),log=deltaFile(id)
+ const epoch=entry.persistEpoch
+ const delta=computeDeltaRecord(entry)
+ const line=JSON.stringify(delta)+'\n'
+ const snapshotItems=[...entry.session.items]
+ const compactNow=entry.deltaCount+1>=WORKER_DELTA_COMPACT_THRESHOLD
+ const fullPayload=compactNow?JSON.stringify(buildHistoryPayload(id,entry))+'\n':''
+ entry.persistChain=entry.persistChain.then(async()=>{
+  if(entry.persistEpoch!==epoch)return
+  await fs.promises.mkdir(path.dirname(target),{recursive:true,mode:0o700})
+  await rejectSymlinkAsync(target)
+  await rejectSymlinkAsync(log)
+  if(entry.persistEpoch!==epoch)return
+  if(compactNow){
+   const temp=target+'.'+randomUUID()+'.tmp'
+   try{
+    await fs.promises.writeFile(temp,fullPayload,{encoding:'utf8',mode:0o600})
+    if(entry.persistEpoch!==epoch)return
+    await fs.promises.rename(temp,target)
+    await fs.promises.rm(log,{force:true})
+    if(entry.persistEpoch===epoch){entry.persistedItems=snapshotItems;entry.deltaCount=0}
+   }finally{
+    await fs.promises.rm(temp,{force:true}).catch(()=>{})
+   }
+  }else{
+   await fs.promises.appendFile(log,line,{encoding:'utf8',mode:0o600})
+   if(entry.persistEpoch===epoch){entry.persistedItems=snapshotItems;entry.deltaCount++}
+  }
+ }).catch(error=>{
+  if(entry.persistEpoch!==epoch)return
+  entry.error='Worker history could not be saved: '+(error as Error).message
+  entry.state='error'
+  changed(id)
+ })
+}
+function update(id:string,entry:Entry,immediate=false){entry.revision++;if(immediate){persist(id,entry);changed(id)}else{if(!entry.timer)entry.timer=setTimeout(()=>{entry.timer=undefined;changed(id)},60);if(!entry.saveTimer)entry.saveTimer=setTimeout(()=>{entry.saveTimer=undefined;try{enqueueStreamingDelta(id,entry)}catch(error){entry.error='Worker history could not be saved: '+(error as Error).message;entry.state='error';changed(id)}},1000)}}
 
 function safeUpdate(id:string,entry:Entry,immediate=true){try{update(id,entry,immediate);return true}catch(error){entry.error='Worker history could not be saved: '+(error as Error).message;if(!entry.closing)entry.state='error';changed(id);return false}}
 
+function loadHistoryWithDeltas(id:string):{saved:History;replayedDeltas:number}{
+ const saved=readJson<History>(historyFile(id),()=>({items:[],receipts:[]}))
+ const log=deltaFile(id)
+ let replayedDeltas=0
+ if(fs.existsSync(log)){
+  rejectSymlinkSync(log)
+  const raw=fs.readFileSync(log,'utf8')
+  for(const line of raw.split('\n')){
+   const trimmed=line.trim()
+   if(!trimmed)continue
+   try{
+    const delta=JSON.parse(trimmed) as HistoryDelta
+    if(typeof delta.revision==='number'&&typeof saved.revision==='number'&&delta.revision<=saved.revision)continue
+    if(delta.op==='patch'&&Number.isInteger(delta.replaceFrom)&&delta.replaceFrom>=0&&Array.isArray(delta.items)){
+     saved.items=[...saved.items.slice(0,delta.replaceFrom),...delta.items]
+    }else if(delta.op==='full'&&Array.isArray(delta.items)){
+     saved.items=delta.items
+    }else continue
+    if(Array.isArray(delta.receipts))saved.receipts=delta.receipts
+    if(delta.usage!==undefined)saved.usage=delta.usage
+    if(typeof delta.revision==='number')saved.revision=delta.revision
+    replayedDeltas++
+   }catch{
+    /* Ignore a torn trailing JSONL delta line from an abrupt crash. */
+   }
+  }
+ }
+ return {saved,replayedDeltas}
+}
+
 function hydrate(value:WorkerRecord){
  const existing=entries.get(value.id);if(existing)return existing
- const saved=readJson<History>(historyFile(value.id),()=>({items:[],receipts:[]})),interrupted=new Set(saved.receipts.filter(receipt=>['queued','running'].includes(receipt.state)).map(receipt=>receipt.id))
+ const {saved,replayedDeltas}=loadHistoryWithDeltas(value.id)
+ const interrupted=new Set(saved.receipts.filter(receipt=>['queued','running'].includes(receipt.state)).map(receipt=>receipt.id))
  const receipts=saved.receipts.map(receipt=>interrupted.has(receipt.id)?{...receipt,state:'interrupted' as const,error:'The previous Worker connection ended. This task was not replayed.'}:receipt)
  const items=saved.items.map(item=>item.role==='user'&&interrupted.has(item.id)?{...item,delivery:{state:'interrupted',error:'The previous connection ended. This task was not replayed.'}}:item.role==='assistant'?{...item,blocks:item.blocks.map(block=>block.kind==='tool'?{...block,running:false}:block.kind==='thinking'?{...block,done:true}:block)}:item)
  const session:Session={id:'worker:'+value.id,title:value.title,engine:value.engine,group:'',createdAt:Date.now(),items,commands:[],models:[],model:value.model,permissionMode:value.permissionMode??'default',thinking:false,thinkingSupported:false,busy:false}
- const entry:Entry={info:{usage:saved.usage},session,receipts,effort:value.effort,revision:(saved.revision??0)+1,state:'stopped',life:new AbortController(),children:[],closing:false};entries.set(value.id,entry);if(interrupted.size)persist(value.id,entry);return entry
+ const entry:Entry={info:{usage:saved.usage},session,receipts,effort:value.effort,revision:(saved.revision??0)+1,state:'stopped',life:new AbortController(),children:[],closing:false,persistedItems:[...items],deltaCount:0,persistEpoch:0,persistChain:Promise.resolve()};entries.set(value.id,entry);if(interrupted.size||replayedDeltas>0)persist(value.id,entry);return entry
 }
 export function workerSnapshot(id:string):WorkerSnapshot{
  const value=get(id),entry=hydrate(value),features={...(entry.info.features??workerFeatures(value.engine))},model=activeModel(entry.session.models,entry.session.model);if(model?.inputModalities)features.images=features.images&&model.inputModalities.includes('image');return {worker:present(value),features,commands:workerCommands(value.engine,features,entry.session.commands,entry.session.models,entry.session.model),configOptions:entry.info.configOptions??[],planMode:entry.info.planMode??value.planMode,thinking:entry.info.thinking??value.thinking,fastMode:entry.info.fastMode??value.fastMode,fastModeState:entry.info.fastModeState,fastModeDisabledReason:entry.info.fastModeDisabledReason,usage:entry.info.usage,configuration:{model:value.model,effort:value.effort,permissionMode:value.permissionMode??'default',planMode:value.planMode,thinking:value.thinking,fastMode:value.fastMode,nativeOptions:value.nativeOptions},requiresReconnect:!!entry.runtime&&entry.policy!==(value.permissionMode??'default'),items:entry.session.items,receipts:entry.receipts,models:entry.session.models,model:entry.session.model,effort:entry.effort,approvals:approvalsFor('worker:'+id),pendingMessages:entry.receipts.filter(receipt=>receipt.state==='queued').map(({id,text})=>({id,text})),currentMessageId:entry.current?.id,revision:entry.revision}
@@ -115,29 +218,6 @@ function nativeInfo(id:string,entry:Entry,info:WorkerRuntimeInfo){
 function delivery(entry:Entry,receipt:WorkerReceipt,state:WorkerReceipt['state'],error?:string){
  receipt.state=state;receipt.error=error;entry.session.items=entry.session.items.map(item=>item.id===receipt.id&&item.role==='user'?{...item,delivery:{state:state==='running'||state==='completed'?'accepted':state,error}}:item)
 }
-/** Core orchestration projection: the persisted owner and exact receipt must both match.
- * Not exposed as a Worker API and never used to grant an employee another owner's controls. */
-export function ownedWorkerExecution(id:string,employee:string,clientMessageId:string){
- const value=records().find(worker=>worker.id===id&&worker.employee===employee)
- if(!value)throw Error('The engineering Worker was removed or its owner changed')
- const entry=hydrate(value),receipt=entry.receipts.find(receipt=>receipt.clientMessageId===clientMessageId),index=receipt?entry.session.items.findIndex(item=>item.id===receipt.id):-1
- let items=index<0?[]:entry.session.items.slice(index+1);const next=items.findIndex(item=>item.role==='user');if(next>=0)items=items.slice(0,next)
- return {worker:present(value),receipt:receipt?structuredClone(receipt):undefined,approvalCount:approvalsFor('worker:'+id).length,result:receipt?.state==='completed'?renderTranscript(items).slice(-64000):undefined}
-}
-/** Cancel one linked receipt, preserving unrelated queued work and all native history. */
-export async function cancelOwnedWorkerExecution(id:string,employee:string,clientMessageId:string){
- const current=records().find(worker=>worker.id===id);if(!current)return // Removal already waits for its owned process tree.
- if(current.employee!==employee)throw Error('Engineering Worker ownership changed; no task was stopped')
- ownedWorkerExecution(id,employee,clientMessageId)
- const value=records().find(worker=>worker.id===id&&worker.employee===employee)!,entry=hydrate(value),receipt=entry.receipts.find(receipt=>receipt.clientMessageId===clientMessageId)
- if(!receipt||!['queued','running'].includes(receipt.state))return
- if(receipt.state==='queued'){delivery(entry,receipt,'interrupted','Engineering work was stopped or superseded');update(id,entry,true);return}
- if(entry.current?.id!==receipt.id)throw Error('The engineering Worker task changed; no other task was stopped')
- entry.controller?.abort();cancelApprovals('worker:'+id)
- const deadline=Date.now()+1000
- while(receipt.state==='running'&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20))
- if(receipt.state==='running')await closeEntry(id,entry,true)
-}
 function finishBlocks(entry:Entry){entry.session.items=entry.session.items.map(item=>item.role==='assistant'?{...item,blocks:item.blocks.map(block=>block.kind==='tool'?{...block,running:false}:block.kind==='thinking'?{...block,done:true}:block)}:item)}
 function cancelQueue(entry:Entry,reason:string){for(const receipt of entry.receipts)if(receipt.state==='queued')delivery(entry,receipt,'interrupted',reason)}
 async function closeEntry(id:string,entry:Entry,preserveQueue=false){
@@ -145,6 +225,7 @@ async function closeEntry(id:string,entry:Entry,preserveQueue=false){
  entry.closing=true;entry.state='stopping';entry.background=false;if(!preserveQueue)cancelQueue(entry,'Worker stopped. This queued task was cancelled.');cancelApprovals('worker:'+id);safeUpdate(id,entry)
  entry.closePromise=(async()=>{
   await closeWorkerProcesses(entry.children,async()=>{entry.life.abort();entry.controller?.abort();if(entry.runtime)await entry.runtime.close();else{for(const child of entry.children)terminateTree(child);await entry.opening?.catch(()=>{})}await entry.pumping})
+  await entry.persistChain.catch(()=>{})
   entry.runtime=undefined;entry.children=[];entry.state='stopped';entry.closing=false;finishBlocks(entry);if(!safeUpdate(id,entry))throw Error('Worker stopped, but its history could not be saved. Its record was retained.')
  })().catch(error=>{entry.state=entry.runtime?.connected?.()===false?'stopped':'error';entry.error=(error as Error).message;safeUpdate(id,entry);throw error}).finally(()=>{entry.closePromise=undefined})
  return entry.closePromise

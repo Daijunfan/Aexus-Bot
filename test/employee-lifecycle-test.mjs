@@ -12,7 +12,7 @@ const require=createRequire(import.meta.url),run=promisify(execFile),project=pat
 const cascade=process.argv.includes('--teams')
 const home=path.join(temp,'app'),codexHome=path.join(temp,'codex'),claudeHome=path.join(temp,'claude'),work=path.join(temp,'work'),projects=path.join(temp,'projects')
 for(const p of [home,codexHome,claudeHome,work,projects])fs.mkdirSync(p)
-const env={...process.env,AGENTS_COMPANY_HOME:home,CODEX_HOME:codexHome,CLAUDE_CONFIG_DIR:claudeHome,AGENTS_COMPANY_WORKSPACES:work,AGENTS_COMPANY_PROJECTS:projects}
+const env={...process.env,AEXUS_BOT_HOME:home,CODEX_HOME:codexHome,CLAUDE_CONFIG_DIR:claudeHome,AEXUS_BOT_WORKSPACES:work,AEXUS_BOT_PROJECTS:projects}
 Object.assign(process.env,env)
 await build({entryPoints:['src/main/native-sessions.ts'],bundle:true,platform:'node',format:'cjs',outfile:path.join(temp,'native.cjs'),alias:{'@anthropic-ai/claude-agent-sdk':require.resolve('@anthropic-ai/claude-agent-sdk')},external:[require.resolve('@anthropic-ai/claude-agent-sdk')],logLevel:'silent'})
 const {withCodexSessionApi}=require(path.join(temp,'native.cjs'))
@@ -34,7 +34,7 @@ const {spawn}=require('node:child_process'),args=process.argv.slice(2),extras=['
 `,{mode:0o755})
 env.CODEX_BIN=wrapper;process.env.CODEX_BIN=wrapper
 const {getSessionInfo,listSessions,renameSession}=await import('@anthropic-ai/claude-agent-sdk')
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 let daemon,done;const cli=async(...args)=>{const response=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:35000})).stdout);assert.ok(response.ok,response.error);return response.data}
 const start=async()=>{daemon=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'});done=new Promise(r=>daemon.once('exit',r));for(let i=0;i<100;i++){try{await cli('status');return}catch{await new Promise(r=>setTimeout(r,30))}}throw new Error('Service unavailable')}
 const stop=async()=>{daemon.kill('SIGTERM');await done}

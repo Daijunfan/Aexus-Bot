@@ -3,7 +3,7 @@ import {SnapshotDecoder} from '../../shared/snapshot-wire'
 const decoder=new SnapshotDecoder()
 let generation=0
 api.onEvent(event=>{if(['client:connected','client:authentication'].includes(event.channel)){generation++;decoder.clear()}})
-setInterval(()=>decoder.prune(),30000)
+setInterval(()=>{if(typeof document!=='undefined'&&(document.hidden||document.documentElement?.dataset?.windowHidden==='true'))return;decoder.prune()},30000)
 /** Full results and immutable history for internal readers; public api.call stays unchanged. */
 export async function readSnapshot<T>(command:'worker.snapshot'|'session.snapshot',args:Record<string,unknown>):Promise<T>{
  if(!api.snapshot)return api.call<T>(command,args)

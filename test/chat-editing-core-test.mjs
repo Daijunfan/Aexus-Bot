@@ -25,7 +25,7 @@ try{
  await f.cli('group','add','Studio');const worker=await f.create('Worker','Studio'),fanout=await f.create('Fanout','Studio'),manager=await f.create('Manager','Studio','manager'),governor=await f.create('Governor','Studio','governor')
  const group=await f.cli('chat','create','--name','Correction room','--members',JSON.stringify([worker.id,fanout.id,manager.id,governor.id])),baseArgs={id:group.id,text:'Original shared note',clientMessageId:'note-once'}
  const original=await note({...baseArgs,kind:'message'})
- const indexFile=path.join(f.env.AGENTS_COMPANY_HOME,'chats/groups.json'),historyFile=path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'),beforeGroup=await rpc('chat.get',{id:group.id})
+ const indexFile=path.join(f.env.AEXUS_BOT_HOME,'chats/groups.json'),historyFile=path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'),beforeGroup=await rpc('chat.get',{id:group.id})
  assert.deepEqual(beforeGroup.lastMessage.author,{kind:'operator'});const legacyIndex=JSON.parse(fs.readFileSync(indexFile,'utf8'));delete legacyIndex.groups.find(item=>item.id===group.id).lastMessage.author;fs.writeFileSync(indexFile,JSON.stringify(legacyIndex));assert.equal((await rpc('chat.get',{id:group.id})).lastMessage.author,undefined,'legacy preview authors are not guessed from their names')
  const edited=await f.cli('chat','edit',group.id,'--message',original.id,'--text','Corrected shared note','--expected-revision','0')
  assert.equal(edited.editRevision,1);assert.ok(edited.editedAt>=original.createdAt);unchanged(edited,original)

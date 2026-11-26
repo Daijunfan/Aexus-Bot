@@ -4,7 +4,7 @@ import os from 'node:os'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {writeNativeProfiles} from './fixtures/native-profiles.mjs'
-const root=process.cwd(),native=fs.mkdtempSync(path.join(os.tmpdir(),'worker-protocols-')),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/worker-conversations/protocols');fs.mkdirSync(out,{recursive:true});const processFixture=path.join(root,'test/fixtures/process-adapter.cjs'),acpFixture=path.join(root,'test/fixtures/worker-acp.cjs')
+const root=process.cwd(),native=fs.mkdtempSync(path.join(os.tmpdir(),'worker-protocols-')),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/worker-conversations/protocols');fs.mkdirSync(out,{recursive:true});const processFixture=path.join(root,'test/fixtures/process-adapter.cjs'),acpFixture=path.join(root,'test/fixtures/worker-acp.cjs')
 const content=JSON.stringify({model:'fixture/native-1',provider:{fixture:{options:{apiKey:'fixture-only-not-real'},models:{'native-1':{name:'Native One',variants:{low:{},high:{}}},'native-2':{name:'Native Two',variants:{low:{},high:{}}}}}}})
 const f=await fixtureCore({AC_NATIVE_WORKER_FIXTURE:'1',CLINE_BIN:processFixture,PI_BIN:processFixture,OPENCODE_BIN:acpFixture,KILO_BIN:acpFixture,XDG_CONFIG_HOME:path.join(native,'config'),XDG_DATA_HOME:path.join(native,'data'),XDG_STATE_HOME:path.join(native,'state'),OPENCODE_CONFIG_CONTENT:content,KILO_CONFIG_CONTENT:content}),checks=[]
 const core=async(cmd,args={})=>{const value=await f.request(null,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data},pass=value=>{checks.push(value);console.log('PASS '+value)}

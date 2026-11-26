@@ -95,7 +95,7 @@ try{
  // Simulate a stopped-Core interruption and a stale summary projection, using disposable files only.
  const transcriptCount=(await f.cli('session','transcript',c.id)).items.length
  await f.stop()
- const chatRoot=path.join(f.env.AGENTS_COMPANY_HOME,'chats'),groupFile=path.join(chatRoot,group.id+'.json'),indexFile=path.join(chatRoot,'groups.json')
+ const chatRoot=path.join(f.env.AEXUS_BOT_HOME,'chats'),groupFile=path.join(chatRoot,group.id+'.json'),indexFile=path.join(chatRoot,'groups.json')
  const interrupted=JSON.parse(fs.readFileSync(groupFile));interrupted.find(item=>item.id===duplicates[0].id).deliveries[0].status='running';fs.writeFileSync(groupFile,JSON.stringify(interrupted))
  const stale=JSON.parse(fs.readFileSync(indexFile));delete stale.groups.find(item=>item.id===group.id).lastMessage;fs.writeFileSync(indexFile,JSON.stringify(stale))
  const corrupt=path.join(chatRoot,separate.id+'.json');fs.writeFileSync(corrupt,'{broken group history')

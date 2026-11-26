@@ -1,14 +1,14 @@
 # Run once from an elevated PowerShell. Bundle: openssh.zip, python.zip,
 # codex.tgz and authorized_key.pub beside this script. Contains no passwords.
 $ErrorActionPreference = 'Stop'
-$root = 'C:\ProgramData\AgentsCompany'
+$root = 'C:\ProgramData\AexusBot'
 $report = @{ stage = 'starting' }
 function Publish-Report {
     $json = $report | ConvertTo-Json -Compress -Depth 5
     Set-Content -LiteralPath "$root\bootstrap-result.json" -Value $json -Encoding UTF8
     try {
         $serial = New-Object System.IO.Ports.SerialPort COM1,115200,None,8,one
-        $serial.Open(); $serial.WriteLine('AGENTS_COMPANY_BOOTSTRAP ' + $json); $serial.Close()
+        $serial.Open(); $serial.WriteLine('AEXUS_BOT_BOOTSTRAP ' + $json); $serial.Close()
     } catch {}
 }
 New-Item -ItemType Directory -Force -Path $root | Out-Null
@@ -39,12 +39,12 @@ try {
     & icacls.exe $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
     New-Item -Path HKLM:\SOFTWARE\OpenSSH -Force | Out-Null
     New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
-    if (!(Get-NetFirewallRule -Name AgentsCompany-SSH -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -Name AgentsCompany-SSH -DisplayName 'Agents Company SSH via VM gateway' -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress 10.0.2.2 -Action Allow | Out-Null
+    if (!(Get-NetFirewallRule -Name AexusBot-SSH -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -Name AexusBot-SSH -DisplayName 'Aexus Bot SSH via VM gateway' -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress 10.0.2.2 -Action Allow | Out-Null
     }
     Set-Service sshd -StartupType Automatic
     Start-Service sshd
-    New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE AgentsCompany) | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE .aexus-bot) | Out-Null
     $report = @{ stage='ready'; host=$env:COMPUTERNAME; shell=$PSVersionTable.PSVersion.ToString(); python=(& "$python\python.exe" --version); codex=(& "$bin\codex.exe" --version); hostKey=(Get-Content "$env:ProgramData\ssh\ssh_host_ed25519_key.pub" -Raw).Trim() }
 } catch { $report = @{ stage='failed'; error=$_.Exception.Message; position=$_.InvocationInfo.PositionMessage } }
 Publish-Report

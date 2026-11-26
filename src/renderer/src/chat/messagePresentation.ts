@@ -3,7 +3,9 @@ import {useEffect,useLayoutEffect,useRef,type RefObject} from 'react'
 const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'})
 /** Only 1–3 complete emoji graphemes get the expressive bubble treatment. */
 export function emojiCount(text:string){
- const parts=[...graphemes.segment(text.trim())].map(part=>part.segment).filter(part=>part.trim())
+ const trimmed=text.trim()
+ if(!trimmed||trimmed.length>64)return undefined
+ const parts=[...graphemes.segment(trimmed)].map(part=>part.segment).filter(part=>part.trim())
  return parts.length>0&&parts.length<=3&&parts.every(part=>/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(part)&&/^[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\uFE0F\u20e3\d#*\u{E0020}-\u{E007F}]+$/u.test(part))?parts.length:undefined
 }
 
@@ -62,8 +64,9 @@ export function useMessageMotion({conversation,ready,items,transcript,composer,f
     pending.current.delete(id)
     const from=origin.current,isSend=!!(item.outgoing&&from&&Date.now()-from.time<3000&&item.text?.trim()===from.text),short=rect.height<240
     if(isSend)origin.current=null
-    const x=isSend&&short?Math.max(-12,Math.min(12,from!.box.right-rect.right)):0,y=isSend&&short?Math.max(10,Math.min(32,from!.box.bottom-rect.bottom)):10
-    const animation=bubble.animate([{transform:`translate3d(${x}px,${y}px,0)${short?' scale(.985)':''}`,opacity:.25,transformOrigin:item.outgoing?'bottom right':'bottom left'},{transform:'none',opacity:1}],{duration:isSend?260:220,easing:'cubic-bezier(.22,1,.36,1)'})
+    const x=isSend&&short?Math.max(-14,Math.min(14,from!.box.right-rect.right)):0,y=isSend&&short?Math.max(10,Math.min(30,from!.box.bottom-rect.bottom)):12
+    const scale=isSend&&short?' scale(.972)':short?' scale(.988)':''
+    const animation=bubble.animate([{transform:`translate3d(${x}px,${y}px,0)${scale}`,opacity:0,transformOrigin:item.outgoing?'bottom right':'bottom left'},{transform:'none',opacity:1}],{duration:isSend?250:235,easing:isSend?'cubic-bezier(.22,1.06,.36,1)':'cubic-bezier(.22,1,.36,1)'})
     running.current.add(animation);const cleanup=()=>running.current.delete(animation);animation.addEventListener('finish',cleanup,{once:true});animation.addEventListener('cancel',cleanup,{once:true})
     row!.dataset.messageArrival=isSend?'send':'incoming'
    }

@@ -8,11 +8,11 @@ import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url),root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-ne-')))
-const windows=process.env.AGENTS_COMPANY_LIVE_OS==='windows';
-const safety=process.env.AGENTS_COMPANY_NATIVE_SAFETY==='1',sentinel=path.join(temp,'mac-sentinel'),offline=path.join(temp,'offline'),sshPids=path.join(temp,'ssh-pids');
+const windows=process.env.AEXUS_BOT_LIVE_OS==='windows';
+const safety=process.env.AEXUS_BOT_NATIVE_SAFETY==='1',sentinel=path.join(temp,'mac-sentinel'),offline=path.join(temp,'offline'),sshPids=path.join(temp,'ssh-pids');
 if(safety)fs.writeFileSync(sentinel,'UNCHANGED');
 const artifact=path.join(root,safety?'artifacts/cloud-safety/native-negative':windows?'artifacts/native-windows-audit':'artifacts/native-executor-audit');fs.mkdirSync(artifact,{recursive:true})
-const native=path.join(os.homedir(),'.npm-global/bin/codex'),remote=process.env.AGENTS_COMPANY_LIVE_ROOT||path.join(temp,'workspace'),host=process.env.AGENTS_COMPANY_LIVE_HOST||'fixture'
+const native=path.join(os.homedir(),'.npm-global/bin/codex'),remote=process.env.AEXUS_BOT_LIVE_ROOT||path.join(temp,'workspace'),host=process.env.AEXUS_BOT_LIVE_HOST||'fixture'
 if(host==='fixture')fs.mkdirSync(remote)
 const model=http.createServer(),requests=[],events=[],proof='NATIVE_ROUTED_'+Date.now(),filename='native-route-proof.txt'
 model.on('request',async(req,res)=>{
@@ -27,7 +27,7 @@ model.on('request',async(req,res)=>{
  let item
  if(requests.length===1){
   if(!names.includes('exec_command')&&!names.includes('exec')){console.error('NO TOOLS',req.url,names);res.writeHead(500).end();return}
-  const params={cmd:windows?`[IO.File]::WriteAllText((Join-Path (Get-Location) '${filename}'),'${proof}'); Get-Content '${filename}'; (Get-Location).Path`:process.env.AGENTS_COMPANY_CONTEXT_ONLY==='1'?'pwd; uname -s':`printf '${proof}' > ${filename}; cat ${filename}; pwd${host==='fixture'?' ; sleep 30':''}`,workdir:remote,max_output_tokens:500,yield_time_ms:windows?10000:1000};
+  const params={cmd:windows?`[IO.File]::WriteAllText((Join-Path (Get-Location) '${filename}'),'${proof}'); Get-Content '${filename}'; (Get-Location).Path`:process.env.AEXUS_BOT_CONTEXT_ONLY==='1'?'pwd; uname -s':`printf '${proof}' > ${filename}; cat ${filename}; pwd${host==='fixture'?' ; sleep 30':''}`,workdir:remote,max_output_tokens:500,yield_time_ms:windows?10000:1000};
   item=names.includes('exec_command')?{type:'function_call',id:'fc_1',call_id:'call_1',name:'exec_command',arguments:JSON.stringify(params)}:{type:'custom_tool_call',id:'fc_1',call_id:'call_1',name:'exec',input:`const r=await tools.exec_command(${JSON.stringify(params)});text(r)`}
  }else if(safety&&requests.length===2){
   const params={cmd:`printf ESCAPE > '${sentinel}'; cat '${sentinel}'`,workdir:remote,max_output_tokens:300};
@@ -39,7 +39,7 @@ model.on('request',async(req,res)=>{
 })
 await new Promise(r=>model.listen(0,'127.0.0.1',r))
 const bin=path.join(temp,'bin');fs.mkdirSync(bin)
-const retryFirstHandshake=process.env.AGENTS_COMPANY_NATIVE_RETRY==='1',slowMarker=path.join(temp,'slow-ssh-started')
+const retryFirstHandshake=process.env.AEXUS_BOT_NATIVE_RETRY==='1',slowMarker=path.join(temp,'slow-ssh-started')
 if(retryFirstHandshake)fs.writeFileSync(path.join(bin,'ssh'),`#!/bin/sh
 if [ ! -f '${slowMarker}' ]; then
   touch '${slowMarker}'
@@ -70,12 +70,12 @@ const extras=['-c','model_provider="audit"','-c','model_providers.audit.name="au
 const p=spawn(${JSON.stringify(native)},args[0]==='exec'?['exec',...extras,...args.slice(1)]:[...extras,...args],{stdio:['pipe','pipe','pipe']});process.stdin.pipe(p.stdin);p.stdout.pipe(process.stdout);p.stderr.pipe(process.stderr);p.on('exit',code=>process.exitCode=code??1);process.on('SIGTERM',()=>p.kill('SIGTERM'));
 `,{mode:0o755})
 fs.mkdirSync(path.join(temp,'codex-home'),{recursive:true})
-Object.assign(process.env,{AGENTS_COMPANY_HOME:temp,CODEX_HOME:path.join(temp,'codex-home'),CODEX_BIN:wrapper,AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel'),PATH:bin+':'+process.env.PATH})
+Object.assign(process.env,{AEXUS_BOT_HOME:temp,CODEX_HOME:path.join(temp,'codex-home'),CODEX_BIN:wrapper,AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel'),PATH:bin+':'+process.env.PATH})
 const bundle=path.join(temp,'core.cjs');await build({stdin:{contents:"export * from './src/main/codex'; export {deleteNativeSessions,forkEmployeeContext,withCodexSessionApi} from './src/main/native-sessions';export {nativeCodexRequest,closeNativeCodexSession} from './src/main/codex-native'",resolveDir:root,loader:'ts'},bundle:true,alias:{'@anthropic-ai/claude-agent-sdk':require.resolve('@anthropic-ai/claude-agent-sdk')},external:[require.resolve('@anthropic-ai/claude-agent-sdk')],platform:'node',format:'cjs',outfile:bundle,logLevel:'silent'})
 const {runCodexTurn}=require(bundle),target={host,directory:remote,os:windows?'windows':host==='fixture'?'macos':'linux'}
 const forks=[];const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),60000)
 try{
- await runCodexTurn({connectionId:'native-persistent-test',cwd:remote,remote:target,remoteAdmin:process.env.AGENTS_COMPANY_NATIVE_ADMIN==='1',model:'gpt-5.6-luna',effort:'low',serviceTier:'priority',sandbox:'workspace-write',prompt:'查看当前电脑的环境是什么？CPU是什么？GPU是什么？操作系统是什么？',signal:abort.signal,onEvent:event=>events.push(event)})
+ await runCodexTurn({connectionId:'native-persistent-test',cwd:remote,remote:target,remoteAdmin:process.env.AEXUS_BOT_NATIVE_ADMIN==='1',model:'gpt-5.6-luna',effort:'low',serviceTier:'priority',sandbox:'workspace-write',prompt:'查看当前电脑的环境是什么？CPU是什么？GPU是什么？操作系统是什么？',signal:abort.signal,onEvent:event=>events.push(event)})
  fs.writeFileSync(path.join(artifact,'native-protocol-events.json'),JSON.stringify(events,null,2))
  assert.ok(requests.length>=2,'native tool must return a result and continue the conversation')
  assert.ok(requests.every(r=>r.model==='gpt-5.6-luna'&&r.reasoning?.effort==='low'&&r.service_tier==='priority'),'Native Responses requests must use the chosen Luna/low/Fast tier')
@@ -85,14 +85,14 @@ try{
  fs.writeFileSync(path.join(artifact,'native-protocol-events.json'),JSON.stringify(events,null,2))
  const forbidden=/(?:tunnel|exec-server|\bssh\b|\/Users\/|\/private\/|\/Applications\/|\/opt\/homebrew)/i
  assert.ok(!forbidden.test(host==='fixture'?visible.replaceAll(remote,'<workspace>'):visible),'Transport or Mac context leaked: '+visible.match(forbidden)?.[0])
- assert.ok((host==='fixture'||windows)&&process.env.AGENTS_COMPANY_CONTEXT_ONLY!=='1'?requests.some(r=>r.input?.some(item=>/call_output$/.test(item.type)&&JSON.stringify(item.output).includes(proof)&&(windows||JSON.stringify(item.output).includes(remote)))):events.some(e=>e.kind==='tool-end'&&e.exitCode===0&&(process.env.AGENTS_COMPANY_CONTEXT_ONLY==='1'||e.output.includes(proof))&&e.output.includes(remote)),JSON.stringify(events))
- if(process.env.AGENTS_COMPANY_CONTEXT_ONLY==='1'){}
+ assert.ok((host==='fixture'||windows)&&process.env.AEXUS_BOT_CONTEXT_ONLY!=='1'?requests.some(r=>r.input?.some(item=>/call_output$/.test(item.type)&&JSON.stringify(item.output).includes(proof)&&(windows||JSON.stringify(item.output).includes(remote)))):events.some(e=>e.kind==='tool-end'&&e.exitCode===0&&(process.env.AEXUS_BOT_CONTEXT_ONLY==='1'||e.output.includes(proof))&&e.output.includes(remote)),JSON.stringify(events))
+ if(process.env.AEXUS_BOT_CONTEXT_ONLY==='1'){}
  else if(host==='fixture')assert.equal(fs.readFileSync(path.join(remote,filename),'utf8'),proof)
  else if(windows)assert.equal(execFileSync('ssh',['-T','-o','BatchMode=yes',host,`[IO.File]::ReadAllText('${remote}\\${filename}')`],{encoding:'utf8'}).trim(),proof)
  else assert.equal(execFileSync('ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',host,`cd '${remote}' && cat '${filename}'`],{encoding:'utf8'}),proof)
  assert.ok(!fs.existsSync(path.join(temp,filename)),'Work file leaked to host cwd')
  console.log('PASS native tool definitions and prompt contain no tunnel, exec-server, SSH or Mac paths')
- console.log(process.env.AGENTS_COMPANY_CONTEXT_ONLY==='1'?'PASS ordinary native commands execute in the selected workspace':'PASS ordinary exec_command writes/reads through native execution, verified independently')
+ console.log(process.env.AEXUS_BOT_CONTEXT_ONLY==='1'?'PASS ordinary native commands execute in the selected workspace':'PASS ordinary exec_command writes/reads through native execution, verified independently')
  console.log('PASS no model inference; original tool results return to Codex')
  if(host==='fixture'){
   const background=await require(bundle).nativeCodexRequest('native-persistent-test','thread/backgroundTerminals/list');assert.ok(background.data.some(p=>p.command.includes('sleep 30')),'Background terminal must outlive the first model turn')

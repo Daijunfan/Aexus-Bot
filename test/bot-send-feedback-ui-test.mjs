@@ -10,7 +10,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),native=process.argv.includes('--desktop'),baseline=process.argv.includes('--baseline'),mode=native?'desktop':'web'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||`artifacts/bot-send-feedback/${baseline?'baseline':mode}`),checks=[],errors=[],calls=[],gates=[]
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||`artifacts/bot-send-feedback/${baseline?'baseline':mode}`),checks=[],errors=[],calls=[],gates=[]
 fs.mkdirSync(out,{recursive:true})
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve}}
 const history=new Map([['dot',[{id:'welcome',revision:'1',cursor:'welcome',role:'assistant',text:'Ready for your next message.',createdAt:Date.now(),files:[]}]],['grok',[]]])
@@ -32,12 +32,12 @@ const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.
 let f,browser,app,page
 const report={passed:false,baseline,mode,checks,errors,productionDataUsed:false,paidModelCalls:0}
 try{
- f=await fixtureCore({AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+source.address().port,...(!native?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})})
+ f=await fixtureCore({AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+source.address().port,...(!native?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})})
  const rpc=async(cmd,args={})=>{const value=await f.request(null,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
  await rpc('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}});await rpc('bot.sync');const dot=(await rpc('bot.list')).find(bot=>bot.bot.provider==='dots'),conversation='group:'+dot.id
  if(native){
-  await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1280',AGENTS_COMPANY_HEIGHT:'940'};delete env.ELECTRON_RUN_AS_NODE
-  app=await electron.launch({executablePath:desktopExecutable(process.env.AGENTS_COMPANY_TEST_APP)||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env});page=await app.firstWindow()
+  await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1280',AEXUS_BOT_HEIGHT:'940'};delete env.ELECTRON_RUN_AS_NODE
+  app=await electron.launch({executablePath:desktopExecutable(process.env.AEXUS_BOT_TEST_APP)||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env});page=await app.firstWindow()
   assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible())))
   await app.evaluate(({ipcMain})=>{
    const original=ipcMain._invokeHandlers.get('api:request');if(typeof original!=='function')throw Error('Real API handler unavailable')
@@ -54,7 +54,7 @@ try{
    if(!gate){await route.continue();return}gate.entered=true
    if(!gate.after){gate.ready.resolve();await gate.release.promise}const response=await route.fetch();if(gate.after){gate.ready.resolve();await gate.release.promise}await route.fulfill({response})
   })
-  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
  }
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor()
  const hold=async(command,text,after=true)=>{const id=gates.length,gate={command,text,after,ready:deferred(),release:deferred(),entered:false};gates.push(gate);if(native)await app.evaluate((_,value)=>globalThis.botSendGates.push(value),{id,command,text,after});return {entered:()=>native?expect.poll(()=>app.evaluate((_,id)=>globalThis.botSendGates.find(gate=>gate.id===id)?.entered,id)).toBe(true):gate.ready.promise,release:()=>native?app.evaluate((_,id)=>globalThis.botSendGates.find(gate=>gate.id===id).release(),id):gate.release.resolve()}}

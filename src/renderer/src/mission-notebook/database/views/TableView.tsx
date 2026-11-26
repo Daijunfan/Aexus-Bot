@@ -1,4 +1,5 @@
-import { useContext, useMemo, useState, type CSSProperties } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { mt, useI18n } from '../../i18nCatalog';
 import { ArrowDown, ArrowUp, EyeOff, ChevronDown, MoreHorizontal, Plus, Type } from 'lucide-react';
 import { useWorkspace } from '../../store';
 import { IconButton, PageIcon, Popover, MenuItem } from '../../ui';
@@ -14,22 +15,25 @@ import { AppearanceTheme } from '../../appearance';
 import { conditionalColorStyle } from '../conditionalColors';
 import { actionColumnId, selectionColumnId, tableLayout } from '../../../../../shared/mission-notebook/database/views/tableLayout';
 
-export const calculations: [Aggregate, string][] = [
-  ['count', '计数全部'],
-  ['count_values', '计数非空值'],
-  ['count_unique', '计数唯一值'],
-  ['empty', '计数空值'],
-  ['percent_filled', '非空百分比'],
-  ['percent_empty', '空值百分比'],
-  ['sum', '求和'],
-  ['average', '平均值'],
-  ['median', '中位数'],
-  ['min', '最小值'],
-  ['max', '最大值'],
-  ['range', '极差'],
+export const calculations: [Aggregate, string, string][] = [
+  ['count', 'Count all', '计数全部'],
+  ['count_values', 'Count non-empty', '计数非空值'],
+  ['count_unique', 'Count unique', '计数唯一值'],
+  ['empty', 'Count empty', '计数空值'],
+  ['percent_filled', 'Percent filled', '非空百分比'],
+  ['percent_empty', 'Percent empty', '空值百分比'],
+  ['sum', 'Sum', '求和'],
+  ['average', 'Average', '平均值'],
+  ['median', 'Median', '中位数'],
+  ['min', 'Min', '最小值'],
+  ['max', 'Max', '最大值'],
+  ['range', 'Range', '极差'],
 ];
 
+const calculationLabel = (entry: [Aggregate, string, string]) => mt(entry[1], entry[2]);
+
 export function TableView(props: ViewProps) {
+  useI18n();
   const {
     page,
     view,
@@ -45,9 +49,13 @@ export function TableView(props: ViewProps) {
   } = props;
   const { workspace, setPageMenu } = useWorkspace();
   const theme = useContext(AppearanceTheme);
+  const readOnly = page.locked;
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
   const [calculation, setCalculation] = useState<{ property: string; x: number; y: number } | null>(null);
   const [headerMenu, setHeaderMenu] = useState<{ columnId: string; x: number; y: number } | null>(null);
   const layout = useMemo(() => tableLayout(view, columns), [view, columns]);
+  const hasConditionalColors = Boolean(view.conditionalColors?.length);
   const groups = useMemo(() => groupRows(rows, view.groupBy, page.database!, workspace!.pages, view),
     [rows, view, page.database, workspace!.pages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
@@ -101,14 +109,27 @@ export function TableView(props: ViewProps) {
       if (columnElement) columnElement.style.width = `${width}px`;
       if (tableElement) tableElement.style.width = `${layout.total + width - initial}px`;
     };
+    const detach = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (resizeCleanup.current === detach) resizeCleanup.current = null;
+    };
     const end = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', end);
+      detach();
       if (width !== initial) updateView({ columnWidths: { ...view.columnWidths, [id]: width } });
     };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', end);
+    resizeCleanup.current?.();
+    resizeCleanup.current = detach;
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
+  const tableLayoutKey = useMemo(
+    () =>
+      `${view.wrapCells}:${JSON.stringify(view.columnWrap)}:${JSON.stringify(view.columnWidths)}:${columns.map((column) => column.id).join(',')}`,
+    [view.wrapCells, view.columnWrap, view.columnWidths, columns],
+  );
   const table = (records: Page[], groupKey: string) => {
     const entries = groupEntries.get(groupKey)!;
     return (
@@ -121,16 +142,16 @@ export function TableView(props: ViewProps) {
             <th className={`row-selection ${cellClass(selectionColumnId)}`}
               style={cellStyle(selectionColumnId)}>
               <input
-                aria-label="选择所有记录"
+                aria-label={mt('Select all records', '选择所有记录')}
                 type="checkbox"
                 checked={!!records.length && records.every((row) => selected.has(row.id))}
                 onChange={(e) => selectRow(records.map(row => row.id), e.target.checked)}
               />
             </th>
             <th className={`title-column ${cellClass('title')}`}
-              style={{ ...cellStyle('title'), width: layout.widths.get('title'), minWidth: layout.widths.get('title') }}>
-              <button type="button" aria-label="名称列选项" onClick={event => openColumnMenu('title', event)}>
-                <Type size={16} />名称<ChevronDown size={12} />
+              style={{ ...cellStyle('title'), width: layout.widths.get('title'), minWidth: 90 }}>
+              <button type="button" aria-label={mt('Name column options', '名称列选项')} onClick={event => openColumnMenu('title', event)}>
+                <Type size={16} />{mt('Name', '名称')}<ChevronDown size={12} />
               </button>
               <span className="column-resize" onPointerDown={(e) => resize('title', e)} />
             </th>
@@ -142,7 +163,7 @@ export function TableView(props: ViewProps) {
                 style={{
                   ...cellStyle(column.id),
                   width: layout.widths.get(column.id),
-                  minWidth: layout.widths.get(column.id),
+                  minWidth: 90,
                 }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData('application/x-mini-property', column.id);
@@ -170,8 +191,8 @@ export function TableView(props: ViewProps) {
                   if (id) reorderColumn(id, column.id, e.clientX >= rect.left + rect.width / 2);
                 }}
               >
-                <button type="button" aria-label={`${column.name}列选项`}
-                  title="按住 Option 并按 ← 或 → 调整列顺序"
+                <button type="button" aria-label={mt(`${column.name} column options`, `${column.name}列选项`)}
+                  title={mt('Hold Option and press ← or → to reorder columns', '按住 Option 并按 ← 或 → 调整列顺序')}
                   onKeyDown={event => {
                     if (page.locked || !event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
                     event.preventDefault();
@@ -183,7 +204,7 @@ export function TableView(props: ViewProps) {
                   }}
                   onClick={event => openColumnMenu(column.id, event)}>
                   <PropertyIcon type={column.type} />
-                  {column.name}
+                  <span className="th-label">{column.name}</span>
                   {view.sorts?.find(sort => sort.property === column.id)?.direction === 'asc' ? <ArrowUp size={12} />
                     : view.sorts?.some(sort => sort.property === column.id) ? <ArrowDown size={12} /> : <ChevronDown size={12} />}
                 </button>
@@ -192,7 +213,7 @@ export function TableView(props: ViewProps) {
             ))}
             <th className="add-property-cell" style={{ width: layout.widths.get(actionColumnId) }}>
               <IconButton
-                label="添加属性"
+                label={mt('Add property', '添加属性')}
                 disabled={page.locked}
                 onClick={() => editProperty({ id: crypto.randomUUID(), name: '', type: 'text' })}
               >
@@ -201,25 +222,28 @@ export function TableView(props: ViewProps) {
             </th>
           </tr>
         </thead>
-        <WindowedTableBody rows={entries} columnCount={columns.length + 3}
-          layoutKey={`${view.wrapCells}:${JSON.stringify(view.columnWrap)}:${JSON.stringify(view.columnWidths)}:${columns.map(column => column.id).join(',')}`}>
+        <WindowedTableBody rows={entries} columnCount={columns.length + 3} layoutKey={tableLayoutKey}>
           {(entry, index) => {
             const row = entry.page;
             return (
               <tr key={row.id} data-row-id={row.id} aria-rowindex={index + 2}
-                style={conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages), theme)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setPageMenu({ id: row.id, x: e.clientX, y: e.clientY });
+                }}
+                style={hasConditionalColors ? conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages), theme) : undefined}
                 className={selected.has(row.id) ? 'selected-row' : ''}>
                 <td className={`row-selection ${cellClass(selectionColumnId)}`}
                   style={cellStyle(selectionColumnId)}>
                   <input
-                    aria-label={`选择 ${row.title || '无标题'}`}
+                    aria-label={mt(`Select ${row.title || 'Untitled'}`, `选择 ${row.title || '无标题'}`)}
                     type="checkbox"
                     checked={selected.has(row.id)}
                     onChange={(e) => selectRow(row.id, e.target.checked)}
                   />
                 </td>
                 <td className={cellClass('title')}
-                  style={cellStyle('title', conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages, 'title'), theme))}>
+                  style={cellStyle('title', hasConditionalColors ? conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages, 'title'), theme) : undefined)}>
                   <RecordTitle
                     entry={entry}
                     database={page}
@@ -230,7 +254,7 @@ export function TableView(props: ViewProps) {
                 </td>
                 {columns.map((column) => (
                   <td key={column.id} className={cellClass(column.id)}
-                    style={cellStyle(column.id, conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages, column.id), theme))}>
+                    style={cellStyle(column.id, hasConditionalColors ? conditionalColorStyle(conditionalColor(row, view, page.database!, workspace!.pages, column.id), theme) : undefined)}>
                     <PropertyValue
                       column={column}
                       page={row}
@@ -242,7 +266,7 @@ export function TableView(props: ViewProps) {
                 ))}
                 <td>
                   <IconButton
-                    label={`${row.title || '无标题'} 的操作`}
+                    label={mt(`Actions for ${row.title || 'Untitled'}`, `${row.title || '无标题'} 的操作`)}
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
                       setPageMenu({ id: row.id, x: r.left, y: r.bottom });
@@ -259,7 +283,9 @@ export function TableView(props: ViewProps) {
           <tr>
             <td className={cellClass(selectionColumnId)} style={cellStyle(selectionColumnId)} />
             <td className={cellClass('title')} style={cellStyle('title')}>
-              <span className="table-total">{records.length} 条记录</span>
+              <span className="table-total">
+                {mt(`${records.length} ${records.length === 1 ? 'record' : 'records'}`, `${records.length} 条记录`)}
+              </span>
             </td>
             {columns.map((column) => (
               <td key={column.id} className={cellClass(column.id)} style={cellStyle(column.id)}>
@@ -272,7 +298,12 @@ export function TableView(props: ViewProps) {
                 >
                   {view.calculations?.[column.id] ? (
                     <>
-                      {calculations.find(([id]) => id === view.calculations![column.id])?.[1]}{' '}
+                      <span className="calc-label">
+                        {(() => {
+                          const calc = calculations.find(([id]) => id === view.calculations![column.id]);
+                          return calc ? calculationLabel(calc) : mt('Calculate', '计算');
+                        })()}
+                      </span>{' '}
                       <strong>
                         {groupCalculations.get(groupKey)!.get(column.id)}
                         {view.calculations[column.id].startsWith('percent_') ? '%' : ''}
@@ -280,7 +311,7 @@ export function TableView(props: ViewProps) {
                     </>
                   ) : (
                     <>
-                      计算
+                      <span className="calc-label">{mt('Calculate', '计算')}</span>
                       <ChevronDown size={11} />
                     </>
                   )}
@@ -291,9 +322,8 @@ export function TableView(props: ViewProps) {
           </tr>
         </tfoot>
       </table>
-      <button
+      {!readOnly && <button
         className="database-add-row"
-        disabled={page.locked}
         onClick={() =>
           addRow(
             view.groupBy && groupKey && groupKey !== '__all'
@@ -311,8 +341,8 @@ export function TableView(props: ViewProps) {
         }
       >
         <Plus size={16} />
-        新建页面
-      </button>
+        {mt('New record', '新建记录')}
+      </button>}
     </div>
     );
   };
@@ -327,8 +357,8 @@ export function TableView(props: ViewProps) {
       ))}
       {headerMenu && (
         <Popover x={headerMenu.x} y={headerMenu.y} onClose={() => setHeaderMenu(null)}
-          width={250} label="表格列选项">
-          <div className="picker-heading">{headerMenu.columnId === 'title' ? '名称' : columns.find(column => column.id === headerMenu.columnId)?.name}</div>
+          width={250} label={mt('Table column options', '表格列选项')}>
+          <div className="picker-heading">{headerMenu.columnId === 'title' ? mt('Name', '名称') : columns.find(column => column.id === headerMenu.columnId)?.name}</div>
           {(['asc', 'desc'] as const).map(direction => <MenuItem key={direction} disabled={page.locked}
             icon={direction === 'asc' ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
             checked={view.sorts?.some(sort => sort.property === headerMenu.columnId && sort.direction === direction)}
@@ -336,21 +366,21 @@ export function TableView(props: ViewProps) {
               updateView({ sorts: [{ id: crypto.randomUUID(), property: headerMenu.columnId, direction },
                 ...(view.sorts || []).filter(sort => sort.property !== headerMenu.columnId)] });
               setHeaderMenu(null);
-            }}>{direction === 'asc' ? '升序排列' : '降序排列'}</MenuItem>)}
+            }}>{direction === 'asc' ? mt('Sort ascending', '升序排列') : mt('Sort descending', '降序排列')}</MenuItem>)}
           {view.sorts?.some(sort => sort.property === headerMenu.columnId) && <MenuItem disabled={page.locked} onClick={() => {
             updateView({ sorts: view.sorts?.filter(sort => sort.property !== headerMenu.columnId) });
             setHeaderMenu(null);
-          }}>移除此列排序</MenuItem>}
+          }}>{mt('Remove sort for this column', '移除此列排序')}</MenuItem>}
           {headerMenu.columnId !== 'title' && <MenuItem icon={<EyeOff size={15} />} disabled={page.locked} onClick={() => {
             updateView({ hiddenProperties: [...(view.hiddenProperties || []), headerMenu.columnId] });
             setHeaderMenu(null);
-          }}>隐藏此属性</MenuItem>}
+          }}>{mt('Hide this property', '隐藏此属性')}</MenuItem>}
           {headerMenu.columnId !== 'title' && (
             <MenuItem disabled={page.locked} onClick={() => {
               const column = columns.find(column => column.id === headerMenu.columnId);
               setHeaderMenu(null);
               if (column) editProperty(column);
-            }}>编辑属性</MenuItem>
+            }}>{mt('Edit property', '编辑属性')}</MenuItem>
           )}
           <MenuItem disabled={page.locked} checked={layout.wraps(headerMenu.columnId)} onClick={() => {
             updateView({ columnWrap: {
@@ -358,16 +388,16 @@ export function TableView(props: ViewProps) {
               [headerMenu.columnId]: !layout.wraps(headerMenu.columnId),
             } });
             setHeaderMenu(null);
-          }}>换行显示内容</MenuItem>
+          }}>{mt('Wrap cell content', '换行显示内容')}</MenuItem>
           <MenuItem disabled={page.locked} checked={layout.frozenThrough === headerMenu.columnId} onClick={() => {
             updateView({ frozenThrough: layout.frozenThrough === headerMenu.columnId ? null : headerMenu.columnId });
             setHeaderMenu(null);
-          }}>{layout.frozenThrough === headerMenu.columnId ? '取消冻结列' : '冻结到此列'}</MenuItem>
+          }}>{layout.frozenThrough === headerMenu.columnId ? mt('Unfreeze column', '取消冻结列') : mt('Freeze through this column', '冻结到此列')}</MenuItem>
         </Popover>
       )}
       {calculation && (
         <Popover {...calculation} onClose={() => setCalculation(null)} width={220}>
-          <div className="picker-heading">列计算</div>
+          <div className="picker-heading">{mt('Column calculation', '列计算')}</div>
           <MenuItem
             onClick={() => {
               const next = { ...view.calculations };
@@ -376,18 +406,18 @@ export function TableView(props: ViewProps) {
               setCalculation(null);
             }}
           >
-            无
+            {mt('None', '无')}
           </MenuItem>
-          {calculations.map(([id, label]) => (
+          {calculations.map((entry) => (
             <MenuItem
-              key={id}
-              checked={view.calculations?.[calculation.property] === id}
+              key={entry[0]}
+              checked={view.calculations?.[calculation.property] === entry[0]}
               onClick={() => {
-                updateView({ calculations: { ...view.calculations, [calculation.property]: id } });
+                updateView({ calculations: { ...view.calculations, [calculation.property]: entry[0] } });
                 setCalculation(null);
               }}
             >
-              {label}
+              {calculationLabel(entry)}
             </MenuItem>
           ))}
         </Popover>

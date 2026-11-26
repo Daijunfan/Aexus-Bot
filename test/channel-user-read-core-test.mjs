@@ -8,8 +8,8 @@ import {createRequire} from 'node:module'
 import {DatabaseSync} from 'node:sqlite'
 import {build} from 'esbuild'
 
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-channel-user-read-')),home=path.join(temp,'state'),out=path.join(root,'artifacts/channel-user-read'),require=createRequire(import.meta.url),previousHome=process.env.AGENTS_COMPANY_HOME,clock=Date.now,checks=[]
-process.env.AGENTS_COMPANY_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-channel-user-read-')),home=path.join(temp,'state'),out=path.join(root,'artifacts/channel-user-read'),require=createRequire(import.meta.url),previousHome=process.env.AEXUS_BOT_HOME,clock=Date.now,checks=[]
+process.env.AEXUS_BOT_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core,now=clock();Date.now=()=>now
 try{
  const cards=['employee','manager','governor','secretary'].map(role=>({id:role,title:role,managementRole:role,kind:'worker',engine:'codex',group:'Fixture',cwd:path.join(temp,role),createdAt:now,initialization:{status:'ready',attemptId:'fixture',createdAt:now}}));fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({sessions:cards,groups:['Fixture'],rooms:{}}))
@@ -51,4 +51,4 @@ try{
  assert.ok(!fs.existsSync(path.join(home,'transcripts')),'reading starts no employee and writes no execution history')
  checks.push('Retention races skip missing/expired IDs while valid visible entries commit; deletion and expiry reclaim user markers, saved entries survive, and no reading path changes Agent receipts or starts work')
  fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'core-verification.json'),JSON.stringify({passed:true,checks,providerCalls:0,scope:'Temporary source-built Core module and SQLite only'},null,2));console.log('PASS '+checks.join('; '))
-}finally{Date.now=clock;core?.closeChannels();if(previousHome===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previousHome;fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
+}finally{Date.now=clock;core?.closeChannels();if(previousHome===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previousHome;fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100})}

@@ -8,11 +8,11 @@ import {writeNativeProfiles} from './fixtures/native-profiles.mjs'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'direct-process-')),checks=[];let f
 try{
  let fixture=fs.readFileSync(path.join(root,'test/fixtures/process-adapter.cjs'),'utf8'),marker=' const post=control&&employee?workPostArgs(text,control,employee):undefined'
- fixture=fixture.replace("title:name==='agents_company_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='agents_company_documentation'?'Aexus documentation':name==='agents_company_api'?'Aexus API':'Aexus discussion'")
+ fixture=fixture.replace("title:name==='aexus_bot_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='aexus_bot_documentation'?'Aexus documentation':name==='aexus_bot_api'?'Aexus API':'Aexus discussion'")
  assert.equal(fixture.split(marker).length,2)
  fixture=fixture.replace(marker,`
  const apiFile=control&&employee?path.join(control,employee+'.api-request.json'):undefined;
- if(apiFile&&fs.existsSync(apiFile)){try{const response=await nativeTool('agents_company_api',JSON.parse(fs.readFileSync(apiFile,'utf8')));const envelope=acp?JSON.parse(response.result.content[0].text):response.result;note('api-result',envelope);finish('RAW_NATIVE_ONLY_AFTER_API')}catch(error){note('api-result',{ok:false,error:error.message});finish('RAW_NATIVE_ONLY_ERROR')}return}
+ if(apiFile&&fs.existsSync(apiFile)){try{const response=await nativeTool('aexus_bot_api',JSON.parse(fs.readFileSync(apiFile,'utf8')));const envelope=acp?JSON.parse(response.result.content[0].text):response.result;note('api-result',envelope);finish('RAW_NATIVE_ONLY_AFTER_API')}catch(error){note('api-result',{ok:false,error:error.message});finish('RAW_NATIVE_ONLY_ERROR')}return}
  `+marker)
  const binary=path.join(temp,'api-fixture.cjs');fs.writeFileSync(binary,fixture,{mode:0o755});f=await fixtureCore({CLINE_BIN:binary,PI_BIN:binary})
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data};await rpc('group.add',{name:'Private transports'})

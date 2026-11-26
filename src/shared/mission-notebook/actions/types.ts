@@ -33,7 +33,12 @@ export type ActionStep = {
   everySeconds?: number;
   weeklyTime?: string;
   weeklyDays?: number[];
-  eventName?: 'signal' | 'channel.posted' | 'message.received' | 'session.completed';
+  eventName?: 'signal' | 'channel.posted' | 'news.arrived' | 'message.received' | 'session.completed' | 'monitor.output' | 'monitor.exited';
+  eventChannelId?: string;
+  eventConversation?: string;
+  eventEmployeeId?: string;
+  eventMonitorId?: string;
+  eventCooldownSeconds?: number;
 };
 export type ButtonConfig = { label?: string; confirmation?: string; actions: ActionStep[] };
 export type AutomationTrigger = { id: string; type: 'created' | 'property'; propertyId?: string };
@@ -99,5 +104,10 @@ export type ActionEffect =
       weeklyTime?: string;
       weeklyDays?: number[];
       eventName?: string;
+      eventChannelId?: string;
+      eventConversation?: string;
+      eventEmployeeId?: string;
+      eventMonitorId?: string;
+      eventCooldownSeconds?: number;
       grantPageAccess: 'none' | 'read' | 'write' | 'create';
     };

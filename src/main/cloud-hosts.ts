@@ -4,11 +4,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv,createHash} from 'node:crypto'
 import {APP_HOME,SOCKET_PATH} from '../shared/protocol'
+import {atomicWrite} from './atomic-file'
+import {clearCredentialCache} from './bot-bridge/credentials'
 import {remoteTarget,type RemoteTarget,type CloudHost} from '../shared/remote'
 const directory=path.join(APP_HOME,'cloud-hosts'),file=path.join(directory,'hosts.json'),keyFile=path.join(directory,'credential.key')
 type RecordHost=CloudHost&{secret?:string}
-function load():RecordHost[]{return fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')).map(({desktop,...host}:any)=>host):[]}
-function save(hosts:RecordHost[]){fs.mkdirSync(directory,{recursive:true,mode:0o700});const tmp=file+'.tmp';fs.writeFileSync(tmp,JSON.stringify(hosts,null,2)+'\n',{mode:0o600});fs.renameSync(tmp,file)}
+// Hydrating a Team reads hosts.json once per card; keep the parsed array keyed
+// by the file's (mtimeMs, size) and hand every caller an independent copy.
+let hostsCache:{mtimeMs:number;size:number;hosts:RecordHost[]}|undefined
+function load():RecordHost[]{
+ let stat:fs.Stats
+ try{stat=fs.statSync(file)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT'){hostsCache=undefined;return []}throw error}
+ if(hostsCache&&hostsCache.mtimeMs===stat.mtimeMs&&hostsCache.size===stat.size)return structuredClone(hostsCache.hosts)
+ const hosts=JSON.parse(fs.readFileSync(file,'utf8')).map(({desktop,...host}:any)=>host)
+ hostsCache={mtimeMs:stat.mtimeMs,size:stat.size,hosts}
+ return structuredClone(hosts)
+}
+function save(hosts:RecordHost[]){atomicWrite(file,JSON.stringify(hosts,null,2)+'\n',{fsync:false});try{const stat=fs.statSync(file);hostsCache={mtimeMs:stat.mtimeMs,size:stat.size,hosts:structuredClone(hosts)}}catch{hostsCache=undefined}clearCredentialCache()}
 function key(){if(!fs.existsSync(keyFile)){fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.writeFileSync(keyFile,randomBytes(32),{mode:0o600,flag:'wx'})}return fs.readFileSync(keyFile)}
 function encrypt(password:string){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key(),iv),data=Buffer.concat([cipher.update(password,'utf8'),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64')}
 const publicHost=({secret,...host}:RecordHost):CloudHost=>({...host,hasPassword:!!secret})
@@ -42,6 +54,18 @@ function fields(value:Record<string,any>,previous?:RecordHost):RecordHost{
 export function createCloudHost(value:Record<string,any>){const hosts=load(),host=fields(value);if(host.vm&&hosts.some(h=>h.vm?.hypervisorId===host.vm!.hypervisorId&&h.vm?.name===host.vm!.name&&h.vm?.projectDirectory===host.vm!.projectDirectory))throw new Error('此虚拟机已登记，请更新现有记录');hosts.push(host);save(hosts);return publicHost(host)}
 export function updateCloudHost(id:string,patch:Record<string,any>){const hosts=load(),at=hosts.findIndex(h=>h.id===id);if(at<0)throw new Error('Unknown cloud host');hosts[at]=fields(patch,hosts[at]);save(hosts);return publicHost(hosts[at])}
 export function removeCloudHost(id:string){getCloudHost(id);if(load().some(h=>h.vm?.hypervisorId===id))throw new Error('仍有虚拟机引用此宿主机');save(load().filter(h=>h.id!==id));fs.rmSync(path.join(directory,'askpass-'+id+'.py'),{force:true});fs.rmSync(path.join(directory,'known_hosts',id),{force:true});return {removed:true,id}}
+export function reorderCloudHosts(hostIds:unknown):CloudHost[]{
+  if(!Array.isArray(hostIds)||hostIds.length>10000||hostIds.some(id=>typeof id!=='string'||!id.trim()))throw new Error('Provide an array of cloud host IDs')
+  const normalized=hostIds.map(id=>id.trim()),unique=[...new Set(normalized)]
+  if(unique.length!==normalized.length)throw new Error('Duplicate cloud host IDs are not allowed')
+  const hosts=load(),byId=new Map(hosts.map(host=>[host.id,host]))
+  for(const id of unique)if(!byId.has(id))throw new Error('Unknown cloud host: '+id)
+  const supplied=new Set(unique)
+  const next=[...unique.map(id=>byId.get(id)!),...hosts.filter(host=>!supplied.has(host.id))]
+  const unchanged=next.length===hosts.length&&next.every((host,index)=>host.id===hosts[index]?.id)
+  if(!unchanged)save(next)
+  return next.map(publicHost)
+}
 export function cloudHostTarget(id:string,directoryOverride?:string):RemoteTarget{
   const host=getCloudHost(id)
   if(host.vm&&host.vm.access!=='ssh')throw new Error('虚拟机尚无已配置 SSH 管理入口；当前 access='+host.vm.access+'，不能冒充已连接主机')

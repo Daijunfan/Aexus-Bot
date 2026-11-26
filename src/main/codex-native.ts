@@ -88,7 +88,7 @@ async function connect(binary:string,initial:Args){
   const executor=args.remote&&!args.nativeRemote?await openCodexExecutor({...args.remote,cliBin:remoteAgentBin(args.employeeId)}):undefined
   // Permit only the authenticated application socket while retaining read-only files.
   const localControl=!!args.employeeId&&!args.remote
-  const controlFlags=localControl&&args.sandbox!=='danger-full-access'?[...(!args.workRoot?['-c','default_permissions="agents-company-readonly"']:[]),'-c','permissions.agents-company-readonly.extends=":read-only"','-c','permissions.agents-company-readonly.network.enabled=true','-c',`permissions.agents-company-readonly.network.unix_sockets={${JSON.stringify(SOCKET_PATH)}="allow"}`]:[]
+  const controlFlags=localControl&&args.sandbox!=='danger-full-access'?[...(!args.workRoot?['-c','default_permissions="aexus-bot-readonly"']:[]),'-c','permissions.aexus-bot-readonly.extends=":read-only"','-c','permissions.aexus-bot-readonly.network.enabled=true','-c',`permissions.aexus-bot-readonly.network.unix_sockets={${JSON.stringify(SOCKET_PATH)}="allow"}`]:[]
   const flags=[...controlFlags,...(!args.nativeWorker&&args.model?['-c',`model=${JSON.stringify(args.model)}`]:[]),...(!args.nativeWorker&&args.effort?['-c',`model_reasoning_effort=${JSON.stringify(args.effort)}`]:[]),...(!args.nativeWorker?['-c',`service_tier=${JSON.stringify(args.serviceTier??'default')}`,'-c','features.fast_mode=true']:[])]
   const environment={...childEnv(args.cwd,args.workRoot),...engineEnvironment('codex'),...(executor?{CODEX_EXEC_SERVER_URL:executor.url}:{})}
   const child=args.nativeRemote?spawnRemoteAgent(args.nativeRemote,'codex',[...flags,...(!args.nativeWorker?['--disable','multi_agent']:[]),'app-server','--listen','stdio://'],undefined,args.employeeId):spawnEmployeeProcess(args.employeeId,binary,[...(args.remote?nativeExecutionConfig():args.workRoot&&args.sandbox!=='danger-full-access'?workCodexConfig(args.cwd,args.permissionRoot??args.workRoot,localControl?SOCKET_PATH:undefined):[]),...flags,...(!args.nativeWorker?['--disable','multi_agent']:[]),'app-server'],
@@ -169,7 +169,7 @@ async function connect(binary:string,initial:Args){
   let nativeConfig:Record<string,any>
   try{
   initial.signal.throwIfAborted()
-  await call('initialize',{clientInfo:{name:'agents_company',version:'1'},capabilities:{experimentalApi:true,mcpServerOpenaiFormElicitation:true}});child.stdin.write(protocolJson({method:'initialized'})+'\n');releaseStartup()
+  await call('initialize',{clientInfo:{name:'aexus_bot',version:'1'},capabilities:{experimentalApi:true,mcpServerOpenaiFormElicitation:true}});child.stdin.write(protocolJson({method:'initialized'})+'\n');releaseStartup()
   nativeConfig=(await call('config/read',{includeLayers:false,cwd:initial.nativeRemote?initial.cwd:codexControlCwd(initial.cwd,initial.remote)})).config??{}
   if(!configuredModel){
     configuredModel=nativeConfig.model
@@ -189,7 +189,7 @@ async function connect(binary:string,initial:Args){
         const environments=args.remote&&!args.nativeRemote?[{environmentId:'remote',cwd:args.remote.directory,runtimeWorkspaceRoots:[args.remote.directory]}]:undefined
         const controlCwd=args.nativeRemote?args.cwd:codexControlCwd(args.cwd,args.remote),windows=args.remote?.os==='windows'
         const sandbox=args.remote&&(windows||args.remoteAdmin&&!args.planMode)?'danger-full-access':args.sandbox
-        const permissionProfile=args.workRoot&&args.sandbox!=='danger-full-access'?'agents-company-work':localControl&&args.sandbox==='read-only'?'agents-company-readonly':undefined
+        const permissionProfile=args.workRoot&&args.sandbox!=='danger-full-access'?'aexus-bot-work':localControl&&args.sandbox==='read-only'?'aexus-bot-readonly':undefined
         const policy=permissionProfile?{permissions:permissionProfile}:{sandboxPolicy:{type:sandbox==='workspace-write'?'workspaceWrite':sandbox==='read-only'?'readOnly':'dangerFullAccess',...(sandbox==='workspace-write'?{writableRoots:[controlCwd],networkAccess:true,excludeTmpdirEnvVar:true,excludeSlashTmp:true}:{})}}
         const saved=args.employeeId?readStore().sessions.find(card=>card.id===args.employeeId):undefined
         const bootstrap=saved?employeeInstructions(saved,readStore()):undefined
@@ -219,7 +219,7 @@ async function connect(binary:string,initial:Args){
               ...Object.fromEntries(Object.keys(nativeConfig.mcp_servers??{}).map(name=>[`mcp_servers.${name}.enabled`,false]))
             }
           }
-          if(args.discussionUrl){const names=phase==='acknowledgment'?[]:phase==='initialization'?[DOCUMENTATION_TOOL.name]:[DOCUMENTATION_TOOL.name,API_TOOL.name,DISCUSSION_TOOL.name];options.config={...options.config,'mcp_servers.agents_company':{enabled:names.length>0,url:args.discussionUrl,enabled_tools:names,tools:Object.fromEntries(names.map(name=>[name,{approval_mode:'approve'}]))}}}
+          if(args.discussionUrl){const names=phase==='acknowledgment'?[]:phase==='initialization'?[DOCUMENTATION_TOOL.name]:[DOCUMENTATION_TOOL.name,API_TOOL.name,DISCUSSION_TOOL.name];options.config={...options.config,'mcp_servers.aexus_bot':{enabled:names.length>0,url:args.discussionUrl,enabled_tools:names,tools:Object.fromEntries(names.map(name=>[name,{approval_mode:'approve'}]))}}}
           // Employee clones must own their history so removing one employee cannot invalidate another.
           const resumeId=threadId||args.resumeId
           const started=resumeId?await call('thread/resume',{threadId:resumeId,...options}):await call('thread/start',{...options,environments,historyMode:'legacy'})

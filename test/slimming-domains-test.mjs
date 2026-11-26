@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-slim-domains-'))
-process.env.AGENTS_COMPANY_HOME=temp
+process.env.AEXUS_BOT_HOME=temp
 const entry=path.join(temp,'domains.cjs');await build({stdin:{contents:"export * from './src/main/delivery';export * from './src/main/single-flight';export * from './src/shared/store-changes';export * from './src/shared/message-drafts';export * from './src/renderer/src/snapshot'",resolveDir:root},outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',logLevel:'silent'})
 fs.symlinkSync(root+'/node_modules',temp+'/node_modules','dir')
 const {SingleFlight,nextDelivery,storeChanges,affectsMembers,affectsInbox,reuseDraft,draftContent,createRefreshQueue}=createRequire(import.meta.url)(entry),checks=[]

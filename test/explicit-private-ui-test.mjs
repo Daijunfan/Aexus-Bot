@@ -7,7 +7,7 @@ import sharp from 'sharp'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/explicit-private-messages/ui')),require=createRequire(import.meta.url),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/explicit-private-messages/ui')),require=createRequire(import.meta.url),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});const write=(name,value)=>{fs.mkdirSync(path.dirname(path.join(out,name)),{recursive:true});fs.writeFileSync(path.join(out,name),JSON.stringify(value,null,2)+'\n')}
 let f,app
 try{
@@ -36,7 +36,7 @@ try{
  assert.ok(history.every(item=>!['RAW_NATIVE_ONLY','GROUP_ONLY_BODY','VISIBLE_REPLY'].some(text=>item.text?.includes(text)||item.blocks?.some(block=>block.text?.includes(text)))))
  checks.push('Core seed: native output and group work/silent reads stayed out of both private histories; direct.send plus three own-identity posts made four ordered rows')
  await f.stop()
- const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+ const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env})
  const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'})
  await page.locator('.infinite-canvas').waitFor();const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),theme=async value=>call('settings.set',{language:'en',viewAppearance:{company:{theme:value},messages:{theme:value}}})

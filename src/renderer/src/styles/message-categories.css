@@ -37,3 +37,4 @@
 .message-sidebar .message-list-heading{padding-top:8px;min-height:44px}
 .message-sidebar .message-list-caption{padding-top:3px;padding-bottom:4px;min-height:24px}
 .message-sidebar .message-category-bar{margin-bottom:3px}
+.category-editor-mark{display:grid;place-items:center;flex:none;width:40px;height:40px;border:1px solid var(--border);border-radius:12px;background:var(--bg-alt);color:var(--accent);font-size:23px}

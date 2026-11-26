@@ -3,7 +3,6 @@ const { Worker } = require('node:worker_threads');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
-const { JSDOM } = require('jsdom');
 const { assert, ReaderError, writeNew, readBounded, digest } = require('./safety.cjs');
 const { findDocument, parsedDocument, sourceStatus } = require('./documents.cjs');
 const { validateLocator } = require('./outline.cjs');
@@ -35,6 +34,7 @@ function selection(input, parsed, locator, text) {
   }
   assert(Object.keys(input).every(k => ['start','end'].includes(k)), 'INVALID_PARAMS', 'Flow selections accept start/end character offsets only.');
   if (input.start === undefined && input.end === undefined) return {};
+  const { JSDOM } = require('jsdom');
   const dom = new JSDOM(parsed.sections[locator.section].html);
   try {
     const body = dom.window.document.body.textContent;
@@ -88,7 +88,10 @@ function createCapture(store) {
     const doc = findDocument(initial,p.documentId);
     const notebook=require('./study-notebooks.cjs').active(set,doc.id);require('./study-notebooks.cjs').editable(set,{documentId:doc.id,notebookId:notebook.id});
     assert(doc.sourceVersion === p.expectedSourceVersion,'SOURCE_CHANGED','The document changed. Reopen it and select the passage again.');
-    const parsed = await parsedDocument(store,doc), locator = validateLocator(p.locator,parsed), selected = selection(p.selection || {},parsed,locator,p.text);
+    const locatorTarget = doc.kind === 'pdf' && Number.isInteger(doc.pageCount || doc.sectionCount)
+      ? { kind: 'pdf', pageCount: doc.pageCount || doc.sectionCount, sections: { length: doc.sectionCount || doc.pageCount } }
+      : await parsedDocument(store,doc);
+    const locator = validateLocator(p.locator,locatorTarget), selected = selection(p.selection || {},locatorTarget,locator,p.text);
     assert(p.text.trim() || selected.rects?.length, 'INVALID_PARAMS', 'Select some text or a PDF image area.');
     if (p.parentId) M.card(set,p.parentId);
     const pdfBytes=doc.virtual?await require('./virtual-document.cjs').bytes(store,initial,doc):undefined;

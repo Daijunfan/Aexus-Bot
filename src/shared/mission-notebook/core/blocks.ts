@@ -7,6 +7,7 @@ export const blockTypes = [
   'bookmark',
   'breadcrumb',
   'equation',
+  'mermaid',
   'paragraph',
   'heading',
   'bulletListItem',
@@ -55,7 +56,8 @@ export const blockFields = {
   syncedBlock: { content: 'omit', props: { sourceId: 'ID from sync.create' }, example: { type: 'syncedBlock', props: { sourceId: 'SOURCE_ID' } }, preferredCommand: 'sync.create / sync.link' },
   button: { content: 'omit', props: { label: 'string', confirmation: 'optional confirmation text', actions: 'JSON string of action steps; use schema button.create' }, example: { type: 'button', props: { label: '操作', actions: '[]' } }, preferredCommand: 'button.create' },
   equation: { content: 'omit', props: { expression: 'LaTeX string', textColor: 'color', backgroundColor: 'color' }, example: { type: 'equation', props: { expression: 'E=mc^2' } } },
-  bookmark: { content: 'omit', props: { url: 'http/https/mininotion URL', title: 'string', description: 'string' }, example: { type: 'bookmark', props: { url: 'https://example.com', title: '资料' } } },
+  mermaid: { content: 'omit', props: { code: 'Mermaid diagram source string', mode: 'preview | split | code', textColor: 'color', backgroundColor: 'color' }, example: { type: 'mermaid', props: { code: 'flowchart LR\n  A[Idea] --> B[Plan] --> C[Ship]' } } },
+  bookmark: { content: 'omit', props: { url: 'http/https/mission/mininotion URL', title: 'string', description: 'string' }, example: { type: 'bookmark', props: { url: 'https://example.com', title: '资料' } } },
   breadcrumb: { content: 'omit; derived from the page tree', example: { type: 'breadcrumb' } },
 } as const;
 export const inlineContentTypes = ['text', 'link', 'pageMention', 'inlineMath', 'customEmoji'] as const;
@@ -118,8 +120,9 @@ export function validateBlocks(blocks: JsonBlock[], parent?: string, ids = new S
       (!block.content || !Array.isArray(block.content.rows) || block.content.type !== 'tableContent')
     )
       throw new CommandError('INVALID_TABLE',  '表格需要 content:{type:"tableContent",rows:[{cells:["列名","值"]}]}；执行 mininotion schema block.validate --compact 查看示例' );
-    if (block.type === 'bookmark' && block.props?.url && (typeof block.props.url !== 'string' || !/^(https?:\/\/|mininotion:\/\/page\/)/i.test(block.props.url))) throw new CommandError('INVALID_BOOKMARK', '书签需要网页或本地页面链接');
+    if (block.type === 'bookmark' && block.props?.url && (typeof block.props.url !== 'string' || !/^(https?:\/\/|(?:mission|mininotion):\/\/page\/)/i.test(block.props.url))) throw new CommandError('INVALID_BOOKMARK', '书签需要网页或本地页面链接');
     if (block.type === 'equation' && block.props?.expression !== undefined && typeof block.props.expression !== 'string') throw new CommandError('INVALID_EQUATION', 'expression 需要 LaTeX 字符串');
+    if (block.type === 'mermaid' && block.props?.code !== undefined && typeof block.props.code !== 'string') throw new CommandError('INVALID_MERMAID', 'code 需要 Mermaid 语法字符串');
     if (block.content !== undefined && block.type !== 'table') validateInline(block.content);
     if (block.type === 'table')
       for (const row of block.content?.rows || []) {

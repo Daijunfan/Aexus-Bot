@@ -62,6 +62,6 @@ try{
  const docs=await call('api','docs');assert.match(docs.markdown,/按操作系统建队并委派招人/)
  const offline=await f.cli('host','create','--data',JSON.stringify({name:'Offline',host:'offline',os:'linux',defaultDirectory:remote}))
  await assert.rejects(()=>call('group','add','No Fallback','--host-id',offline.id,'--directory-mode','default'))
- assert.ok(!(await f.cli('group','list')).includes('No Fallback'));assert.ok(!fs.existsSync(path.join(f.env.AGENTS_COMPANY_PROJECTS,'No Fallback')))
+ assert.ok(!(await f.cli('group','list')).includes('No Fallback'));assert.ok(!fs.existsSync(path.join(f.env.AEXUS_BOT_PROJECTS,'No Fallback')))
  console.log('PASS OS discovery without SSH, actual-host assertions, exclusive remote directories, Manager delegation/provenance, scoped topology and no local fallback; no inference')
 }finally{await f.close();fs.rmSync(temp,{recursive:true,force:true})}

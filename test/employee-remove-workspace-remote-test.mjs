@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-delete-remote-'))),bin=path.join(temp,'bin'),remote=path.join(temp,'remote'),home=path.join(temp,'state'),run=promisify(execFile)
 fs.mkdirSync(bin);fs.mkdirSync(remote)
 fs.writeFileSync(path.join(bin,'ssh'),`#!/bin/sh\n[ -e '${temp}/offline' ] && exit 255\nfor arg in "$@"; do last="$arg"; done\nexec sh -c "$last"\n`,{mode:0o755})
-const env={...process.env,PATH:[bin,path.dirname(process.execPath),process.env.PATH].join(':'),AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT'].includes(key))delete env[key]
+const env={...process.env,PATH:[bin,path.dirname(process.execPath),process.env.PATH].join(':'),AEXUS_BOT_HOME:home,AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT'].includes(key))delete env[key]
 let service,ended
 const cli=async(...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:30000})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}const result=JSON.parse(stdout);if(!result.ok)throw Error(result.error);return result.data}
 const start=async()=>{service=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:'ignore'});ended=new Promise(resolve=>service.once('exit',resolve));for(let i=0;i<80;i++){try{await cli('status');return}catch{await new Promise(resolve=>setTimeout(resolve,50))}}throw Error('Core did not start')}

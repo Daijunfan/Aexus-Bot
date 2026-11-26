@@ -1,5 +1,5 @@
 // Real source-built Core with local SSH/native protocol fixtures. No real host, server or model call.
-// Covers cloud-native Codex -> reverse-tunneled agents_company_api -> MiniNotion grants, local/cloud
+// Covers cloud-native Codex -> reverse-tunneled aexus_bot_api -> MiniNotion grants, local/cloud
 // group parity, and the local-only Secretary gate matrix. File relay is covered by
 // test/group-shared-files-remote-test.mjs; cloud Claude stream-json remains untested (see artifacts notes).
 import fs from 'node:fs'
@@ -15,23 +15,23 @@ for(const directory of [bin,remote,home,work,projects])fs.mkdirSync(directory,{r
 fs.writeFileSync(path.join(bin,'ssh'),`#!${process.execPath}
 const args=process.argv.slice(2);if(args.includes('-R')){console.error('Allocated port '+args[args.indexOf('-R')+1].split(':').at(-1));setInterval(()=>{},1000)}else{const child=require('child_process').spawn('/bin/sh',['-c',args.at(-1)],{stdio:'inherit'});child.on('exit',code=>process.exit(code??1));process.on('SIGTERM',()=>child.kill('SIGTERM'))}
 `,{mode:0o755})
-// Reuse the maintained initialization fixture and add the real agents_company_api tool hook.
+// Reuse the maintained initialization fixture and add the real aexus_bot_api tool hook.
 let native=fs.readFileSync(path.join(root,'test/fixtures/initialization-codex.cjs'),'utf8')
-const employeeMarker="const employee=process.env.AGENTS_COMPANY_EMPLOYEE||'catalog'",workMarker='async function readWorkDocument(text){'
+const employeeMarker="const employee=process.env.AEXUS_BOT_EMPLOYEE||'catalog'",workMarker='async function readWorkDocument(text){'
 assert.ok(native.includes(employeeMarker)&&native.includes(workMarker),'initialization fixture changed; update the cloud parity hook')
-native=native.replace(employeeMarker,"const employee=process.env.AGENTS_COMPANY_EMPLOYEE||path.basename(process.cwd())")
-native=native.replace(workMarker,workMarker+`\n const requestFile=path.join(control,employee+'.fetch-request.json')\n if(fs.existsSync(requestFile)){const input=JSON.parse(fs.readFileSync(requestFile,'utf8')),response=await nativeTool('agents_company_api',input);note('fetch-result',response.result);return}\n`)
+native=native.replace(employeeMarker,"const employee=process.env.AEXUS_BOT_EMPLOYEE||path.basename(process.cwd())")
+native=native.replace(workMarker,workMarker+`\n const requestFile=path.join(control,employee+'.fetch-request.json')\n if(fs.existsSync(requestFile)){const input=JSON.parse(fs.readFileSync(requestFile,'utf8')),response=await nativeTool('aexus_bot_api',input);note('fetch-result',response.result);return}\n`)
 fs.writeFileSync(path.join(bin,'fixture.cjs'),native)
 fs.writeFileSync(path.join(bin,'codex'),`#!${process.execPath}
 if(process.argv.includes('--version')){console.log('codex-cli fixture');process.exit(0)}if(process.argv[2]==='login'){console.log('Logged in');process.exit(0)}require(${JSON.stringify(path.join(bin,'fixture.cjs'))})
 `,{mode:0o755})
-const externalEntry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY
+const externalEntry=process.env.AEXUS_BOT_TEST_CORE_ENTRY
 const entry=externalEntry?path.resolve(externalEntry):path.join(temp,'daemon.cjs')
 if(!externalEntry){fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})}
 let f
 const checks=[];const pass=text=>{checks.push(text);console.log('PASS '+text)}
 try{
- f=await fixtureCore({HOME:home,PATH:[bin,path.dirname(process.execPath),'/usr/bin','/bin','/usr/sbin','/sbin'].join(path.delimiter),CODEX_BIN:path.join(bin,'codex'),CODEX_HOME:path.join(temp,'codex'),AGENTS_COMPANY_WORKSPACES:work,AGENTS_COMPANY_PROJECTS:projects},entry)
+ f=await fixtureCore({HOME:home,PATH:[bin,path.dirname(process.execPath),'/usr/bin','/bin','/usr/sbin','/sbin'].join(path.delimiter),CODEX_BIN:path.join(bin,'codex'),CODEX_HOME:path.join(temp,'codex'),AEXUS_BOT_WORKSPACES:work,AEXUS_BOT_PROJECTS:projects},entry)
  const rpc=async(cmd,args={},token=null)=>{const response=await f.request(token,cmd,args);assert.ok(response.ok,cmd+': '+response.error);return response.data}
  const deny=async(cmd,args={},token=null)=>{const response=await f.request(token,cmd,args);assert.equal(response.ok,false,cmd+' must remain denied');return response.error}
  const card=async id=>(await rpc('session.list')).sessions.find(value=>value.id===id)
@@ -97,7 +97,7 @@ try{
  dataOf(await invoke('plugin.call',{id:'mininotion',method:'page.update',params:{pageId:granted.id,title:'Cloud wrote this'}}))
  assert.equal((await plug('page.get',{pageId:granted.id})).title,'Cloud wrote this')
  fs.rmSync(requestFile,{force:true})
- pass('Cloud-native Codex reaches Core agents_company_api over the reverse tunnel, reads/writes only its granted MiniNotion page in the Core-local collection, and an ungranted page is denied')
+ pass('Cloud-native Codex reaches Core aexus_bot_api over the reverse tunnel, reads/writes only its granted MiniNotion page in the Core-local collection, and an ungranted page is denied')
 
  const colleagueValue=await rpc('card.create',{title:'Local Colleague',group:'Cloud',kind:'worker',workEnvironment:'local',engine:'codex',model:'gpt-6-luna'})
  await f.ready(colleagueValue.id)

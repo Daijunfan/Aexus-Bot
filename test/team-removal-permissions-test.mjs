@@ -19,7 +19,7 @@ try{
  for(const token of [managerAuth,workerAuth]){const scoped=(await f.call(token,'management','topology')).teams;assert.equal(scoped.length,1);assert.equal(scoped[0].name,'Ordinary');assert.deepEqual(scoped[0].allowedActions,[]);assert.match(scoped[0].deleteBlockedReason,/Forbidden/)}
  assert.ok((await f.cli('management','topology')).teams.every(t=>t.allowedActions.includes('delete')&&t.deleteBlockedReason===null))
  await f.cli('group','rename','Home','Renamed Home');assert.equal((await f.call(auth,'management','topology')).teams.find(t=>t.isOwnTeam).name,'Renamed Home')
- const guide=fs.readFileSync(path.join(governor.cwd,'.agents-company/employees',governor.id,'AGENTS.md'),'utf8')
+ const guide=fs.readFileSync(path.join(governor.cwd,'.aexus-bot/employees',governor.id,'AGENTS.md'),'utf8')
  assert.match(guide,/其他团队/);assert.match(guide,/同一对话/);assert.match(guide,/全有或全无/);assert.match(guide,/只读请求不得触发删除/)
  const api=(await f.call(auth,'api','docs')).markdown;assert.match(api,/deleteBlockedReason/);assert.match(api,/没有明确|不要把未知文件策略/)
  for(const name of ['Ordinary','Empty'])await f.call(auth,'group','remove',name)

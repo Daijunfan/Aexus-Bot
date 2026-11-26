@@ -1,9 +1,29 @@
-import emojiData from './emojis.json' with { type: 'json' };
-import iconKeywords from './iconKeywords.json' with { type: 'json' };
 import { iconNames } from './icons.ts';
 import type { CustomEmoji } from '../types.ts';
 
-// Unicode Emoji 17.0 + CLDR 48 annotations; entirely bundled, no runtime requests.
+type EmojiTuple = [emoji: string, name: string, keywords: string, group: string, englishName?: string];
+
+export type EmojiEntry = {
+  emoji: string;
+  name: string;
+  keywords: string;
+  group: string;
+  searchText: string;
+  searchName: string;
+  searchValue: string;
+  searchAlias: string;
+};
+
+export type SymbolEntry = {
+  name: string;
+  keywords: string;
+  searchText: string;
+  searchName: string;
+  searchValue: string;
+  searchAlias: string;
+};
+
+// Unicode Emoji 17.0 + CLDR 48 annotations; lazily loaded, no runtime network requests.
 export const emojiGroups: Record<string, string> = {
   'Smileys & Emotion': '表情与情感',
   'People & Body': '人物与手势',
@@ -23,16 +43,6 @@ function normalize(text: string) {
     .replace(/[_:\-]+/g, ' ')
     .trim();
 }
-export const emojis = emojiData.map(([emoji, name, keywords, group, englishName]) => ({
-  emoji,
-  name,
-  keywords,
-  group,
-  searchText: normalize(`${emoji} ${name} ${keywords}`),
-  searchName: normalize(name),
-  searchValue: normalize(emoji),
-  searchAlias: normalize(englishName || ''),
-}));
 const keywords: Record<string, string> = {
   Book: '书 读书 阅读 知识 笔记',
   Notebook: '笔记本 日记',
@@ -173,25 +183,78 @@ const keywords: Record<string, string> = {
   CreditCard: '信用卡 财务',
 };
 const translations = Object.entries(keywords);
-export const symbols = iconNames.map((name) => {
-  const keywords =
-    name.replace(/([a-z0-9])([A-Z])/g, '$1 $2') +
-    ' ' +
-    iconKeywords[name as keyof typeof iconKeywords] +
-    ' ' +
-    translations
-      .filter(([prefix]) => name.includes(prefix))
-      .map(([, value]) => value)
-      .join(' ');
-  return {
-    name,
-    keywords,
-    searchText: normalize(`${name} ${keywords}`),
-    searchName: normalize(name),
-    searchValue: normalize(name),
-    searchAlias: normalize(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2')),
-  };
-});
+
+function buildSymbols(iconKeywords: Record<string, string>): SymbolEntry[] {
+  return iconNames.map((name) => {
+    const kw =
+      name.replace(/([a-z0-9])([A-Z])/g, '$1 $2') +
+      ' ' +
+      iconKeywords[name] +
+      ' ' +
+      translations
+        .filter(([prefix]) => name.includes(prefix))
+        .map(([, value]) => value)
+        .join(' ');
+    return {
+      name,
+      keywords: kw,
+      searchText: normalize(`${name} ${kw}`),
+      searchName: normalize(name),
+      searchValue: normalize(name),
+      searchAlias: normalize(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2')),
+    };
+  });
+}
+
+let emojisCache: EmojiEntry[] | null = null;
+let groupedEmojisCache: Map<string, EmojiEntry[]> | null = null;
+let emojisPromise: Promise<EmojiEntry[]> | null = null;
+
+export function hasLoadedEmojis(): boolean {
+  return emojisCache !== null;
+}
+
+export function loadEmojis(): Promise<EmojiEntry[]> {
+  if (emojisCache) return Promise.resolve(emojisCache);
+  if (!emojisPromise) {
+    emojisPromise = import('./emojis.json').then(({ default: emojiData }) => {
+      emojisCache = (emojiData as EmojiTuple[]).map(([emoji, name, kw, group, englishName]) => ({
+        emoji,
+        name,
+        keywords: kw,
+        group,
+        searchText: normalize(`${emoji} ${name} ${kw}`),
+        searchName: normalize(name),
+        searchValue: normalize(emoji),
+        searchAlias: normalize(englishName || ''),
+      }));
+      groupedEmojisCache = new Map(
+        Object.keys(emojiGroups).map((group) => [group, emojisCache!.filter((item) => item.group === group)]),
+      );
+      return emojisCache;
+    });
+  }
+  return emojisPromise;
+}
+
+let symbolsCache: SymbolEntry[] | null = null;
+let symbolsPromise: Promise<SymbolEntry[]> | null = null;
+
+export function hasLoadedSymbols(): boolean {
+  return symbolsCache !== null;
+}
+
+export function loadSymbols(): Promise<SymbolEntry[]> {
+  if (symbolsCache) return Promise.resolve(symbolsCache);
+  if (!symbolsPromise) {
+    symbolsPromise = import('./iconKeywords.json').then(({ default: iconKeywords }) => {
+      symbolsCache = buildSymbols(iconKeywords as Record<string, string>);
+      return symbolsCache;
+    });
+  }
+  return symbolsPromise;
+}
+
 function search<
   T extends { searchText: string; searchName: string; searchValue: string; searchAlias: string },
 >(items: T[], query: string) {
@@ -209,14 +272,25 @@ function search<
   }
   return exact.concat(matches);
 }
-const groupedEmojis = new Map(
-  Object.keys(emojiGroups).map((group) => [group, emojis.filter((item) => item.group === group)]),
-);
-export function searchEmojis(query: string, group = '') {
-  return search(group ? groupedEmojis.get(group) || [] : emojis, query);
+
+export function searchEmojis(query: string, group = ''): EmojiEntry[] {
+  if (!emojisCache) return [];
+  return search(group ? groupedEmojisCache?.get(group) || [] : emojisCache, query);
 }
-export function searchSymbols(query: string) {
-  return search(symbols, query);
+
+export async function searchEmojisAsync(query: string, group = ''): Promise<EmojiEntry[]> {
+  await loadEmojis();
+  return searchEmojis(query, group);
+}
+
+export function searchSymbols(query: string): SymbolEntry[] {
+  if (!symbolsCache) return [];
+  return search(symbolsCache, query);
+}
+
+export async function searchSymbolsAsync(query: string): Promise<SymbolEntry[]> {
+  await loadSymbols();
+  return searchSymbols(query);
 }
 export function searchCustomEmojis(items: CustomEmoji[], query: string) {
   return items.filter((item) => matchesIcon(query, item.name, item.keywords || ''));

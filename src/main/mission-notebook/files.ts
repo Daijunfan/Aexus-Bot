@@ -18,6 +18,7 @@ import { parseDocument, serializeDocument } from './converter';
 import { validateDomain } from '../../shared/mission-notebook/core/validate';
 import { newView } from '../../shared/mission-notebook/database/model';
 import { sourceClosure } from '../../shared/mission-notebook/content/references';
+import { assertPageUnlocked } from './pageAccess';
 
 export const mimeType = (name: string) =>
   ({
@@ -184,6 +185,7 @@ export async function runFileCommand(
     const hash = (blocks: Page['blocks']) => createHash('sha256').update(JSON.stringify(blocks)).digest('hex');
     const currentHash = hash(page.blocks);
     if (method === 'page.read-markdown') return { result: { pageId: page.id, title: page.title, parentId: page.parentId, hash: currentHash, blockCount: flattenBlocks(page.blocks).length, markdown: await serializeDocument(portableBlocks(page.blocks, workspace), 'md'), projection: true } };
+    assertPageUnlocked(page);
     if (typeof params.markdown !== 'string') throw new CommandError('INVALID_ARGUMENT', 'markdown 必须是字符串；长文通过 --data @request.json 或 stdin 提交');
     if (Buffer.byteLength(params.markdown, 'utf8') > 4 * 1024 * 1024) throw new CommandError('PREVIEW_LIMIT', '单次 Markdown 正文最大 4 MB；可分段追加');
     const mode = params.mode ?? 'replace';
@@ -212,8 +214,9 @@ export async function runFileCommand(
     );
     if (!target.startsWith(root + path.sep))
       throw new CommandError('SPACE_ACCESS_DENIED', '文件链接不属于此 Workspace');
-    const synced = await runFileCommand(service, 'space.sync', { pageId: page.id });
-    const file = (synced!.result.files as import('../../shared/mission-notebook/types').SpaceFileRecord[]).find(
+    const synced = page.locked ? undefined : await runFileCommand(service, 'space.sync', { pageId: page.id });
+    const candidateFiles = (synced?.result.files ?? page.files ?? []) as import('../../shared/mission-notebook/types').SpaceFileRecord[];
+    const file = candidateFiles.find(
       (file) => path.resolve(service.storage.assetPath(file.url)) === target,
     );
     if (!file) throw new CommandError('FILE_NOT_FOUND', '找不到此 Workspace 中的文件');
@@ -230,6 +233,7 @@ export async function runFileCommand(
   }
   if (method === 'space.sync') {
     const page = requirePage(workspace, params.pageId);
+    assertPageUnlocked(page);
     if (!page.space) throw new CommandError('NOT_A_SPACE', '此页面不是空间');
     const root = service.storage.spaceRoot(page.id);
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -295,6 +299,7 @@ export async function runFileCommand(
   }
   if (method === 'space.upload' || method === 'file.create') {
     const page = requirePage(workspace, params.pageId);
+    assertPageUnlocked(page);
     if (!page.space) throw new CommandError('NOT_A_SPACE', '此页面不是空间');
     if (params.folderId && !page.folders?.some((folder) => folder.id === params.folderId))
       throw new CommandError('FOLDER_NOT_FOUND', '找不到文件夹');
@@ -319,6 +324,7 @@ export async function runFileCommand(
   }
   if (method === 'file.read' || method === 'file.write-content' || method === 'space.remove-file') {
     const page = requirePage(workspace, params.pageId);
+    if (method !== 'file.read') assertPageUnlocked(page);
     const record = (page.files || []).find((file) => file.id === params.fileId);
     if (!record) throw new CommandError('FILE_NOT_FOUND', '找不到文件');
     const source = spaceFilePath(service, page.id, record);
@@ -375,10 +381,11 @@ export async function runFileCommand(
     const page = requirePage(workspace, params.pageId, true);
     if (method === 'history.list') return { result: service.storage.versions(page.id) };
     if (method === 'history.snapshot') {
-      service.storage.snapshot(page);
+      service.storage.snapshot(page, typeof params.label === 'string' ? params.label : undefined);
       return { result: service.storage.versions(page.id)[0] };
     }
     if (method === 'history.restore') {
+      assertPageUnlocked(page);
       const version = service.storage.versions(page.id).find((version) => version.id === params.versionId);
       if (!version) throw new CommandError('VERSION_NOT_FOUND', '未找到历史版本');
       service.storage.snapshot(page);
@@ -448,6 +455,12 @@ export async function runFileCommand(
     return { result: { path: output, bytes: fs.statSync(output).size } };
   }
   if (method === 'file.import') {
+    if (params.pageId) {
+      assertPageUnlocked(requirePage(workspace, params.pageId));
+    }
+    if (params.parentId && params.parentId !== 'root') {
+      assertPageUnlocked(requirePage(workspace, params.parentId));
+    }
     const source = params.path
       ? filePath(params.path)
       : path.join(service.storage.directory, 'imports', requiredString(params.name, 'name'));

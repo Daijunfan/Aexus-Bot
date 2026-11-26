@@ -22,7 +22,7 @@ export async function openDiscussionMcp(state:Live,stableCatalog=false){
    if(input.jsonrpc!=='2.0'||typeof input.method!=='string')throw Error('Invalid discussion tool request')
    if(input.method==='notifications/initialized'){response.writeHead(202);response.end();return}
    let result:unknown
-   if(input.method==='initialize')result={protocolVersion:input.params?.protocolVersion??'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'agents-company-discussion',version:'1'}}
+   if(input.method==='initialize')result={protocolVersion:input.params?.protocolVersion??'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'aexus-bot-discussion',version:'1'}}
    else if(input.method==='ping')result={}
    // Some ACP clients cache discovery for the entire native session. Execution still
    // rechecks initialization, awareness and current principal in each tool handler.

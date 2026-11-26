@@ -86,6 +86,10 @@ export type EmployeeInitialization = {
   startedAt?: number
   finishedAt?: number
   error?: string
+  /** Non-blocking readiness metadata: local instant ready, verified probe, or degraded fallback. */
+  mode?: 'local' | 'probe' | 'degraded'
+  docsVerified?: boolean
+  warning?: string
 }
 export const employeeInitializing = (card: Pick<StoredSession,'initialization'>) =>
   card.initialization?.status === 'pending' || card.initialization?.status === 'running'
@@ -162,6 +166,7 @@ export type StoredSession = {
 
 export type Store = {
   revision?:number
+  preferencesRevision?:number
   avatarCatalog?:import('./avatars').AvatarCatalogState
   fullAccessDefaultApplied?:boolean
   access?:ManagementAccess
@@ -194,8 +199,8 @@ export type MessageReply={id:string;role:'user'|'assistant';author?:PrincipalRef
 /** Outgoing evidence belongs to this task; incoming employee reply receipts are separate. */
 export type OutboundReceipt={taskId:string;deliveredAt?:number;readAt?:number}
 export type Item =
-  | { role: 'user'; id: string; directSequence?:number; createdAt?:number; author?:PrincipalRef; sourceView?:import('./message-source').MessageSourceView; context?:import('./message-source').NativeInputContext; outbound?:OutboundReceipt;delivery?:{state:string;error?:string}; text: string; images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];reply?:MessageReply }
-  | { role: 'assistant'; id: string; questionId?:string; directSequence?:number; author?:PrincipalRef; createdAt?:number; blocks: Block[];images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];reply?:MessageReply }
+  | { role: 'user'; id: string; directSequence?:number; createdAt?:number; author?:PrincipalRef; sourceView?:import('./message-source').MessageSourceView; context?:import('./message-source').NativeInputContext; outbound?:OutboundReceipt;delivery?:{state:string;error?:string}; text: string; images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
+  | { role: 'assistant'; id: string; questionId?:string; directSequence?:number; author?:PrincipalRef; createdAt?:number; blocks: Block[];images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
   | { role: 'notice'; id: string; createdAt?:number; text: string; tone: 'info' | 'error' }
 
 export type ActivityPreview={unread?:boolean;replyId?:string;kind:'speech'|'thinking'|'tool';text:string;detail?:string;tool?:string;running?:boolean}

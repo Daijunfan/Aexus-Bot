@@ -9,9 +9,9 @@ import {_electron as electron,expect} from '@playwright/test'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import sharp from 'sharp'
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-channel-views-')))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_HIDDEN:'1'}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_URL','AGENTS_COMPANY_PORT','AGENTS_COMPANY_CLIENT'].includes(key))delete env[key]
-const application=process.env.AGENTS_COMPANY_TEST_APP,out=process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/channel-redesign/ui');fs.mkdirSync(out,{recursive:true})
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_HIDDEN:'1'}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_SOCKET','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_URL','AEXUS_BOT_PORT','AEXUS_BOT_CLIENT'].includes(key))delete env[key]
+const application=process.env.AEXUS_BOT_TEST_APP,out=process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/channel-redesign/ui');fs.mkdirSync(out,{recursive:true})
 const app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env}),page=await app.firstWindow(),errors=[],checks=[]
 page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
 const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),pass=text=>{checks.push(text);console.log('PASS '+text)}
@@ -50,7 +50,7 @@ try{
  pass('Posts refresh changes the top item and infinite scrolling appends stable nonduplicated items, with native-avatar timeline styling')
  const marker='UNSAVED_RENDERER_'+Date.now();await publish('channel.publish',{sourceId:yt.id,externalId:'disk-probe',publishedAt:Date.now()-10,title:'Disk privacy check',body:marker})
  await call('view.open',{kind:'messages',channelId:yt.channelId});await page.getByRole('button',{name:'Posts view',exact:true}).click();await expect(page.locator('.channel-posts-item').filter({hasText:marker})).toHaveCount(1)
- const files=[];const walk=directory=>{for(const item of fs.readdirSync(directory,{withFileTypes:true})){const target=path.join(directory,item.name);if(item.isDirectory())walk(target);else if(item.isFile())files.push(target)}};walk(env.AGENTS_COMPANY_HOME)
+ const files=[];const walk=directory=>{for(const item of fs.readdirSync(directory,{withFileTypes:true})){const target=path.join(directory,item.name);if(item.isDirectory())walk(target);else if(item.isFile())files.push(target)}};walk(env.AEXUS_BOT_HOME)
  for(const file of files)if(fs.statSync(file).size<30*1024*1024)assert.equal(fs.readFileSync(file).includes(Buffer.from(marker)),false,'unsaved renderer payload was persisted: '+file)
  assert.deepEqual(errors,[]);assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible())))
  pass('Browsing the real renderer writes no unsaved message marker into the Mac data/profile files')

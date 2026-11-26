@@ -105,8 +105,15 @@ export function validateActions(steps: ActionStep[], automatic = false) {
         throw new CommandError('INVALID_ACTION', '间隔秒数必须为不小于 10 的整数');
       if (kind === 'weekly' && (!step.weeklyTime || !/^\d{2}:\d{2}$/.test(step.weeklyTime)))
         throw new CommandError('INVALID_ACTION', '每周定时需要 HH:MM 格式时间');
-      if (kind === 'event' && !step.eventName?.trim())
-        throw new CommandError('INVALID_ACTION', '事件工作流需要事件名称');
+      if (kind === 'event') {
+        if (!step.eventName?.trim()) throw new CommandError('INVALID_ACTION', '事件工作流需要事件名称');
+        if (step.eventName === 'channel.posted' && !step.eventChannelId?.trim())
+          throw new CommandError('INVALID_ACTION', '频道事件调度需要指定目标频道 ID（channelId）');
+        if (step.eventName === 'message.received' && !step.eventConversation?.trim())
+          throw new CommandError('INVALID_ACTION', '消息事件调度需要指定目标会话（group:ID 或 employee:ID）');
+        if ((step.eventName === 'monitor.output' || step.eventName === 'monitor.exited') && !step.eventMonitorId?.trim())
+          throw new CommandError('INVALID_ACTION', '监控事件调度需要指定目标监控 ID（monitorId）');
+      }
       if (step.grantPageAccess && !['none', 'read', 'write', 'create'].includes(step.grantPageAccess))
         throw new CommandError('INVALID_ACTION', '页面授权级别无效');
     }
@@ -431,7 +438,20 @@ export function runActions(
           ...(scheduleAt ? { scheduleAt } : {}),
           ...(kind === 'interval' ? { everySeconds: step.everySeconds ?? 3600 } : {}),
           ...(kind === 'weekly' ? { weeklyTime: step.weeklyTime || '09:00', weeklyDays: step.weeklyDays?.length ? step.weeklyDays : [1] } : {}),
-          ...(kind === 'event' ? { eventName: step.eventName || 'signal' } : {}),
+          ...(kind === 'event'
+            ? {
+                eventName: step.eventName || 'signal',
+                ...(step.eventChannelId?.trim() ? { eventChannelId: step.eventChannelId.trim() } : {}),
+                ...(step.eventConversation?.trim() ? { eventConversation: step.eventConversation.trim() } : {}),
+                ...(step.eventEmployeeId?.trim()
+                  ? { eventEmployeeId: step.eventEmployeeId.trim() }
+                  : step.eventName === 'session.completed' && step.employeeId
+                    ? { eventEmployeeId: step.employeeId }
+                    : {}),
+                ...(step.eventMonitorId?.trim() ? { eventMonitorId: step.eventMonitorId.trim() } : {}),
+                ...(step.eventCooldownSeconds !== undefined ? { eventCooldownSeconds: step.eventCooldownSeconds } : {}),
+              }
+            : {}),
           grantPageAccess: step.grantPageAccess || 'read',
         };
         effects.push(effect);

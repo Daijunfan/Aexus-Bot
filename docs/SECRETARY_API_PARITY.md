@@ -24,7 +24,7 @@ Secretary 任免与 Agent 身份签发仍由用户掌握；Secretary 不冒充�
 
 群文件先查 `conversation.files {conversation:"group:ID"}`，读取当前 path/version、referenceCount、canTrash/canRestore；只有已发布的文件才有 messageId/作者。图片和已完成但未发消息的共享上传同样可查询。同一路径在多条消息中分享会合并为一个当前文件，不把历史消息条数当文件数。用户要求删除时调用 `conversation.file-trash {conversation,files:[{path,version}]}`；恢复先查 `state:"trash"`，再传 `conversation.file-restore {conversation,files:[{path,trashId}]}`。这些都是共享内容操作，影响其他群成员看到的文件；文件进入回收站，原消息仍保留。旧版本删除请求不会删除已恢复/更新的文件；同名冲突不能覆盖。原生外部 Bot 文件 readOnly，不能用本地操作替代原生删除。
 
-PDF 可用 conversation.file-open {conversation,path,version} 原地在 Margin Reader 阅读，无须下载或导入副本。
+PDF 可用 conversation.file-open {conversation,path,version} 原地在 Aexus Study 中阅读，无须下载或导入副本。
 
 群消息正文/PDF 已保存与成员是否收到、是否完成任务分别记录。“未送达”不是文件丢失。定时任务占用时排队等待，结束并恢复设置后继续；不要为投递普通消息取消正在执行的排期。用户明确要求补送时调用 `chat.retry {id,messageId,employeeIds?}`，只补送未开始的失败接收人，保留原消息、附件、作者及其他成员回执。检查 retriedEmployeeIds/skippedEmployeeIds；已执行或有原生上下文证据的任务不能自动重放。用户和 Secretary 均使用本人真实身份，权限在实际派发时复核。
 
@@ -57,10 +57,10 @@ Message 的 Private 分类包含员工私聊，以及 `bot.kind=private` 的 Dot
 
 员工通过两个原生工具完成发现与操作：
 
-- `agents_company_documentation`：真实身份、共享索引、Core 单命令 schema、插件单方法 schema。
-- `agents_company_api {command,args?}`：以本人已绑定凭据调用现有 Core dispatcher。与 UI、CLI 使用同一业务实现和目标权限检查，无需 shell。
+- `aexus_bot_documentation`：真实身份、共享索引、Core 单命令 schema、插件单方法 schema。
+- `aexus_bot_api {command,args?}`：以本人已绑定凭据调用现有 Core dispatcher。与 UI、CLI 使用同一业务实现和目标权限检查，无需 shell。
 
-共享场景中的 `agents_company_discussion_post` 保留其窄范围发布用途；不把它作为通用任务工具。给用户发私聊使用 `direct.post`，它只发布调用者自己的私聊且不派发工作；正常原生工作轮次可在 Plan/Ask/dontAsk 模式直接调用，不需要文件写入批准。其他写入仍遵循 Ask/Full access 和原生 planning 设置。初始化仅允许读取身份和索引；静默阅读阶段不开放通用操作，也不能发布。查询不触发模型、任务或已读确认，批准后复核当前轮次与身份。
+共享场景中的 `aexus_bot_discussion_post` 保留其窄范围发布用途；不把它作为通用任务工具。给用户发私聊使用 `direct.post`，它只发布调用者自己的私聊且不派发工作；正常原生工作轮次可在 Plan/Ask/dontAsk 模式直接调用，不需要文件写入批准。其他写入仍遵循 Ask/Full access 和原生 planning 设置。初始化仅允许读取身份和索引；静默阅读阶段不开放通用操作，也不能发布。查询不触发模型、任务或已读确认，批准后复核当前轮次与身份。
 
 ### Plan 最短闭环
 
@@ -126,7 +126,9 @@ Message 的 Private 分类包含员工私聊，以及 `bot.kind=private` 的 Dot
 | 分类、排序、归档与偏好 | `messenger.*`；读取并修改用户实际使用的同一分类、排序、阅读与分享状态 |
 | 个人/共享/会话工作区 | `workspace.*`、`conversation.*`、`transfer.*`；Secretary 可全局管理，普通员工保持自身集中工作区范围；加群不新建个人目录；共享内容原地保留 |
 | 设置、主机、后台终端 | `settings.*`、`host.*`、`terminal.*`；主机和原生引擎权限独立生效 |
-| 插件 | 文档工具读 `plugin/ID/command/METHOD`，执行 `plugin.call {id,method,employee?/workspace?,params}`，使用当前授权工作区 |
+| Aexus Study 精读与思维导图 | `reader.status/guide/methods/resources/access/call/open/close`、`library.overview/search`；文档索引 `core/reader/index` 与 `core/reader/command/METHOD`。Secretary 全权操作全部文献、摘录、脑图、FSRS 复习并可通过 `reader.access` 授权给员工 |
+| Mission 工作流笔记本 | `notebook.status/guide/methods/resources/access/call/asset`；文档索引 `core/notebook/index` 与 `core/notebook/command/METHOD`。Secretary 全权操作全部页面、Markdown、多视图数据库、工作流按钮与自动化并可通过 `notebook.access` 授权给员工 |
+| 外部插件 | 文档工具读 `plugin/ID/command/METHOD`，执行 `plugin.call {id,method,employee?/workspace?,params}`，使用当前授权工作区 |
 
 浏览器文件选择、麦克风、剪贴板、临时悬停和弹窗开关属于当前设备交互。持久化业务效果必须有 Core API；上传下载许可仍绑定客户端。Secretary 无法从未上传的浏览器文件取得字节，也不会模拟用户点击来绕过身份。
 
@@ -146,7 +148,7 @@ Secretary 任免及 Agent 身份凭据签发由用户掌握。其他 GUI 业务 
 
 `test/coverage-test.mjs` 独立检查 UI→CLI→Core 分发覆盖，通用 api.call 仅按真实转发语义识别。`secretary-plan-api-test`、`secretary-plan-ui-test`、`api-tool-boundary-test` 和两组 `secretary-api-*-test` 验证运行行为、三项缺失目标记录的复现、实际原生工具调用、审批及并发修订边界。
 
-静态可达性不等于每个外部服务已执行。所有开发测试使用临时状态；原生 Codex/Claude 测试连接本机确定性 HTTP 响应，Cline/Pi 使用注册协议夹具，不调用收费模型。安装结果和实际运行项目单独记录在 progress/Agents-company2.md 与 artifacts/secretary-plan-api/。
+静态可达性不等于每个外部服务已执行。所有开发测试使用临时状态；原生 Codex/Claude 测试连接本机确定性 HTTP 响应，Cline/Pi 使用注册协议夹具，不调用收费模型。安装结果和实际运行项目单独记录在 progress/Aexus-Bot.md 与 artifacts/secretary-plan-api/。
 
 ## 持续督办和应用选择题
 

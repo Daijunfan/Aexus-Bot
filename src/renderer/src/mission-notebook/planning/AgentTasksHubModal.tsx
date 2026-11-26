@@ -6,6 +6,7 @@ import {
   Clock,
   Database as DatabaseIcon,
   FilePlus2,
+  FileText,
   Pause,
   Plus,
   Repeat,
@@ -30,8 +31,11 @@ import {
 import {
   findExistingHostForTask,
   importExistingTasksToNewPageInWorkspace,
-  TASK_COL,
 } from './taskDatabase';
+import { extractPageTaskRefs } from '../../../../shared/mission-notebook/taskRefs';
+import { interfaceLanguage, useI18n } from '../../i18n';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
 type FilterKind = 'all' | 'current' | 'once' | 'repeat' | 'event' | 'mission' | 'paused';
 
@@ -42,6 +46,7 @@ export function AgentTasksHubModal({
   initialPageId?: string;
   onClose: () => void;
 }) {
+  useI18n();
   const { workspace, update, navigate, setModal, notify } = useWorkspace();
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -53,7 +58,7 @@ export function AgentTasksHubModal({
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [importTitle, setImportTitle] = useState('Agent 定时与督办任务中心');
+  const [importTitle, setImportTitle] = useState(() => mt('Agent Scheduled & Follow-up Task Center', 'Agent 定时与督办任务中心'));
   const [showImportBar, setShowImportBar] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -104,9 +109,9 @@ export function AgentTasksHubModal({
   const backedRefs = useMemo(() => {
     const set = new Set<string>();
     for (const p of workspace?.pages ?? []) {
-      const refVal = p.values?.[TASK_COL.ref];
-      if (!p.trashedAt && typeof refVal === 'string' && refVal) {
-        set.add(refVal);
+      if (p.trashedAt) continue;
+      for (const parsed of extractPageTaskRefs(p)) {
+        set.add(parsed.ref);
       }
     }
     return set;
@@ -124,10 +129,10 @@ export function AgentTasksHubModal({
     const id = hostLoc?.hostPageId || fallbackPageId;
     if (!id) return null;
     const found = workspace?.pages.find((p) => p.id === id && !p.trashedAt);
-    return found ? { id: found.id, title: found.title || 'Notion 页面', inDb: Boolean(hostLoc) } : null;
+    return found ? { id: found.id, title: found.title || mt('Mission page', 'Mission 页面'), inDb: Boolean(hostLoc) } : null;
   };
 
-  const empName = (id: string) => employees.find((e) => e.id === id)?.title || '已移除员工';
+  const empName = (id: string) => employees.find((e) => e.id === id)?.title || mt('Removed employee', '已移除员工');
 
   const handleManualSaveToNewPage = () => {
     if (!workspace || (!jobs.length && !missions.length)) return;
@@ -147,7 +152,7 @@ export function AgentTasksHubModal({
         missions: missionsToSave,
         employees,
         hostTimezone,
-        pageTitle: importTitle.trim() || 'Agent 定时与督办任务中心',
+        pageTitle: importTitle.trim() || mt('Agent Scheduled & Follow-up Task Center', 'Agent 定时与督办任务中心'),
         preset: 'multi',
       });
       newPageId = res.hostPageId;
@@ -156,7 +161,7 @@ export function AgentTasksHubModal({
     });
     if (newPageId) {
       navigate(newPageId);
-      notify(`已手动新建页面并保存 ${importedCount} 项任务到多数据库视图`);
+      notify(`${mt('Manually created a new page and saved', '已手动新建页面并保存')} ${importedCount} ${mt(importedCount === 1 ? 'task to multi-database views' : 'tasks to multi-database views', '项任务到多数据库视图')}`);
       onClose();
     }
   };
@@ -214,15 +219,32 @@ export function AgentTasksHubModal({
   };
 
   const totalCount = jobs.length + missions.length;
+  const filterCounts = useMemo(() => {
+    const counts: Record<FilterKind, number> = {
+      all: totalCount, current: 0, once: 0, repeat: 0, event: 0,
+      mission: missions.length, paused: 0,
+    };
+    for (const mission of missions) {
+      const loc = findExistingHostForTask(workspace, `mission:${mission.id}`);
+      if (initialPageId && (loc?.hostPageId || extractBoundPageId(mission)) === initialPageId) counts.current++;
+    }
+    for (const job of jobs) {
+      counts[scheduleRuleCategory(job)]++;
+      if (!job.enabled) counts.paused++;
+      const loc = findExistingHostForTask(workspace, `schedule:${job.id}`);
+      if (initialPageId && (loc?.hostPageId || extractBoundPageId(job)) === initialPageId) counts.current++;
+    }
+    return counts;
+  }, [jobs, missions, workspace, initialPageId, totalCount]);
 
   return (
-    <Modal title="🎯 Agent 任务与数据库视图总览" onClose={onClose} wide className="agent-tasks-hub-modal">
+    <Modal title={mt('Agent Tasks & Database Views Overview', 'Agent 任务与数据库视图总览')} onClose={onClose} wide className="agent-tasks-hub-modal">
       <div className="planner-hub-toolbar">
         <label className="planner-hub-search">
           <Search size={14} />
           <input
-            aria-label="搜索 Agent 任务"
-            placeholder="搜索任务名称、指令或备注…"
+            aria-label={mt('Search Agent tasks', '搜索 Agent 任务')}
+            placeholder={mt('Search task names, prompts, or notes…', '搜索任务名称、指令或备注…')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -235,7 +257,7 @@ export function AgentTasksHubModal({
             onClick={() => setShowImportBar((v) => !v)}
           >
             <FilePlus2 size={14} />
-            <span>手动保存现有任务到新页面</span>
+            <span>{mt('Manually save existing tasks to a new page', '手动保存现有任务到新页面')}</span>
           </button>
         )}
         <button
@@ -245,29 +267,35 @@ export function AgentTasksHubModal({
           onClick={() => setModal({ type: 'page-task-composer', pageId: initialPageId })}
         >
           <Plus size={15} />
-          <span>布置新任务</span>
+          <span>{mt('Assign new task', '布置新任务')}</span>
         </button>
       </div>
 
       {(showImportBar || unbackedCount > 0) && totalCount > 0 && (
-        <div className="planner-hub-import-banner" role="region" aria-label="手动保存现有任务到新页面">
+        <div className="planner-hub-import-banner" role="region" aria-label={mt('Manually save existing tasks to a new page', '手动保存现有任务到新页面')}>
           <div className="planner-hub-import-copy">
             <DatabaseIcon size={15} />
             <div>
               <strong>
                 {unbackedCount > 0
-                  ? `检测到 ${unbackedCount} 项已保存任务尚未放入页面数据库视图`
-                  : `可将全部 ${totalCount} 项现有任务手动汇总保存到一个新页面`}
+                  ? mt(
+                      `Detected ${unbackedCount} saved ${unbackedCount === 1 ? 'task' : 'tasks'} not yet added to a page database view`,
+                      `检测到 ${unbackedCount} 项已保存任务尚未放入页面数据库视图`,
+                    )
+                  : mt(
+                      `All ${totalCount} existing ${totalCount === 1 ? 'task' : 'tasks'} can be saved together to a new page`,
+                      `可将全部 ${totalCount} 项现有任务手动汇总保存到一个新页面`,
+                    )}
               </strong>
-              <small>将自动创建包含「任务总表 + 排期日历 + 状态看板」多数据库视图的 Notion 页面</small>
+              <small>{mt('Creates a Mission page with task table + schedule calendar + status board database views', '将自动创建包含「任务总表 + 排期日历 + 状态看板」多数据库视图的 Mission 页面')}</small>
             </div>
           </div>
           <div className="planner-hub-import-controls">
             <input
-              aria-label="导入页面标题"
+              aria-label={mt('Import page title', '导入页面标题')}
               value={importTitle}
               onChange={(e) => setImportTitle(e.target.value)}
-              placeholder="新页面标题…"
+              placeholder={mt('New page title…', '新页面标题…')}
             />
             <button
               type="button"
@@ -277,23 +305,23 @@ export function AgentTasksHubModal({
             >
               <FilePlus2 size={14} />
               <span>
-                新建页面并保存 ({unbackedCount > 0 ? unbackedCount : totalCount})
+                {mt('Create page and save', '新建页面并保存')} ({unbackedCount > 0 ? unbackedCount : totalCount})
               </span>
             </button>
           </div>
         </div>
       )}
 
-      <div className="planner-hub-filters" role="tablist" aria-label="任务筛选">
+      <div className="planner-hub-filters" role="tablist" aria-label={mt('Task filter', '任务筛选')}>
         {(
           [
-            ['all', `全部 (${totalCount})`],
-            ...(initialPageId ? ([['current', '当前页面']] as const) : []),
-            ['once', '定时单次'],
-            ['repeat', '重复周期'],
-            ['event', '事件驱动'],
-            ['mission', '持续督办'],
-            ['paused', '已暂停'],
+            ['all', `${mt('All', '全部')} (${filterCounts.all})`],
+            ...(initialPageId ? ([['current', `${mt('Current page', '当前页面')} (${filterCounts.current})`]] as const) : []),
+            ['once', `${mt('One-time', '定时单次')} (${filterCounts.once})`],
+            ['repeat', `${mt('Recurring', '重复周期')} (${filterCounts.repeat})`],
+            ['event', `${mt('Event-driven', '事件驱动')} (${filterCounts.event})`],
+            ['mission', `${mt('Follow-up', '持续督办')} (${filterCounts.mission})`],
+            ['paused', `${mt('Paused', '已暂停')} (${filterCounts.paused})`],
           ] as Array<[FilterKind, string]>
         ).map(([id, label]) => (
           <button
@@ -312,17 +340,17 @@ export function AgentTasksHubModal({
       <div className="planner-hub-list">
         {loading ? (
           <p className="muted" style={{ padding: 20, textAlign: 'center' }}>
-            正在加载全部任务…
+            {mt('Loading all tasks…', '正在加载全部任务…')}
           </p>
         ) : filteredItems.length === 0 ? (
           <div className="planner-hub-empty">
-            <p className="muted">当前筛选下没有 Agent 任务</p>
+            <p className="muted">{mt('No Agent tasks match the current filter', '当前筛选下没有 Agent 任务')}</p>
             <button
               type="button"
               className="secondary-button"
               onClick={() => setModal({ type: 'page-task-composer', pageId: initialPageId })}
             >
-              <Plus size={14} /> 立即布置一个任务
+              <Plus size={14} /> {mt('Assign a task now', '立即布置一个任务')}
             </button>
           </div>
         ) : (
@@ -340,7 +368,7 @@ export function AgentTasksHubModal({
                   <div className="planner-hub-row-body">
                     <div className="page-planner-card-top">
                       <span className="planner-kind-pill kind-mission">
-                        <BellRing size={11} /> 督办
+                        <BellRing size={11} /> {mt('Follow-up', '督办')}
                       </span>
                       <button
                         type="button"
@@ -360,7 +388,7 @@ export function AgentTasksHubModal({
                     <div className="page-planner-card-meta">
                       <span>{formatMissionRule(mission)}</span>
                       <span>
-                        负责：{mission.employeeIds.map((id) => empName(id)).join('、')}
+                        {mt('Owner', '负责')}{mt(': ', '：')}{mission.employeeIds.map((id) => empName(id)).join(mt(', ', '、'))}
                       </span>
                       {linked && (
                         <button
@@ -371,7 +399,7 @@ export function AgentTasksHubModal({
                             onClose();
                           }}
                         >
-                          <span>{linked.inDb ? '📋' : '📄'} {linked.title}</span>
+                          <span>{linked.inDb ? <DatabaseIcon size={11} strokeWidth={1.75} /> : <FileText size={11} strokeWidth={1.75} />} {linked.title}</span>
                           <ArrowUpRight size={11} />
                         </button>
                       )}
@@ -389,7 +417,7 @@ export function AgentTasksHubModal({
                         })
                       }
                     >
-                      编辑
+                      {mt('Edit', '编辑')}
                     </button>
                   </div>
                 </article>
@@ -406,7 +434,7 @@ export function AgentTasksHubModal({
                   <div className="page-planner-card-top">
                     <span className={`planner-kind-pill kind-${cat}`}>
                       <IconComp size={11} />
-                      {cat === 'once' ? '定时' : cat === 'repeat' ? '重复' : '事件'}
+                      {cat === 'once' ? mt('Scheduled', '定时') : cat === 'repeat' ? mt('Recurring', '重复') : mt('Event', '事件')}
                     </span>
                     <button
                       type="button"
@@ -430,8 +458,8 @@ export function AgentTasksHubModal({
                   </div>
                   <div className="page-planner-card-meta">
                     <span>{formatScheduleRule(job)}</span>
-                    <span>负责：{empName(job.action.employeeId)}</span>
-                    {job.nextAt && <span>下次：{formatShortDate(job.nextAt)}</span>}
+                    <span>{mt('Owner', '负责')}{mt(': ', '：')}{empName(job.action.employeeId)}</span>
+                    {job.nextAt && <span>{mt('Next', '下次')}{mt(': ', '：')}{formatShortDate(job.nextAt)}</span>}
                     {linked && (
                       <button
                         type="button"
@@ -441,7 +469,7 @@ export function AgentTasksHubModal({
                           onClose();
                         }}
                       >
-                        <span>{linked.inDb ? '📋' : '📄'} {linked.title}</span>
+                        <span>{linked.inDb ? <DatabaseIcon size={11} strokeWidth={1.75} /> : <FileText size={11} strokeWidth={1.75} />} {linked.title}</span>
                         <ArrowUpRight size={11} />
                       </button>
                     )}
@@ -455,7 +483,7 @@ export function AgentTasksHubModal({
                     onClick={() => void toggleJobPause(job)}
                   >
                     {job.enabled ? <Pause size={12} /> : <CheckCircle2 size={12} />}
-                    <span>{job.enabled ? '暂停' : '启用'}</span>
+                    <span>{job.enabled ? mt('Pause', '暂停') : mt('Enable', '启用')}</span>
                   </button>
                   <button
                     type="button"
@@ -468,7 +496,7 @@ export function AgentTasksHubModal({
                       })
                     }
                   >
-                    编辑
+                    {mt('Edit', '编辑')}
                   </button>
                 </div>
               </article>

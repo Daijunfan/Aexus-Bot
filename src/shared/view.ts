@@ -7,8 +7,6 @@ export type ViewState = {
   readerDocumentId?: string
   libraryHostId?: string
   libraryQuery?: string
-  /** Legacy alias: Mission now opens its database directly. */
-  missionTab?: 'plan'
   /** Legacy compatibility fields; Mission layouts are always visible. */
   missionNavigationOpen?: boolean
   planNavigationOpen?: boolean
@@ -24,5 +22,5 @@ export type ViewState = {
   details?: boolean
   shared?: boolean
   /** Return from an existing workbench or editor to its originating view. */
-  returnTo?: {kind:'library';librarySection?:ViewState['librarySection']}|{kind:'messages';employee?:string;chatId?:string;channelId?:string;sourceId?:string}|{kind:'plan';planViewId?:string;missionTab?:ViewState['missionTab']}
+  returnTo?: {kind:'library';librarySection?:ViewState['librarySection']}|{kind:'messages';employee?:string;chatId?:string;channelId?:string;sourceId?:string}|{kind:'plan';planViewId?:string}
 }

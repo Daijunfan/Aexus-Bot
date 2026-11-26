@@ -54,7 +54,7 @@ agents conversation file-open group:GROUP_ID --path '@workspace/Paper.pdf' --ver
 
 ## Edits and recoverable removal
 
-`conversation.file` supports list/read/image/info/chunk/write/mkdir/move/trash/restore. Paths are relative to the shared root; `@workspace/relative/path` is the stable attachment form. Text updates require the returned hash and are limited to 4 MiB. Internal `.agents-company`, `.margin-reader`, transfer staging, traversal and symlinks are rejected.
+`conversation.file` supports list/read/image/info/chunk/write/mkdir/move/trash/restore. Paths are relative to the shared root; `@workspace/relative/path` is the stable attachment form. Text updates require the returned hash and are limited to 4 MiB. Internal `.aexus-bot`, `.margin-reader`, transfer staging, traversal and symlinks are rejected.
 
 `conversation.file-trash {conversation,files:[{path,version}]}` preflights the entire batch and moves files to recoverable Trash. Restore uses `{path,trashId}`, refuses overwrite and rechecks membership. This works for completed uploads even before a chat message references them. Removing a file never rewrites original messages or receipts. External native Bot files remain read-only when the connector cannot delete them.
 

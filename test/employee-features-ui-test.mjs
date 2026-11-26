@@ -13,8 +13,8 @@ if(args.includes('app-server'))readline.createInterface({input:process.stdin}).o
 else{let prompt='';process.stdin.on('data',v=>prompt+=v);process.stdin.on('end',async()=>{emit({type:'thread.started',thread_id:args.includes('resume')?args[args.indexOf('resume')+1]:crypto.randomUUID()});emit({type:'turn.started'});if(prompt==='slow')await new Promise(r=>setTimeout(r,2000));emit({type:'item.completed',item:{id:'reply',type:'agent_message',text:'Reply to '+prompt}});emit({type:'turn.completed'})})}
 `,{mode:0o755})
 await run(process.execPath,['--check',bin])
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_HIDDEN:'1',CODEX_BIN:bin,CODEX_HOME:path.join(temp,'codex-home')};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_HIDDEN:'1',CODEX_BIN:bin,CODEX_HOME:path.join(temp,'codex-home')};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
 const errors=[];page.on('pageerror',e=>errors.push(e.message));const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:25000})).stdout);assert.ok(r.ok,r.error);return r.data}
 try{
  await page.locator('.infinite-canvas').waitFor();await cli('group','add','Studio');const original=await cli('card','create','--title','Original','--group','Studio')

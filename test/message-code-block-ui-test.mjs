@@ -38,7 +38,7 @@ try{
   '<section id="large"><h2>Complete large payload</h2><RichMessageText text={largeSource}/></section>',
   '</main>}createRoot(document.getElementById("root")).render(<Fixture/>);'
  ].join('\n')
- await build({stdin:{contents,resolveDir:renderer,loader:'tsx'},bundle:true,outfile:path.join(temp,'app.js'),jsx:'automatic',loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl','.png':'dataurl'},logLevel:'silent'})
+ await build({stdin:{contents,resolveDir:renderer,loader:'tsx'},bundle:true,outfile:path.join(temp,'app.js'),jsx:'automatic',loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl','.png':'dataurl','.jpg':'dataurl'},logLevel:'silent'})
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})})
  const page=await browser.newPage({viewport:{width:1150,height:900},reducedMotion:'reduce'}),errors=[],external=[]
  page.on('pageerror',error=>errors.push(error.message))

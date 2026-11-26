@@ -6,8 +6,8 @@ import {GROUP_HISTORY_APIS} from '../shared/group-history'
 import {groupHistoryRequest} from './group-history'
 import {createHash,randomUUID} from 'node:crypto'
 import {join} from 'node:path'
-import {atomicJson,readJson} from './atomic-file'
-import {catalog,indexFile,directory,messages,historyFile,emitChatChange} from './chat-group-store'
+import {atomicJson,readJson,readJsonImmutable} from './atomic-file'
+import {catalog,indexFile,directory,messagesReadOnly,emitChatChange} from './chat-group-store'
 import {requireConversation,controlChanged,auditConversation} from './conversation-policy'
 import {requestContext} from './request-context'
 import {readStore} from './store'
@@ -23,34 +23,45 @@ type State={reactions?:Record<string,Record<string,{by:PrincipalRef;emojis:strin
 type Publisher=(args:Record<string,any>,card:{pollId?:string;checklistId?:string})=>Promise<ChatMessage>|ChatMessage
 const flights=new SingleFlight<any>(),actor=()=>requestContext().principal,key=(value:unknown)=>JSON.stringify(value),same=(a:PrincipalRef,b:PrincipalRef)=>key(a)===key(b)
 const hash=(value:unknown)=>createHash('sha256').update(key(value)).digest('hex')
-export function validateGroupDraftScope(id:string,topicId?:string,threadId?:string){const value=current(id);if(topicId!==undefined){if(typeof topicId!=='string'||!data(value.group!).topics.some(topic=>topic.id===topicId))throw Error('Unknown group topic')}else if(typeof threadId!=='string'||!messages(id).some(message=>message.id===threadId))throw Error('Unknown message thread')}
+export function validateGroupDraftScope(id:string,topicId?:string,threadId?:string){const value=current(id);if(topicId!==undefined){if(typeof topicId!=='string'||!dataReadOnly(value.group!).topics.some(topic=>topic.id===topicId))throw Error('Unknown group topic')}else if(typeof threadId!=='string'||!messagesReadOnly(id).some(message=>message.id===threadId))throw Error('Unknown message thread')}
 function current(id:string,admin=false){const value=requireConversation('group:'+id,admin?'admin':'read');if(value.group?.bot)throw Error('Native Bot groups do not support local group administration');return value}
 const file=(id:string)=>join(directory,id+'-collaboration.json')
-function data(group:ChatGroup):State{return readJson(file(group.id),()=>({version:1,topics:[{id:'general',name:'General',icon:'💬',color:'violet',closed:false,pinned:true,archived:false,revision:1,createdAt:group.createdAt}],polls:[],checklists:[]}),value=>!!value&&(value as State).version===1&&Array.isArray((value as State).topics)&&Array.isArray((value as State).polls)&&Array.isArray((value as State).checklists))}
+const defaultCollabState=(group:ChatGroup):State=>({version:1,topics:[{id:'general',name:'General',icon:'💬',color:'violet',closed:false,pinned:true,archived:false,revision:1,createdAt:group.createdAt}],polls:[],checklists:[]})
+const isCollabState=(value:unknown):boolean=>!!value&&(value as State).version===1&&Array.isArray((value as State).topics)&&Array.isArray((value as State).polls)&&Array.isArray((value as State).checklists)
+function data(group:ChatGroup):State{return readJson(file(group.id),()=>defaultCollabState(group),isCollabState)}
+function dataReadOnly(group:ChatGroup):State{return readJsonImmutable(file(group.id),()=>defaultCollabState(group),isCollabState)}
 function save(id:string,value:State){atomicJson(file(id),value,true);emitChatChange(id)}
-const memberName=(principal:PrincipalRef)=>principal.kind==='operator'?'You':readStore().sessions.find(card=>card.id===principal.employeeId&&!card.deleting)?.title??'Former member'
+function createMemberNameResolver(){
+ let employeeNames:Map<string,string>|undefined
+ return (principal:PrincipalRef):string=>{
+  if(principal.kind==='operator')return 'You'
+  employeeNames??=new Map(readStore().sessions.filter(card=>!card.deleting).map(card=>[card.id,card.title]))
+  return employeeNames.get(principal.employeeId)??'Former member'
+ }
+}
 function editable(id:string,createdBy:PrincipalRef){if(!same(actor(),createdBy))current(id,true)}
 function revision(expected:unknown,actual:number){if(expected!==actual)throw Error('Group content changed; reload before saving')}
 function instant(value:unknown,future=false){if(typeof value!=='string'||!/(Z|[+-]\d\d:\d\d)$/.test(value))throw Error('Use an ISO time with a timezone');const at=Date.parse(value);if(!Number.isFinite(at)||future&&at<=Date.now())throw Error('Choose a valid future time');return at}
 function text(value:unknown,max:number){if(typeof value!=='string'||!value.trim()||value.trim().length>max)throw Error('Choose text up to '+max+' characters');return value.trim()}
 function writeDetails(group:ChatGroup,patch:Record<string,any>){const store=catalog(),target=store.groups.find(g=>g.id===group.id)!;target.details={...groupDetails(target.details,target.id),...patch,revision:groupDetails(target.details,target.id).revision+1};target.revision++;target.updatedAt=Date.now();atomicJson(indexFile,store,true);emitChatChange(group.id);controlChanged('group:'+group.id);return target}
-export function groupOverview(id:string){const value=current(id),details=groupDetails(value.group!.details,id),state=data(value.group!),all=messages(id).filter(message=>!message.deletedAt);return {id,name:value.name,details,actorRole:requireConversation('group:'+id).role(actor().kind==='agent'?(actor() as {employeeId:string}).employeeId:'')??(actor().kind==='operator'?'operator':null),canManage:(()=>{try{current(id,true);return true}catch{return false}})(),memberCount:value.members.length,messageCount:all.length,topicCount:state.topics.filter(t=>!t.archived).length}}
+export function groupOverview(id:string){const value=current(id),details=groupDetails(value.group!.details,id),state=dataReadOnly(value.group!),all=messagesReadOnly(id).filter(message=>!message.deletedAt);return {id,name:value.name,details,actorRole:requireConversation('group:'+id).role(actor().kind==='agent'?(actor() as {employeeId:string}).employeeId:'')??(actor().kind==='operator'?'operator':null),canManage:(()=>{try{current(id,true);return true}catch{return false}})(),memberCount:value.members.length,messageCount:all.length,topicCount:state.topics.filter(t=>!t.archived).length}}
 export function requireGroupPosting(group:ChatGroup,args:Record<string,any>){
  const details=groupDetails(group.details,group.id),principal=actor();let admin=true;try{current(group.id,true)}catch{admin=false}
- const topicId=args.topicId??'general',topic=data(group).topics.find(t=>t.id===topicId)
+ const topicId=args.topicId??'general',topic=dataReadOnly(group).topics.find(t=>t.id===topicId)
  if(!topic||topic.archived)throw Error('Topic is unavailable')
  if(topic.closed&&!admin)throw Error('This topic is closed')
  if(!admin){
   if(!details.permissions.text&&args.text?.trim()&&!args.pollId&&!args.checklistId)throw Error('Text messages are disabled for members')
   if(!details.permissions.media&&(args.images?.length||args.files?.length))throw Error('Media sharing is disabled for members')
-  if(details.slowModeSeconds){const last=[...messages(group.id)].reverse().find(m=>same(m.author,principal));if(last&&Date.now()<last.createdAt+details.slowModeSeconds*1000)throw Error('Slow mode: wait '+Math.ceil((last.createdAt+details.slowModeSeconds*1000-Date.now())/1000)+' seconds')}
+  if(details.slowModeSeconds){const all=messagesReadOnly(group.id);let last:ChatMessage|undefined;for(let i=all.length-1;i>=0;i--)if(same(all[i].author,principal)){last=all[i];break};if(last&&Date.now()<last.createdAt+details.slowModeSeconds*1000)throw Error('Slow mode: wait '+Math.ceil((last.createdAt+details.slowModeSeconds*1000-Date.now())/1000)+' seconds')}
  }
  return topicId==='general'?undefined:topicId
 }
 function mayCreate(id:string,kind:'topics'|'polls'){const value=current(id);try{current(id,true);return value}catch{}const principal=actor();if(!groupDetails(value.group!.details,id).permissions[kind])throw Error('Members cannot create '+kind+' in this group');if(principal.kind==='agent'&&effectiveChatMute(value.group!,principal.employeeId)!==undefined)throw Error('You are muted in this group');return value}
-function published(groupId:string,messageId?:string,cardId?:string){const message=messages(groupId).find(m=>messageId?m.id===messageId:m.pollId===cardId||m.checklistId===cardId);if(!message||message.deletedAt)throw Error('The original message is unavailable')}
+function published(groupId:string,messageId?:string,cardId?:string){const message=messagesReadOnly(groupId).find(m=>messageId?m.id===messageId:m.pollId===cardId||m.checklistId===cardId);if(!message||message.deletedAt)throw Error('The original message is unavailable')}
 function pollView(poll:Poll):GroupPoll{
  const own=poll.votes[key(actor())],closed=!!poll.closedAt||!!poll.closesAt&&poll.closesAt<=Date.now(),visible=closed||!poll.hideResults
+ const memberName=createMemberNameResolver()
  const options=poll.options.map(option=>({id:option.id,label:option.label,votes:visible?Object.values(poll.votes).filter(v=>v.options.includes(option.id)).length:0,...(!poll.anonymous&&visible?{voters:Object.values(poll.votes).filter(v=>v.options.includes(option.id)).map(v=>({id:v.by.kind==='operator'?'operator':v.by.employeeId,name:memberName(v.by),at:v.at}))}:{})}))
  const {votes,requestKey,fingerprint,closedAt,correctOptions,explanation,...value}=poll
  let manager=true;try{editable(poll.groupId,poll.createdBy)}catch{manager=false}
@@ -67,12 +78,31 @@ async function publish(id:string,object:Poll|Checklist,type:'poll'|'checklist',t
  object.messageId=message.id;emitChatChange(id,message.id,undefined,'metadata')
 }
 export const groupCollaborationVersion=(id:string)=>fileVersion(file(id))
-export function groupContentAnnotations(group:ChatGroup){const state=data(group);return (messageId:string)=>{const reactions=new Map<string,{emoji:string;count:number;names:string[];my:boolean}>();for(const value of Object.values(state.reactions?.[messageId]??{}))for(const emoji of value.emojis){const row=reactions.get(emoji)??{emoji,count:0,names:[],my:false};row.count++;row.names.push(memberName(value.by));row.my||=same(value.by,actor());reactions.set(emoji,row)}return {reactions:[...reactions.values()],...(state.pins?.[messageId]?{pinnedAt:state.pins[messageId].at}:{})}}}
+export function groupContentAnnotations(group:ChatGroup){
+ const state=dataReadOnly(group),currentActor=actor(),currentActorKey=key(currentActor),memberName=createMemberNameResolver()
+ return (messageId:string)=>{
+  const messageReactions=state.reactions?.[messageId],pin=state.pins?.[messageId]
+  if(!messageReactions&&!pin)return {reactions:[]}
+  const reactions=new Map<string,{emoji:string;count:number;names:string[];my:boolean}>()
+  if(messageReactions){
+   for(const value of Object.values(messageReactions)){
+    const voterName=memberName(value.by),isMine=key(value.by)===currentActorKey
+    for(const emoji of value.emojis){
+     const row=reactions.get(emoji)??{emoji,count:0,names:[],my:false}
+     row.count++;row.names.push(voterName);row.my||=isMine;reactions.set(emoji,row)
+    }
+   }
+  }
+  return {reactions:[...reactions.values()],...(pin?{pinnedAt:pin.at}:{})}
+ }
+}
 export async function groupCollaborationRequest(command:string,args:Record<string,any>,publisher:Publisher){
  validateApiArguments(command,args)
  if(GROUP_ACCESS_APIS.has(command))return groupAccessRequest(command,args)
- if(GROUP_HISTORY_APIS.has(command)){let projection:State|undefined;return groupHistoryRequest(command,args,message=>{const state=projection??(projection=data(current(String(args.id)).group!));const poll=state.polls.find(value=>value.id===message.pollId),checklist=state.checklists.find(value=>value.id===message.checklistId);return {...(poll?{poll:pollView(poll)}:{}),...(checklist?{checklist:checklistView(checklist)}:{})}})}
- const id=String(args.id),value=current(id),group=value.group!,details=groupDetails(group.details,group.id),state=data(group),op=command.slice('chat.'.length)
+ if(GROUP_HISTORY_APIS.has(command)){let projection:State|undefined;return groupHistoryRequest(command,args,message=>{const state=projection??(projection=dataReadOnly(current(String(args.id)).group!));const poll=state.polls.find(value=>value.id===message.pollId),checklist=state.checklists.find(value=>value.id===message.checklistId);return {...(poll?{poll:pollView(poll)}:{}),...(checklist?{checklist:checklistView(checklist)}:{})}})}
+ const id=String(args.id),value=current(id),group=value.group!,details=groupDetails(group.details,group.id),op=command.slice('chat.'.length)
+ const readOnlyOp=op==='details'||op==='thread'||op==='topic-list'||op==='poll-get'||op==='checklist-get'
+ const state=readOnlyOp?dataReadOnly(group):data(group)
  if(op==='react'||op==='pin'){
   published(id,args.messageId)
   if(op==='react'){if(!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(args.emoji))throw Error('Choose an emoji reaction');state.reactions??={};const map=state.reactions[args.messageId]??={},identity=key(actor()),previous=map[identity],values=new Set(previous?.emojis??[]);if(args.selected)values.add(args.emoji);else values.delete(args.emoji);if(values.size>3)throw Error('Choose up to three reactions per message');if(key([...values])===key(previous?.emojis??[]))return groupContentAnnotations(group)(args.messageId);if(values.size)map[identity]={by:actor(),emojis:[...values]};else delete map[identity]}
@@ -81,7 +111,7 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
  }
  if(op==='details')return groupOverview(id)
  if(op==='thread'){
-  const all=messages(id),byId=new Map(all.map(message=>[message.id,message]));let root=byId.get(args.messageId);if(!root)throw Error('Unknown group message')
+  const all=messagesReadOnly(id),byId=new Map(all.map(message=>[message.id,message]));let root=byId.get(args.messageId);if(!root)throw Error('Unknown group message')
   const parents=new Set<string>();while(root.replyTo&&byId.has(root.replyTo)&&!parents.has(root.id)){parents.add(root.id);root=byId.get(root.replyTo)!}
   const included=new Set([root.id]),replies=all.filter(message=>{if(message.id===root!.id)return false;if(message.replyTo&&included.has(message.replyTo)){included.add(message.id);return true}return false}),selected=replies.filter(message=>args.before===undefined||message.sequence<args.before),limit=args.limit??40,page=selected.slice(-limit)
   const topic=state.topics.find(topic=>topic.id===(root!.topicId??'general'));let admin=true;try{current(id,true)}catch{admin=false}
@@ -95,7 +125,11 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
   const principal=actor(),employee=args.employee??(principal.kind==='agent'?principal.employeeId:undefined);if(!employee||!value.members.includes(employee))throw Error('Choose a current group member');if(principal.kind!=='agent'||principal.employeeId!==employee)current(id,true)
   const tags={...details.memberTags};if(args.tag.trim())tags[employee]=args.tag.trim();else delete tags[employee];if(key(tags)===key(details.memberTags))return {employee,tag:tags[employee]??''};writeDetails(group,{memberTags:tags});return {employee,tag:tags[employee]??''}
  }
- if(op==='topic-list'){const all=messages(id);return state.topics.filter(t=>args.includeArchived||!t.archived).map(({requestKey,fingerprint,...topic})=>({...topic,messageCount:all.filter(m=>!m.deletedAt&&(m.topicId??'general')===topic.id).length,unread:(group.topicIncoming?.[topic.id]??(topic.id==='general'?group.lastIncomingSequence:0))>Math.max(group.readSequence,group.topicRead?.[topic.id]??0)}))}
+ if(op==='topic-list'){
+  const all=messagesReadOnly(id),counts=new Map<string,number>()
+  for(const m of all){if(m.deletedAt)continue;const t=m.topicId??'general';counts.set(t,(counts.get(t)??0)+1)}
+  return state.topics.filter(t=>args.includeArchived||!t.archived).map(({requestKey,fingerprint,...topic})=>({...topic,messageCount:counts.get(topic.id)??0,unread:(group.topicIncoming?.[topic.id]??(topic.id==='general'?group.lastIncomingSequence:0))>Math.max(group.readSequence,group.topicRead?.[topic.id]??0)}))
+ }
  if(op==='topic-create'){
   mayCreate(id,'topics');if(!details.topicsEnabled){current(id,true);writeDetails(group,{topicsEnabled:true})}const name=text(args.name,80),requestKey=key([actor(),args.clientRequestId]),fingerprint=hash([name,args.icon??'💬',args.color??'violet']),prior=state.topics.find(t=>t.requestKey===requestKey)
   if(prior){if(prior.fingerprint!==fingerprint)throw Error('Request ID already used for another topic');const {requestKey:_,fingerprint:__,...view}=prior;return view}

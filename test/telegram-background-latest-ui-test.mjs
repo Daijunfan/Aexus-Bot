@@ -8,10 +8,10 @@ import {_electron as electron,expect} from '@playwright/test'
 import {TELEGRAM_WALLPAPERS} from '../src/shared/telegram-wallpapers.ts'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/telegram-reader/source-ui')),require=createRequire(import.meta.url),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/telegram-reader/source-ui')),require=createRequire(import.meta.url),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});let f,app
 try{
- f=await fixtureCore();await f.stop();const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+ f=await fixtureCore();await f.stop();const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});const page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.emulateMedia({reducedMotion:'reduce'});await page.locator('.infinite-canvas').waitFor()
  await page.evaluate(()=>{Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'})})
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),sources=[]

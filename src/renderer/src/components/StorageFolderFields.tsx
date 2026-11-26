@@ -7,6 +7,7 @@ import {translate as t} from '../i18n'
 import {Icon} from './Icon'
 import {useCatalog} from './useCatalog'
 import type {CloudHost} from '../../../shared/remote'
+import '../styles/shared-files.css'
 
 /** A location and a folder label are separate choices, shared by group and Team creation. */
 export function StorageFolderFields({value,onChange,name,location,localDefault='',disabled=false}:{value:StorageFolderInput;onChange:(next:StorageFolderInput)=>void;name:string;location?:'local'|'remote';localDefault?:string;disabled?:boolean}){

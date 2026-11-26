@@ -82,7 +82,7 @@
 .terminal-error { font-size:11px;color:#ffb4a6;padding:4px 14px; }
 .terminal-error button { float:right;color:inherit;background:none;border:0; }
 .terminal-empty { margin:auto;color:#c6cbd5;background:none;border:1px solid #455066;padding:8px 12px;border-radius:5px; }
-.employee-terminal:has(.terminal-empty) .terminal-viewport { display:none; }
+.employee-terminal[data-terminal-empty=true] .terminal-viewport { display:none; }
 /* Tool pages share the same chrome and never expose raw JSON by default. */
 .engine-tools { flex:1;min-height:0;display:grid;grid-template-columns:185px minmax(0,1fr);background:var(--bg-elev); }
 .engine-tools>header { padding:18px 10px;background:var(--bg-alt);border-right:1px solid var(--border);display:flex;flex-direction:column;gap:16px; }
@@ -260,3 +260,14 @@
 .horizontal-scroll-track:hover::-webkit-slider-thumb{background:var(--fg-dim)}
 .horizontal-scroll-track::-moz-range-thumb{width:var(--scroll-thumb-width);height:7px;border:0;border-radius:5px;background:var(--fg-dim);cursor:ew-resize}
 .horizontal-scroll-track:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+
+/* Refined workbench file preview editor header & accessible button contrast */
+.employee-files .file-preview>header{background:color-mix(in srgb,var(--bg-alt) 88%,var(--bg-elev));min-height:40px}
+.employee-files .file-preview>header .file-save-state{font-variant-numeric:tabular-nums;color:var(--fg-dim);margin-right:4px}
+.employee-files .file-preview>header button{border-radius:7px;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}
+.employee-files .file-preview>header button:hover:enabled{background:var(--bg-hover);border-color:color-mix(in srgb,var(--accent) 42%,var(--border));color:var(--fg)}
+.employee-files .file-preview>header button:disabled{opacity:.6;color:var(--fg-dim)}
+.employee-files .file-preview>textarea{caret-color:var(--accent);line-height:1.72}
+@media(prefers-reduced-motion:reduce){.employee-files .file-preview>header button{transition:none!important}}
+.workbench-tab-loading{display:grid;place-items:center;flex:none;width:22px;height:29px;color:var(--fg-dim)}
+.worker-context-history>button{display:flex;align-items:center;gap:10px;width:100%;padding:13px;border:1px solid var(--border-soft);border-radius:10px;background:var(--bg-elev);color:var(--fg);font:inherit;text-align:left;margin-bottom:8px}.worker-context-history button>span{flex:1}.worker-context-history small{display:block;color:var(--fg-dim);font-size:11px;margin-top:6px}

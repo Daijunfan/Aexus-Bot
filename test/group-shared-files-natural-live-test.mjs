@@ -8,7 +8,7 @@ import {createRequire} from 'node:module'
 import sharp from 'sharp'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 if(!process.argv.includes('--confirm-live'))throw Error('Explicit live acceptance flag required')
-const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/shared-files/live')),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-shared-real-')),profile=path.join(temp,'claude'),require=createRequire(import.meta.url)
+const root=path.resolve(import.meta.dirname,'..'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/shared-files/live')),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-shared-real-')),profile=path.join(temp,'claude'),require=createRequire(import.meta.url)
 fs.mkdirSync(out,{recursive:true});fs.mkdirSync(profile)
 const key=fs.readFileSync(path.join(os.homedir(),'.claude/deepseek-api-key'),'utf8').trim(),model='deepseek-flash',sanitize=value=>String(value).replaceAll(key,'[redacted]')
 const configuration=JSON.parse(execFileSync('/Applications/Aexus Bot.app/Contents/Resources/cli/agents',['engine','list','--json'],{encoding:'utf8'})).data.find(e=>e.engine==='claude').configuration

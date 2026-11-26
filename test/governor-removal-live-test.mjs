@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-if(process.env.AGENTS_COMPANY_LIVE_ACCEPTANCE!=='1')throw Error('Set AGENTS_COMPANY_LIVE_ACCEPTANCE=1 for the isolated model acceptance test')
+if(process.env.AEXUS_BOT_LIVE_ACCEPTANCE!=='1')throw Error('Set AEXUS_BOT_LIVE_ACCEPTANCE=1 for the isolated model acceptance test')
 const root=path.resolve(import.meta.dirname,'..'),profile=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-governor-claude-')))
 const saved=JSON.parse(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'settings.json'),'utf8'))
 const provider=Object.fromEntries(Object.entries({...saved.env,...process.env}).filter(([key,value])=>typeof value==='string'&&(key.startsWith('ANTHROPIC_')||['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE'].includes(key))))

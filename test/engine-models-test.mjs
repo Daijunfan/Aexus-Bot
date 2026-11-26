@@ -13,8 +13,8 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{cons
 `,{mode:0o755})
 const trap=path.join(temp,'local-codex'),marker=path.join(temp,'local-called')
 fs.writeFileSync(trap,`#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(marker)},'called');process.exit(99)\n`,{mode:0o755})
-const env={...process.env,PATH:[bin,path.dirname(process.execPath),process.env.PATH].join(':'),CODEX_BIN:trap,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||key==='AGENTS_COMPANY_EMPLOYEE')delete env[key]
+const env={...process.env,PATH:[bin,path.dirname(process.execPath),process.env.PATH].join(':'),CODEX_BIN:trap,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||key==='AEXUS_BOT_EMPLOYEE')delete env[key]
 const service=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:'ignore'}),ended=new Promise(resolve=>service.once('exit',resolve))
 const cli=async(...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:20000})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}const result=JSON.parse(stdout);if(!result.ok)throw Error(result.error);return result.data}
 try{

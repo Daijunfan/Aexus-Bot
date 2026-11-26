@@ -6,6 +6,7 @@ import {translate as uiText,useI18n} from '../i18n'
 import {Icon} from './Icon'
 import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
 import {useMessenger} from './useMessenger'
+import '../styles/group-chat.css'
 export type FolderConversation={key:string;title:string;description:string;avatar?:ReactNode;archived?:boolean;kind?:CategoryEntry['kind'];platform?:string;enabled?:boolean;botKind?:CategoryEntry['botKind']}
 
 export function ConversationFolderEditor({folder,conversations,onClose,onSaved}:{folder?:ConversationFolder;conversations:FolderConversation[];onClose:()=>void;onSaved:(id:string)=>void}){

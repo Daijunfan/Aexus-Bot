@@ -9,7 +9,7 @@ import {build} from 'esbuild'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-discussion-sources-')),out=path.join(root,'artifacts/discussion-multi-source')
-const application=process.env.AGENTS_COMPANY_TEST_APP,mode=application?(path.resolve(application).startsWith('/Applications/')?'installed':'candidate'):'source',lifecycle=path.join(temp,'bundle-lifecycle.jsonl')
+const application=process.env.AEXUS_BOT_TEST_APP,mode=application?(path.resolve(application).startsWith('/Applications/')?'installed':'candidate'):'source',lifecycle=path.join(temp,'bundle-lifecycle.jsonl')
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let f;const checks=[],evidence={passed:false,mode,checks,providerCalls:0,scope:application?'Real supplied application ASAR Core, authenticated CLI/socket APIs and deterministic native MCP fixture in one disposable home.':'Real temporary source Core, authenticated APIs and deterministic native MCP fixture.'}
 try{
@@ -19,17 +19,17 @@ try{
  const entry=path.join(temp,'daemon.cjs'),overrides={CODEX_BIN:codex}
  if(application){
   const bundleRoot=application.endsWith('.app')?application:application.slice(0,application.indexOf('.app/')+4),executable=desktopExecutable(application)
-  assert.ok(bundleRoot.endsWith('.app'),'AGENTS_COMPANY_TEST_APP must name a macOS app bundle or its executable')
+  assert.ok(bundleRoot.endsWith('.app'),'AEXUS_BOT_TEST_APP must name a macOS app bundle or its executable')
   evidence.application=application;evidence.asarSha256=createHash('sha256').update(fs.readFileSync(path.join(bundleRoot,'Contents/Resources/app.asar'))).digest('hex')
-  overrides.AGENTS_COMPANY_HIDDEN='1';overrides.AGENTS_COMPANY_BUILTIN_PLUGINS=path.join(bundleRoot,'Contents/Resources/plugins')
+  overrides.AEXUS_BOT_HIDDEN='1';overrides.AEXUS_BOT_BUILTIN_PLUGINS=path.join(bundleRoot,'Contents/Resources/plugins')
   fs.writeFileSync(entry,`
 const fs=require('node:fs'),{_electron:electron}=require('@playwright/test');
-const env={...process.env};for(const key of ['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_WEB_URL','AGENTS_COMPANY_WEB','AGENTS_COMPANY_HEADLESS'])delete env[key];
+const env={...process.env};for(const key of ['ELECTRON_RUN_AS_NODE','AEXUS_BOT_WEB_URL','AEXUS_BOT_WEB','AEXUS_BOT_HEADLESS'])delete env[key];
 let closing=false;
 const record=value=>fs.appendFileSync(${JSON.stringify(lifecycle)},JSON.stringify(value)+'\\n');
 const started=electron.launch({executablePath:${JSON.stringify(executable)},args:[],env}).then(async app=>{const hidden=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible()));record({event:'open',pid:app.process().pid,hidden});if(!hidden){await app.close();throw Error('Fixture bundle unexpectedly showed a window')}app.process().once('exit',()=>{if(!closing)process.exit(1)});return app});
 const stop=()=>{if(closing)return;closing=true;void started.then(async app=>{const pid=app.process().pid;await app.close();record({event:'closed',pid});process.exit(0)},error=>{console.error(error.message);process.exit(1)})};
-process.on('message',message=>{if(message?.type==='agents-company:shutdown')stop()});process.once('SIGTERM',stop);process.once('SIGINT',stop);process.once('disconnect',stop);
+process.on('message',message=>{if(message?.type==='aexus-bot:shutdown')stop()});process.once('SIGTERM',stop);process.once('SIGINT',stop);process.once('disconnect',stop);
 void started.catch(error=>{console.error(error.message);process.exit(1)});
 `)
  }else await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})

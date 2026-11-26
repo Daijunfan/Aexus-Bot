@@ -3,19 +3,63 @@ import { useState } from 'react';
 import { ArrowLeft, Zap, Pause, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { IconButton, Modal } from '../ui';
-import { emptyFilters, getViews } from '../../../../shared/mission-notebook/database/model';
+import { emptyFilters, getViews, viewNames } from '../../../../shared/mission-notebook/database/model';
 import { FilterEditor } from '../database/ViewSettings';
 import { defaultRule } from '../../../../shared/mission-notebook/scheduling/commands';
 import { ScheduleFields } from '../scheduling/ScheduleFields';
-import { repeatLabel } from '../../../../shared/mission-notebook/scheduling/recurrence';
 import { isTemplatePage } from '../../../../shared/mission-notebook/model';
 import { validateAutomation } from '../../../../shared/mission-notebook/actions/commands';
 import { ActionEditor, ActionPreview } from './ActionEditor';
 import { isReadOnlyProperty } from '../../../../shared/mission-notebook/database/propertySchema';
 import type { DatabaseAutomation } from '../../../../shared/mission-notebook/actions/types';
+import type { RepeatRule } from '../../../../shared/mission-notebook/scheduling/types';
+import { isZh, mt, useI18n } from '../i18nCatalog';
+
+const EN_VIEW_NAMES: Record<string, string> = {
+  table: 'Table',
+  board: 'Board',
+  gallery: 'Gallery',
+  list: 'List',
+  calendar: 'Calendar',
+  plan: 'Plan',
+  timeline: 'Timeline',
+  chart: 'Chart',
+  feed: 'Feed',
+  form: 'Form',
+};
+
+/** Shared models store the Chinese built-in view name; display it in the interface language. */
+function viewDisplayName(view: { name: string; type: string }): string {
+  if (!view.name) return mt('Untitled view', '无标题视图');
+  if (!isZh() && view.name === viewNames[view.type as keyof typeof viewNames])
+    return EN_VIEW_NAMES[view.type] || view.name;
+  return view.name;
+}
+
+/** `repeatLabel` in shared scheduling code is Chinese-only; render a localized summary here. */
+function scheduleLabel(rule: RepeatRule): string {
+  const unit = repeatUnit(rule.frequency);
+  return mt(
+    `Every ${rule.interval === 1 ? '' : `${rule.interval} `}${unit.en}${rule.interval === 1 ? '' : 's'} at ${rule.time}${rule.enabled ? '' : ' · Paused'}`,
+    `每${rule.interval === 1 ? '' : rule.interval}${unit.zh} ${rule.time}${rule.enabled ? '' : ' · 已暂停'}`,
+  );
+}
+function repeatUnit(frequency: RepeatRule['frequency']) {
+  switch (frequency) {
+    case 'weekly':
+      return { en: 'week', zh: '周' };
+    case 'monthly':
+      return { en: 'month', zh: '月' };
+    case 'yearly':
+      return { en: 'year', zh: '年' };
+    default:
+      return { en: 'day', zh: '天' };
+  }
+}
 
 export function Automations() {
-  const { workspace, modal, setModal, api, command, retrySave, notify } = useWorkspace();
+  useI18n();
+  const { workspace, modal, setModal, api, retrySave, notify } = useWorkspace();
   const owner = workspace!.pages.find((page) => page.id === modal?.pageId)!;
   const [pendingUploads, setPendingUploads] = useState(0);
   const [draft, setDraft] = useState<DatabaseAutomation | null>(null),
@@ -28,8 +72,6 @@ export function Automations() {
       (page) => page.parentId === owner.id && !page.trashedAt && !isTemplatePage(page, workspace!.pages),
     ),
     rules = owner.database.automations || [];
-  const invoke = (method: string, params: any) =>
-    window.native ? api(method, params) : Promise.resolve(command(method, params));
   const edit = (rule: DatabaseAutomation) => {
     setDraft(structuredClone(rule));
     setContextId(rows[0]?.id || '');
@@ -52,7 +94,7 @@ export function Automations() {
     setBusy(true);
     try {
       await retrySave();
-      await invoke(method, {
+      await api(method, {
         databaseId: owner.id,
         automationId: rule.id,
         pageId: rule.schedule ? owner.id : contextId || rows[0]?.id,
@@ -64,14 +106,14 @@ export function Automations() {
     }
   };
   return (
-    <Modal title="数据库自动化" onClose={() => setModal(null)} wide className="automation-dialog">
+    <Modal title={mt('Database automations', '数据库自动化')} onClose={() => setModal(null)} wide className="automation-dialog">
       <div className="modal-body">
         {!draft ? (
           <>
             <div className="automation-heading">
               <div>
-                <strong>{owner.title || '无标题数据库'}</strong>
-                <p>满足触发条件时，自动执行一组动作。</p>
+                <strong>{owner.title || mt('Untitled database', '无标题数据库')}</strong>
+                <p>{mt('When the trigger conditions are met, run a set of actions automatically.', '满足触发条件时，自动执行一组动作。')}</p>
               </div>
               <button
                 className="primary-button"
@@ -79,7 +121,7 @@ export function Automations() {
                 onClick={() =>
                   edit({
                     id: crypto.randomUUID(),
-                    name: '新自动化',
+                    name: mt('New automation', '新自动化'),
                     enabled: true,
                     triggers: [{ id: crypto.randomUUID(), type: 'created' }],
                     triggerMode: 'any',
@@ -88,7 +130,7 @@ export function Automations() {
                 }
               >
                 <Plus size={14} />
-                新建自动化
+                {mt('New automation', '新建自动化')}
               </button>
             </div>
             <div className="automation-list">
@@ -100,15 +142,19 @@ export function Automations() {
                       <strong>{rule.name}</strong>
                       <small>
                         {rule.schedule
-                          ? repeatLabel(rule.schedule)
+                          ? scheduleLabel(rule.schedule)
                           : rule.triggers
                               .map((trigger) =>
                                 trigger.type === 'created'
-                                  ? '记录新增'
-                                  : `${trigger.propertyId === 'title' ? '名称' : owner.database!.columns.find((column) => column.id === trigger.propertyId)?.name || '已移除属性'}变化`,
+                                  ? mt('Record created', '记录新增')
+                                  : mt(
+                                      `${trigger.propertyId === 'title' ? 'Title' : owner.database!.columns.find((column) => column.id === trigger.propertyId)?.name || 'Removed property'} changed`,
+                                      `${trigger.propertyId === 'title' ? '名称' : owner.database!.columns.find((column) => column.id === trigger.propertyId)?.name || '已移除属性'}变化`,
+                                    ),
                               )
-                              .join(rule.triggerMode === 'all' ? ' 且 ' : ' 或 ')}{' '}
-                        · {rule.actions.length} 个动作 · {rule.enabled ? '已启用' : '已暂停'}
+                              .join(rule.triggerMode === 'all' ? mt(' and ', ' 且 ') : mt(' or ', ' 或 '))}{' '}
+                        · {mt(`${rule.actions.length} action(s)`, `${rule.actions.length} 个动作`)} ·{' '}
+                        {rule.enabled ? mt('Enabled', '已启用') : mt('Paused', '已暂停')}
                       </small>
                       {rule.disabledReason && <small className="action-error">{rule.disabledReason}</small>}
                       {workspace!.automationClocks?.[rule.id]?.error && (
@@ -116,17 +162,17 @@ export function Automations() {
                       )}
                     </button>
                     <IconButton
-                      label={rule.enabled ? '暂停自动化' : '恢复自动化'}
+                      label={rule.enabled ? mt('Pause automation', '暂停自动化') : mt('Resume automation', '恢复自动化')}
                       disabled={busy}
                       onClick={() => void runRuleAction(rule.enabled ? 'automation.pause' : 'automation.resume', rule)}
                     >
                       {rule.enabled ? <Pause size={15} /> : <Play size={15} />}
                     </IconButton>
-                    <IconButton label="编辑自动化" disabled={owner.locked} onClick={() => edit(rule)}>
+                    <IconButton label={mt('Edit automation', '编辑自动化')} disabled={owner.locked} onClick={() => edit(rule)}>
                       <Settings2 size={15} />
                     </IconButton>
                     <IconButton
-                      label="删除自动化"
+                      label={mt('Delete automation', '删除自动化')}
                       disabled={owner.locked || busy}
                       onClick={() => void runRuleAction('automation.delete', rule)}
                     >
@@ -137,7 +183,7 @@ export function Automations() {
               ) : (
                 <div className="schedule-empty">
                   <Zap size={30} />
-                  <p>例如：标记完成时，记录完成时间并创建后续任务。</p>
+                  <p>{mt('For example: when a record is marked done, record the completion time and create a follow-up task.', '例如：标记完成时，记录完成时间并创建后续任务。')}</p>
                 </div>
               )}
             </div>
@@ -145,33 +191,33 @@ export function Automations() {
               className="text-button"
               onClick={() => setModal({ type: 'action-history', ownerId: owner.id })}
             >
-              查看执行记录
+              {mt('View run history', '查看执行记录')}
             </button>
           </>
         ) : (
           <>
             <div className="automation-edit-heading">
-              <IconButton label="返回自动化列表" onClick={() => setDraft(null)}>
+              <IconButton label={mt('Back to automations', '返回自动化列表')} onClick={() => setDraft(null)}>
                 <ArrowLeft size={16} />
               </IconButton>
               <input
-                aria-label="自动化名称"
+                aria-label={mt('Automation name', '自动化名称')}
                 value={draft.name}
                 onChange={(event) => change({ name: event.target.value })}
               />
               <label>
                 <input
                   type="checkbox"
-                  aria-label="启用自动化"
+                  aria-label={mt('Enable automation', '启用自动化')}
                   checked={draft.enabled}
                   onChange={(event) => change({ enabled: event.target.checked })}
                 />
-                启用
+                {mt('Enabled', '启用')}
               </label>
             </div>
-            <h4>当</h4>
+            <h4>{mt('When', '当')}</h4>
             <AppSelect
-              aria-label="自动化触发方式"
+              aria-label={mt('Automation trigger type', '自动化触发方式')}
               value={draft.schedule ? 'schedule' : 'change'}
               onChange={(event) =>
                 change(
@@ -181,8 +227,8 @@ export function Automations() {
                 )
               }
             >
-              <option value="change">数据变化时</option>
-              <option value="schedule">按时间重复</option>
+              <option value="change">{mt('When data changes', '数据变化时')}</option>
+              <option value="schedule">{mt('Repeat on a schedule', '按时间重复')}</option>
             </AppSelect>
             {draft.schedule ? (
               <div className="automation-schedule">
@@ -195,17 +241,17 @@ export function Automations() {
               <>
                 <div className="automation-triggers">
                   <AppSelect
-                    aria-label="触发组合"
+                    aria-label={mt('Trigger combination', '触发组合')}
                     value={draft.triggerMode || 'any'}
                     onChange={(event) => change({ triggerMode: event.target.value as any })}
                   >
-                    <option value="any">任一条件发生</option>
-                    <option value="all">全部条件发生</option>
+                    <option value="any">{mt('Any condition occurs', '任一条件发生')}</option>
+                    <option value="all">{mt('All conditions occur', '全部条件发生')}</option>
                   </AppSelect>
                   {draft.triggers.map((trigger) => (
                     <div className="automation-trigger" key={trigger.id}>
                       <AppSelect
-                        aria-label="自动化触发条件"
+                        aria-label={mt('Automation trigger condition', '自动化触发条件')}
                         value={trigger.type === 'created' ? 'created' : trigger.propertyId || 'title'}
                         onChange={(event) =>
                           change({
@@ -222,18 +268,18 @@ export function Automations() {
                           })
                         }
                       >
-                        <option value="created">记录新增</option>
-                        <option value="title">名称变化</option>
+                        <option value="created">{mt('Record created', '记录新增')}</option>
+                        <option value="title">{mt('Title changed', '名称变化')}</option>
                         {owner
                           .database!.columns.filter((column) => !isReadOnlyProperty(column))
                           .map((column) => (
                             <option key={column.id} value={column.id}>
-                              {column.name}变化
+                              {mt(`${column.name} changed`, `${column.name}变化`)}
                             </option>
                           ))}
                       </AppSelect>
                       <IconButton
-                        label="删除触发条件"
+                        label={mt('Delete trigger condition', '删除触发条件')}
                         onClick={() =>
                           change({ triggers: draft.triggers.filter((value) => value.id !== trigger.id) })
                         }
@@ -254,28 +300,28 @@ export function Automations() {
                     }
                   >
                     <Plus size={13} />
-                    添加触发条件
+                    {mt('Add trigger condition', '添加触发条件')}
                   </button>
-                  {draft.triggerMode === 'all' && <p className="action-hint">各条件需在约 3 秒内发生。</p>}
+                  {draft.triggerMode === 'all' && <p className="action-hint">{mt('Conditions must occur within about 3 seconds of each other.', '各条件需在约 3 秒内发生。')}</p>}
                 </div>
                 <details className="action-filter">
-                  <summary>只对满足条件的记录执行</summary>
+                  <summary>{mt('Only run for records that match', '只对满足条件的记录执行')}</summary>
                   <FilterEditor
                     database={owner.database!}
                     group={draft.filters || emptyFilters()}
                     onChange={(filters) => change({ filters })}
                   />
                   <label className="action-field">
-                    限定视图
+                    {mt('Limit to view', '限定视图')}
                     <AppSelect
-                      aria-label="自动化限定视图"
+                      aria-label={mt('Automation view scope', '自动化限定视图')}
                       value={draft.viewId || ''}
                       onChange={(event) => change({ viewId: event.target.value || undefined })}
                     >
-                      <option value="">整个数据库</option>
+                      <option value="">{mt('Entire database', '整个数据库')}</option>
                       {getViews(owner.database!).map((view) => (
                         <option key={view.id} value={view.id}>
-                          {view.name}
+                          {viewDisplayName(view)}
                         </option>
                       ))}
                     </AppSelect>
@@ -283,7 +329,7 @@ export function Automations() {
                 </details>
               </>
             )}
-            <h4>执行</h4>
+            <h4>{mt('Run', '执行')}</h4>
             <ActionEditor
               onBusyChange={(busy) => setPendingUploads((count) => count + (busy ? 1 : -1))}
               steps={draft.actions}
@@ -294,16 +340,16 @@ export function Automations() {
             />
             {!draft.schedule && (
               <label className="action-field">
-                预览使用的记录
+                {mt('Record used for preview', '预览使用的记录')}
                 <AppSelect
-                  aria-label="自动化预览记录"
+                  aria-label={mt('Automation preview record', '自动化预览记录')}
                   value={contextId}
                   onChange={(event) => setContextId(event.target.value)}
                 >
-                  <option value="">选择记录…</option>
+                  <option value="">{mt('Choose a record…', '选择记录…')}</option>
                   {rows.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {row.title || '无标题'}
+                      {row.title || mt('Untitled', '无标题')}
                     </option>
                   ))}
                 </AppSelect>
@@ -325,7 +371,7 @@ export function Automations() {
                   try {
                     await retrySave();
                     setPreview(
-                      await invoke('automation.preview', {
+                      await api('automation.preview', {
                         databaseId: owner.id,
                         automationId: draft.id,
                         pageId: draft.schedule ? owner.id : contextId,
@@ -340,7 +386,7 @@ export function Automations() {
                   }
                 }}
               >
-                预览动作
+                {mt('Preview actions', '预览动作')}
               </button>
               <button
                 type="button"
@@ -350,12 +396,12 @@ export function Automations() {
                   setBusy(true);
                   try {
                     await retrySave();
-                    await invoke(
+                    await api(
                       rules.some((rule) => rule.id === draft.id) ? 'automation.update' : 'automation.create',
                       { databaseId: owner.id, automationId: draft.id, rule: draft },
                     );
                     setDraft(null);
-                    notify('自动化已保存');
+                    notify(mt('Automation saved', '自动化已保存'));
                   } catch (error) {
                     setError(String(error));
                   } finally {
@@ -363,7 +409,7 @@ export function Automations() {
                   }
                 }}
               >
-                保存自动化
+                {mt('Save automation', '保存自动化')}
               </button>
             </div>
           </>

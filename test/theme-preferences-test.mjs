@@ -7,7 +7,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {build} from 'esbuild'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-theme-preferences-')),run=promisify(execFile),bundle=path.join(temp,'preferences.cjs'),home=path.join(temp,'state')
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work')}
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work')}
 try{
  await build({stdin:{contents:`import {getPreferences,setPreferences} from './src/main/store';import {readableThemeAccent} from './src/shared/preferences';const [operation,value,color]=process.argv.slice(2);if(operation==='set')setPreferences({theme:value,...(color?{themeColor:color}:{})});process.stdout.write(JSON.stringify(operation==='contrast'?readableThemeAccent(value):getPreferences()));`,resolveDir:root,loader:'ts'},outfile:bundle,bundle:true,platform:'node',format:'cjs',logLevel:'silent'})
  const invoke=async(...args)=>JSON.parse((await run(process.execPath,[bundle,...args],{env})).stdout)

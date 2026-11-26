@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,execFile}=require('node:child_process'),{promisify}=require('node:util'),assert=require('node:assert/strict');
 const run=promisify(execFile),project=path.resolve(__dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'agents-cli-sandbox-'))),workspace=path.join(temp,'mini-notion-workspace'),home=path.join(temp,'home');fs.mkdirSync(workspace);fs.writeFileSync(path.join(workspace,'private.txt'),'parent data');
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[project+'/bin/agents'];
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_WORKSPACES:temp},service=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'}),done=new Promise(r=>service.once('exit',r));
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[project+'/bin/agents'];
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_WORKSPACES:temp},service=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'}),done=new Promise(r=>service.once('exit',r));
 const cli=async(...args)=>{const r=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env})).stdout);assert.ok(r.ok,r.error);return r.data};
 (async()=>{try{
   await require('esbuild').build({entryPoints:{scope:path.join(project,'src/main/scope.ts'),exec:path.join(project,'src/main/exec.ts')},outdir:temp,outExtension:{'.js':'.cjs'},bundle:true,platform:'node',format:'cjs',logLevel:'silent'});
@@ -11,7 +11,7 @@ const cli=async(...args)=>{const r=JSON.parse((await run(executable,[...prefix,.
   const bound=path.join(workspace,'Sandbox');
   await cli('group','add','Sandbox','--mode','work','--plugin','mininotion');
   const employee=await cli('session','new','--engine','codex','--group','Sandbox','--cwd','worker','--model','gpt-5.6-luna','--effort','low');
-  const cwd=employee.cwd,shim=path.join(cwd,'.agents-company/bin/mininotion'),args=['sandbox','-P','agents-company-work','-C',cwd,...workCodexConfig(cwd,workspace)];
+  const cwd=employee.cwd,shim=path.join(cwd,'.aexus-bot/bin/mininotion'),args=['sandbox','-P','aexus-bot-work','-C',cwd,...workCodexConfig(cwd,workspace)];
   const {stdout}=await run(binary,[...args,shim,'api','fs.write','--data',JSON.stringify({path:'probe.md',content:'SCOPED_MAILBOX_OK'})],{env,timeout:15000});assert.equal(JSON.parse(stdout).content,'SCOPED_MAILBOX_OK');
   console.log('PASS Codex scoped sandbox runs the bound plugin CLI without inspecting inaccessible ancestors');
   await assert.rejects(()=>run(binary,[...args,process.execPath,'-e',`require('fs').readFileSync(${JSON.stringify(path.join(workspace,'private.txt'))})`],{env,timeout:10000}));

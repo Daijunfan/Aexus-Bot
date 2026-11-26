@@ -4,13 +4,15 @@ import type {NativeBotAction,NativeBotProfile,NativeBotPatch} from '../../shared
 import {hasBotFixture,callBotFixture} from './client'
 import * as dots from './dots'
 import * as grok from './grok'
-import {getChatGptAuth,getGrokAuth} from './credentials'
+import * as creds from './credentials'
 
 const grokActions:NativeBotAction[]=['rename','configure','interrupt','new-conversation','duplicate','delete']
 const dotActions:NativeBotAction[]=['rename','pause','resume','primary','delete']
-export function nativeAccountKey(provider:BotProvider){
+export async function nativeAccountKeyAsync(provider:BotProvider){
  if(hasBotFixture())return 'fixture:'+provider
- const auth=provider==='dots'?getChatGptAuth():getGrokAuth({maxAgeMs:0})
+ const auth=provider==='dots'
+  ?(creds.getChatGptAuthAsync?await creds.getChatGptAuthAsync():creds.getChatGptAuth())
+  :(creds.getGrokAuthAsync?await creds.getGrokAuthAsync():creds.getGrokAuth({allowSyncKeychain:false}))
  return createHash('sha256').update(provider+':'+(auth.accountId??'')+':'+(auth.userId??'')).digest('hex')
 }
 export function profileVersion(profile:Omit<NativeBotProfile,'version'>){return createHash('sha256').update(JSON.stringify([profile.provider,profile.nativeId,profile.name,profile.description,profile.title??'',profile.members.slice().sort(),profile.grokShape??'',profile.grokColor??'',profile.paused??null,profile.primary??null])).digest('hex')}

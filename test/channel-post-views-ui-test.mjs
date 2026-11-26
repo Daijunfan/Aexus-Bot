@@ -10,12 +10,12 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import sharp from 'sharp'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),progress=path.join(root,'progress/Agents-company1.md')
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),progress=path.join(root,'progress/Aexus-Bot1.md')
 // The MCP terminal can start as root. Restore only files created by this task,
 // then drop to the repository owner's identity before builds or browsers run.
 if(process.getuid?.()===0){
  const {uid,gid}=fs.statSync(root)
- for(const file of ['progress/Agents-company1.md','share_chat/Agents-company1-channel-views.md','src/renderer/src/components/ChannelPostFeed.tsx','src/renderer/src/components/channel-post-model.ts','src/renderer/src/styles/channel-posts.css','test/channel-post-model-test.mjs','test/channel-post-views-ui-test.mjs'])fs.chownSync(path.join(root,file),uid,gid)
+ for(const file of ['progress/Aexus-Bot1.md','share_chat/Aexus-Bot1-channel-views.md','src/renderer/src/components/ChannelPostFeed.tsx','src/renderer/src/components/channel-post-model.ts','src/renderer/src/styles/channel-posts.css','test/channel-post-model-test.mjs','test/channel-post-views-ui-test.mjs'])fs.chownSync(path.join(root,file),uid,gid)
  process.setgroups([gid]);process.setgid(gid);process.setuid(uid)
  const user=os.userInfo();Object.assign(process.env,{HOME:user.homedir,USER:user.username,LOGNAME:user.username,TMPDIR:'/tmp'})
 }
@@ -41,7 +41,7 @@ const bytes=await Promise.all(['#386b65','#426da6','#966344','#79569c'].map(asyn
 async function run(native){
  const mode=native?'desktop':'web',probe=net.createServer()
  await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
- const fixture=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application,'out/main/daemon.js'))
+ const fixture=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application,'out/main/daemon.js'))
  let browser,app,page
  const rpc=async(cmd,args={})=>{const result=await fixture.request(null,cmd,args);assert.ok(result.ok,result.error);return result.data}
  const errors=[],calls=[]
@@ -64,11 +64,11 @@ async function run(native){
   const saved=posts.find(post=>post.source.id===sources[0].id&&post.i===3)
   await rpc('channel.save',{id:saved.id,saved:true})
   if(native){
-   await fixture.stop();const env={...fixture.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+   await fixture.stop();const env={...fixture.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
    app=await electron.launch({executablePath:require('electron'),args:[application],env});page=await app.firstWindow()
   }else{
    browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}})
-   await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+   await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
   }
   page.setDefaultTimeout(15000);await page.emulateMedia({reducedMotion:'reduce'})
   page.on('pageerror',error=>errors.push(error.message))

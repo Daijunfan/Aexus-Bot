@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url),{_electron:electron,expect}=require('@playwright/test'),run=promisify(execFile),project=path.resolve(import.meta.dirname,'..')
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-shared-ui-'))),shared=path.join(temp,'shared'),projects=path.join(temp,'projects')
 const fixture=path.join(temp,'fixture');fs.mkdirSync(fixture);fs.writeFileSync(path.join(fixture,'release-all'),'')
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_SHARED_DIR:shared,AGENTS_COMPANY_PROJECTS:projects,AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000',CODEX_BIN:path.join(project,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:fixture};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[process.env.AGENTS_COMPANY_PROFILE_APPLICATION||project],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_SHARED_DIR:shared,AEXUS_BOT_PROJECTS:projects,AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000',CODEX_BIN:path.join(project,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:fixture};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[process.env.AEXUS_BOT_PROFILE_APPLICATION||project],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
 const errors=[];page.on('pageerror',e=>errors.push(e.message))
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[path.join(project,'bin/agents'),...args,'--json'],{env,timeout:30000})).stdout);assert.ok(r.ok,r.error);return r.data}
 let checks=0;const ok=(v,s)=>{assert.ok(v,s);console.log('PASS '+s);checks++}

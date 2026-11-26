@@ -292,6 +292,12 @@ export type Page = {
   cover: string | null;
   coverPosition: number;
   blocks: JsonBlock[];
+  /** Transient wire-only fields populated on lite ui.bootstrap payloads (never persisted). */
+  _blocksDeferred?: boolean;
+  _excerpt?: string;
+  _embeddedDatabaseId?: string;
+  _charCount?: number;
+  _todos?: Array<{ blockId: string; text: string; checked: boolean }>;
   favorite: boolean;
   trashedAt: number | null;
   trashGroupId?: string | null;
@@ -347,8 +353,17 @@ export type Workspace = {
     selectionAI?: SelectionAISettings;
   };
 };
-export type Version = { id: string; at: number; page: Page };
+export type Version = { id: string; at: number; label?: string; page: Page };
+export type BacklinkEntry = { pageId: string; snippet: string };
+export type PrewarmedMissionSnapshot = {
+  workspace: Workspace;
+  dataPath: string;
+  version: string;
+  draft?: { loaded: boolean; value: any };
+  backlinks?: Record<string, BacklinkEntry[]>;
+};
 export type NativeAPI = {
+  peekPrewarmed?: () => PrewarmedMissionSnapshot | null;
   hostCall?: (command: string, args?: Record<string, any>) => Promise<any>;
   onHostEvent?: (callback: (event: { channel: string; payload: any }) => void) => () => void;
   rendererReady?: () => Promise<void>;
@@ -359,6 +374,7 @@ export type NativeAPI = {
   loadDraft?: () => Promise<any>;
   loadSerialized?: () => Promise<string>;
   saveDraft?: (draft:any) => Promise<void>;
+  loadPageBlocks?: (pageIds: string[]) => Promise<{ pages: Record<string, JsonBlock[]>; revision: number }>;
   workspaceURL?: (path:string) => string;
   api: (
     method: string,
@@ -379,7 +395,12 @@ export type NativeAPI = {
   onFlush: (callback: () => Promise<void>) => () => void;
   exportPage: (pageId: string, type: string) => Promise<boolean>;
   chooseImports: () => Promise<string[]>;
-  load: () => Promise<{ workspace: Workspace | null; dataPath: string; version: string }>;
+  load: () => Promise<{
+    workspace: Workspace | null;
+    dataPath: string;
+    version: string;
+    backlinks?: Record<string, BacklinkEntry[]>;
+  }>;
   save: (workspace: Workspace) => Promise<number>;
   saveAsset: (name: string, bytes: ArrayBuffer) => Promise<string>;
   exportAsset: (url: string, name: string) => Promise<boolean>;
@@ -389,8 +410,8 @@ export type NativeAPI = {
   importBackup: () => Promise<Workspace | null>;
   revealData: () => Promise<void>;
   versions: (pageId: string) => Promise<Version[]>;
-  snapshot: (page: Page) => Promise<void>;
-  printPDF: (name: string) => Promise<boolean>;
+  snapshot: (page: Page, label?: string) => Promise<Version | void>;
+  printPDF: (name?: string) => Promise<boolean>;
   setTheme: (theme: string) => void;
   onCommand: (callback: (command: string) => void) => () => void;
   openExternal: (url: string) => Promise<void>;

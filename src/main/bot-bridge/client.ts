@@ -1,9 +1,11 @@
 import path from 'node:path'
 import os from 'node:os'
 import {createHash,randomUUID} from 'node:crypto'
-import {APP_HOME} from '../../shared/protocol'
+import {APP_HOME,DEFAULT_APP_HOME} from '../../shared/core-paths'
 import type {BotBinding,BotFile,BotProvider,BotIssue} from '../../shared/bot-workers'
-import {getChatGptAuth,getGrokAuth} from './credentials'
+import * as creds from './credentials'
+const resolveChatGptAuth=async()=>creds.getChatGptAuthAsync?await creds.getChatGptAuthAsync():creds.getChatGptAuth()
+const resolveGrokAuth=async()=>creds.getGrokAuthAsync?await creds.getGrokAuthAsync():creds.getGrokAuth()
 import * as dots from './dots'
 import * as grok from './grok'
 import {httpJson,httpStream} from './http'
@@ -13,10 +15,10 @@ export type RemoteMessage={version?:number;id:string;revision:string;cursor:stri
 export type UploadSource={name:string;bytes:number;mimeType?:string;read:(offset:number,length:number)=>Promise<Buffer>}
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex')
 function fixtureUrl(){
- const raw=process.env.AGENTS_COMPANY_TEST_BOTS_URL
+ const raw=process.env.AEXUS_BOT_TEST_BOTS_URL
  if(!raw)return
  const url=new URL(raw)
- if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname)||!process.env.AGENTS_COMPANY_HOME||APP_HOME===path.join(os.homedir(),'AgentsCompany'))throw Error('Bot fixtures require an isolated home and loopback server')
+ if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname)||!process.env.AEXUS_BOT_HOME||APP_HOME===DEFAULT_APP_HOME)throw Error('Bot fixtures require an isolated home and loopback server')
  return url.href
 }
 async function fixture(method:string,args:unknown){const r=await httpJson(fixtureUrl()!,{method:'POST',body:{method,args}});if(r.status!==200)throw Error(r.data?.error??'Bot fixture failed');return r.data}
@@ -108,7 +110,7 @@ export async function remoteUpload(binding:BotBinding,source:UploadSource):Promi
  if(fixtureUrl()){const hash=createHash('sha256');for await(const c of chunks(source))hash.update(c);return (await fixture('upload',{binding,name:source.name,bytes:source.bytes,sha256:hash.digest('hex')})).path}
  if(binding.provider==='dots'){
   if(source.bytes>20*1024*1024)throw Error('Dot native attachment limit is 20 MiB per file')
-  const boundary='aexus'+randomUUID(),head=Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${source.name.replace(/["\r\n]/g,'_')}"\r\nContent-Type: ${source.mimeType??'application/octet-stream'}\r\n\r\n`),tail=Buffer.from(`\r\n--${boundary}--\r\n`),auth=getChatGptAuth()
+  const boundary='aexus'+randomUUID(),head=Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${source.name.replace(/["\r\n]/g,'_')}"\r\nContent-Type: ${source.mimeType??'application/octet-stream'}\r\n\r\n`),tail=Buffer.from(`\r\n--${boundary}--\r\n`),auth=await resolveChatGptAuth()
   async function* body(){yield head;yield* chunks(source);yield tail}
   const r=await httpJson('https://chatgpt.com/backend-api/messaging/rooms/'+encodeURIComponent(binding.remoteId)+'/files',{method:'POST',body:body(),headers:{...dots.headers(auth),'content-type':'multipart/form-data; boundary='+boundary,'content-length':head.length+source.bytes+tail.length},timeoutMs:180000})
   if(r.status!==200&&r.status!==201||!r.data?.id)throw Error('Dot upload failed: HTTP '+r.status)
@@ -152,7 +154,7 @@ export async function remoteRead(binding:BotBinding,file:BotFile,offset:number,l
  }
  const r=await dots.api(`/messaging/rooms/${encodeURIComponent(binding.remoteId)}/files/${encodeURIComponent(file.remotePath)}`)
  if(r.status!==200||!r.data?.download_url)throw Error('Dot attachment is unavailable')
- const url=r.data.download_url,headers=new URL(url).hostname==='chatgpt.com'?dots.headers(getChatGptAuth()):{},response=await httpStream(url,{method:'GET',headers:{...headers,range:`bytes=${offset}-${offset+length-1}`}})
+ const url=r.data.download_url,headers=new URL(url).hostname==='chatgpt.com'?dots.headers(await resolveChatGptAuth()):{},response=await httpStream(url,{method:'GET',headers:{...headers,range:`bytes=${offset}-${offset+length-1}`}})
  if(![200,206].includes(response.status)){response.req.destroy();throw Error('Dot attachment HTTP '+response.status)}
  const total=Number(r.data.size_bytes??file.bytes??0),parts:Buffer[]=[];let position=response.status===206?offset:0,bytes=0
  try{for await(const raw of response.res){const c=Buffer.from(raw),start=Math.max(0,offset-position),end=Math.min(c.length,offset+length-position);if(end>start){const part=c.subarray(start,end);parts.push(part);bytes+=part.length}position+=c.length;if(bytes>=length)break}}finally{response.req.destroy()}
@@ -162,14 +164,14 @@ export async function remoteRead(binding:BotBinding,file:BotFile,offset:number,l
 export async function watchRemote(binding:BotBinding,onMessage:(m:RemoteMessage)=>void,onLost:()=>void,onFailure?:(issue:BotIssue)=>void):Promise<()=>void>{
  if(fixtureUrl())return ()=>{}
  if(binding.provider==='grok'){
-  const w=await grok.openWatch({agentId:binding.remoteId,afterUpdatedSeq:Number(binding.cursor??0),auth:getGrokAuth()})
+  const w=await grok.openWatch({agentId:binding.remoteId,afterUpdatedSeq:Number(binding.cursor??0),auth:await resolveGrokAuth()})
   w.on('rows',(rows:any)=>{for(const e of rows.entries??[]){const m=grokMessage(e);if(m)onMessage(m)}})
   w.on('turnFailed',(value:any)=>{grok.invalidateUsage();onFailure?.(grok.turnFailure(value))})
   let lost=false;const reportLost=()=>{if(!lost){lost=true;onLost()}}
   for(const e of ['tooOld','end','endStream','streamError'])w.once(e,reportLost)
   return ()=>w.close()
  }
- const live=await dots.openLiveStream({auth:getChatGptAuth(),room:binding.remoteId})
+ const live=await dots.openLiveStream({auth:await resolveChatGptAuth(),room:binding.remoteId})
  live.onFrame((frame:any)=>{if(!['calpico-message-add','calpico-message-update'].includes(frame.payload?.type))return;const p=frame.payload.payload;if(p?.room_id!==binding.remoteId)return;const m=dotMessage(p.message);if(m)onMessage(m);else onLost()})
  live.ws.once('close',onLost)
  return ()=>live.close()

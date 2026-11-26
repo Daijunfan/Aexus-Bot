@@ -4,13 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-antigravity-core-')),workspace=path.join(temp,'workspace'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/antigravity/core'),checks=[]
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-antigravity-core-')),workspace=path.join(temp,'workspace'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/antigravity/core'),checks=[]
 fs.mkdirSync(workspace);fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(workspace,'keep.txt'),'keep')
 const f=await fixtureCore({HOME:temp,USERPROFILE:temp,ANTIGRAVITY_BIN:path.join(root,'test/fixtures/antigravity-acp.cjs'),GEMINI_API_KEY:'fixture-google-key-not-real',OPENAI_API_KEY:'unrelated-openai-key',ANTHROPIC_API_KEY:'unrelated-anthropic-key'})
 const core=async(cmd,args={})=>{const response=await f.request(null,cmd,args);assert.ok(response.ok,cmd+': '+response.error);return response.data},pass=text=>{checks.push(text);console.log('PASS '+text)}
 const workerSnapshot=id=>core('worker.snapshot',{id}),idle=id=>f.until(async()=>!(await workerSnapshot(id)).worker.busy,'Worker idle')
 const records=file=>fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[]
-const inputFiles=()=>{const found=[];const walk=dir=>{if(!fs.existsSync(dir))return;for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())walk(file);else if(entry.name==='native-inputs.jsonl')found.push(file)}};walk(f.env.AGENTS_COMPANY_HOME);return found}
+const inputFiles=()=>{const found=[];const walk=dir=>{if(!fs.existsSync(dir))return;for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())walk(file);else if(entry.name==='native-inputs.jsonl')found.push(file)}};walk(f.env.AEXUS_BOT_HOME);return found}
 try{
  const engines=await core('engine.list');assert.equal(engines.length,8);assert.ok(engines.some(engine=>engine.engine==='antigravity'&&engine.label==='Google Antigravity'));assert.ok(!JSON.stringify(engines).includes(f.env.GEMINI_API_KEY))
  const capabilities=await f.cli('engine','capabilities','--engine','antigravity');assert.deepEqual(capabilities.workspaceModes,['build','work']);assert.deepEqual(capabilities.employeeKinds,['worker']);assert.ok(capabilities.capabilities.images&&capabilities.capabilities.plan&&capabilities.capabilities.resume)

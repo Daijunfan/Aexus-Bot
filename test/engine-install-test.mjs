@@ -15,12 +15,12 @@ try{
     const job=await f.cli('engine','install','--engine',engine,'--confirm')
     const deadline=Date.now()+300000;let status
     do{await new Promise(r=>setTimeout(r,500));status=await f.cli('engine','install-status',job.id);if(Date.now()>deadline)throw Error('Installation timed out')}while(status.state==='running')
-    assert.equal(status.state,'succeeded',JSON.stringify(status));assert.ok(status.path.startsWith(f.env.AGENTS_COMPANY_HOME));assert.ok(fs.existsSync(status.path))
+    assert.equal(status.state,'succeeded',JSON.stringify(status));assert.ok(status.path.startsWith(f.env.AEXUS_BOT_HOME));assert.ok(fs.existsSync(status.path))
     const result=await run(status.path,['--version'],{env:f.env,timeout:15000});assert.ok((result.stdout+result.stderr).includes(engine==='codex'?'0.156.1':'2.1.272'))
     const visible=await f.cli('engine','list');assert.equal(visible.find(item=>item.engine===engine).configuration.managedPath,status.path)
     if(engine==='claude'){
       assert.equal(plan.sdk.package,'@anthropic-ai/claude-agent-sdk');assert.match(plan.sdk.integrity,/^sha512-/)
-      const sdk=visible.find(item=>item.engine==='claude').configuration.sdkPath;assert.ok(fs.existsSync(sdk));assert.ok(sdk.startsWith(f.env.AGENTS_COMPANY_HOME));assert.ok(fs.readFileSync(path.join(path.dirname(sdk),'LICENSE.md'),'utf8').includes('Anthropic'))
+      const sdk=visible.find(item=>item.engine==='claude').configuration.sdkPath;assert.ok(fs.existsSync(sdk));assert.ok(sdk.startsWith(f.env.AEXUS_BOT_HOME));assert.ok(fs.readFileSync(path.join(path.dirname(sdk),'LICENSE.md'),'utf8').includes('Anthropic'))
       const controller=await import(pathToFileURL(sdk).href);assert.equal(typeof controller.query,'function');assert.equal(typeof controller.forkSession,'function')
     }
     console.log(`PASS ${engine}: official SHA-512 verified, native binary runs, managed path activated without restart (${status.downloadedBytes} bytes)`)

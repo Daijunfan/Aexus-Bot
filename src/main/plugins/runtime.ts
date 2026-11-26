@@ -14,6 +14,7 @@ import http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { requirePlugin, pluginFile } from './registry'
+import { dispatchCoreRequest } from '../core/dispatch/port'
 import { openMailbox } from './mailbox'
 import { pluginWorkspaceBase } from '../workspaces'
 import type { PluginDescriptor, PluginFactory, PluginRuntime, PluginRequest, PluginResponse } from '../../shared/plugins'
@@ -47,7 +48,7 @@ export async function pluginRuntime(id:string,workspace:string) {
   if(!instance){instance=(async()=>{
     const factory=requireModule(pluginFile(plugin.directory,plugin.runtime)) as PluginFactory
     if(typeof factory.createPlugin!=='function')throw new Error('Plugin must export createPlugin(context)')
-    const core=await factory.createPlugin({workspace,workspaceBase:pluginWorkspaceBase(id),pluginRoot:plugin.directory,executable:process.execPath,requestHost:async request=>(await import('../server')).handleRequest(request)})
+    const core=await factory.createPlugin({workspace,workspaceBase:pluginWorkspaceBase(id),pluginRoot:plugin.directory,executable:process.execPath,requestHost:async request=>dispatchCoreRequest(request)})
     if(typeof core.request!=='function')throw new Error('Plugin must implement request()')
     const schema=JSON.parse(fs.readFileSync(pluginFile(plugin.directory,plugin.schema),'utf8')),methods=new Set(schema.commands.map((command:{method:string})=>command.method))
     // CLI, renderer HTTP and employee mailboxes all pass through this same boundary.
@@ -97,7 +98,7 @@ export async function openPluginView(id:string,workspace:string) {
       if(target==='_agents-bridge.js'){res.writeHead(200,{'content-type':'application/javascript; charset=utf-8','cache-control':'no-store'});res.end(pluginBridge(token));return}
       if(target==='host.html'){allowed();const html=fs.readFileSync(path.join(applicationRoot(),'out/renderer/plugin-host.html'),'utf8').replaceAll('./assets/','./host-assets/');res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});res.end(html);return}
       if(target.startsWith('host-assets/')){const file=pluginFile(path.join(applicationRoot(),'out/renderer/assets'),target.slice(12));res.writeHead(200,{'content-type':mime(file)});fs.createReadStream(file).pipe(res);return}
-      if(target==='host-rpc'&&req.method==='POST'){allowed();let body='';for await(const part of req){body+=part;if(body.length>1024*1024)throw Error('Permission request is too large')}const input=JSON.parse(body);if(!['plugin.resources','plugin.access'].includes(input.cmd))throw Error('Unknown plugin permission operation');const result=await withCaller({...caller,requestId:requestId()},()=>import('../server').then(module=>module.handleRequest({cmd:input.cmd,args:{...input.args,id,workspace}})));res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:true,data:result}));return}
+      if(target==='host-rpc'&&req.method==='POST'){allowed();let body='';for await(const part of req){body+=part;if(body.length>1024*1024)throw Error('Permission request is too large')}const input=JSON.parse(body);if(!['plugin.resources','plugin.access'].includes(input.cmd))throw Error('Unknown plugin permission operation');const result=await withCaller({...caller,requestId:requestId()},()=>dispatchCoreRequest({cmd:input.cmd,args:{...input.args,id,workspace}}));res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:true,data:result}));return}
       if(target==='rpc'&&req.method==='POST') {
         req.setEncoding('utf8')
         let body='';for await(const part of req){body+=part;if(body.length>64*1024*1024)throw new Error('Request too large')}

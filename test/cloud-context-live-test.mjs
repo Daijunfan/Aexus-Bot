@@ -5,15 +5,15 @@ import path from 'node:path'
 import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
-const host=process.env.AGENTS_COMPANY_LIVE_HOST,workspace=process.env.AGENTS_COMPANY_LIVE_ROOT
-if(!host||!workspace)throw new Error('Set authorized AGENTS_COMPANY_LIVE_HOST and AGENTS_COMPANY_LIVE_ROOT')
+const host=process.env.AEXUS_BOT_LIVE_HOST,workspace=process.env.AEXUS_BOT_LIVE_ROOT
+if(!host||!workspace)throw new Error('Set authorized AEXUS_BOT_LIVE_HOST and AEXUS_BOT_LIVE_ROOT')
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-live-'))),run=promisify(execFile)
 const artifact=path.join(root,'artifacts/cloud-clean-context');fs.mkdirSync(artifact,{recursive:true})
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(root,'bin/agents')]
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(root,'bin/agents')]
 const native=path.join(os.homedir(),'.npm-global/bin/codex'),wrapper=path.join(temp,'codex'),trace=path.join(artifact,'native-events.jsonl');fs.writeFileSync(trace,'')
 fs.writeFileSync(wrapper,`#!/usr/bin/env node
 const fs=require('node:fs'),{spawn}=require('node:child_process'),args=process.argv.slice(2);const p=spawn(${JSON.stringify(native)},args,{stdio:['pipe','pipe','inherit']});process.stdin.pipe(p.stdin);p.stdout.on('data',data=>{fs.appendFileSync(${JSON.stringify(trace)},data);process.stdout.write(data)});p.on('exit',code=>process.exitCode=code??1);process.on('SIGTERM',()=>p.kill('SIGTERM'));`,{mode:0o755})
-const env={...process.env,CODEX_BIN:wrapper,AGENTS_COMPANY_HOME:temp,AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
+const env={...process.env,CODEX_BIN:wrapper,AEXUS_BOT_HOME:temp,AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
 const daemon=spawn(executable,[...prefix,'serve'],{env,stdio:['ignore','ignore','pipe']}),done=new Promise(r=>daemon.once('exit',r));let log='';daemon.stderr.on('data',d=>log+=d)
 const cli=async(...args)=>{const data=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:40000})).stdout);assert.ok(data.ok,data.error);return data.data}
 const until=async(fn)=>{const end=Date.now()+180000;while(Date.now()<end){const value=await fn();if(value)return value;await new Promise(r=>setTimeout(r,600))}throw new Error('Timed out')}

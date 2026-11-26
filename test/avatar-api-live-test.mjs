@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-if(process.env.AGENTS_COMPANY_LIVE_ACCEPTANCE!=='1')throw Error('Set AGENTS_COMPANY_LIVE_ACCEPTANCE=1')
+if(process.env.AEXUS_BOT_LIVE_ACCEPTANCE!=='1')throw Error('Set AEXUS_BOT_LIVE_ACCEPTANCE=1')
 const root=path.resolve(import.meta.dirname,'..'),profile=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-avatar-claude-')))
 const settings=JSON.parse(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'settings.json'),'utf8'))
 const provider={...settings.env,ANTHROPIC_MODEL:'deepseek-flash',ANTHROPIC_DEFAULT_HAIKU_MODEL:'deepseek-flash',ANTHROPIC_DEFAULT_SONNET_MODEL:'deepseek-flash',ANTHROPIC_DEFAULT_OPUS_MODEL:'deepseek-flash'}
@@ -39,7 +39,7 @@ try{
  for(const role of ['manager','governor']){
   const c=await f.cli('card','create','--title','Fresh '+role,'--group','Avatar A','--management-role',role,'--engine','claude','--model','deepseek-flash','--thinking','off','--character','韦伯','--avatar-style','chibi','--permission','acceptEdits')
   assert.equal(c.thinking,false);await wait(c.id,true);const auth=await f.token(c.id),docs=(await rpc(auth,'api.docs')).markdown;assert.match(docs,/character.*avatarStyle/);assert.match(docs,/profession/)
-  const handbook=path.join(c.cwd,'.agents-company/employees',c.id,'API.md');assert.match(fs.readFileSync(handbook,'utf8'),/avatar list/)
+  const handbook=path.join(c.cwd,'.aexus-bot/employees',c.id,'API.md');assert.match(fs.readFileSync(handbook,'utf8'),/avatar list/)
   report.supervisors.push({...c,handbookUpdatedVerified:true,initialization:(await status(c.id)).initialization});write();console.log('Fresh '+role+' initialized with updated handbook')
  }
  const [manager,governor]=report.supervisors

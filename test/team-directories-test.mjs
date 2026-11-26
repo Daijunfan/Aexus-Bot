@@ -9,13 +9,13 @@ const run=promisify(execFile),project=path.resolve(import.meta.dirname,'..'),tem
 const home=path.join(temp,'state'),work=path.join(temp,'work'),projects=path.join(temp,'projects'),external=path.join(temp,'Existing Project'),plugin=path.join(work,'mini-notion-workspace'),sub=path.join(plugin,'Scoped Work')
 for(const folder of [home,projects,external,sub])fs.mkdirSync(folder,{recursive:true})
 fs.writeFileSync(path.join(external,'keep.md'),'existing work')
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_WORKSPACES:work,AGENTS_COMPANY_PROJECTS:projects}
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_WORKSPACES:work,AEXUS_BOT_PROJECTS:projects}
 const capture=path.join(temp,'capture.json'),fixture=path.join(temp,'codex-fixture')
 fs.writeFileSync(fixture,`#!/usr/bin/env node
 const fs=require('fs'),args=process.argv.slice(2);if(!args.includes('gpt-5.6-luna')||!args.includes('model_reasoning_effort="low"'))process.exit(4);
 process.stdin.resume();process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(capture)},JSON.stringify({args,root:process.env.AGENTS_TEAM_ROOT}));process.stdout.write(JSON.stringify({type:'turn.completed'})+'\\n')});
 `,{mode:0o755});env.CODEX_BIN=nativeFixture(fixture)
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 let service,done
 const cli=async(...args)=>{const reply=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:20000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 const start=async()=>{service=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'});done=new Promise(r=>service.once('exit',r));for(let i=0;i<100;i++){try{await cli('status');return}catch{await new Promise(r=>setTimeout(r,30))}}throw new Error('Service unavailable')}

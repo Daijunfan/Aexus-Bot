@@ -9,9 +9,9 @@ import {build} from 'esbuild'
 import Ajv2020 from 'ajv/dist/2020.js'
 import {COMMANDS} from '../src/shared/api-registry.ts'
 
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-mcp-recovery-')),home=path.join(temp,'state'),previous=process.env.AGENTS_COMPANY_HOME,checks=[]
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-mcp-recovery-')),home=path.join(temp,'state'),previous=process.env.AEXUS_BOT_HOME,checks=[]
 let core,mcp,peer
-fs.mkdirSync(home);process.env.AGENTS_COMPANY_HOME=home
+fs.mkdirSync(home);process.env.AEXUS_BOT_HOME=home
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 const check=message=>checks.push(message)
 try{
@@ -33,12 +33,12 @@ try{
   assert.ok(wire.result.content[0].text.length<=18_000,'Native text must stay below the SDK overflow boundary')
   return {error:wire.result.isError===true,value:JSON.parse(wire.result.content[0].text)}
  }
- const call=(command,args={},url)=>tool('agents_company_api',{command,args},url)
+ const call=(command,args={},url)=>tool('aexus_bot_api',{command,args},url)
  const success=async(command,args,url)=>{const r=await call(command,args,url);assert.equal(r.error,false,JSON.stringify(r.value));assert.equal(r.value.ok,true);return r.value.data}
  const fail=async(command,args,code,url)=>{const r=await call(command,args,url);assert.equal(r.error,true,command);assert.equal(r.value.code,code);assert.equal(r.value.apiRevision.length,16);return r.value}
  const raw=(command,args={})=>core.handleRequest({cmd:command,args},core.operatorContext())
 
- const identity=await tool('agents_company_documentation',{operation:'identity'})
+ const identity=await tool('aexus_bot_documentation',{operation:'identity'})
  assert.equal(identity.value.employee.id,'secretary')
  const page=await success('api.list')
  assert.ok(page.commands.length<=40);assert.ok(page.nextOffset);assert.equal(page.apiRevision,identity.value.apiRevision)
@@ -55,7 +55,7 @@ try{
  for(const [command,args] of invalid){const result=await fail(command,args,'INVALID_ARGUMENTS');assert.equal(result.recovery.command,'api.describe')}
  state.permissionMode='bypassPermissions'
  for(const name of ['employee.list','card.list','company.employees','team.list']){const e=await fail(name,{},'UNKNOWN_COMMAND');assert.ok(e.suggestions.length)}
- const badDoc=await tool('agents_company_documentation',{operation:'document',path:'core/api',query:'schedule'})
+ const badDoc=await tool('aexus_bot_documentation',{operation:'document',path:'core/api',query:'schedule'})
  assert.equal(badDoc.error,true);assert.match(badDoc.value.message,/Choose|document/)
  assert.equal((await raw('schedule.list')).length,0)
  await assert.rejects(raw('schedule.create',{name:'flat',action:{type:'agent',employeeId:'employee',prompt:'NO_RUN'}}),/requires args.spec/)
@@ -88,7 +88,7 @@ try{
  while(projected.nextOffset!==null){assert.equal(projected.nextCall.args.path,'/data/items/0/blocks/0/text');projected=await success(projected.nextCall.command,projected.nextCall.args);selected+=projected.content}
  assert.equal(JSON.parse(selected),items[0].blocks[0].text)
  await fail('api.result',{id:response.id},'RESULT_UNAVAILABLE',peer.url)
- const largeDoc=await tool('agents_company_documentation',{operation:'document',document:'core/api'})
+ const largeDoc=await tool('aexus_bot_documentation',{operation:'document',document:'core/api'})
  assert.equal(largeDoc.error,false);assert.equal(largeDoc.value.data.kind,'api-result-page')
  check('Million-character transcripts and full docs stay successful, lossless and seekable without SDK spill files')
 
@@ -130,9 +130,9 @@ try{
  const recovered=await reconnect;assert.equal(recovered.available,true);assert.deepEqual(recovered.capacity,{bytes:123})
  check('Offline storage diagnostics preserve configuration, fail fast and recover after collector heartbeat without local caching')
  console.log('PASS Secretary MCP recovery: '+checks.length+' checks\n'+checks.map(c=>'  '+c).join('\n'))
- if(process.env.AGENTS_COMPANY_TEST_ARTIFACTS){fs.mkdirSync(process.env.AGENTS_COMPANY_TEST_ARTIFACTS,{recursive:true});fs.writeFileSync(path.join(process.env.AGENTS_COMPANY_TEST_ARTIFACTS,'mcp-recovery.json'),JSON.stringify({passed:true,checks,paidCalls:0,userStateTouched:false},null,2))}
+ if(process.env.AEXUS_BOT_TEST_ARTIFACTS){fs.mkdirSync(process.env.AEXUS_BOT_TEST_ARTIFACTS,{recursive:true});fs.writeFileSync(path.join(process.env.AEXUS_BOT_TEST_ARTIFACTS,'mcp-recovery.json'),JSON.stringify({passed:true,checks,paidCalls:0,userStateTouched:false},null,2))}
 }finally{
  await mcp?.close();await peer?.close();await core?.stopScheduler();core?.closeChannels()
- if(previous===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous
+ if(previous===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous
  fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100})
 }

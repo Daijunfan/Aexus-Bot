@@ -1,4 +1,5 @@
 import { PageIcon } from '../../ui';
+import { interfaceLanguage, useI18n } from '../../../i18n';
 import {AppSelect} from '../../components/AppSelect';
 import { isSelectProperty, isReadOnlyProperty } from '../../../../../shared/mission-notebook/database/propertySchema';
 import { useState } from 'react';
@@ -11,14 +12,24 @@ import { defaultTemplateId } from '../../../../../shared/mission-notebook/databa
 import { PeoplePicker } from '../PeoplePicker';
 import { FilesPicker } from '../FilesPicker';
 
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+
 export function FormView({ page, view, columns, updateView }: ViewProps) {
+  useI18n();
   const { create } = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [sent, setSent] = useState(false);
   const [title, setTitle] = useState('');
   const [values, setValues] = useState<Page['values']>({});
   const [pendingUploads, setPendingUploads] = useState(0);
+  const [submittedAttempt, setSubmittedAttempt] = useState(false);
   const fields = columns.filter((c) => !isReadOnlyProperty(c) && c.type !== 'relation');
+  const emptyValue = (value: Page['values'][string] | undefined) =>
+    value === '' || value === null || value === undefined || value === false ||
+    (Array.isArray(value) && !value.length);
+  const missingRequired = fields.some(
+    (column) => view.formRequired?.includes(column.id) && emptyValue(values[column.id]),
+  );
   const change = (id: string, value: Page['values'][string]) =>
     setValues((values) => ({ ...values, [id]: value }));
   return (
@@ -26,27 +37,27 @@ export function FormView({ page, view, columns, updateView }: ViewProps) {
       <div className="form-toolbar">
         <span>
           <ClipboardList size={16} />
-          本地表单 · 提交后创建数据库记录
+          {mt('Local form · Submissions create database records', '本地表单 · 提交后创建数据库记录')}
         </span>
         <button className="secondary-button" onClick={() => setEditing(!editing)}>
           <Settings2 size={14} />
-          {editing ? '预览表单' : '编辑表单'}
+          {editing ? mt('Preview form', '预览表单') : mt('Edit form', '编辑表单')}
         </button>
       </div>
       {editing ? (
         <div className="form-designer">
           <label className="field-label">
-            表单说明
+            {mt('Form description', '表单说明')}
             <textarea
               value={view.formDescription || ''}
               onChange={(e) => updateView({ formDescription: e.target.value })}
-              placeholder="向填写者介绍这份表单…"
+              placeholder={mt('Introduce this form to respondents…', '向填写者介绍这份表单…')}
             />
           </label>
-          <h4>问题设置</h4>
+          <h4>{mt('Question settings', '问题设置')}</h4>
           <div className="form-question-setting">
-            <strong>名称</strong>
-            <span>必填</span>
+            <strong>{mt('Name', '名称')}</strong>
+            <span>{mt('Required', '必填')}</span>
           </div>
           {fields.map((column) => (
             <div className="form-question-setting" key={column.id}>
@@ -63,15 +74,15 @@ export function FormView({ page, view, columns, updateView }: ViewProps) {
                     })
                   }
                 />
-                必填
+                {mt('Required', '必填')}
               </label>
             </div>
           ))}
-          <p className="muted">在视图设置的「属性」中调整问题顺序及显示。</p>
+          <p className="muted">{mt('Adjust question order and visibility under “Properties” in view settings.', '在视图设置的「属性」中调整问题顺序及显示。')}</p>
           <label className="field-label">
-            提交按钮文字
+            {mt('Submit button text', '提交按钮文字')}
             <input
-              value={view.formSubmitLabel || '提交'}
+              value={view.formSubmitLabel || mt('Submit', '提交')}
               onChange={(e) => updateView({ formSubmitLabel: e.target.value })}
             />
           </label>
@@ -81,55 +92,62 @@ export function FormView({ page, view, columns, updateView }: ViewProps) {
           <div>
             <Check size={34} />
           </div>
-          <h2>已收到你的提交</h2>
-          <p>记录已保存在「{page.title}」数据库中。</p>
+          <h2>{mt('Your submission was received', '已收到你的提交')}</h2>
+          <p>{mt(`The record was saved to the “${page.title}” database.`, `记录已保存在「${page.title}」数据库中。`)}</p>
           <button
             className="secondary-button"
             onClick={() => {
               setSent(false);
+              setSubmittedAttempt(false);
               setTitle('');
               setValues({});
             }}
           >
-            再提交一条
+            {mt('Submit another', '再提交一条')}
           </button>
         </div>
       ) : (
         <form
           className="database-form"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
+            setSubmittedAttempt(true);
             const cleanTitle = title.trim();
-            if (!cleanTitle) return;
+            if (!cleanTitle || missingRequired) return;
             create(
               { parentId: page.id, title: cleanTitle, values },
               false,
               defaultTemplateId(page.database!, view),
             );
             setSent(true);
+            setSubmittedAttempt(false);
           }}
         >
-          <span className="form-icon"><PageIcon icon={page.icon || '📋'} size={40} /></span>
-          <h1>{view.name === '表单' ? page.title : view.name}</h1>
+          <span className="form-icon"><PageIcon icon={page.icon || 'icon:ClipboardList:blue'} size={40} /></span>
+          <h1>{view.name === '表单' || view.name === 'Form' ? page.title : view.name}</h1>
           {view.formDescription && <p>{view.formDescription}</p>}
           <label className="form-field">
             <span>
-              名称 <i>*</i>
+              {mt('Name', '名称')} <i>*</i>
             </span>
             <input
-              aria-label="名称"
+              aria-label={mt('Name', '名称')}
               required
               aria-invalid={!!title && !title.trim()}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="请输入名称"
+              placeholder={mt('Enter a name', '请输入名称')}
             />
-            {!!title && !title.trim() && <small className="form-field-error" role="alert">名称不能只包含空格</small>}
+            {!!title && !title.trim() && <small className="form-field-error" role="alert">{mt('Name cannot contain only spaces', '名称不能只包含空格')}</small>}
+            {submittedAttempt && !title && <small className="form-field-error" role="alert">{mt('Name is required', '名称为必填项')}</small>}
           </label>
           {fields.map((column) => {
             const Field = column.type === 'multiSelect' ? 'div' : 'label';
+            const missing = submittedAttempt && !!view.formRequired?.includes(column.id) &&
+              emptyValue(values[column.id]);
             return (
-            <Field className="form-field" key={column.id}>
+            <Field className={`form-field ${missing ? 'form-field-invalid' : ''}`} key={column.id}>
               <span>
                 {column.name}
                 {view.formRequired?.includes(column.id) && <i> *</i>}
@@ -155,7 +173,7 @@ export function FormView({ page, view, columns, updateView }: ViewProps) {
                   value={String(values[column.id] || '')}
                   onChange={(e) => change(column.id, e.target.value)}
                 >
-                  <option value="">选择一个选项</option>
+                  <option value="">{mt('Choose an option', '选择一个选项')}</option>
                   {column.options?.map((value) => (
                     <option value={value} key={value}>
                       {value}
@@ -227,27 +245,18 @@ export function FormView({ page, view, columns, updateView }: ViewProps) {
                   }
                 />
               )}
+              {missing && <small className="form-field-error" role="alert">{mt('This field is required', '此字段为必填项')}</small>}
             </Field>
             );
           })}
           <button
             className="primary-button"
             type="submit"
-            disabled={
-              (!!title && !title.trim()) ||
-              page.locked ||
-              pendingUploads > 0 ||
-              fields.some(
-                (column) =>
-                  ['multiSelect', 'person', 'files'].includes(column.type) &&
-                  view.formRequired?.includes(column.id) &&
-                  !(values[column.id] as string[] | undefined)?.length,
-              )
-            }
+            disabled={page.locked || pendingUploads > 0}
           >
-            {view.formSubmitLabel || '提交'}
+            {view.formSubmitLabel || mt('Submit', '提交')}
           </button>
-          <div className="form-local-note">数据仅保存在这台 Mac 上</div>
+          <div className="form-local-note">{mt('Data is stored locally in this workspace', '数据仅保存在当前本地工作区')}</div>
         </form>
       )}
     </div>

@@ -46,6 +46,7 @@ export type ChannelSubscriptionStatus={revision:number;collectors:{id:string;nam
 export type ChannelCollector={id:string;name:string;sourceIds:'all'|string[];createdAt:number;revokedAt?:number}
 export type ChannelEvent={kind:'settings'|'sources'|'source-order'|'posts'|'channels'|'messages'|'reads'|'avatars';revision:number;channelIds?:string[];postIds?:string[];messageIds?:string[];entryIds?:string[]}
 export type ChannelFileRef={channelId:string;postId?:string;mediaId?:string;path?:string}
+export type ChannelDownloadResult={channelId:string;conversation:string;postId:string;folderName:string;files:string[];reusedCount:number;pendingDocuments?:ChannelFileStatus[]}
 
 export type ChannelTaskContext={channelId:string;entryId:string}
 export type ChannelMessage={trigger?:import('./message-collaboration').PostBatchReceipt;notice?:import('./conversation-controls').NoticeReceipt;attachments?:MessageAttachment[];id:string;channelId:string;sequence:number;createdAt:number;author:PrincipalRef;authorName:string;text:string;kind:'message'|'summary'|'decision'|'blocker'|'question'|'result';mentions:string[];replyTo?:string;requestId?:string;acknowledgmentOf?:string;deliveries:ChatDelivery[];clientMessageId:string;fingerprint:string}

@@ -5,32 +5,69 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { assert, ReaderError, safePath, relative, exists, version, digest, readBounded, atomicWrite, LIMITS } = require('./safety.cjs');
 const TYPES = new Set(['mrv','pdf','html','htm','xhtml','md','markdown','txt','epub','mobi','azw','azw3','kf8','doc','docx','odt','rtf','fb2','png','jpg','jpeg','webp','gif','avif','bmp']);
-let running = 0; const waiting = [];
+let running = 0, jobSeq = 0; const waiting = [], pool = [];
+const POOL_IDLE_MS = 30000;
 async function acquire() { if (running < 2) running++; else await new Promise(resolve => waiting.push(resolve)); }
 function release() { const next = waiting.shift(); if (next) next(); else running--; }
+function destroyPoolEntry(entry, err) {
+  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+  const idx = pool.indexOf(entry);
+  if (idx >= 0) pool.splice(idx, 1);
+  const cur = entry.current;
+  entry.current = null;
+  if (cur) { clearTimeout(cur.timer); cur.done(err || new ReaderError('PREVIEW_UNAVAILABLE', 'Thumbnail worker exited.')); }
+  entry.process.terminate().catch(() => {});
+}
+function acquirePoolWorker() {
+  const idle = pool.find(w => !w.busy);
+  if (idle) {
+    if (idle.idleTimer) { clearTimeout(idle.idleTimer); idle.idleTimer = null; }
+    idle.busy = true;
+    return idle;
+  }
+  const proc = new Worker(path.join(__dirname, 'preview-worker.cjs'), {
+    workerData: { pool: true }, stdout: true, stderr: true,
+    resourceLimits: { maxOldGenerationSizeMb: 384, stackSizeMb: 8 }
+  });
+  proc.stdout.resume(); proc.stderr.resume(); proc.unref();
+  const entry = { process: proc, busy: true, idleTimer: null, current: null };
+  proc.on('message', message => {
+    const cur = entry.current;
+    if (!cur || message?.id !== cur.id) return;
+    clearTimeout(cur.timer);
+    entry.current = null;
+    entry.busy = false;
+    entry.idleTimer = setTimeout(() => destroyPoolEntry(entry), POOL_IDLE_MS);
+    entry.idleTimer.unref();
+    if (message.error) cur.done(new ReaderError(message.error.code, message.error.message));
+    else cur.done(null, message.result);
+  });
+  proc.on('error', error => destroyPoolEntry(entry, new ReaderError('PREVIEW_UNAVAILABLE', error.message)));
+  proc.on('exit', code => { if (pool.includes(entry)) destroyPoolEntry(entry, new ReaderError('PREVIEW_UNAVAILABLE', `Thumbnail worker exited (${code}).`)); });
+  pool.push(entry);
+  return entry;
+}
 function createPreviews(store) {
-  let closed = false;
+  let closed = false, missesSincePrune = 0;
   const pending = new Map(), cancel = new Set();
   async function worker(args) {
     await acquire();
     try {
       assert(!closed, 'RUNTIME_CLOSED', 'Reader was closed.');
       return await new Promise((resolve, reject) => {
-        const process = new Worker(path.join(__dirname, 'preview-worker.cjs'), {
-          workerData: args, stdout: true, stderr: true,
-          resourceLimits: { maxOldGenerationSizeMb: 384, stackSizeMb: 8 }
-        });
-        let settled = false, timer;
-        const stop = () => done(new ReaderError('RUNTIME_CLOSED', 'Reader was closed.'));
+        const entry = acquirePoolWorker();
+        const id = ++jobSeq;
+        let settled = false;
         const done = (error, data) => {
-          if (settled) return; settled = true; clearTimeout(timer); cancel.delete(stop);
-          process.terminate().finally(() => error ? reject(error) : resolve(data));
+          if (settled) return; settled = true; cancel.delete(stop);
+          if (error) reject(error); else resolve(data);
         };
-        cancel.add(stop); process.stdout.resume(); process.stderr.resume();
-        timer = setTimeout(() => done(new ReaderError('PREVIEW_TIMEOUT', 'Thumbnail exceeded 30 seconds. The original is unchanged.')), 30000);
-        process.once('message', message => message.error ? done(new ReaderError(message.error.code, message.error.message)) : done(null, message.result));
-        process.once('error', error => done(new ReaderError('PREVIEW_UNAVAILABLE', error.message)));
-        process.once('exit', code => { if (!settled) done(new ReaderError('PREVIEW_UNAVAILABLE', `Thumbnail worker exited (${code}).`)); });
+        const stop = () => destroyPoolEntry(entry, new ReaderError('RUNTIME_CLOSED', 'Reader was closed.'));
+        cancel.add(stop);
+        const timer = setTimeout(() => destroyPoolEntry(entry, new ReaderError('PREVIEW_TIMEOUT', 'Thumbnail exceeded 30 seconds. The original is unchanged.')), 30000);
+        timer.unref();
+        entry.current = { id, timer, done };
+        entry.process.postMessage({ id, args });
       });
     } finally { release(); }
   }
@@ -77,7 +114,11 @@ function createPreviews(store) {
       const encoded = JSON.stringify(result);
       assert(Buffer.byteLength(encoded) <= 1024 * 1024, 'TOO_LARGE', 'Thumbnail exceeds its output budget.');
       await atomicWrite(await store.meta(`cache/preview-v1-${key}.json`), encoded);
-      await prune(); return { ...result, cacheHit: false };
+      if (++missesSincePrune >= 24) {
+        missesSincePrune = 0;
+        prune().catch(() => {});
+      }
+      return { ...result, cacheHit: false };
     })();
     pending.set(key, task);
     try { return await task; } finally { pending.delete(key); }

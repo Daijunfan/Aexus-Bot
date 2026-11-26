@@ -8,7 +8,9 @@
 // Send: POST /backend-api/messaging/rooms/{room}/messages
 // Read: GET  /backend-api/messaging/rooms/{room}/messages?limit=N
 
-import { getChatGptAuth, CredentialError } from './credentials';
+import * as creds from './credentials';
+const { CredentialError } = creds;
+const resolveChatGptAuth = async (opts?: any) => (creds.getChatGptAuthAsync ? await creds.getChatGptAuthAsync(opts) : creds.getChatGptAuth(opts));
 import { httpJson } from './http';
 import { openWebSocket } from './ws';
 
@@ -26,6 +28,9 @@ export const provider = {
 };
 
 let roomCache = null;
+creds.onCredentialCacheCleared?.(() => {
+  roomCache = null;
+});
 
 export function headers(auth) {
   const h = {
@@ -39,14 +44,16 @@ export function headers(auth) {
 }
 
 export async function api(path, { method = 'GET', body, auth }:any = {}):Promise<any> {
-  const a = auth || getChatGptAuth();
+  const a = auth || (await resolveChatGptAuth());
   if (a.expired) {
+    creds.clearCredentialCache?.();
     throw new CredentialError('ChatGPT 登录已过期，请运行 `codex login` 后重试。', 'expired');
   }
   try {
     return await httpJson(BASE + path, { method, body, headers: headers(a), timeoutMs: 45_000 });
   } catch (err) {
     if (err?.status === 401) {
+      creds.clearCredentialCache?.();
       throw new CredentialError('ChatGPT 拒绝了这个会话（401），请运行 `codex login` 刷新登录。', 'unauthorized');
     }
     throw err;

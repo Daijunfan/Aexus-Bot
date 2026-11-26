@@ -53,7 +53,7 @@ try{
  checks.push('Positional and employee CLI forms, replies and attachments retain correct origin; bad metadata rejects before startup or draft replacement')
  // Upgrade compatibility: old accepted receipts keep their old hash and absent provenance.
  const legacyArgs={employee:worker.id,text:'LEGACY_ACCEPTED',clientMessageId:'legacy-receipt'};const legacy=await rpc('session.send',legacyArgs);await idle(worker.id)
- const journalFile=path.join(f.env.AGENTS_COMPANY_HOME,'message-receipts',worker.id+'.json'),journal=JSON.parse(fs.readFileSync(journalFile,'utf8'));delete Object.values(journal).find(value=>value.clientMessageId===legacyArgs.clientMessageId).sourceView;fs.writeFileSync(journalFile,JSON.stringify(journal))
+ const journalFile=path.join(f.env.AEXUS_BOT_HOME,'message-receipts',worker.id+'.json'),journal=JSON.parse(fs.readFileSync(journalFile,'utf8'));delete Object.values(journal).find(value=>value.clientMessageId===legacyArgs.clientMessageId).sourceView;fs.writeFileSync(journalFile,JSON.stringify(journal))
  const count=(await users(worker.id)).length;await f.stop();await f.start();assert.equal((await rpc('session.send',{...legacyArgs,sourceView:'messages'})).messageId,legacy.messageId);assert.equal((await f.status(worker.id)).sessionId,undefined);assert.equal((await users(worker.id)).length,count);assert.equal((await users(worker.id)).at(-1).sourceView,undefined)
  assert.equal((await rpc('messenger.state')).drafts['employee:'+worker.id].sourceView,'messages');assert.equal((await users(person.id)).find(item=>item.text==='QUEUED_MESSAGES_ORIGIN').sourceView,'messages')
  assert.deepEqual(await rpc('chat.list'),[]);assert.deepEqual(await rpc('terminal.list'),[])

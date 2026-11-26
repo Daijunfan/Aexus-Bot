@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | `message.received` | `conversation` | 私聊公开回复、群组发言或外部 Worker 消息；使用 API 返回的规范会话引用 |
 | `session.completed` | `employeeId` | 指定员工一次手动工作轮次结束；计划自身产生的轮次不会递归唤醒 |
-| `channel.posted` | `channelId` | 首次成功发布的频道内容 |
+| `channel.posted` | `channelId` | 首次成功发布的指定频道内容；可选附加 `minCount`、`countBy`（`total`/`source`）、`sourceIds`、`authors`、关键词、媒体/链接及 `maxWaitSeconds`/`dedupeBy` |
+| `news.arrived` | 可选多维条件 / `branches` | 实时新闻事件引擎：支持全库累计新增满 N 条、每频道/每平台/每博主独立满 N 条、指定平台与博主实时秒推、关键词/排除词/媒体/链接过滤、跨源标题去重、超时兜底唤醒（`maxWaitSeconds`），以及多分支 `matchMode: "any"`（OR 复合雷达）与 `matchMode: "all"`（AND 跨平台舆情共振） |
 | `signal` | 无 | 有权限的调用者显式调用 `schedule.trigger` 并提供稳定 eventId |
 
 程序监控事件：

@@ -11,11 +11,11 @@ import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url)
 const run = promisify(execFile)
 const root = join(import.meta.dirname, '..')
-const home = mkdtempSync(join(tmpdir(), 'agents-company-ui-'))
-const projects=mkdtempSync(join(tmpdir(),'agents-company-ui-projects-'))
-const artifacts = process.env.AGENTS_COMPANY_TEST_ARTIFACTS || join(root, 'artifacts')
+const home = mkdtempSync(join(tmpdir(), 'aexus-bot-ui-'))
+const projects=mkdtempSync(join(tmpdir(),'aexus-bot-ui-projects-'))
+const artifacts = process.env.AEXUS_BOT_TEST_ARTIFACTS || join(root, 'artifacts')
 mkdirSync(artifacts, { recursive: true })
-const env = { ...process.env, AGENTS_COMPANY_HOME: home, AGENTS_COMPANY_PROJECTS: projects, AGENTS_COMPANY_CWD: join(home, 'workspace'), AGENTS_COMPANY_OFFSCREEN: '1', AGENTS_COMPANY_WIDTH: process.env.AGENTS_COMPANY_TEST_WIDTH || '1440', AGENTS_COMPANY_HEIGHT: process.env.AGENTS_COMPANY_TEST_HEIGHT || '1200' }
+const env = { ...process.env, AEXUS_BOT_HOME: home, AEXUS_BOT_PROJECTS: projects, AEXUS_BOT_CWD: join(home, 'workspace'), AEXUS_BOT_OFFSCREEN: '1', AEXUS_BOT_WIDTH: process.env.AEXUS_BOT_TEST_WIDTH || '1440', AEXUS_BOT_HEIGHT: process.env.AEXUS_BOT_TEST_HEIGHT || '1200' }
 const fixture = join(home, 'codex-fixture')
 writeFileSync(fixture, `#!/usr/bin/env node
 const args = process.argv.slice(2);
@@ -29,7 +29,7 @@ process.stdin.resume(); process.stdin.on('end', () => {
 `, { mode: 0o755 })
 env.CODEX_BIN = nativeFixture(fixture)
 delete env.ELECTRON_RUN_AS_NODE
-const app = spawn(process.env.AGENTS_COMPANY_TEST_APP || require('electron'), process.env.AGENTS_COMPANY_TEST_APP ? [] : ['.'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
+const app = spawn(process.env.AEXUS_BOT_TEST_APP || require('electron'), process.env.AEXUS_BOT_TEST_APP ? [] : ['.'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = ''
 app.stdout.on('data', (d) => { log += d })
 app.stderr.on('data', (d) => { log += d })

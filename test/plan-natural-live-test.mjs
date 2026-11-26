@@ -37,7 +37,7 @@ try{
   const started=Date.now();await rpc('session.send',{employee:person.id,text:prompt,sourceView:'plan',...(person.managementRole==='governor'?{viewId:'all'}:{})})
   await until(async()=>{const state=(await rpc('session.status',{employee:person.id}))[0];if(state.waitingApproval)throw Error('Unexpected approval in isolated authorized execution');return !state.busy&&!state.acknowledging},name)
   const items=(await rpc('session.transcript',{employee:person.id})).items.slice(before),tools=items.flatMap(item=>item.role==='assistant'?item.blocks.filter(b=>b.kind==='tool'):[]),speech=items.flatMap(item=>item.role==='assistant'?item.blocks.filter(b=>b.kind==='text').map(b=>b.text):[]).join('\n')
-  const api=tools.filter(tool=>/agents_company_api|company_api/.test(tool.name)),cli=tools.filter(tool=>/Bash|execute_command|terminal/i.test(tool.name)&&/\b(?:agents|aexus-bot)\b.*\b(?:schedule|plan)\b/s.test(JSON.stringify(tool.input)))
+  const api=tools.filter(tool=>/aexus_bot_api|company_api/.test(tool.name)),cli=tools.filter(tool=>/Bash|execute_command|terminal/i.test(tool.name)&&/\b(?:agents|aexus-bot)\b.*\b(?:schedule|plan)\b/s.test(JSON.stringify(tool.input)))
   assert.ok(api.length+cli.length>0,name+' did not use the application API/CLI')
   await check();const saved=await rows();assert.ok(saved.every(row=>!row.nextAt||Date.parse(row.nextAt)>Date.now()),'A planning request must not run a due task now')
   assert.equal((await rpc('schedule.history')).length,0,'No plan should execute while it is being arranged')

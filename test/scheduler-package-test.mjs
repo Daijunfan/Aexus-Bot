@@ -10,8 +10,8 @@ const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtem
 const binary=path.join(temp,'codex')
 fs.writeFileSync(binary,String.raw`#!/usr/bin/env node
 const fs=require('node:fs'),a=process.argv.slice(2);if(!a.includes('gpt-5.6-luna')||!a.includes('model_reasoning_effort="low"'))process.exit(9);let p='';process.stdin.on('data',s=>p+=s);process.stdin.on('end',()=>{fs.writeFileSync('result.txt',p);console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',id:'1',text:'Packaged execution complete'}}));console.log(JSON.stringify({type:'turn.completed'}))});`,{mode:0o755})
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),CODEX_BIN:nativeFixture(binary)}
-const command=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(root,'bin/agents')]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),CODEX_BIN:nativeFixture(binary)}
+const command=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(root,'bin/agents')]
 const service=spawn(command,[...prefix,'serve'],{env,stdio:['ignore','ignore','pipe']}),done=new Promise(r=>service.once('exit',r));let stderr='';service.stderr.on('data',d=>stderr+=d)
 const cli=async(...args)=>{const result=JSON.parse((await exec(command,[...prefix,...args,'--json'],{env,timeout:20000})).stdout);assert.ok(result.ok,result.error);return result.data}
 const until=async(fn)=>{for(let i=0;i<100;i++){const value=await fn();if(value)return value;await new Promise(r=>setTimeout(r,40))}throw new Error('Timed out: '+stderr)}

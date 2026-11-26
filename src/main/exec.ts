@@ -60,7 +60,7 @@ export function resolveBinary(name: string, override?: string): string {
 /** A local Manager employee can reach the host CLI from any nested workspace. */
 export function managerCliRoot(cwd?:string,workRoot?:string):string|undefined {
   if(cwd&&!workRoot)for(let folder=resolve(cwd);;folder=dirname(folder)){
-    if(basename(folder)==='Agents-Managers'&&existsSync(join(folder,'.agents-company-manager')))return folder
+    if(basename(folder)==='Agents-Managers'&&existsSync(join(folder,'.aexus-bot-manager')))return folder
     if(dirname(folder)===folder)break
   }
   return undefined
@@ -73,8 +73,8 @@ export function childEnv(cwd?: string,workRoot?:string): NodeJS.ProcessEnv {
   const codex=engineConfiguration('codex'),binary=codex.path??codex.managedPath
   const helpers=binary?[join(dirname(binary),'../path')].filter(dir=>existsSync(dir)):[]
   const missing = NODE_DIRS.filter((d) => existsSync(join(d, 'node')) && !parts.includes(d))
-  const manager=managerCliRoot(cwd,workRoot)&&cwd&&existsSync(join(cwd,'.agents-company','bin','agents'))?join(cwd,'.agents-company','bin'):undefined
+  const manager=managerCliRoot(cwd,workRoot)&&cwd&&existsSync(join(cwd,'.aexus-bot','bin','agents'))?join(cwd,'.aexus-bot','bin'):undefined
   const env={...process.env}
-  for(const key of ['AGENTS_WORKSPACE','AGENTS_TEAM_ROOT','AGENTS_COMPANY_PLUGIN_RPC','AGENTS_COMPANY_TOKEN','AGENTS_COMPANY_TOKEN_FILE','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT','AGENTS_COMPANY_URL','AGENTS_COMPANY_ALLOW_INSECURE','AGENTS_COMPANY_CLIENT'])delete env[key]
-  return { ...env, ...(workRoot&&cwd?{AGENTS_WORKSPACE:cwd}:{}), PATH: [...(workRoot&&cwd?[join(cwd,'.agents-company','bin')]:[]),...(manager?[manager]:[]),...helpers,...missing, ...parts].join(delimiter) }
+  for(const key of ['AGENTS_WORKSPACE','AGENTS_TEAM_ROOT','AEXUS_BOT_PLUGIN_RPC','AEXUS_BOT_TOKEN','AEXUS_BOT_TOKEN_FILE','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT','AEXUS_BOT_URL','AEXUS_BOT_ALLOW_INSECURE','AEXUS_BOT_CLIENT'])delete env[key]
+  return { ...env, ...(workRoot&&cwd?{AGENTS_WORKSPACE:cwd}:{}), PATH: [...(workRoot&&cwd?[join(cwd,'.aexus-bot','bin')]:[]),...(manager?[manager]:[]),...helpers,...missing, ...parts].join(delimiter) }
 }

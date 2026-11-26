@@ -1,11 +1,12 @@
 import { EventSummary } from '../../components/EventSummary';
+import { interfaceLanguage, useI18n } from '../../../i18n';
 import { eventDescription, eventPresenter } from '../../../../../shared/mission-notebook/scheduling/presentation';
 import { AppSelect } from '../../components/AppSelect';
 import { AppearanceTheme, recordAppearanceStyle } from '../../appearance';
 import { conditionalColor } from '../../../../../shared/mission-notebook/database/model';
 import { conditionalColorStyle } from '../conditionalColors';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Plus } from 'lucide-react';
+import { Check, Clock, Plus } from 'lucide-react';
 import type { DatabaseView, Page } from '../../../../../shared/mission-notebook/types';
 import { useWorkspace } from '../../store';
 import { IconButton, Popover } from '../../ui';
@@ -23,6 +24,7 @@ import {
 const pixelsPerMinute = 0.9,
   minimumEventHeight = 60,
   visibleAllDay = 3;
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 type Props = {
   now: Date;
   page: Page;
@@ -35,8 +37,9 @@ type Props = {
   complete?: (row: Page, done: boolean) => void;
 };
 export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, isDone, complete }: Props) {
+  useI18n();
   const theme = useContext(AppearanceTheme);
-  const { command, notify, workspace } = useWorkspace();
+  const { runCommand, notify, workspace } = useWorkspace();
   const [dropAt, setDropAt] = useState<{ date: string; minute: number } | null>(null);
   const [resize, setResize] = useState<{ id: string; end: number } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -73,11 +76,9 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
   const execute = (id: string, params: Record<string, unknown>) => {
     const row = rowFor(id);
     if (!row || grid.readonlyDates || row.locked || page.locked) return;
-    try {
-      command('record.schedule', { pageId: id, ...fields, ...params });
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
-    }
+    void runCommand('record.schedule', { pageId: id, ...fields, ...params }).catch((error) =>
+      notify(error instanceof Error ? error.message : String(error)),
+    );
   };
   const move = (id: string, timestamp: number) => {
     const row = rowFor(id);
@@ -161,14 +162,15 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
     document.addEventListener('pointercancel', finish);
   };
   return (
-    <section className="hourly-schedule" aria-label="小时计划">
+    <section className="hourly-schedule" aria-label={mt('Hourly schedule', '小时计划')}>
       <div className="hourly-toolbar">
         <span>
           <Clock size={14} />
-          双击新建 · 短事件放大显示，时长以标注为准 · 重叠日程可横向滚动
+          {mt('Double-click to create · Short events are enlarged; labels show actual duration · Scroll overlapping events horizontally',
+            '双击新建 · 短事件放大显示，时长以标注为准 · 重叠日程可横向滚动')}
         </span>
         <AppSelect
-          aria-label="时间表时区"
+          aria-label={mt('Schedule time zone', '时间表时区')}
           value={grid.timeZone}
           disabled={page.locked}
           onChange={(event) => updateView({ timeZone: event.target.value })}
@@ -202,11 +204,11 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                   >
                     {day.date.slice(5)}
                     <small>
-                      {['日', '一', '二', '三', '四', '五', '六'][new Date(day.date + 'T12:00').getDay()]}
+                      {mt('S,M,T,W,T,F,S', '日,一,二,三,四,五,六').split(',')[new Date(day.date + 'T12:00').getDay()]}
                     </small>
                   </button>
                   <IconButton
-                    label={`在 ${day.date} 添加小时计划`}
+                    label={mt(`Add an hourly plan on ${day.date}`, `在 ${day.date} 添加小时计划`)}
                     disabled={page.locked}
                     onClick={() => createAt(zonedDate(day.date + 'T09:00', grid.timeZone).epochMilliseconds)}
                   >
@@ -234,7 +236,7 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                     });
                   }}
                 >
-                  <small>全天{day.minutes !== 1440 ? ` · ${day.minutes / 60} 小时日` : ''}</small>
+                  <small>{mt('All day', '全天')}{day.minutes !== 1440 ? mt(` · ${day.minutes / 60}-hour day`, ` · ${day.minutes / 60} 小时日`) : ''}</small>
                   {day.allDay.slice(0, visibleAllDay).map((id) => {
                     const row = rowFor(id)!;
                     return (
@@ -267,7 +269,7 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                         setAllDayPanel({ date: day.date, x: rect.left, y: rect.bottom + 4 });
                       }}
                     >
-                      还有 {day.allDay.length - visibleAllDay} 项全天日程
+                      {mt(`${day.allDay.length - visibleAllDay} more all-day events`, `还有 ${day.allDay.length - visibleAllDay} 项全天日程`)}
                     </button>
                   )}
                 </div>
@@ -283,15 +285,14 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                     event.dataTransfer.types.includes('application/x-mini-row')
                   ) {
                     event.preventDefault();
+                    const offset = Number(event.dataTransfer.getData('application/x-mini-time-offset')) || 0;
+                    const timestamp = gridInstant(
+                      day,
+                      (event.clientY - event.currentTarget.getBoundingClientRect().top) / pixelsPerMinute,
+                    ) - offset;
                     setDropAt({
                       date: day.date,
-                      minute:
-                        (gridInstant(
-                          day,
-                          (event.clientY - event.currentTarget.getBoundingClientRect().top) / pixelsPerMinute,
-                        ) -
-                          day.startTimestamp) /
-                        60000,
+                      minute: (timestamp - day.startTimestamp) / 60000,
                     });
                   }
                 }}
@@ -358,7 +359,7 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                       ? '24:00'
                       : timeInZone(endTimestamp, grid.timeZone).slice(11, 16);
                   const label =
-                    startLabel + (event.hasEnd || resize?.id === event.id ? `–${endLabel}` : ' · 未设结束');
+                    startLabel + (event.hasEnd || resize?.id === event.id ? `–${endLabel}` : mt(' · no end', ' · 未设结束'));
                   const info = {
                     ...describe(row),
                     when: `${event.continuesBefore ? '← ' : ''}${label}${event.continuesAfter ? ' →' : ''}`,
@@ -371,8 +372,9 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                       key={event.id}
                       data-record-id={event.id}
                       data-time-event={event.id}
-                      aria-label={`${row.title || '无标题'} ${label}`}
-                      title={`${eventDescription(info)}\n⌥↑↓ 移动 15 分钟 · ⌥←→ 移动一天 · ⌥⇧↑↓ 调整时长`}
+                      aria-label={mt(`${row.title || 'Untitled'} ${label}`, `${row.title || '无标题'} ${label}`)}
+                      title={mt(`${eventDescription(info)}\n⌥↑↓ move 15 minutes · ⌥←→ move one day · ⌥⇧↑↓ adjust duration`,
+                        `${eventDescription(info)}\n⌥↑↓ 移动 15 分钟 · ⌥←→ 移动一天 · ⌥⇧↑↓ 调整时长`)}
                       style={{
                         ...recordAppearanceStyle(row, theme, workspace!.settings.appearance),
                         ...conditionalColorStyle(
@@ -432,13 +434,13 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                         }
                       }}
                     >
-                      <div className="hourly-event-label" style={{ top: allDayHeight + 40 }}>
+                      <div className={`hourly-event-label${complete ? ' has-complete' : ''}`} style={{ top: allDayHeight + 40 }}>
                         <EventSummary info={info} />
                         {complete && (
                           <input
                             className="hourly-complete"
                             type="checkbox"
-                            aria-label={`完成 ${row.title || '无标题'}`}
+                            aria-label={mt(`Mark ${row.title || 'Untitled'} as complete`, `完成 ${row.title || '无标题'}`)}
                             checked={isDone(row)}
                             disabled={page.locked || row.locked}
                             onClick={(event) => event.stopPropagation()}
@@ -449,7 +451,7 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                       {!event.continuesAfter && !grid.readonlyDates && !page.locked && !row.locked && (
                         <div
                           className="hourly-resize"
-                          aria-label={`调整 ${row.title || '无标题'} 的结束时间`}
+                          aria-label={mt(`Adjust the end time for ${row.title || 'Untitled'}`, `调整 ${row.title || '无标题'} 的结束时间`)}
                           onPointerDown={(pointer) => startResize(pointer, event, day.startTimestamp)}
                           onClick={(event) => event.stopPropagation()}
                         />
@@ -463,14 +465,15 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                     key={minute}
                     className="hourly-more-timed"
                     style={{ top: minute * pixelsPerMinute + 1, left: 'calc(75% + 7px)', width: 'calc(25% - 10px)' }}
-                    aria-label={`${day.date} ${timeInZone(day.startTimestamp + minute * 60000, grid.timeZone).slice(11, 16)} 附近还有 ${hidden.length} 项小时日程`}
+                    aria-label={mt(`${hidden.length} more hourly events near ${day.date} ${timeInZone(day.startTimestamp + minute * 60000, grid.timeZone).slice(11, 16)}`,
+                      `${day.date} ${timeInZone(day.startTimestamp + minute * 60000, grid.timeZone).slice(11, 16)} 附近还有 ${hidden.length} 项小时日程`)}
                     onDoubleClick={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       const rect = event.currentTarget.getBoundingClientRect();
                       setTimedPanel({ date: day.date, minute, ids: hidden.map((item) => item.id), x: rect.left, y: rect.bottom + 4 });
                     }}
                   >
-                    +{hidden.length} 项日程
+                    {mt(`+${hidden.length} events`, `+${hidden.length} 项日程`)}
                   </button>
                 ))}
                 {grid.now >= day.startTimestamp && grid.now < day.endTimestamp && (
@@ -494,11 +497,11 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
           {...allDayPanel}
           width={380}
           role="dialog"
-          label={`${allDayPanel.date} 的全天日程`}
+          label={mt(`All-day events for ${allDayPanel.date}`, `${allDayPanel.date} 的全天日程`)}
           onClose={() => setAllDayPanel(null)}
         >
           <div className="event-detail-list">
-            <header>{allDayPanel.date} · 全天日程</header>
+            <header>{allDayPanel.date} · {mt('All-day events', '全天日程')}</header>
             {grid.days
               .find((day) => day.date === allDayPanel.date)
               ?.allDay.map((id) => (
@@ -517,13 +520,16 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
       )}
       {timedPanel && <Popover
         x={timedPanel.x} y={timedPanel.y} width={380} role="dialog"
-        label={`${timedPanel.date} 的更多小时日程`} onClose={() => setTimedPanel(null)}
+        label={mt(`More hourly events for ${timedPanel.date}`, `${timedPanel.date} 的更多小时日程`)} onClose={() => setTimedPanel(null)}
       >
         <div className="event-detail-list">
-          <header>{timedPanel.date} · {timeInZone(
+          <header>{timedPanel.date} · {mt(`${timedPanel.ids.length} events near ${timeInZone(
             grid.days.find((day) => day.date === timedPanel.date)!.startTimestamp + timedPanel.minute * 60000,
             grid.timeZone,
-          ).slice(11, 16)} 附近的 {timedPanel.ids.length} 项日程</header>
+          ).slice(11, 16)}`, `${timeInZone(
+            grid.days.find((day) => day.date === timedPanel.date)!.startTimestamp + timedPanel.minute * 60000,
+            grid.timeZone,
+          ).slice(11, 16)} 附近的 ${timedPanel.ids.length} 项日程`)}</header>
           {timedPanel.ids.map((id) => (
             <button key={id} onClick={() => { setTimedPanel(null); openRow(id); }}>
               <EventSummary info={describe(rowFor(id)!)} detailed />
@@ -532,7 +538,7 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
         </div>
       </Popover>}
       {window.native?.printMode && <table className="hourly-print-agenda">
-        <caption>详细日程 · {grid.timeZone}</caption>
+        <caption>{mt('Detailed schedule', '详细日程')} · {grid.timeZone}</caption>
         {grid.days.map((day) => (
           <tbody key={day.date}>
             <tr>
@@ -540,10 +546,10 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
             </tr>
             {day.allDay.map((id) => (
               <tr key={id}>
-                <td>全天</td>
+                <td>{mt('All day', '全天')}</td>
                 <td>
-                  {isDone(rowFor(id)!) ? '✓ ' : ''}
-                  {rowFor(id)!.title || '无标题'}
+                  {isDone(rowFor(id)!) && <><Check size={11} aria-hidden="true" />{' '}</>}
+                  {rowFor(id)!.title || mt('Untitled', '无标题')}
                 </td>
               </tr>
             ))}
@@ -552,17 +558,17 @@ export function TimeGrid({ now, page, view, rows, openRow, addRow, updateView, i
                 <td>
                   {event.start.replace('T', ' ')}
                   <br />
-                  {event.hasEnd ? `→ ${event.end.replace('T', ' ')}` : '未设置结束时间'}
+                  {event.hasEnd ? `→ ${event.end.replace('T', ' ')}` : mt('No end time', '未设置结束时间')}
                 </td>
                 <td>
-                  {isDone(rowFor(event.id)!) ? '✓ ' : ''}
-                  {rowFor(event.id)!.title || '无标题'}
+                  {isDone(rowFor(event.id)!) && <><Check size={11} aria-hidden="true" />{' '}</>}
+                  {rowFor(event.id)!.title || mt('Untitled', '无标题')}
                 </td>
               </tr>
             ))}
             {!day.allDay.length && !day.events.length && (
               <tr>
-                <td colSpan={2}>暂无安排</td>
+                <td colSpan={2}>{mt('Nothing scheduled', '暂无安排')}</td>
               </tr>
             )}
           </tbody>

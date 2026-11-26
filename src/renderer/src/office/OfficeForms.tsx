@@ -19,6 +19,7 @@ import type { CloudHost } from '../../../shared/remote'
 import { useCatalog } from '../components/useCatalog'
 import { Mascot } from './Mascot'
 import { EngineMark } from '../components/EngineMark'
+import '../styles/creation-forms.css'
 
 export type EmployeeFields = Partial<StoredSession> & {
   title: string

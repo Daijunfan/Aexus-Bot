@@ -5,14 +5,14 @@ import {useConversationListMotion} from './useConversationListMotion'
 import {playMessageMotion} from './surfaceMotion'
 import '../styles/message-sorting.css'
 
-type Options={keys:string[];identity:string;axis:'x'|'y';disabled?:boolean;label:(key:string)=>string;save:(keys:string[])=>Promise<boolean>}
+type Options={keys:string[];identity:string;axis:'x'|'y';disabled?:boolean;animate?:boolean;label:(key:string)=>string;save:(keys:string[])=>Promise<boolean>}
 type Gesture={key:string;node:HTMLElement;pointer:number;touch:boolean;start:number;cross:number;at:number;crossAt:number;grab:number;active:boolean;initial:string[];order:string[];identity:string;save:Options['save'];stop:()=>void}
 /** One pointer interaction for tabs and rows. Only release commits; moves are local, animated previews. */
 export function useSortableList(options:Options){
  const latest=useRef(options);latest.current=options
  const [preview,setPreview]=useState<{identity:string;keys:string[]}|null>(null),[phase,setPhase]=useState<'idle'|'dragging'|'saving'>('idle'),[announcement,setAnnouncement]=useState('')
  const keys=preview?.identity===options.identity?orderedKeys(options.keys,preview.keys):options.keys
- const root=useConversationListMotion(keys.join('\n'),'data-sort-key'),gesture=useRef<Gesture|null>(null),blocked=useRef(false),suppressClick=useRef(false),mounted=useRef(true),landing=useRef<{node:HTMLElement;rect:DOMRect}|null>(null)
+ const root=useConversationListMotion(keys.join('\n'),'data-sort-key',options.animate??true,options.identity),gesture=useRef<Gesture|null>(null),blocked=useRef(false),suppressClick=useRef(false),mounted=useRef(true),landing=useRef<{node:HTMLElement;rect:DOMRect}|null>(null)
  const axis=options.axis,coordinate=(event:{clientX:number;clientY:number})=>axis==='x'?event.clientX:event.clientY,crossCoordinate=(event:{clientX:number;clientY:number})=>axis==='x'?event.clientY:event.clientX
  const announce=(key:string,order:string[])=>setAnnouncement(uiText('Moved {0} to position {1} of {2}',[latest.current.label(key),order.indexOf(key)+1,order.length]))
  const save=async(order:string[],identity:string,commit:Options['save'])=>{

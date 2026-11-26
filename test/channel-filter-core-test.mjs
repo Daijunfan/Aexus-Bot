@@ -206,7 +206,7 @@ try{
  assert.ok(youtubeFeed.posts.every(post=>!post.saved&&post.savedAt===undefined))
  assert.equal((await rpc('session.status')).filter(status=>status.busy).length,0)
  assert.deepEqual(await identity(),identitiesBefore)
- const disk=new DatabaseSync(path.join(f.env.AGENTS_COMPANY_HOME,'channels/channels.sqlite'),{readOnly:true})
+ const disk=new DatabaseSync(path.join(f.env.AEXUS_BOT_HOME,'channels/channels.sqlite'),{readOnly:true})
  try{
   for(const table of ['posts','media','channel_messages'])assert.equal(disk.prepare('SELECT COUNT(*) n FROM '+table).get().n,0)
   const row=disk.prepare('SELECT value FROM metadata WHERE key=?').get('source_order:'+telegramId)
@@ -216,7 +216,7 @@ try{
   assert.equal(order.id,telegramId);assert.equal(order.revision,written.revision);assert.deepEqual(order.sourceIds,reversed)
   assert.ok(!row.value.includes('OpenAI')&&!row.value.includes('金融')&&!row.value.includes('Actual summary'))
  }finally{disk.close()}
- assert.deepEqual(fs.readdirSync(path.join(f.env.AGENTS_COMPANY_HOME,'channels/media')),[])
+ assert.deepEqual(fs.readdirSync(path.join(f.env.AEXUS_BOT_HOME,'channels/media')),[])
  pass('Source ordering and reads leave no Mac body/media rows, favorites, user receipts, tasks or session changes; order is metadata only')
 
  await f.stop();await f.start()

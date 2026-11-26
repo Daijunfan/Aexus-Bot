@@ -20,8 +20,8 @@ export async function probeEngine(engine:EngineId,confirm:boolean,model?:string)
   const prompt='Reply with exactly OK. Do not use tools, inspect files, or perform any other task.'
   const args=engine==='codex'?['exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--json',...(selected?['--model',selected]:[]),prompt]:['--print','--output-format','json','--tools','','--setting-sources','user,project,local','--no-session-persistence',...(selected?['--model',selected]:[]),prompt]
   const env=engineProcessEnvironment(engine,{...childEnv(),...(engine==='claude'?claudeUserSettings().env:{})})
-  for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT'].includes(key))delete env[key]
-  env.AGENTS_COMPANY_HOME=path.join(cwd,'company')
+  for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT'].includes(key))delete env[key]
+  env.AEXUS_BOT_HOME=path.join(cwd,'company')
   const redact=(value:string)=>Object.entries(env).filter(([key,value])=>/key|token|password/i.test(key)&&typeof value==='string'&&value.length>8).reduce((text,[,secret])=>text.replaceAll(secret!,'[redacted]'),value)
   const started=Date.now()
   try{

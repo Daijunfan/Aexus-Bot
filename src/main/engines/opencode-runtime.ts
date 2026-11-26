@@ -52,10 +52,10 @@ export async function openNativeAcp(context:EngineStart){
  const tools=new Map<string,{name:string;input:unknown}>()
  const markRead=()=>{if(receiptTaskId&&!receiptRead&&state.running){receiptRead=true;host.emit('session:receipt',{sessionId,taskId:receiptTaskId,stage:'read'})}}
  const createClient=(mode=state.permissionMode)=>nativeAcpClient({engine,cwd,directory,employeeId:cardId,permissionMode:mode,onPermission:async request=>{
-  markRead();const tool=request.toolCall,coreTool=/agents_company_(documentation|api|discussion)/.test(tool.title??''),readOnly=['read','search','think'].includes(tool.kind??'')
+  markRead();const tool=request.toolCall,coreTool=/aexus_bot_(documentation|api|discussion)/.test(tool.title??''),readOnly=['read','search','think'].includes(tool.kind??'')
   let allow=false
   if(state.running&&!state.acknowledging){
-   if(coreTool)allow=!state.privateInitialization||/agents_company_documentation/.test(tool.title??'')
+   if(coreTool)allow=!state.privateInitialization||/aexus_bot_documentation/.test(tool.title??'')
    else if(!state.privateInitialization&&!(state.planMode&&!readOnly)&&!/^Task\b|^Agent\b/i.test(tool.title??'')){
     if(readOnly||state.permissionMode==='bypassPermissions'||state.permissionMode==='acceptEdits'&&tool.kind==='edit')allow=true
     else if(state.permissionMode!=='dontAsk')allow=(await approve(tool.title??engine+' tool',tool.rawInput??{},{signal:state.abort!.signal,toolUseID:tool.toolCallId,requestId:tool.toolCallId,title:tool.title}))?.behavior==='allow'
@@ -83,7 +83,7 @@ export async function openNativeAcp(context:EngineStart){
   // Antigravity 1.5.9 supports HTTP MCP through --process-per-session but omits mcpCapabilities.
   if(protocol.protocolVersion!==1||engine!=='antigravity'&&!protocol.agentCapabilities?.mcpCapabilities?.http)throw Error(engine+' requires ACP 1 with HTTP MCP support')
   const previous=(card?nativeSessionRefs(card):[]).reverse().find(ref=>ref.engine===engine&&ref.profile===directory)
-  settings=await client.call(previous?engine==='deepseek'||engine==='antigravity'?'session/resume':'session/load':'session/new',{...(previous?{sessionId:previous.id}:{}),cwd,mcpServers:[{type:'http',name:'agents-company',url:bridge.url,headers:[]}]})
+  settings=await client.call(previous?engine==='deepseek'||engine==='antigravity'?'session/resume':'session/load':'session/new',{...(previous?{sessionId:previous.id}:{}),cwd,mcpServers:[{type:'http',name:'aexus-bot',url:bridge.url,headers:[]}]})
   state.sessionId=previous?.id??settings.sessionId
   const configure=async(id:string,value:string)=>{const result=await client.call('session/set_config_option',{sessionId:state.sessionId,configId:id,value:id==='model'?modelValue(engine,settings,value):value});if(result.configOptions)settings={...settings,configOptions:result.configOptions}}
   if(state.model)await configure('model',state.model);state.model=nativeModel(engine,option(settings,'model')?.currentValue)??state.model
@@ -116,7 +116,7 @@ export async function openNativeAcp(context:EngineStart){
     if(engine!=='deepseek')return
     if(state.running)throw Error('Wait for the current task before changing DeepSeek permissions')
     await client.call('session/close',{sessionId:state.sessionId});await client.close();client=createClient(mode)
-    await client.call('initialize',initialize);settings=await client.call('session/resume',{sessionId:state.sessionId,cwd,mcpServers:[{type:'http',name:'agents-company',url:bridge.url,headers:[]}]})
+    await client.call('initialize',initialize);settings=await client.call('session/resume',{sessionId:state.sessionId,cwd,mcpServers:[{type:'http',name:'aexus-bot',url:bridge.url,headers:[]}]})
     if(state.model)await configure('model',state.model);if(state.effort)await setEffort(state.effort)
     host.rememberMeta(sessionId,{models:acpModels(engine,settings)})
    },

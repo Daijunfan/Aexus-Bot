@@ -7,8 +7,8 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
 
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const application=await profileApplication(),f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/private-storage-decoupling');fs.mkdirSync(out,{recursive:true})
+const application=await profileApplication(),f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/private-storage-decoupling');fs.mkdirSync(out,{recursive:true})
 const rpc=async(cmd,args={},token=null)=>{const res=await f.request(token,cmd,args);assert.ok(res.ok,cmd+' failed: '+(res.error??'unknown'));return res.data}
 const upload=async(conversation,name,bytes,scope)=>{
  const begin=await rpc('messenger.upload-begin',{conversation,name,bytes:bytes.length,...(scope?{scope}:{})})
@@ -33,7 +33,7 @@ try{
  assert.ok(shotPath.startsWith('@direct-upload/'),shotPath)
  assert.ok(notesPath.startsWith('@direct-upload/'),notesPath)
  assert.equal(fs.existsSync(path.join(a.cwd,'.agents-attachments')),false,'private upload must not touch cwd/.agents-attachments')
- assert.ok(fs.readdirSync(path.join(f.env.AGENTS_COMPANY_HOME,'direct','uploads',a.id)).length===2)
+ assert.ok(fs.readdirSync(path.join(f.env.AEXUS_BOT_HOME,'direct','uploads',a.id)).length===2)
 
  // Work upload (scope:'work') continues staging into cwd/.agents-attachments for Team workbench.
  const workStage=await upload('employee:'+a.id,'work-spec.txt',Buffer.from('Team spec'),'work')
@@ -85,7 +85,7 @@ try{
  page=await context.newPage();page.setDefaultTimeout(15000)
  const errors=[];page.on('pageerror',err=>errors.push(err.message))
  await page.goto('http://127.0.0.1:'+port)
- await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim())
+ await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim())
  await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
  await expect(page.locator('.message-view')).toBeVisible()
 

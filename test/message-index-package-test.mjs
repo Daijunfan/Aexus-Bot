@@ -9,7 +9,7 @@ import {spawn} from 'node:child_process'
 const require=createRequire(import.meta.url),root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-index-package-')),stage=path.join(temp,'source'),archive=path.join(temp,'app.asar'),home=path.join(temp,'state'),output=path.join(root,'artifacts/slimming-complete')
 let child
 try{
- fs.mkdirSync(stage);fs.writeFileSync(path.join(stage,'package.json'),JSON.stringify({name:'agents-company',version:'0.0.0-fixture',main:'main.cjs'}))
+ fs.mkdirSync(stage);fs.writeFileSync(path.join(stage,'package.json'),JSON.stringify({name:'aexus-bot',version:'0.0.0-fixture',main:'main.cjs'}))
  const bundle=await build({entryPoints:{'message-index-client':path.join(root,'src/main/message-index-client.ts'),'message-index-worker':path.join(root,'src/main/message-index-worker.ts')},outdir:path.join(stage,'out/main'),bundle:true,platform:'node',format:'cjs',packages:'external',logLevel:'silent',metafile:true})
  assert.ok(Object.keys(bundle.metafile.inputs).every(file=>!file.includes('api-registry')&&!file.includes('node_modules/')),'The query worker must not load command metadata or UI/parser dependencies')
  fs.writeFileSync(path.join(stage,'main.cjs'),`
@@ -17,7 +17,7 @@ try{
  app.setPath('userData',process.env.AC_PACKAGE_USER_DATA);
  app.whenReady().then(async()=>{
   const {queryMessageIndex,closeMessageIndex}=require('./out/main/message-index-client.js');
-  const home=process.env.AGENTS_COMPANY_HOME;fs.mkdirSync(home,{recursive:true});const file=path.join(home,'history.json');
+  const home=process.env.AEXUS_BOT_HOME;fs.mkdirSync(home,{recursive:true});const file=path.join(home,'history.json');
   fs.writeFileSync(file,JSON.stringify([{id:'hello',role:'assistant',createdAt:3,blocks:[{kind:'text',text:'Package search 汉字 needle'},{kind:'thinking',text:'PRIVATE_PACKAGE_SECRET'}]}]));
   const source={id:'employee:packaged',version:'package-1',read:()=>JSON.parse(fs.readFileSync(file)).map(item=>({id:item.id,conversation:'employee:packaged',role:'assistant',author:'Packaged',images:[],createdAt:item.createdAt,text:item.blocks.filter(block=>block.kind==='text').map(block=>block.text).join('\\n')}))};
   const options={query:'汉字 needle',limit:20,offset:0,filter:'all',author:'all'};
@@ -27,7 +27,7 @@ try{
  }).catch(error=>{console.error(error.stack);app.exit(1)});
  `)
  await require('@electron/asar').createPackage(stage,archive)
- const env={...process.env,AGENTS_COMPANY_HOME:home,AC_PACKAGE_USER_DATA:path.join(temp,'electron-profile')};delete env.ELECTRON_RUN_AS_NODE;delete env.AGENTS_COMPANY_PACKAGE_ROOT
+ const env={...process.env,AEXUS_BOT_HOME:home,AC_PACKAGE_USER_DATA:path.join(temp,'electron-profile')};delete env.ELECTRON_RUN_AS_NODE;delete env.AEXUS_BOT_PACKAGE_ROOT
  child=spawn(require('electron'),[archive],{env,stdio:['ignore','pipe','pipe']});let log='';child.stdout.on('data',data=>log+=data);child.stderr.on('data',data=>log+=data)
  const timer=setTimeout(()=>child.kill('SIGTERM'),30000),status=await new Promise(resolve=>child.once('close',resolve));clearTimeout(timer)
  fs.mkdirSync(output,{recursive:true});fs.writeFileSync(path.join(output,'index-package.log'),log)

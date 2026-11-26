@@ -7,11 +7,11 @@ import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {build} from 'esbuild'
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-source-avatar-')),entry=path.join(temp,'avatars.cjs'),require=createRequire(import.meta.url),before=process.env.AGENTS_COMPANY_HOME
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-source-avatar-')),entry=path.join(temp,'avatars.cjs'),require=createRequire(import.meta.url),before=process.env.AEXUS_BOT_HOME
+process.env.AEXUS_BOT_HOME=path.join(temp,'state');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core
 const load=()=>{delete require.cache[require.resolve(entry)];return require(entry)}
-const diskSourceAvatars=()=>{const database=new DatabaseSync(path.join(process.env.AGENTS_COMPANY_HOME,'channels','channels.sqlite'));try{return Number(database.prepare('SELECT COUNT(*) AS count FROM source_avatars').get().count)}finally{database.close()}}
+const diskSourceAvatars=()=>{const database=new DatabaseSync(path.join(process.env.AEXUS_BOT_HOME,'channels','channels.sqlite'));try{return Number(database.prepare('SELECT COUNT(*) AS count FROM source_avatars').get().count)}finally{database.close()}}
 try{
  await build({stdin:{contents:"export * from './src/main/channel-avatars';export {one,run,closeChannelStore} from './src/main/channel-store';export {pruneChannelNews} from './src/main/channels'",resolveDir:root},outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  core=load();const now=Date.now(),png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
@@ -39,4 +39,4 @@ try{
  core.run('DELETE FROM sources WHERE id=?','source');assert.equal(core.one('SELECT * FROM source_avatars WHERE source_id=?','source'),undefined);assert.throws(()=>core.readSourceAvatar('source'),error=>error.code==='SOURCE_AVATAR_NOT_FOUND')
  core.closeChannelStore();core=load();assert.equal(core.sourceAvatar('source'),undefined);assert.equal(diskSourceAvatars(),0,'disk SQLite never stores source_avatars')
  console.log('PASS independent source avatar: RAM-only identity, validated original bytes, cross-restart non-persistence, collector re-put recovery, atomic replacement, retained through news cleanup/unfollow, source deletion cleanup, disk database never stores source_avatars')
-}finally{core?.closeChannelStore();if(before===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=before;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{core?.closeChannelStore();if(before===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=before;fs.rmSync(temp,{recursive:true,force:true})}

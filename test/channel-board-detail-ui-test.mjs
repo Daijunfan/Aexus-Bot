@@ -10,18 +10,18 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),web=process.argv.includes('--web'),probeOnly=process.argv.includes('--probe-close')
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/channel-board-detail-2026-11-06/'+(web?'web':'desktop')),errors=[],checks=[]
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/channel-board-detail-2026-11-06/'+(web?'web':'desktop')),errors=[],checks=[]
 fs.mkdirSync(out,{recursive:true})
 const listener=net.createServer();await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=listener.address().port;await new Promise(resolve=>listener.close(resolve))
 let fixture,app,browser,page
 try{
- fixture=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ fixture=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  if(web){
   browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1450,height:960}})
-  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(fixture.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
  }else{
-  await fixture.stop();const env={...fixture.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1450',AGENTS_COMPANY_HEIGHT:'960'};delete env.ELECTRON_RUN_AS_NODE
-  const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()
+  await fixture.stop();const env={...fixture.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1450',AEXUS_BOT_HEIGHT:'960'};delete env.ELECTRON_RUN_AS_NODE
+  const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()
  }
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.agent-board').waitFor()
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
@@ -75,6 +75,6 @@ try{
   }
  }
  assert.deepEqual(errors,[]);if(app)assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(window=>!window.isVisible())))
- fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,application:process.env.AGENTS_COMPANY_TEST_APP||'source',mode:web?'web':'desktop',checks,errors,modelCalls:0,productionDataUsed:false},null,2));for(const check of checks)console.log('PASS '+check)
+ fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,application:process.env.AEXUS_BOT_TEST_APP||'source',mode:web?'web':'desktop',checks,errors,modelCalls:0,productionDataUsed:false},null,2));for(const check of checks)console.log('PASS '+check)
 }catch(error){await page?.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({error:error.message,errors},null,2));throw error}
 finally{await app?.close();await browser?.close();await fixture?.close()}

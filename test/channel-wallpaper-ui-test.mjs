@@ -8,8 +8,8 @@ const require=createRequire(import.meta.url),{_electron:electron,expect}=require
 const f=await fixtureCore(),output=path.join(f.root,'artifacts/channel-restoration/wallpaper')
 fs.mkdirSync(output,{recursive:true})
 await f.stop()
-const env={...f.env,AGENTS_COMPANY_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[f.root],env})
+const env={...f.env,AEXUS_BOT_HIDDEN:'1'};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[f.root],env})
 const page=await app.firstWindow(),errors=[]
 page.on('pageerror',e=>errors.push(e.message))
 try{

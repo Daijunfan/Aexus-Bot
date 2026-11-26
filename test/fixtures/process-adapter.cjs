@@ -9,7 +9,7 @@ if(!path.resolve(saved).startsWith(path.resolve(dir)+path.sep)&&!(process.env.AC
 if(fs.existsSync(saved)){try{sid=JSON.parse(fs.readFileSync(saved)).id}catch{}}
 const send=value=>process.stdout.write(JSON.stringify(value)+'\n'),result=(r,data)=>send(acp?{jsonrpc:'2.0',id:r.id,result:data}:{id:r.id,type:'response',command:r.type,success:true,data})
 const update=value=>send({jsonrpc:'2.0',method:'session/update',params:{sessionId:sid,update:value}})
-const control=process.env.AC_INIT_FIXTURE,employee=process.env.AGENTS_COMPANY_EMPLOYEE
+const control=process.env.AC_INIT_FIXTURE,employee=process.env.AEXUS_BOT_EMPLOYEE
 const note=(kind,value)=>{if(control&&employee)fs.writeFileSync(path.join(control,employee+'-'+kind+'.json'),JSON.stringify(value))}
 async function companyMcp(name,input,callId){
  const descriptor=mcpServers.find(server=>server.name==='tunnel');if(!descriptor)throw Error('Native Cline received no discussion MCP descriptor')
@@ -22,9 +22,9 @@ async function companyMcp(name,input,callId){
 async function nativeTool(name,input,callId='fixture-tool-'+crypto.randomUUID()){
    let result
    if(acp)update({sessionUpdate:'tool_call',toolCallId:callId,title:'tunnel__'+name,kind:'other',status:'pending',rawInput:input});else send({type:'tool_execution_start',toolCallId:callId,toolName:name,args:input})
-   if(acp){const allowed=await new Promise(resolve=>{permission={id:callId+'-permit',discussionPermission:true,receive:resolve};send({jsonrpc:'2.0',id:permission.id,method:'session/request_permission',params:{sessionId:sid,toolCall:{toolCallId:callId,title:'tunnel__'+name,kind:'other',rawInput:input},options:[{optionId:'allow_once',kind:'allow_once'},{optionId:'reject_once',kind:'reject_once'}]}})});note(name==='agents_company_documentation'?'documentation-permission':'discussion-permission',{allowed});if(!allowed)throw Error('Native discussion tool was denied');result=await companyMcp(name,input,callId)}
-   else{const allowed=await new Promise(resolve=>{permission={id:callId+'-permit',discussionPermission:true,receive:resolve};send({type:'extension_ui_request',id:permission.id,method:'confirm',title:'Aexus tool permission',message:JSON.stringify({toolName:name,toolCallId:callId,input})})});note(name==='agents_company_documentation'?'documentation-permission':'discussion-permission',{allowed});if(!allowed)throw Error('Native discussion tool was denied');result=await new Promise(resolve=>{permission={id:callId,discussion:true,receive:resolve};send({type:'extension_ui_request',id:callId,method:'input',title:name==='agents_company_documentation'?'Aexus documentation':'Aexus discussion',placeholder:JSON.stringify({toolCallId:callId,input})})})}
-   note(name==='agents_company_documentation'?'documentation-tool':'discussion-tool',{input,result,callId,at:Date.now()})
+   if(acp){const allowed=await new Promise(resolve=>{permission={id:callId+'-permit',discussionPermission:true,receive:resolve};send({jsonrpc:'2.0',id:permission.id,method:'session/request_permission',params:{sessionId:sid,toolCall:{toolCallId:callId,title:'tunnel__'+name,kind:'other',rawInput:input},options:[{optionId:'allow_once',kind:'allow_once'},{optionId:'reject_once',kind:'reject_once'}]}})});note(name==='aexus_bot_documentation'?'documentation-permission':'discussion-permission',{allowed});if(!allowed)throw Error('Native discussion tool was denied');result=await companyMcp(name,input,callId)}
+   else{const allowed=await new Promise(resolve=>{permission={id:callId+'-permit',discussionPermission:true,receive:resolve};send({type:'extension_ui_request',id:permission.id,method:'confirm',title:'Aexus tool permission',message:JSON.stringify({toolName:name,toolCallId:callId,input})})});note(name==='aexus_bot_documentation'?'documentation-permission':'discussion-permission',{allowed});if(!allowed)throw Error('Native discussion tool was denied');result=await new Promise(resolve=>{permission={id:callId,discussion:true,receive:resolve};send({type:'extension_ui_request',id:callId,method:'input',title:name==='aexus_bot_documentation'?'Aexus documentation':'Aexus discussion',placeholder:JSON.stringify({toolCallId:callId,input})})})}
+   note(name==='aexus_bot_documentation'?'documentation-tool':'discussion-tool',{input,result,callId,at:Date.now()})
    if(acp)update({sessionUpdate:'tool_call_update',toolCallId:callId,title:'tunnel__'+name,status:result.error||result.result?.isError?'failed':'completed',rawOutput:JSON.stringify(result)});else send({type:'tool_execution_end',toolCallId:callId,toolName:name,result,isError:!!result.isError})
  return result
 }
@@ -33,7 +33,7 @@ async function initialize(request){
  while(current===request&&!fs.existsSync(file('.release'))&&!fs.existsSync(path.join(control,'release-all')))await new Promise(resolve=>setTimeout(resolve,20))
  if(current!==request)return
  try{const operations=fs.existsSync(file('.init-skip-docs'))?[]:fs.existsSync(file('.init-identity-only'))?['identity']:['identity','index'],results={}
-  for(const operation of operations){const reply=await nativeTool('agents_company_documentation',{operation});if(reply.error||reply.isError||reply.result?.isError)throw Error(reply.error?.message??reply.error??reply.result?.content?.[0]?.text??'Documentation tool failed');results[operation]=acp?JSON.parse(reply.result.content.find(item=>item.type==='text').text):reply.result}
+  for(const operation of operations){const reply=await nativeTool('aexus_bot_documentation',{operation});if(reply.error||reply.isError||reply.result?.isError)throw Error(reply.error?.message??reply.error??reply.result?.content?.[0]?.text??'Documentation tool failed');results[operation]=acp?JSON.parse(reply.result.content.find(item=>item.type==='text').text):reply.result}
   note('read',{operations,identity:results.identity,index:results.index,bytes:operations.map(operation=>JSON.stringify(results[operation]).length)});finish(fs.existsSync(file('.bad-ok'))?'NOT_READY':'OK',false,fs.existsSync(file('.fail'))?'fixture initialization failure':undefined)
  }catch(error){if(current===request)finish('',false,error.message)}
 }
@@ -46,7 +46,7 @@ async function finishAck(text){
   const explicit=fs.existsSync(file('.ack-tool.json')),raw=fs.existsSync(file('.ack-output.txt'))
   if(explicit){
    const input={conversationType:ackPolicy.conversationType,conversationId:ackPolicy.conversationId,messageId:ackPolicy.messageId,text:null,...(explicit?JSON.parse(fs.readFileSync(file('.ack-tool.json'),'utf8')):{})},callId='fixture-discussion-'+crypto.randomUUID()
-   await nativeTool('agents_company_discussion_post',input,callId)
+   await nativeTool('aexus_bot_discussion_post',input,callId)
   }
   if(current!==request)return
   if(fs.existsSync(file('.ack-thinking.txt'))){const thinking=fs.readFileSync(file('.ack-thinking.txt'),'utf8');if(acp)update({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:thinking}});else send({type:'message_update',assistantMessageEvent:{type:'thinking_delta',contentIndex:0,delta:thinking}})}
@@ -75,8 +75,8 @@ async function prompt(r,text){
   return
  }
  const post=control&&employee?workPostArgs(text,control,employee):undefined
- if(post)try{const result=await nativeTool('agents_company_discussion_post',post);note('work-publication',{input:post,result});if(result.error||result.result?.isError||result.isError)throw Error('Publication failed')}catch(error){finish('',false,error.message);return}
- if(acp&&text.includes('[agents-company-image:')){
+ if(post)try{const result=await nativeTool('aexus_bot_discussion_post',post);note('work-publication',{input:post,result});if(result.error||result.result?.isError||result.isError)throw Error('Publication failed')}catch(error){finish('',false,error.message);return}
+ if(acp&&text.includes('[aexus-bot-image:')){
   // Load the real TypeScript module through the same bundling boundary as Core.
   const compiled=path.join(dir,'fixture-cline-compat.cjs'),sdk=require.resolve('@anthropic-ai/claude-agent-sdk')
   if(!fs.existsSync(compiled))require('esbuild').buildSync({entryPoints:[path.join(__dirname,'../../src/main/engines/cline-compat.ts')],outfile:compiled,bundle:true,platform:'node',format:'cjs',alias:{'@anthropic-ai/claude-agent-sdk':sdk},external:[sdk,'electron'],logLevel:'silent'})

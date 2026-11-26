@@ -67,7 +67,7 @@ if projects.is_dir():
    if isinstance(entries,list):
     kept=[entry for entry in entries if entry.get('sessionId')!=session]
     if len(kept)!=len(entries):
-     value['entries']=kept;temp=index.with_name(index.name+'.agents-company-tmp')
+     value['entries']=kept;temp=index.with_name(index.name+'.aexus-bot-tmp')
      temp.write_text(json.dumps(value,indent=2)+'\\n');os.replace(temp,index);count+=1
 history=root/'history.jsonl'
 if history.is_file() and not history.is_symlink():
@@ -77,7 +77,7 @@ if history.is_file() and not history.is_symlink():
   except ValueError:return True
  remaining=[line for line in lines if keep(line)]
  if len(remaining)!=len(lines):
-  temp=history.with_name(history.name+'.agents-company-tmp')
+  temp=history.with_name(history.name+'.aexus-bot-tmp')
   temp.write_text(''.join(remaining),encoding='utf-8');os.replace(temp,history);count+=1
 print(json.dumps({'deleted':count}))
 """

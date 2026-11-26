@@ -10,39 +10,439 @@ import type {Item,MessageReply,OutboundReceipt} from '../shared/types'
 import type {PrincipalRef} from '../shared/management'
 import type {MessageQuote} from '../shared/message-quotes'
 import {validateApiArguments} from './api-contract'
-import {atomicJson,readJson} from './atomic-file'
+import {
+ atomicWriteSerializedJson,
+ clearBackgroundSync,
+ invalidateCachedJsonFile,
+ isKnownValidJsonVersion,
+ markValidJsonVersion,
+ readJson,
+ recordValidatedJsonWrite,
+ registerFlushHook,
+ scheduleBackgroundSync,
+} from './atomic-file'
 import {authorize,callerEmployee,isAppAdministrator,requestContext} from './authorization'
-import {readStore} from './store'
+import {readStoreReadOnly} from './store'
 import {employeeWorkspace,executionEmployee} from './workspaces'
 import {workspaceFiles,workspacePath} from './files'
-import {remoteFiles} from './tunnel'
-import {fileVersion,ReadCache} from './read-cache'
+import {remoteFiles,closeRemote} from './tunnel'
+import {fileVersion} from './read-cache'
 import {SingleFlight} from './single-flight'
 import type {FileEndpoint} from './transfers'
 
 type AttachmentSource=FileEndpoint&{bytes:number;modifiedAt:number;binding?:string}
 type Entry=DirectEntry&{sources?:Record<string,AttachmentSource>}
 type State={version:1;revision:number;readSequence:number;entries:Entry[]}
-const directory=path.join(APP_HOME,'direct'),mediaDirectory=(employee:string)=>path.join(directory,'media',employee),uploadsDirectory=(employee:string)=>path.join(directory,'uploads',employee),boot=randomUUID(),pending=new SingleFlight<Entry>(),cache=new ReadCache<State>(64,16*1024*1024)
+const directory=path.join(APP_HOME,'direct'),mediaDirectory=(employee:string)=>path.join(directory,'media',employee),uploadsDirectory=(employee:string)=>path.join(directory,'uploads',employee),boot=randomUUID(),pending=new SingleFlight<Entry>()
+export const directDirectory=directory
 export const directMediaRoot=(employee:string)=>mediaDirectory(employee)
 let emit:(employee:string)=>void=()=>{},published:(employee:string,reference:DirectReplyReference)=>void=()=>{},acknowledged:(employee:string,reference:DirectReplyReference)=>void=()=>{},cleared:(employee:string)=>void=()=>{}
 export function setDirectEmitter(handler:typeof emit){emit=handler}
 export function setDirectReplyHandlers(posted:typeof published,read:typeof acknowledged){published=posted;acknowledged=read}
 export function setDirectClearHandler(handler:typeof cleared){cleared=handler}
 const file=(employee:string)=>path.join(directory,employee+'.json')
-export const directVersion=(employee:string)=>fileVersion(file(employee))
-const state=(employee:string)=>cache.get(employee,directVersion(employee),()=>readJson<State>(file(employee),()=>({version:1,revision:0,readSequence:0,entries:[]}),value=>(value as State)?.version===1&&Array.isArray((value as State)?.entries)),value=>Buffer.byteLength(JSON.stringify(value)))
-function save(employee:string,value:State){value.revision++;atomicJson(file(employee),value,true);emit(employee)}
-function card(employee:string){const value=readStore().sessions.find(c=>c.id===employee&&!c.deleting);if(!value)throw Error('Unknown employee conversation');return value}
+const isDirectState=(value:unknown):boolean=>(value as State)?.version===1&&Array.isArray((value as State)?.entries)
+const emptyDirectState=():State=>({version:1,revision:0,readSequence:0,entries:[]})
+
+type DirectStateRecord={
+ state:State
+ dirty:boolean
+ diskVer:string
+ memRevision:number
+ generation:number
+}
+const DIRECT_COALESCE_MS=16
+const directRecords=new Map<string,DirectStateRecord>()
+const directGenerations=new Map<string,number>()
+const lastDeletedDirectGen=new Map<string,number>()
+const pendingDirectTimers=new Map<string,ReturnType<typeof setTimeout>>()
+const inFlightDirectWrites=new Map<string,Promise<void>>()
+let nextDirectMemRevision=0
+
+function bumpDirectGeneration(employee:string):number{
+ const next=(directGenerations.get(employee)??0)+1
+ directGenerations.set(employee,next)
+ return next
+}
+function currentDirectGeneration(employee:string):number{
+ return directGenerations.get(employee)??0
+}
+function isDirectDeleted(employee:string):boolean{
+ const delGen=lastDeletedDirectGen.get(employee)
+ return delGen!==undefined&&delGen===currentDirectGeneration(employee)
+}
+function wasDirectDeletedSince(employee:string,gen:number):boolean{
+ return (lastDeletedDirectGen.get(employee)??0)>gen
+}
+function cancelDirectTimer(employee:string):void{
+ const timer=pendingDirectTimers.get(employee)
+ if(timer){clearTimeout(timer);pendingDirectTimers.delete(employee)}
+}
+function pruneCleanDirectRecords():void{
+ if(directRecords.size<=64)return
+ for(const [emp,rec] of directRecords){
+  if(directRecords.size<=48)break
+  if(rec.dirty||pendingDirectTimers.has(emp)||inFlightDirectWrites.has(emp))continue
+  directRecords.delete(emp)
+ }
+}
+
+export function cancelDirectPersist(employee:string):number{
+ cancelDirectTimer(employee)
+ clearBackgroundSync(file(employee))
+ directRecords.delete(employee)
+ return bumpDirectGeneration(employee)
+}
+
+export function deleteDirectFileSafe(employee:string):void{
+ cancelDirectTimer(employee)
+ const target=file(employee),old=`${target}.previous`
+ invalidateCachedJsonFile(target)
+ directRecords.delete(employee)
+ directoryStatsCache.clear()
+ const gen=bumpDirectGeneration(employee)
+ lastDeletedDirectGen.set(employee,gen)
+ fs.rmSync(target,{force:true})
+ fs.rmSync(old,{force:true})
+ const inflight=inFlightDirectWrites.get(employee)
+ if(inflight){
+  const cleanup=inflight
+   .catch(()=>{})
+   .then(async()=>{
+    if(isDirectDeleted(employee)){
+     invalidateCachedJsonFile(target)
+     await fs.promises.rm(target,{force:true}).catch(()=>{})
+     await fs.promises.rm(old,{force:true}).catch(()=>{})
+    }
+   })
+   .finally(()=>{if(inFlightDirectWrites.get(employee)===cleanup)inFlightDirectWrites.delete(employee)})
+  inFlightDirectWrites.set(employee,cleanup)
+ }
+ emit(employee)
+}
+
+export function reviveDirectCache(employee:string):number{
+ cancelDirectTimer(employee)
+ const target=file(employee)
+ invalidateCachedJsonFile(target)
+ directRecords.delete(employee)
+ directoryStatsCache.clear()
+ lastDeletedDirectGen.delete(employee)
+ return bumpDirectGeneration(employee)
+}
+
+export function restoreDirectFileFromDisk(employee:string):State{
+ const gen=reviveDirectCache(employee)
+ const target=file(employee)
+ const curVer=fileVersion(target)
+ const loaded=readJson<State>(target,emptyDirectState,isDirectState)
+ if(curVer!=='missing'){
+  directRecords.set(employee,{
+   state:loaded,
+   dirty:false,
+   diskVer:curVer,
+   memRevision:++nextDirectMemRevision,
+   generation:gen,
+  })
+  pruneCleanDirectRecords()
+ }
+ emit(employee)
+ return loaded
+}
+
+export function invalidateDirectConversationCache(employee?:string):void{
+ directoryStatsCache.clear()
+ if(employee){
+  if(fs.existsSync(file(employee))){
+   restoreDirectFileFromDisk(employee)
+  }else{
+   reviveDirectCache(employee)
+   emit(employee)
+  }
+  return
+ }
+ const targets=new Set<string>([
+  ...directRecords.keys(),
+  ...lastDeletedDirectGen.keys(),
+  ...pendingDirectTimers.keys(),
+ ])
+ try{
+  if(fs.existsSync(directory)){
+   for(const name of fs.readdirSync(directory)){
+    const m=/^([a-z0-9_-]+)\.json$/i.exec(name)
+    if(m)targets.add(m[1])
+   }
+  }
+ }catch{}
+ for(const emp of targets){
+  if(fs.existsSync(file(emp))){
+   restoreDirectFileFromDisk(emp)
+  }else{
+   reviveDirectCache(emp)
+   emit(emp)
+  }
+ }
+}
+
+function writeDirectSync(employee:string,value:State):void{
+ cancelDirectTimer(employee)
+ const gen=bumpDirectGeneration(employee)
+ lastDeletedDirectGen.delete(employee)
+ const target=file(employee)
+ const contents=JSON.stringify(value)+'\n'
+ const newVer=atomicWriteSerializedJson(target,contents,true,'background')
+ directRecords.delete(employee)
+ directRecords.set(employee,{
+  state:value,
+  dirty:false,
+  diskVer:newVer,
+  memRevision:++nextDirectMemRevision,
+  generation:gen,
+ })
+ pruneCleanDirectRecords()
+}
+
+async function runSingleAsyncDirectWritePass(employee:string):Promise<boolean>{
+ if(isDirectDeleted(employee))return false
+ const rec=directRecords.get(employee)
+ if(!rec||!rec.dirty)return false
+ const targetRev=rec.memRevision
+ const gen=rec.generation
+ if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+  return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+ }
+ const target=file(employee)
+ fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700})
+ // Deferred JSON.stringify: executed once per coalesced window rather than per synchronous save() call!
+ const contents=JSON.stringify(rec.state)+'\n'
+ const temp=`${target}.${randomUUID()}.tmp`
+ const old=`${target}.previous`
+ const oldTemp=`${old}.${randomUUID()}.tmp`
+ try{
+  if(fs.existsSync(target)&&fs.lstatSync(target).isSymbolicLink())throw Error('Refusing a state-file symlink')
+  if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+   return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+  }
+  await fs.promises.writeFile(temp,contents,{encoding:'utf8',mode:0o600,flag:'wx'})
+  if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+   return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+  }
+  if(fs.existsSync(target)){
+   const oldVer=fileVersion(target)
+   let validPrev=isKnownValidJsonVersion(target,oldVer)
+   if(!validPrev&&oldVer!=='missing'){
+    try{const cur=await fs.promises.readFile(target,'utf8');JSON.parse(cur);markValidJsonVersion(target,oldVer);validPrev=true}catch{validPrev=false}
+   }
+   if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+    return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+   }
+   if(validPrev){
+    try{await fs.promises.link(target,oldTemp)}catch{await fs.promises.copyFile(target,oldTemp,fs.constants.COPYFILE_EXCL)}
+    if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+     if(isDirectDeleted(employee))await fs.promises.rm(old,{force:true}).catch(()=>{})
+     return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+    }
+    await fs.promises.rename(oldTemp,old)
+    if(isDirectDeleted(employee)){
+     invalidateCachedJsonFile(target)
+     await fs.promises.rm(target,{force:true}).catch(()=>{})
+     await fs.promises.rm(old,{force:true}).catch(()=>{})
+     return false
+    }
+   }
+  }
+  if(gen!==currentDirectGeneration(employee)||isDirectDeleted(employee)){
+   return !isDirectDeleted(employee)&&Boolean(directRecords.get(employee)?.dirty)&&!pendingDirectTimers.has(employee)
+  }
+  await fs.promises.rename(temp,target)
+  if(isDirectDeleted(employee)){
+   invalidateCachedJsonFile(target)
+   await fs.promises.rm(target,{force:true}).catch(()=>{})
+   await fs.promises.rm(old,{force:true}).catch(()=>{})
+   return false
+  }
+  if(gen!==currentDirectGeneration(employee)){
+   const latestAfterRace=directRecords.get(employee)
+   if(wasDirectDeletedSince(employee,gen)&&(!latestAfterRace||latestAfterRace.dirty)){
+    invalidateCachedJsonFile(target)
+    await fs.promises.rm(target,{force:true}).catch(()=>{})
+    await fs.promises.rm(old,{force:true}).catch(()=>{})
+   }
+   if(latestAfterRace){
+    if(latestAfterRace.dirty)return !pendingDirectTimers.has(employee)
+    if(fileVersion(target)!==latestAfterRace.diskVer){
+     latestAfterRace.dirty=true
+     return true
+    }
+   }
+   return false
+  }
+  scheduleBackgroundSync(target)
+  const newVer=fileVersion(target)
+  recordValidatedJsonWrite(target,newVer,contents)
+  const latest=directRecords.get(employee)
+  if(latest&&currentDirectGeneration(employee)===gen&&!isDirectDeleted(employee)){
+   latest.diskVer=newVer
+   if(latest.memRevision===targetRev){
+    latest.dirty=false
+   }else if(latest.dirty&&!pendingDirectTimers.has(employee)){
+    return true
+   }
+  }
+  return false
+ }catch(error){
+  console.error('[Direct history async save]',employee,(error as Error).message)
+  return false
+ }finally{
+  await fs.promises.rm(temp,{force:true}).catch(()=>{})
+  await fs.promises.rm(oldTemp,{force:true}).catch(()=>{})
+ }
+}
+
+async function performAsyncDirectWrite(employee:string):Promise<void>{
+ while(await runSingleAsyncDirectWritePass(employee)){}
+}
+
+function enqueueAsyncDirectWrite(employee:string):Promise<void>{
+ const prior=inFlightDirectWrites.get(employee)??Promise.resolve()
+ const run=prior
+  .catch(()=>{})
+  .then(()=>performAsyncDirectWrite(employee))
+  .finally(()=>{if(inFlightDirectWrites.get(employee)===run)inFlightDirectWrites.delete(employee)})
+ inFlightDirectWrites.set(employee,run)
+ return run
+}
+
+function scheduleDirectWriteTimer(employee:string,delayMs=DIRECT_COALESCE_MS):void{
+ if(pendingDirectTimers.has(employee))return
+ const timer=setTimeout(()=>{
+  pendingDirectTimers.delete(employee)
+  enqueueAsyncDirectWrite(employee)
+ },delayMs)
+ timer.unref?.()
+ pendingDirectTimers.set(employee,timer)
+}
+
+export function flushDirectIfNotInFlight(employee:string):void{
+ if(inFlightDirectWrites.has(employee)||isDirectDeleted(employee))return
+ cancelDirectTimer(employee)
+ const rec=directRecords.get(employee)
+ if(rec?.dirty)writeDirectSync(employee,rec.state)
+}
+
+export function flushDirectMessagesSync(targetEmployee?:string):void{
+ if(targetEmployee){
+  cancelDirectTimer(targetEmployee)
+  if(isDirectDeleted(targetEmployee))return
+  const rec=directRecords.get(targetEmployee)
+  if(rec?.dirty)writeDirectSync(targetEmployee,rec.state)
+  return
+ }
+ for(const emp of [...pendingDirectTimers.keys()])cancelDirectTimer(emp)
+ for(const [emp,rec] of [...directRecords.entries()]){
+  if(rec.dirty&&!isDirectDeleted(emp))writeDirectSync(emp,rec.state)
+ }
+}
+
+export async function flushAllPendingDirectMessages():Promise<void>{
+ while(true){
+  for(const emp of [...pendingDirectTimers.keys()]){
+   cancelDirectTimer(emp)
+   if(!isDirectDeleted(emp)&&directRecords.get(emp)?.dirty){
+    enqueueAsyncDirectWrite(emp)
+   }
+  }
+  for(const [emp,rec] of [...directRecords.entries()]){
+   if(rec.dirty&&!isDirectDeleted(emp)&&!inFlightDirectWrites.has(emp)){
+    enqueueAsyncDirectWrite(emp)
+   }
+  }
+  if(inFlightDirectWrites.size===0&&pendingDirectTimers.size===0)break
+  await Promise.allSettled([...inFlightDirectWrites.values()])
+ }
+}
+
+export const flushDirectMessages=flushAllPendingDirectMessages
+registerFlushHook(()=>flushDirectMessagesSync())
+
+export const directVersion=(employee:string):string=>{
+ const target=file(employee)
+ if(isDirectDeleted(employee)){
+  if(inFlightDirectWrites.has(employee))return 'deleted'
+  if(fileVersion(target)==='missing')return 'missing'
+  reviveDirectCache(employee)
+ }
+ const rec=directRecords.get(employee)
+ if(rec){
+  if(rec.dirty)return `mem:${employee}:${rec.memRevision}`
+  const curVer=fileVersion(target)
+  if(curVer===rec.diskVer)return curVer
+  directRecords.delete(employee)
+  return curVer
+ }
+ return fileVersion(target)
+}
+
+const state=(employee:string):State=>{
+ const target=file(employee)
+ if(isDirectDeleted(employee)){
+  if(inFlightDirectWrites.has(employee))return emptyDirectState()
+  if(fileVersion(target)==='missing')return emptyDirectState()
+  reviveDirectCache(employee)
+ }
+ const rec=directRecords.get(employee)
+ if(rec){
+  if(rec.dirty)return rec.state
+  const curVer=fileVersion(target)
+  if(curVer===rec.diskVer)return rec.state
+  directRecords.delete(employee)
+ }
+ const curVer=fileVersion(target)
+ const loaded=readJson<State>(target,emptyDirectState,isDirectState)
+ if(curVer!=='missing'&&!isDirectDeleted(employee)){
+  directRecords.set(employee,{
+   state:loaded,
+   dirty:false,
+   diskVer:curVer,
+   memRevision:++nextDirectMemRevision,
+   generation:currentDirectGeneration(employee),
+  })
+  pruneCleanDirectRecords()
+ }
+ return loaded
+}
+
+function save(employee:string,value:State,mode:'coalesced'|'sync'|boolean|'background'='coalesced'){
+ value.revision++
+ if(mode==='sync'||mode===true){
+  writeDirectSync(employee,value)
+  emit(employee)
+  return
+ }
+ const gen=bumpDirectGeneration(employee)
+ const prev=directRecords.get(employee)
+ directRecords.delete(employee)
+ directRecords.set(employee,{
+  state:value,
+  dirty:true,
+  diskVer:prev?.diskVer??'missing',
+  memRevision:++nextDirectMemRevision,
+  generation:gen,
+ })
+ pruneCleanDirectRecords()
+ scheduleDirectWriteTimer(employee,DIRECT_COALESCE_MS)
+ emit(employee)
+}
+function card(employee:string){const value=readStoreReadOnly().sessions.find(c=>c.id===employee&&!c.deleting);if(!value)throw Error('Unknown employee conversation');return value}
 function readable(employee:string){card(employee);authorize('session.transcript',{employee},employee)}
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export const directSendKey=(value:string)=>'direct:'+hash(value)
 const sameAuthor=(a:PrincipalRef,b:PrincipalRef)=>a.kind===b.kind&&(a.kind==='operator'||b.kind==='agent'&&a.employeeId===b.employeeId)
-const binding=(employee:string)=>{const c=executionEmployee(readStore(),card(employee));return JSON.stringify([c.cwd,c.remote??null])}
+const binding=(employee:string)=>{const c=executionEmployee(readStoreReadOnly(),card(employee));return JSON.stringify([c.cwd,c.remote??null])}
 const effectiveDeliveryState=(entry:Entry)=>entry.delivery?(entry.delivery.boot!==boot&&['preparing','queued'].includes(entry.delivery.state)?'interrupted':entry.delivery.state):undefined
 const isUnsentDirectEntry=(entry:Entry)=>{const s=effectiveDeliveryState(entry);return s==='preparing'||s==='queued'||s==='interrupted'}
 const body=(entry:Entry):Item=>{
- const images=entry.attachments.filter(attachment=>attachment.kind==='image'),media={images:images.map(attachment=>attachment.path),imageNames:images.length?Object.fromEntries(images.map(attachment=>[attachment.path,attachment.name])):undefined,files:entry.attachments.filter(attachment=>attachment.kind==='file')}
+ const images=entry.attachments.filter(attachment=>attachment.kind==='image'),media={images:images.map(attachment=>attachment.path),imageNames:images.length?Object.fromEntries(images.map(attachment=>[attachment.path,attachment.name])):undefined,files:entry.attachments.filter(attachment=>attachment.kind==='file'),...(entry.visualCards?.length?{visualCards:entry.visualCards}:{})}
  const deliveryState=effectiveDeliveryState(entry)
  return entry.author.kind==='operator'||entry.delivery
  ?{role:'user',id:entry.id,directSequence:entry.sequence,createdAt:entry.createdAt,author:entry.author,text:entry.text,...media,reply:entry.reply,outbound:entry.outbound,delivery:entry.delivery?{state:deliveryState!,error:entry.delivery.error}:undefined}
@@ -56,7 +456,18 @@ export function directPublishedEntry(employee:string,id:string){
  return {id:entry.id,sequence:entry.sequence,createdAt:entry.createdAt,author:entry.author,text:entry.text,attachments:entry.attachments,reply:entry.reply}
 }
 export function directSummary(employee:string){
- const value=state(employee),incoming=[...value.entries].reverse().find(e=>!e.delivery&&e.author.kind==='agent'),preview=messagePreview(value.entries.filter(e=>!isUnsentDirectEntry(e)).map(body))
+ const value=state(employee)
+ let incoming:Entry|undefined,preview:ReturnType<typeof messagePreview>|undefined
+ for(let i=value.entries.length-1;i>=0;i--){
+  const entry=value.entries[i]
+  if(!incoming&&!entry.delivery&&entry.author.kind==='agent')incoming=entry
+  if(!preview&&!isUnsentDirectEntry(entry)){
+   const candidate=messagePreview([body(entry)])
+   if(candidate.hasMessages)preview=candidate
+  }
+  if(incoming&&preview)break
+ }
+ preview??={text:'',role:null,updatedAt:null,hasMessages:false}
  return {...preview,unread:!!incoming&&incoming.sequence>value.readSequence,latestIncoming:incoming?{messageId:incoming.id,sequence:incoming.sequence}:undefined,readSequence:value.readSequence,revision:value.revision}
 }
 export function directHistory(args:{employee:string;limit?:number;before?:number;around?:string}):DirectHistory{
@@ -64,7 +475,9 @@ export function directHistory(args:{employee:string;limit?:number;before?:number
  if(!Number.isInteger(limit)||limit<1||limit>500)throw Error('limit must be 1..500')
  let entries=value.entries.filter(e=>args.before===undefined||e.sequence<args.before)
  if(args.around){const index=entries.findIndex(e=>e.id===args.around);if(index<0)throw Error('Private message is unavailable');const start=Math.max(0,index-Math.floor(limit/2));entries=entries.slice(start,start+limit)}else entries=entries.slice(-limit)
- return {items:entries.map(body),revision:value.revision,latestIncoming:directSummary(args.employee).latestIncoming,readSequence:value.readSequence,nextBefore:entries.length&&value.entries[0].sequence<entries[0].sequence?entries[0].sequence:null}
+ let latestIncoming:{messageId:string;sequence:number}|undefined
+ for(let i=value.entries.length-1;i>=0;i--){const entry=value.entries[i];if(!entry.delivery&&entry.author.kind==='agent'){latestIncoming={messageId:entry.id,sequence:entry.sequence};break}}
+ return {items:entries.map(body),revision:value.revision,latestIncoming,readSequence:value.readSequence,nextBefore:entries.length&&value.entries[0].sequence<entries[0].sequence?entries[0].sequence:null,hasNewer:entries.length>0&&value.entries[value.entries.length-1].sequence>entries[entries.length-1].sequence}
 }
 export function directReply(employee:string,id:string,quote?:MessageQuote):MessageReply{
  readable(employee);const entry=state(employee).entries.find(e=>e.id===id),reply=entry&&messageReply(body(entry),quote)
@@ -135,6 +548,7 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
  const sources:Record<string,AttachmentSource>={},result:MessageAttachment[]=[]
  let stampBinding:string|undefined
  const folder=path.join(mediaDirectory(employee),id)
+ try{
  for(const [value,kind]of [...photos.map(p=>[p,'image'] as const),...docs.map(p=>[p,'file'] as const)]){
   requestContext().signal?.throwIfAborted();readable(employee)
   const fileUuid=randomUUID()
@@ -164,7 +578,7 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
    }
    continue
   }
-  const c=executionEmployee(readStore(),card(employee)),root=employeeWorkspace(readStore(),c.cwd,c.id)
+  const roStore=readStoreReadOnly(),c=executionEmployee(roStore,card(employee)),root=employeeWorkspace(roStore,c.cwd,c.id)
   if(stampBinding===undefined)stampBinding=binding(employee)
   const request=(operation:string)=>c.remote?remoteFiles('direct-post-'+id,c.remote,operation,{path:value}):Promise.resolve(workspaceFiles(root,operation,{path:value}))
   const info=await request('copy-info');if(!info.exists||!info.regular||info.symlink)throw Error('Only existing regular files can be sent')
@@ -176,6 +590,9 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
  }
  if(stampBinding!==undefined&&binding(employee)!==stampBinding)throw Error('Employee workspace changed while sending')
  return {attachments:result,sources}
+ }finally{
+  closeRemote('direct-post-'+id)
+ }
 }
 async function append(employee:string,args:Record<string,any>,author:PrincipalRef,incoming:boolean){
  readable(employee);const text=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId
@@ -201,6 +618,91 @@ export async function postDirectMessage(args:Record<string,any>){
  const entry=await append(principal.employeeId,args,principal,false);return {sent:true,id:entry.id,sequence:entry.sequence,conversation:'employee:'+principal.employeeId,createdAt:entry.createdAt,attachments:entry.attachments}
 }
 export function linkDirectQuestion(employee:string,messageId:string,questionId:string){const value=state(employee),entry=value.entries.find(entry=>entry.id===messageId);if(!entry)throw Error('Question publication is unavailable');entry.questionId=questionId;save(employee,value)}
+export async function publishDirectVisual(
+ employee:string,
+ options:{
+  text?:string
+  pngBuffers?:Array<{name:string;buffer:Buffer;mimeType?:string}>
+  visualCards?:import('../shared/visual-cards').MessageVisualCard[]
+  clientMessageId?:string
+ },
+){
+ card(employee)
+ const principal=requestContext().principal
+ const admin=isAppAdministrator(principal)
+ if(principal.kind==='agent'&&!admin&&principal.employeeId!==employee)throw Error('Employees may only publish visual cards to their own private conversation')
+ readable(employee)
+ const text=(options.text??'').trim()
+ const cards=options.visualCards??[]
+ const pngs=options.pngBuffers??[]
+ if(!text&&!cards.length&&!pngs.length)throw Error('Provide text, image or visual card content')
+ const key=options.clientMessageId??('visual_'+randomUUID())
+ const existing=state(employee).entries.find(e=>sameAuthor(e.author,principal)&&e.clientMessageId===key)
+ if(existing)return {sent:true,id:existing.id,sequence:existing.sequence,conversation:'employee:'+employee,createdAt:existing.createdAt,attachments:existing.attachments,visualCards:existing.visualCards??[]}
+ const id='dm_'+randomUUID()
+ const folder=path.join(mediaDirectory(employee),id)
+ const storedAttachments:MessageAttachment[]=[]
+ const sources:Record<string,AttachmentSource>={}
+ try{
+  if(pngs.length){
+   fs.mkdirSync(folder,{recursive:true,mode:0o700})
+   for(const [index,item] of pngs.entries()){
+    const fileUuid=randomUUID()+'.png'
+    const target=path.join(folder,fileUuid)
+    await fs.promises.writeFile(target,item.buffer,{mode:0o600})
+    const stat=workspaceFiles(folder,'copy-info',{path:fileUuid})
+    const ref=DIRECT_ATTACHMENT_PREFIX+id+'/'+fileUuid
+    const safeName=(item.name||`snapshot-${index+1}.png`).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g,'_')
+    const descriptor={...attachmentInfo(safeName,stat,'image',item.mimeType??'image/png'),path:ref}
+    storedAttachments.push(descriptor)
+    sources[ref]={root:folder,path:fileUuid,name:descriptor.name,bytes:Number(stat.bytes),modifiedAt:Number(stat.modifiedAt)}
+   }
+  }
+  const value=state(employee)
+  const resolvedCards=cards.map(c=>({
+   ...c,
+   images:c.images?.map((img,idx)=>img.path||!storedAttachments[idx]?img:{...img,path:storedAttachments[idx].path}),
+  }))
+  const fingerprint=hash([text,storedAttachments.map(a=>a.path),resolvedCards.map(c=>c.id)])
+  const entry:Entry={
+   id,
+   sequence:(value.entries.at(-1)?.sequence??0)+1,
+   createdAt:Date.now(),
+   author:principal,
+   text,
+   attachments:storedAttachments,
+   sources,
+   ...(resolvedCards.length?{visualCards:resolvedCards}:{}),
+   clientMessageId:key,
+   fingerprint,
+  }
+  value.entries.push(entry)
+  save(employee,value)
+  if(principal.kind==='agent')published(employee,{messageId:entry.id,sequence:entry.sequence})
+  return {sent:true,id:entry.id,sequence:entry.sequence,conversation:'employee:'+employee,createdAt:entry.createdAt,attachments:entry.attachments,visualCards:entry.visualCards??[]}
+ }catch(error){
+  fs.rmSync(folder,{recursive:true,force:true})
+  throw error
+ }
+}
+export function updateDirectVisualCard(
+ employee:string,
+ messageId:string,
+ cardId:string,
+ patch:(card:import('../shared/visual-cards').MessageVisualCard)=>import('../shared/visual-cards').MessageVisualCard,
+){
+ const value=state(employee)
+ const entry=value.entries.find(e=>e.id===messageId)
+ if(!entry?.visualCards?.length)return false
+ let changed=false
+ entry.visualCards=entry.visualCards.map(c=>{
+  if(c.id!==cardId)return c
+  changed=true
+  return patch(c)
+ })
+ if(changed)save(employee,value)
+ return changed
+}
 export async function prepareDirectInput(employee:string,args:Record<string,any>){if(!isAppAdministrator())throw Error('Only the user or Secretary may send private user input');return append(employee,args,requestContext().principal,true)}
 export function updateDirectInput(employee:string,id:string,patch:Partial<DirectEntry>){const value=state(employee),index=value.entries.findIndex(e=>e.id===id&&e.delivery);if(index<0)return;value.entries[index]={...value.entries[index],...patch};save(employee,value)}
 export function dispatchDirectInput(employee:string,id:string,taskId:string){
@@ -227,27 +729,68 @@ export function recordDirectReceipt(employee:string,taskId:string,stage:'deliver
 }
 export function advanceDirectRead(employee:string,reference:DirectReplyReference){
  const value=state(employee),entry=value.entries.find(e=>e.id===reference.messageId&&e.sequence===reference.sequence&&!e.delivery&&e.author.kind==='agent'&&e.author.employeeId===employee)
- if(!entry)return false;if(value.readSequence<entry.sequence){value.readSequence=entry.sequence;save(employee,value)}return true
+ if(!entry)return false;if(value.readSequence<entry.sequence){value.readSequence=entry.sequence;save(employee,value,'background')}return true
 }
 export function acknowledgeDirect(args:{employee:string;messageId:string}){
  if(!isAppAdministrator())throw Error('Only the user or Secretary may acknowledge private messages');readable(args.employee)
  const entry=state(args.employee).entries.find(e=>e.id===args.messageId&&!e.delivery&&e.author.kind==='agent');if(!entry)throw Error('Incoming private message is unavailable')
  const reference={messageId:entry.id,sequence:entry.sequence};advanceDirectRead(args.employee,reference);acknowledged(args.employee,reference);return {acknowledged:true,...reference}
 }
+function resolveDirectAttachmentSource(employee:string,reference:string,source:AttachmentSource):AttachmentSource{
+ if(source.remote)return source
+ if(fs.existsSync(path.join(source.root,source.path)))return source
+ if(reference.startsWith(DIRECT_ATTACHMENT_PREFIX)){
+  const rest=reference.slice(DIRECT_ATTACHMENT_PREFIX.length),slash=rest.indexOf('/')
+  const dmId=slash>0?rest.slice(0,slash):''
+  if(dmId&&!dmId.includes('..')&&!dmId.includes('/')&&!dmId.includes('\\')){
+   const canonicalRoot=path.join(mediaDirectory(employee),dmId)
+   if(fs.existsSync(path.join(canonicalRoot,source.path)))return {...source,root:canonicalRoot}
+  }
+ }
+ const normalized=source.root.replaceAll('\\','/'),marker='/direct/media/'+employee+'/'
+ const idx=normalized.lastIndexOf(marker)
+ if(idx>=0){
+  const dmTail=normalized.slice(idx+marker.length)
+  if(dmTail&&!dmTail.includes('..')){
+   const rebasedRoot=path.join(mediaDirectory(employee),dmTail)
+   if(fs.existsSync(path.join(rebasedRoot,source.path)))return {...source,root:rebasedRoot}
+  }
+ }
+ return source
+}
+const normalizeBindingHome=(value:string)=>{
+ try{
+  const parsed=JSON.parse(value)
+  if(!Array.isArray(parsed)||parsed.length!==2)return value
+  const [cwd,remote]=parsed
+  if(!remote||typeof remote!=='object')return value
+  const nextRemote={...remote as Record<string,unknown>}
+  for(const key of ['identityFile','knownHosts','sshConfig']){
+   const v=nextRemote[key]
+   if(typeof v==='string'){
+    const norm=v.replaceAll('\\','/'),idx=norm.indexOf('/cloud-hosts/ssh/')
+    if(idx>=0)nextRemote[key]=path.join(APP_HOME,norm.slice(idx+1))
+   }
+  }
+  return JSON.stringify([cwd,nextRemote])
+ }catch{return value}
+}
+const sameBinding=(actual:string,expected:string)=>actual===expected||normalizeBindingHome(actual)===normalizeBindingHome(expected)
 export function directFileEndpoint(employee:string,reference:string):FileEndpoint{
- readable(employee);const source=state(employee).entries.flatMap(e=>Object.entries(e.sources??{})).find(([key])=>key===reference)?.[1]
- if(!source)throw Error('Only published private attachments are readable')
+ readable(employee);const rawSource=state(employee).entries.flatMap(e=>Object.entries(e.sources??{})).find(([key])=>key===reference)?.[1]
+ if(!rawSource)throw Error('Only published private attachments are readable')
+ const source=resolveDirectAttachmentSource(employee,reference,rawSource)
  const context=requestContext()
  return {...source,validate:async()=>{
-  authorize('session.transcript',{employee},employee,context);if(source.binding&&binding(employee)!==source.binding)throw Error('The attachment’s execution host or workspace changed')
+  authorize('session.transcript',{employee},employee,context);if(source.binding&&!sameBinding(binding(employee),source.binding))throw Error('The attachment’s execution host or workspace changed')
   const info=source.remote?await remoteFiles('direct-file-'+employee,source.remote,'copy-info',{path:source.path}):workspaceFiles(source.root,'copy-info',{path:source.path})
-  if(!info.regular||info.bytes!==source.bytes||info.modifiedAt!==source.modifiedAt)throw Error('Published attachment is unavailable or changed; ask the sender to publish it again')
+  if(!info.regular||info.bytes!==source.bytes||Math.abs(Number(info.modifiedAt)-Number(source.modifiedAt))>2)throw Error('Published attachment is unavailable or changed; ask the sender to publish it again')
  }}
 }
 
 const attachmentHashId=(value:string)=>'attachment:'+createHash('sha256').update(value).digest('hex').slice(0,32)
 const entryRole=(entry:Entry):'user'|'assistant'=>entry.author.kind==='operator'||!!entry.delivery?'user':'assistant'
-const sourceAvailable=(entry:Entry,reference:string)=>{const source=entry.sources?.[reference];if(!source)return false;return source.remote?true:fs.existsSync(path.join(source.root,source.path))}
+const sourceAvailable=(entry:Entry,reference:string)=>{const rawSource=entry.sources?.[reference];if(!rawSource)return false;if(rawSource.remote)return true;const emp=entry.author.kind==='agent'?entry.author.employeeId:undefined;const resolved=emp?resolveDirectAttachmentSource(emp,reference,rawSource):rawSource;if(fs.existsSync(path.join(resolved.root,resolved.path)))return true;if(reference.startsWith(DIRECT_ATTACHMENT_PREFIX)){const rest=reference.slice(DIRECT_ATTACHMENT_PREFIX.length),slash=rest.indexOf('/'),dmId=slash>0?rest.slice(0,slash):'';const normalized=rawSource.root.replaceAll('\\','/'),m=normalized.match(/\/direct\/media\/([^/]+)\//);if(dmId&&m?.[1]){const alt=path.join(mediaDirectory(m[1]),dmId,rawSource.path);if(fs.existsSync(alt))return true}}return false}
 function resolveTargetEmployee(employee?:unknown){
  if(typeof employee==='string'&&employee.trim())return employee.trim()
  const caller=callerEmployee(requestContext().principal);if(caller)return caller.id
@@ -265,6 +808,36 @@ function directoryStats(root:string):{files:number;bytes:number}{
   }
  }
  walk(root);return {files,bytes}
+}
+type DirectoryStats={mtimeMs:number;files:number;bytes:number}
+const directoryStatsCache=new Map<string,DirectoryStats>()
+const yieldEventLoop=()=>new Promise<void>(resolve=>setImmediate(resolve))
+/** Non-blocking walk with a per-directory memo keyed by the directory's own mtime. */
+async function directoryStatsAsync(root:string):Promise<{files:number;bytes:number}>{
+ let processed=0
+ const visit=async(current:string):Promise<{files:number;bytes:number}>=>{
+  let stat:fs.Stats
+  try{stat=await fs.promises.stat(current)}catch{directoryStatsCache.delete(current);return {files:0,bytes:0}}
+  if(!stat.isDirectory()){directoryStatsCache.delete(current);return {files:0,bytes:0}}
+  const cached=directoryStatsCache.get(current)
+  if(cached&&cached.mtimeMs===stat.mtimeMs)return {files:cached.files,bytes:cached.bytes}
+  let files=0,bytes=0,entries:fs.Dirent[]=[]
+  try{entries=await fs.promises.readdir(current,{withFileTypes:true})}catch{directoryStatsCache.set(current,{mtimeMs:stat.mtimeMs,files:0,bytes:0});return {files:0,bytes:0}}
+  for(const entry of entries){
+   if(entry.isSymbolicLink())continue
+   const full=path.join(current,entry.name)
+   if(entry.isDirectory()){const child=await visit(full);files+=child.files;bytes+=child.bytes}
+   else if(entry.isFile()){
+    try{const info=await fs.promises.lstat(full);files++;bytes+=info.size}catch{/* Ignore transient files. */}
+   }
+   if(++processed%50===0)await yieldEventLoop()
+  }
+  const result={files,bytes}
+  if(directoryStatsCache.size>20000)directoryStatsCache.clear()
+  directoryStatsCache.set(current,{mtimeMs:stat.mtimeMs,...result})
+  return result
+ }
+ return visit(root)
 }
 export function directFiles(args:Record<string,any>):DirectFilePage{
  validateApiArguments('direct.files',args)
@@ -312,6 +885,38 @@ export function directStorage(args:Record<string,any>):DirectStorageInfo{
  const fileCount=value.entries.reduce((n,entry)=>n+entry.attachments.filter(att=>sourceAvailable(entry,att.path)).length,0)
  return {employee,conversation:'employee:'+employee,storageLocation:'mac-local',workspaceDecoupled:true,messageCount:value.entries.length,fileCount,mediaBytes:media.bytes,uploadStagingBytes:uploads.bytes,ledgerBytes,totalBytes:media.bytes+uploads.bytes+ledgerBytes,revision:value.revision}
 }
+async function countAvailableSourcesAsync(entries:Entry[]):Promise<number>{
+ const localPaths:string[]=[]
+ let remoteCount=0
+ for(const entry of entries){
+  for(const att of entry.attachments){
+   const source=entry.sources?.[att.path]
+   if(!source)continue
+   if(source.remote)remoteCount++
+   else localPaths.push(path.join(source.root,source.path))
+  }
+ }
+ if(!localPaths.length)return remoteCount
+ const checked=new Map<string,boolean>()
+ const unique=[...new Set(localPaths)]
+ for(let i=0;i<unique.length;i+=32){
+  const batch=unique.slice(i,i+32)
+  const results=await Promise.all(batch.map(p=>fs.promises.access(p).then(()=>true,()=>false)))
+  for(let j=0;j<batch.length;j++)checked.set(batch[j],results[j])
+ }
+ let localCount=0
+ for(const p of localPaths)if(checked.get(p))localCount++
+ return remoteCount+localCount
+}
+/** Async twin of directStorage for callers that must never block the Core thread. */
+export async function directStorageAsync(args:{employee:string}):Promise<DirectStorageInfo>{
+ validateApiArguments('direct.storage',args)
+ const employee=resolveTargetEmployee(args.employee);readable(employee)
+ const value=state(employee),ledger=file(employee)
+ const [media,uploads,ledgerStat,fileCount]=await Promise.all([directoryStatsAsync(mediaDirectory(employee)),directoryStatsAsync(uploadsDirectory(employee)),fs.promises.lstat(ledger).catch(()=>undefined),countAvailableSourcesAsync(value.entries)])
+ const ledgerBytes=ledgerStat?.size??0
+ return {employee,conversation:'employee:'+employee,storageLocation:'mac-local',workspaceDecoupled:true,messageCount:value.entries.length,fileCount,mediaBytes:media.bytes,uploadStagingBytes:uploads.bytes,ledgerBytes,totalBytes:media.bytes+uploads.bytes+ledgerBytes,revision:value.revision}
+}
 export function directClear(args:Record<string,any>):DirectClearResult{
  if(!isAppAdministrator())throw Error('Only the user or Secretary may clear private chat history')
  validateApiArguments('direct.clear',args)
@@ -325,7 +930,7 @@ export function directClear(args:Record<string,any>):DirectClearResult{
  if(scope==='all'){
   removedMessages=value.entries.length
   value.entries=[];value.readSequence=0
-  save(employee,value);cleared(employee)
+  save(employee,value,'sync');cleared(employee)
  }else{
   const beforeCount=value.entries.length
   const next:Entry[]=[]
@@ -336,7 +941,7 @@ export function directClear(args:Record<string,any>):DirectClearResult{
   }
   removedMessages=beforeCount-next.length
   value.entries=next
-  if(removedFiles>0||removedMessages>0)save(employee,value)
+  if(removedFiles>0||removedMessages>0)save(employee,value,'sync')
  }
  const ledgerAfter=fs.existsSync(ledger)?fs.lstatSync(ledger).size:0
  return {cleared:true,employee,scope,removedMessages,removedFiles,freedBytes:mediaBefore.bytes+uploadsBefore.bytes+Math.max(0,ledgerBefore-ledgerAfter),workspaceUntouched:true}

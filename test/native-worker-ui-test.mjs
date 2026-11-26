@@ -10,9 +10,9 @@ import {desktopExecutable} from './fixtures/desktop-app.mjs'
 const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aexus-native-ui-'))),control=path.join(temp,'fixture'),capture=path.join(temp,'capture.jsonl')
 fs.mkdirSync(control);fs.writeFileSync(path.join(control,'release-all'),'')
 const fixture=path.join(root,'test/fixtures/native-worker.cjs');fs.chmodSync(fixture,0o755)
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_HIDDEN:'1',CODEX_BIN:fixture,CLAUDE_BIN:fixture,CLINE_BIN:fixture,PI_BIN:fixture,CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control,NATIVE_WORKER_CAPTURE:capture}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_URL','AGENTS_COMPANY_PORT','AGENTS_COMPANY_CLIENT'].includes(key))delete env[key]
-const application=process.env.AGENTS_COMPANY_TEST_APP,out=process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/native-workers-ui')
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_HIDDEN:'1',CODEX_BIN:fixture,CLAUDE_BIN:fixture,CLINE_BIN:fixture,PI_BIN:fixture,CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control,NATIVE_WORKER_CAPTURE:capture}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_SOCKET','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_URL','AEXUS_BOT_PORT','AEXUS_BOT_CLIENT'].includes(key))delete env[key]
+const application=process.env.AEXUS_BOT_TEST_APP,out=process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/native-workers-ui')
 fs.mkdirSync(out,{recursive:true})
 const app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env}),page=await app.firstWindow(),errors=[],checks=[]
 page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000)

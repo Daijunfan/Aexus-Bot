@@ -147,7 +147,7 @@ UI draft and offers an explicit reload. Engine kind itself is fixed after config
 ## Ownership and routing
 
 - Core persists subscriptions, routes, read IDs and explicit saves under
-  `AGENTS_COMPANY_HOME/channels`. Unsaved content and original author images are
+  `AEXUS_BOT_HOME/channels`. Unsaved content and original author images are
   held in Mac memory and the Linux server only. An archive `read-mark` writes the
   Mac read IDs and forces a new summary/broadcast only after Core confirms the
   read-mark is persisted; it does not attach an older in-flight summary, and a
@@ -283,6 +283,7 @@ Message action rails stay within their message and follow the visible reading ar
 Downloads contain `story.md` and original local images in a self-contained `.tar.gz`.
 Web clients use the authenticated download endpoint; desktop clients use the native
 save dialog. Export staging files expire after one hour, independently of saved news.
+For in-app Library management, `channel.download` (`agents channel download POST_ID [--media MEDIA_ID | --file FILE_ID | --mode all|media|article]`) saves the post Markdown, published images and/or cloud documents directly into that channel's shared folder (`channel:<channelId>` under `Chats & Channels` in Library), preserving existing files without overwrite.
 
 ## Verification
 
@@ -290,7 +291,7 @@ Deterministic Core/API/integration tests use isolated homes. Renderer tests cove
 mixed categories, source moves, saved navigation, downloads, formula rendering and
 sticky actions. `test/channels-collector-live-test.mjs --confirm-live` is an opt-in
 cross-host read/publication probe against a disposable Core. Set
-`AGENTS_COMPANY_COLLECTOR_PROBE` to a private JSON configuration containing the
+`AEXUS_BOT_COLLECTOR_PROBE` to a private JSON configuration containing the
 authorized `host`, `project`, `probeScript`, and three existing `recordIds` (Telegram,
 X, YouTube). It does not change real collector configuration or publication marks.
 

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {workerWorkbenchFixture} from './fixtures/worker-workbench.mjs'
-const f=await workerWorkbenchFixture({AGENTS_COMPANY_WORKER_SENTINEL:'synthetic-do-not-inherit',AEXUS_WORKER_SENTINEL:'synthetic-do-not-inherit'}),checks=[]
+const f=await workerWorkbenchFixture({AEXUS_BOT_WORKER_SENTINEL:'synthetic-do-not-inherit',AEXUS_WORKER_SENTINEL:'synthetic-do-not-inherit'}),checks=[]
 const rpc=async(token,cmd,args={})=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},deny=async(token,cmd,args={})=>{const r=await f.request(token,cmd,args);assert.equal(r.ok,false,cmd+' must reject');return r.error},pass=x=>{checks.push(x);console.log('PASS '+x)}
 try{
  await f.cli('group','add','Native Workers');const employees=[],tokens=[]
@@ -28,7 +28,7 @@ try{
  await rpc(tokens[0],'worker.stop',{id:workers[0].id});await rpc(tokens[0],'worker.remove',{id:workers[0].id});assert.equal(fs.readFileSync(path.join(project,'AGENTS.md'),'utf8'),'User-authored native instructions.');assert.equal(fs.readFileSync(path.join(project,'keep.txt'),'utf8'),'keep')
  await f.cli('card','remove',employees[1].id);assert.equal((await f.cli('worker','list')).some(w=>w.employee===employees[1].id),false);assert.ok(fs.existsSync(employees[1].cwd))
  await f.stop();await f.start();assert.equal((await f.cli('worker','list')).length,4);assert.ok((await f.cli('worker','list')).every(w=>!w.running&&!w.terminal))
- const stateFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(stateFile,'utf8'));state.sessions.find(card=>card.id===employees[2].id).accessMode='isolated';fs.writeFileSync(stateFile,JSON.stringify(state));assert.match(await deny(tokens[2],'worker.start',{id:workers[2].id}),/strict isolation|严格隔离/i);await f.cli('auth','revoke',employees[3].id);await deny(tokens[3],'worker.list')
+ const stateFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(stateFile,'utf8'));state.sessions.find(card=>card.id===employees[2].id).accessMode='isolated';fs.writeFileSync(stateFile,JSON.stringify(state));assert.match(await deny(tokens[2],'worker.start',{id:workers[2].id}),/strict isolation|严格隔离/i);await f.cli('auth','revoke',employees[3].id);await deny(tokens[3],'worker.list')
  pass('Removal preserves files; restart does not auto-launch, strict isolation fails closed and revoked credentials fail')
  fs.mkdirSync('artifacts/native-workers',{recursive:true});fs.writeFileSync('artifacts/native-workers/core-result.json',JSON.stringify({passed:true,checks,providerCalls:0},null,2)+'\n')
 }finally{await f.close()}

@@ -1,7 +1,7 @@
 import {isAppAdministrator} from './application-authority'
 import fs from 'node:fs'
 import path from 'node:path'
-import {DatabaseSync,type SQLInputValue} from 'node:sqlite'
+import {DatabaseSync,type SQLInputValue,type StatementSync} from 'node:sqlite'
 import {randomUUID,createHash} from 'node:crypto'
 import {APP_HOME} from '../shared/protocol'
 import type {RequestContext} from '../shared/management'
@@ -26,9 +26,16 @@ CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,notice_id TEXT NOT NU
 CREATE INDEX IF NOT EXISTS occurrences_conversation ON occurrences(conversation,notice_id);
 CREATE INDEX IF NOT EXISTS occurrences_pending ON occurrences(notice_id,json_extract(data,'$.status'));
 CREATE TABLE IF NOT EXISTS notice_requests(key TEXT PRIMARY KEY,notice_id TEXT NOT NULL,fingerprint TEXT NOT NULL);`);return connection}
-const all=(sql:string,...args:SQLInputValue[])=>db().prepare(sql).all(...args) as Row[]
-const one=(sql:string,...args:SQLInputValue[])=>db().prepare(sql).get(...args) as Row|undefined
-const run=(sql:string,...args:SQLInputValue[])=>db().prepare(sql).run(...args)
+const noticeStatements=new Map<string,StatementSync>()
+function noticeStmt(sql:string):StatementSync{
+ const conn=db()
+ let cached=noticeStatements.get(sql)
+ if(!cached){cached=conn.prepare(sql);if(noticeStatements.size>=64)noticeStatements.delete(noticeStatements.keys().next().value!);noticeStatements.set(sql,cached)}
+ return cached
+}
+const all=(sql:string,...args:SQLInputValue[])=>noticeStmt(sql).all(...args) as Row[]
+const one=(sql:string,...args:SQLInputValue[])=>noticeStmt(sql).get(...args) as Row|undefined
+const run=(sql:string,...args:SQLInputValue[])=>noticeStmt(sql).run(...args)
 const jobs=(active=false)=>all('SELECT data FROM notices'+(active?" WHERE json_extract(data,'$.enabled')=1 AND COALESCE(json_extract(data,'$.deleted'),0)=0":'')).map(row=>JSON.parse(row.data) as RecordNotice)
 const save=(job:RecordNotice)=>run('INSERT INTO notices VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',job.id,job.conversation,JSON.stringify(job))
 const occurrence=(value:NoticeOccurrence,conversation:string)=>run('INSERT INTO occurrences VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',value.id,value.noticeId,conversation,JSON.stringify(value))
@@ -112,6 +119,8 @@ function dispatch(job:RecordNotice,item:NoticeOccurrence){
 }
 /** Durable outbox: a crash after publication reuses the same occurrence/message ID. */
 export function tickConversationNotices(now=Date.now()){
+ if(!connection&&!fs.existsSync(path.join(APP_HOME,'conversation-notices.sqlite')))return
+ if(!one("SELECT 1 FROM notices WHERE COALESCE(json_extract(data,'$.deleted'),0)=0 AND json_extract(data,'$.enabled')=1 LIMIT 1")&&!one("SELECT 1 FROM occurrences WHERE json_extract(data,'$.status')='pending' LIMIT 1"))return
  reconcileConversationNotices()
  let budget=50
  const work=all("SELECT data FROM notices WHERE COALESCE(json_extract(data,'$.deleted'),0)=0 AND (json_extract(data,'$.enabled')=1 OR id IN (SELECT notice_id FROM occurrences WHERE json_extract(data,'$.status')='pending'))").map(row=>JSON.parse(row.data) as RecordNotice)
@@ -128,4 +137,4 @@ export function tickConversationNotices(now=Date.now()){
  }
 }
 export function startConversationNotices(emit:typeof emitter){emitter=emit;const tick=()=>{try{tickConversationNotices()}catch(cause){console.error('[Conversation notices]',(cause as Error).message)}};tick();timer=setInterval(tick,1000);timer.unref()}
-export function stopConversationNotices(){clearInterval(timer);timer=undefined;connection?.close();connection=undefined;emitter=()=>{}}
+export function stopConversationNotices(){clearInterval(timer);timer=undefined;noticeStatements.clear();connection?.close();connection=undefined;emitter=()=>{}}

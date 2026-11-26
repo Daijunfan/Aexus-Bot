@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.mkdtempSync(path.join(os.tmpdir(),'bot-workers-ui-')),control=path.join(temp,'fixture'),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/bot-workers/ui'),bots=[{id:'dot',name:'Dot',provider:'dots',kind:'private'},{id:'grok',name:'Grok Bot',provider:'grok',kind:'private'}],history=new Map(bots.map(b=>[b.id,[]])),calls=[],checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.mkdtempSync(path.join(os.tmpdir(),'bot-workers-ui-')),control=path.join(temp,'fixture'),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/bot-workers/ui'),bots=[{id:'dot',name:'Dot',provider:'dots',kind:'private'},{id:'grok',name:'Grok Bot',provider:'grok',kind:'private'}],history=new Map(bots.map(b=>[b.id,[]])),calls=[],checks=[],errors=[]
 for(const d of [control,out])fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(control,'release-all'),'')
 const documentBytes=Buffer.from('BOT_UI_DOWNLOAD_BYTES\n')
 const issues=new Map()
@@ -22,8 +22,8 @@ const server=http.createServer(async(req,res)=>{let data='';for await(const c of
  else throw Error('Unexpected UI provider method '+q.method)
  res.setHeader('content-type','application/json');res.end(JSON.stringify(value))
  }catch(e){res.statusCode=400;res.end(JSON.stringify({error:e.message}))}});await new Promise(r=>server.listen(0,'127.0.0.1',r))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:desktopExecutable(process.env.AGENTS_COMPANY_TEST_APP)||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:desktopExecutable(process.env.AEXUS_BOT_TEST_APP)||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
 const rpc=(cmd,args={})=>page.evaluate(async({cmd,args})=>{try{return await window.agents.call(cmd,args)}catch(e){throw Error(e?.message??e?.error??JSON.stringify(e))}},{cmd,args}),pass=text=>{checks.push(text);console.log('PASS '+text)}
 try{
  await page.locator('.company-navigation').waitFor();await rpc('settings.set',{language:'en'});await rpc('group.add',{name:'Studio'})

@@ -4,6 +4,8 @@ import type {CSSProperties} from 'react'
 import {GROUP_COLORS,groupDetails} from '../../../shared/group-collaboration'
 import {GroupAvatar} from './GroupAvatar'
 import '../styles/group-surfaces.css'
+import '../styles/channels.css'
+import '../styles/shared-files.css'
 import {formatMessageDateTime} from '../message-time'
 import {AppSelect} from './AppSelect'
 import {useReadingPosition} from './useReadingPosition'
@@ -14,6 +16,7 @@ import {MessageFile} from '../chat/MessageAttachments'
 import {translate as uiText,useI18n,interfaceLocale,interfaceLanguage} from '../i18n'
 import {useEffect,useRef,useState,useMemo} from 'react'
 import {useMessenger} from './useMessenger'
+import {hasVisibleModalDialog,isSurfaceNodeActive} from './TeamViews'
 import {Icon} from './Icon'
 import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
 import {ConversationSharedFiles} from './ConversationSharedFiles'
@@ -83,7 +86,7 @@ export function MessageLibrary({store}:{store:Store}){
   return()=>{alive=false;clearTimeout(timer);if(requestRefresh.current===request)requestRefresh.current=()=>{}}
  },[config.conversation,query,filter,author,queryKey,keepPosition,customFiles])
  useEffect(()=>requestRefresh.current(),[windowSize,messenger.state.revision,retry])
- useEffect(()=>{search.current?.focus();const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!document.querySelector('[aria-modal="true"],[role="menu"]')){event.preventDefault();event.stopImmediatePropagation();messenger.setLibrary(null)}};window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true)},[messenger.setLibrary])
+ useEffect(()=>{if(isSurfaceNodeActive(search.current))search.current?.focus();const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&isSurfaceNodeActive(search.current)&&!hasVisibleModalDialog(search.current?.closest('.message-workspace'))&&!document.querySelector('[role="menu"],.app-select-menu')){event.preventDefault();event.stopImmediatePropagation();messenger.setLibrary(null)}};window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true)},[messenger.setLibrary])
  useEffect(()=>{let alive=true;setGroupInfo(null);if(config.conversation?.startsWith('group:'))void api.call<ChatGroupView>('chat.get',{id:config.conversation.slice(6)}).then(value=>{if(alive)setGroupInfo(value)}).catch(()=>{});return()=>{alive=false}},[config.conversation])
  useEffect(()=>{let alive=true;if(config.conversation?.startsWith('group:')&&groupInfo&&!groupInfo.bot)void api.call<{id:string;name:string}[]>('chat.topic-list',{id:config.conversation.slice(6)}).then(value=>{if(alive)setTopics(value)}).catch(()=>{});return()=>{alive=false}},[config.conversation,!!groupInfo,groupInfo?.bot])
  const shareFiles=async(files:File[])=>{if(uploading||!files.length||!config.conversation?.startsWith('group:')||groupInfo?.bot)return;setUploading(true);setError('');try{for(const file of files)await uploadBrowserFile(api,file,{conversation:config.conversation,path:'.'});setRetry(value=>value+1)}catch(cause){setError((cause as Error).message)}finally{setUploading(false)}}

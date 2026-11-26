@@ -8,11 +8,11 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/group-file-library/'+mode)
+const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop',out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/group-file-library/'+mode)
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,page,browser,app;const checks=[],errors=[]
 try{
- fs.mkdirSync(out,{recursive:true});f=await fixtureCore({...web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{}})
+ fs.mkdirSync(out,{recursive:true});f=await fixtureCore({...web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{}})
  const rpc=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,r.error);return r.data}
  await rpc('settings.set',{language:'en',viewAppearance:{messages:{theme:'white'}}})
  const a=await f.create('Researcher'),b=await f.create('Reviewer'),group=await rpc('chat.create',{name:'Research shared files',members:[a.id,b.id]}),conversation='group:'+group.id,token=await f.token(a.id)
@@ -25,9 +25,9 @@ try{
  }
  for(let index=0;index<4;index++)await rpc('chat.post',{id:group.id,text:'Another publication of the same current document.',files:['@workspace/Papers/'+names[0]],clientMessageId:'repeat-'+index},token)
  await f.until(async()=>(await rpc('chat.history',{id:group.id})).messages.every(m=>m.deliveries.every(d=>d.status==='completed')),'all context receipts')
- const historyFile=path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'),hash=()=>createHash('sha256').update(fs.readFileSync(historyFile)).digest('hex'),beforeHash=hash()
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ const historyFile=path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'),hash=()=>createHash('sha256').update(fs.readFileSync(historyFile)).digest('hex'),beforeHash=hash()
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.locator('.company-navigation').waitFor()
  await page.evaluate(id=>window.agents.call('view.open',{kind:'messages',chatId:id}),group.id)
  const open=async()=>{await page.getByRole('button',{name:'Group shared content',exact:true}).click();await page.getByRole('button',{name:'Files',exact:true}).click()}
@@ -47,7 +47,7 @@ try{
  await page.screenshot({animations:'disabled',path:path.join(out,'compact-file-list.png')})
  checks.push('Seven full filenames replace eleven repeated message cards; duplicate shares, live sizes and source counts are clear without historical caption clutter')
  await manager.getByRole('button',{name:'Sort shared files',exact:true}).click();await page.getByRole('option',{name:'File name',exact:true}).click();await library.getByRole('textbox',{name:'Search shared files',exact:true}).fill('中文复核');await expect(rows).toHaveCount(1);await library.getByRole('button',{name:'Clear history search',exact:true}).click();await expect(rows).toHaveCount(7)
- await expect(find(names[0]).locator('.asset-cover img')).toBeVisible({timeout:30000});await find(names[0]).getByRole('button',{name:names[0],exact:true}).click();await expect(page.locator('.library-view iframe.library-reader-frame')).toBeVisible({timeout:20000});const readerState=await page.evaluate(()=>window.agents.call('view.get'));assert.equal(readerState.kind,'library');assert.equal(readerState.librarySection,'reader');const doc=await page.evaluate(workspace=>window.agents.call('reader.call',{workspace,method:'document.list'}),workspace.root);assert.equal(doc.documents[0].path,'Papers/'+names[0]);await page.locator('.library-view').getByRole('button',{name:'Back to conversation',exact:true}).click();await expect(manager).toBeVisible()
+ await expect(find(names[0]).locator('.asset-cover img')).toBeVisible({timeout:30000});await find(names[0]).getByRole('button',{name:names[0],exact:true}).click();const studio=page.locator('.library-view .library-studio-root');await expect(studio).toBeVisible({timeout:20000});assert.equal(await page.locator('iframe').count(),0,'Library renders without iframes');const readerState=await page.evaluate(()=>window.agents.call('view.get'));assert.equal(readerState.kind,'library');assert.equal(readerState.librarySection,'reader');const doc=await page.evaluate(workspace=>window.agents.call('reader.call',{workspace,method:'document.list'}),workspace.root);assert.equal(doc.documents[0].path,'Papers/'+names[0]);await studio.getByRole('button',{name:'Back to conversation',exact:true}).click();await expect(manager).toBeVisible()
 
  if(web){const pending=page.waitForEvent('download');await find(names[0]).getByRole('button',{name:'Download '+names[0],exact:true}).click();const download=await pending;assert.deepEqual(fs.readFileSync(await download.path()),bytes)}
  checks.push('Filename search, sorting, actual Reader PDF cover/page count and streamed Web download work without changing source bytes')

@@ -5,7 +5,7 @@ import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-pw-'))),run=promisify(execFile)
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work')}
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_WORKSPACES:path.join(temp,'work')}
 const service=spawn(process.execPath,[path.join(root,'bin/agents'),'serve'],{env,stdio:'ignore'}),done=new Promise(r=>service.once('exit',r))
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:25000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 try{

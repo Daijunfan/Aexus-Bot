@@ -11,13 +11,14 @@ exports.createAccessStore=base=>{
   for(const [id,doc]of Object.entries(state.documents))if(rights(context.scope,'document:'+id).read||context.created.has('document:'+id))value.documents[id]=copy(doc);
   for(const [id,set]of Object.entries(state.studySets))if(rights(context.scope,'study:'+id).read||context.created.has('study:'+id)){
    value.studySets[id]=copy(set);
-   for(const docId of set.documentIds||[]){const doc=state.documents[docId];if(doc&&!value.documents[docId])value.documents[docId]={id:doc.id,title:doc.title,format:doc.format,kind:doc.kind,path:'',toc:[],bookmarks:[],position:null,revision:doc.revision};}
+   for(const docId of set.documentIds||[]){const doc=state.documents[docId];if(doc&&!value.documents[docId])value.documents[docId]={id:doc.id,title:doc.title,format:doc.format,kind:doc.kind,path:'',toc:[],bookmarks:[],ink:[],position:null,revision:doc.revision};}
   }
   value.uploads=Object.fromEntries(Object.entries(state.uploads).filter(([id])=>context.uploads.has(id)));
   return value;
  }
  function appendOnly(before,after,collection){
-  const a={...before},b={...after};for(const key of ['revision','updatedAt','history',collection]){delete a[key];delete b[key];}
+  const a={...before},b={...after};
+  for(const key of ['revision','updatedAt','history','lastInsertedCard','lastCreatedCard','lastInk','lastMindmapDecoration','lastMindmapTemplate','lastMindmapReplace','lastMindmapOutline',collection]){delete a[key];delete b[key];}
   return equal(a,b)&&(before[collection]||[]).every(item=>(after[collection]||[]).some(next=>next.id===item.id&&equal(item,next)));
  }
  async function transaction(callback){
@@ -32,7 +33,7 @@ exports.createAccessStore=base=>{
      if(Object.hasOwn(global[collection],id)||!rights(context.scope,'@root').create)denied();context.created.add(prefix+id);
     }else if(!access.write&&!context.created.has(prefix+id)){
      const cache=collection==='documents'&&context.method==='document.open'&&access.read;
-     const added=access.create&&(collection==='studySets'?appendOnly(a,b,'cards'):appendOnly(a,b,'bookmarks')||appendOnly(a,b,'toc'));
+     const added=access.create&&(collection==='studySets'?appendOnly(a,b,'cards'):appendOnly(a,b,'bookmarks')||appendOnly(a,b,'toc')||appendOnly(a,b,'ink'));
      if(!cache&&!added)denied();
     }
     global[collection][id]=b;
@@ -43,12 +44,26 @@ exports.createAccessStore=base=>{
   });
  }
  const store={...base,load:async()=>{const state=await base.load(),context=contexts.getStore();return context?projection(state,context):state;},transaction};
+ const SCOPED_NO_SET_METHODS=new Set([
+  'study.list','study.library.get','study.create','study.search',
+  'study.workspace.query','study.workspace.batch',
+  'study.mindmap.catalog','study.mindmap.equation.preview','study.mindmap.design.list'
+ ]);
+ const SCOPED_GLOBAL_READS=new Set([
+  'system.info','system.fonts','settings.get','appearance.get',
+  'dictionary.lookup','speech.voices','speech.render','link.create','link.resolve'
+ ]);
+ const SCOPED_ALLOWED_STUDY_SPECIAL=new Set([
+  'study.toc.import','study.mindmap.outline.import','study.card.restore',
+  'study.versions.list','study.versions.get','study.versions.create','study.versions.update'
+ ]);
  async function run(scope,method,params,callback){
   const state=await base.load(),created=new Set(),uploads=new Set();
   if(['fs.list','fs.tree'].includes(method)){const documents=Object.values(state.documents).filter(d=>rights(scope,'document:'+d.id).read&&!d.trashed);return {result:{path:params.path||'.',entries:documents.map(d=>({name:d.path.split('/').at(-1),path:d.path,directory:false,documentId:d.id}))},createdResources:[]};}
-  if(method.startsWith('study.')&&!params.setId&&!['study.list','study.library.get','study.create'].includes(method))denied();
-  if(/history|versions?|backup|export|restore|xmind/.test(method))denied();
-  const root=rights(scope,'@root').create,docId=params.documentId||(/^document\.|^toc\.|^bookmark\.|^reader\.(position|ink|annotation|reading|outline)/.test(method)?params.id:null);
+  if(method.startsWith('study.')&&!params.setId&&!SCOPED_NO_SET_METHODS.has(method))denied();
+  if(!SCOPED_ALLOWED_STUDY_SPECIAL.has(method)&&/history|versions?|backup|export|restore|xmind/.test(method))denied();
+  const root=rights(scope,'@root').create;
+  const docId=params.documentId||(/^(document|toc|bookmark|reader)\./.test(method)?params.id:null)||(method==='link.create'&&params.kind==='document'?params.id:null);
   if(docId&&!rights(scope,'document:'+docId).read)denied();
   if(params.path){
    const doc=Object.values(state.documents).find(d=>d.path===params.path);
@@ -56,15 +71,25 @@ exports.createAccessStore=base=>{
     if(doc?!(method==='fs.write'?rights(scope,'document:'+doc.id).write:rights(scope,'document:'+doc.id).read):true)denied();
    }else if(!method.startsWith('import.'))denied();
   }
+  if(Array.isArray(params.paths)){
+   for(const rel of params.paths){
+    const doc=Object.values(state.documents).find(d=>d.path===rel);
+    if(!doc||!rights(scope,'document:'+doc.id).read)denied();
+   }
+  }
   if(method==='document.open'&&params.refresh&&Object.values(state.documents).some(d=>d.path===params.path&&!rights(scope,'document:'+d.id).read))denied();
   if(params.setId&&!rights(scope,'study:'+params.setId).read)denied();
+  if(params.toSetId&&!rights(scope,'study:'+params.toSetId).read)denied();
+  if(params.targetSetId&&!rights(scope,'study:'+params.targetSetId).read)denied();
+  if(Array.isArray(params.setIds)&&params.setIds.some(id=>!rights(scope,'study:'+id).read))denied();
+  if(method==='study.workspace.batch'&&(!Array.isArray(params.targets)||params.targets.some(t=>!t?.setId||!rights(scope,'study:'+t.setId).write)))denied();
   if(params.documentIds?.some(id=>!rights(scope,'document:'+id).read))denied();
   if(method.startsWith('import.')||method==='web.import'||method==='study.create'){if(!root)denied();}
   if(method.startsWith('import.')&&params.uploadId){const upload=state.uploads[params.uploadId];if(!upload||upload.accessOwner!==scope.employeeId)denied();uploads.add(params.uploadId);}
-  const forbidden=/^(library\.(backup|index)|settings\.|appearance\.|fs\.(mkdir|move|copy|trash|restore|batch)|study\.(folder\.|library\.move|backup\.|.*(export|import))|document\.(export|virtual|split)|pdf\.compose)/;
-  if(forbidden.test(method)&&!['settings.get'].includes(method))denied();
+  const forbidden=/^(library\.(backup|index)|settings\.|appearance\.|fs\.(mkdir|move|copy|trash|restore|batch)|study\.(folder\.|library\.move|backup\.|clipboard\.|package\.|template\.|mindmap\.design\.(archive|export|import)|.*(export|import))|document\.(export|pdf\.export|virtual|split)|pdf\.compose|link\.open)/;
+  if(!SCOPED_ALLOWED_STUDY_SPECIAL.has(method)&&!SCOPED_GLOBAL_READS.has(method)&&forbidden.test(method))denied();
   if(method==='library.search')denied();
-  if(!/^(document|toc|bookmark|reader|study|import|web|fs)\./.test(method)&&!['system.info','library.search'].includes(method))denied();
+  if(!/^(document|toc|bookmark|reader|study|import|web|fs)\./.test(method)&&!SCOPED_GLOBAL_READS.has(method))denied();
   const context={scope,method,created,uploads};
   const result=await contexts.run(context,callback);
   return {result,createdResources:[...created].map(id=>({id,parentId:'@root'}))};

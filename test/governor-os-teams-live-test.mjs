@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-if(process.env.AGENTS_COMPANY_LIVE_ACCEPTANCE!=='1')throw Error('Set AGENTS_COMPANY_LIVE_ACCEPTANCE=1')
+if(process.env.AEXUS_BOT_LIVE_ACCEPTANCE!=='1')throw Error('Set AEXUS_BOT_LIVE_ACCEPTANCE=1')
 const root=path.resolve(import.meta.dirname,'..'),profile=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-os-claude-'))),run=promisify(execFile)
 const saved=JSON.parse(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'settings.json'),'utf8'))
 const provider=Object.fromEntries(Object.entries({...saved.env,...process.env}).filter(([key,value])=>typeof value==='string'&&(key.startsWith('ANTHROPIC_')||['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE'].includes(key))))
@@ -27,11 +27,11 @@ const turn=async(card,prompt)=>{
 }
 const q=s=>"'"+s.replaceAll("'","'\\''")+"'",ps=s=>"'"+s.replaceAll("'","''")+"'"
 try{
- const registry=path.join(f.env.AGENTS_COMPANY_HOME,'cloud-hosts');fs.cpSync(path.join(os.homedir(),'AgentsCompany/cloud-hosts'),registry,{recursive:true})
+ const registry=path.join(f.env.AEXUS_BOT_HOME,'cloud-hosts');fs.cpSync(path.join(os.homedir(),'AexusBot/cloud-hosts'),registry,{recursive:true})
  const all=JSON.parse(fs.readFileSync(path.join(registry,'hosts.json'),'utf8'))
  const selected=['Linux-server','kali-Linux1','Windows-target1'].map(name=>{const host=all.find(h=>h.name===name);assert.ok(host,'Missing authorized host '+name);return host})
  fs.writeFileSync(path.join(registry,'hosts.json'),JSON.stringify(selected),{mode:0o600})
- const tag='.agents-company-os-check-'+crypto.randomUUID()
+ const tag='.aexus-bot-os-check-'+crypto.randomUUID()
  for(const host of selected){
   assert.equal((await cli('host','check',host.id)).connected,true,'Live SSH '+host.name)
   const directory=(host.os==='windows'?path.win32:path.posix).join(host.defaultDirectory,tag)

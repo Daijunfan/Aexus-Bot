@@ -19,7 +19,7 @@ for(const item of lock.plugins){
     const result=spawn.sync('npm',['--prefix',directory,'run','build:plugin','--','--out',stage],{stdio:'inherit'})
     if(result.error)throw result.error
     if(result.status!==0)throw Error(`Plugin ${item.directory} build failed (${result.status})`)
-    for(const name of ['agents-company.plugin.json','API.md','schema.json'])if(!fs.existsSync(path.join(stage,name)))throw Error(`Plugin ${item.directory} did not produce ${name}`)
+    for(const name of ['aexus-bot.plugin.json','API.md','schema.json'])if(!fs.existsSync(path.join(stage,name)))throw Error(`Plugin ${item.directory} did not produce ${name}`)
     if(!release)fs.writeFileSync(path.join(stage,'source-location.json'),JSON.stringify({source:fs.realpathSync(directory)})+'\n')
     else fs.rmSync(path.join(stage,'source-location.json'),{force:true})
     const previous=output+'.previous-'+process.pid

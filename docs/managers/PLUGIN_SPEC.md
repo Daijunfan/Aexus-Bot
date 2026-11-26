@@ -7,7 +7,7 @@
 ## Package
 
 复制 [`examples/plugin-starter`](../../examples/plugin-starter) 即可从一个无依赖示例开始。
-每个包必须包含 `agents-company.plugin.json`：
+每个包必须包含 `aexus-bot.plugin.json`：
 
 ```json
 {
@@ -40,8 +40,8 @@ agents plugin call workspace-notes notes.list --workspace /existing/plugin/works
 ```
 
 内置插件位于应用 `Resources/plugins/`；用户插件位于
-`$AGENTS_COMPANY_HOME/plugins/`（默认 `~/AgentsCompany/plugins/`）。开发时可通过
-`AGENTS_COMPANY_PLUGIN_DIRS` 提供额外目录。优先级依次为内置、用户、额外目录。
+`$AEXUS_BOT_HOME/plugins/`（默认 `~/.aexus-bot/plugins/`）。开发时可通过
+`AEXUS_BOT_PLUGIN_DIRS` 提供额外目录。优先级依次为内置、用户、额外目录。
 同一 ID 使用后读取的包。安装不会覆盖已有用户插件；更新时先停止使用该插件，
 备份并替换对应包，然后重启宿主、执行 `workspace docs` 更新文档和启动器。
 
@@ -57,9 +57,9 @@ agents notebook call page.get --params '{"pageId":"AUTHORIZED_PAGE_ID"}'
 ```
 
 旧 Work Team 根目录继续使用 `<插件工作区基目录>/<创建时的 Team 名称>`。
-便携发布包使用 `$AGENTS_COMPANY_HOME/workspaces/<workspaceDirectory>` 作为基目录；
+便携发布包使用 `$AEXUS_BOT_HOME/workspaces/<workspaceDirectory>` 作为基目录；
 开发包有有效 `source-location.json` 时继续使用源码目录的 `workspaces/`，例如
-`workspaces/`（旧插件工作区示例）。`AGENTS_COMPANY_WORKSPACES` 显式覆盖时，
+`workspaces/`（旧插件工作区示例）。`AEXUS_BOT_WORKSPACES` 显式覆盖时，
 基目录为 `<该环境变量>/<workspaceDirectory>`。安装到用户插件目录的包同样使用外部
 工作区数据目录，不把工作文件放进可替换的软件包。
 一个插件的旧 Team 各有独立目录；不再新增此类 Team。已登记的旧 Team 继续使用原目录，
@@ -82,7 +82,7 @@ agents notebook call page.get --params '{"pageId":"AUTHORIZED_PAGE_ID"}'
 employee-scope/
   AGENTS.md                  # 可选：用户原有指令，保持原位
   CLAUDE.md                  # 可选：用户原有指令，保持原位
-  .agents-company/
+  .aexus-bot/
     AGENTS.md                # 宿主管理的工具入口
     CLAUDE.md
     workspace.json           # schemaVersion 2、mode、scope、所选插件
@@ -95,7 +95,7 @@ employee-scope/
 ```
 
 宿主设置 `AGENTS_WORKSPACE` 为员工目录、`AGENTS_TEAM_ROOT` 为 Team 根目录，并将
-员工自己的 `.agents-company/bin` 加入 PATH。启动器拒绝覆盖 `--workspace`。
+员工自己的 `.aexus-bot/bin` 加入 PATH。启动器拒绝覆盖 `--workspace`。
 Worker 不需要读取父目录中的文档或管理文件；文档副本位于自身授权范围。
 
 `createPlugin()` 收到的 `workspace` 就是本次操作的完整授权范围。Team 界面使用
@@ -137,8 +137,8 @@ JSON API 的 `id` 为字符串或数字，`params` 为对象，错误使用 JSON
 ## Sandboxed CLI transport
 
 Work 员工启动前，宿主会准备所选插件的运行时和 Workspace 内的 JSON-RPC 通道。
-生成的 CLI 启动器设置 `AGENTS_COMPANY_PLUGIN_RPC`，指向
-`.agents-company/ipc/<plugin-id>/<employeeId>`。此通道让受文件系统沙箱约束的 CLI 继续使用
+生成的 CLI 启动器设置 `AEXUS_BOT_PLUGIN_RPC`，指向
+`.aexus-bot/ipc/<plugin-id>/<employeeId>`。此通道让受文件系统沙箱约束的 CLI 继续使用
 同一个后端，不需要放开网络或任意 Unix socket 权限。
 
 插件 CLI 可以采用以下可选协议：
@@ -203,7 +203,7 @@ Work 员工启动前，宿主会准备所选插件的运行时和 Workspace 内�
 
 ```yaml
 ---
-schema: agents-company.cli/v1
+schema: aexus-bot.cli/v1
 plugin: workspace-notes
 version: '1.0.0'
 workspace: required
@@ -232,7 +232,7 @@ workspace: required
 
 ## Source layout and builds
 
-`plugins.lock.json` 为空列表（`"plugins": []`）：内置功能直接随 Core/UI 构建交付。外部或第三方开发插件源代码仍可放在 `PlugIns/<name>/`（参考 [`examples/plugin-starter`](../../examples/plugin-starter)），并通过 `package.json` 的 `build:plugin` 脚本实现 `--out <directory>` 构建协议；`npm run build:plugins` 会遍历 `plugins.lock.json` 中登记的包输出到 `build/plugins/<name>/`，`agents plugin install` 也可安装任意外部插件到 `$AGENTS_COMPANY_HOME/plugins/`。
+`plugins.lock.json` 为空列表（`"plugins": []`）：内置功能直接随 Core/UI 构建交付。外部或第三方开发插件源代码仍可放在 `PlugIns/<name>/`（参考 [`examples/plugin-starter`](../../examples/plugin-starter)），并通过 `package.json` 的 `build:plugin` 脚本实现 `--out <directory>` 构建协议；`npm run build:plugins` 会遍历 `plugins.lock.json` 中登记的包输出到 `build/plugins/<name>/`，`agents plugin install` 也可安装任意外部插件到 `$AEXUS_BOT_HOME/plugins/`。
 
 交付 App 直接包含内置的 `Library`（资料库、超级搜索、`Study Reader` 与 `Cloud Hosts`）和 `Mission` 超级笔记本，不需要额外插件仓库 checkout。源码和用户数据分离，现有 Markdown/API 文档规范保持不变。
 

@@ -10,8 +10,8 @@ import {build} from 'esbuild'
 const binary=process.env.AGENTS_TEST_CLINE_BIN
 if(!binary){console.log('SKIP set AGENTS_TEST_CLINE_BIN for native Cline gateway verification');process.exit(0)}
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-cline-provider-')),require=createRequire(import.meta.url),requests=[],updates=[]
-const previous={home:process.env.AGENTS_COMPANY_HOME,binary:process.env.CLINE_BIN}
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');process.env.CLINE_BIN=binary
+const previous={home:process.env.AEXUS_BOT_HOME,binary:process.env.CLINE_BIN}
+process.env.AEXUS_BOT_HOME=path.join(temp,'state');process.env.CLINE_BIN=binary
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 const model='deepseek-v4-flash',cwd=path.join(temp,'workspace'),png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII='
 fs.mkdirSync(cwd)
@@ -55,6 +55,6 @@ try{
 }catch(error){console.error(JSON.stringify({requests:requests.map(r=>({path:r.path,model:r.body.model,fixtureAuth:r.fixtureAuth})),updates:updates.map(u=>({kind:u.sessionUpdate,title:u.title,status:u.status})),fixture:process.env.AGENTS_TEST_KEEP?temp:undefined}));throw error
 }finally{
  await client?.close();gateway.closeAllConnections();await new Promise(resolve=>gateway.close(resolve));if(!process.env.AGENTS_TEST_KEEP)fs.rmSync(temp,{recursive:true,force:true})
- if(previous.home===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous.home
+ if(previous.home===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous.home
  if(previous.binary===undefined)delete process.env.CLINE_BIN;else process.env.CLINE_BIN=previous.binary
 }

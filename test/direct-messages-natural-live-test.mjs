@@ -37,7 +37,7 @@ try{
  assert.equal(first.filter(i=>i.role==='user').length,1)
  const full=(await rpc('session.transcript',{employee:a.id,thinking:true})).items,context=full.find(i=>i.role==='user'&&i.text===prompt)?.context
  assert.equal(context.origin.kind,'direct');assert.ok(context.prompt.includes(prompt));assert.ok(context.prompt.includes('[Aexus message source]'))
- const tools=full.flatMap(i=>i.role==='assistant'?i.blocks.filter(b=>b.kind==='tool'):[]).filter(t=>/agents_company_api/.test(t.name))
+ const tools=full.flatMap(i=>i.role==='assistant'?i.blocks.filter(b=>b.kind==='tool'):[]).filter(t=>/aexus_bot_api/.test(t.name))
  assert.ok(tools.some(t=>JSON.stringify(t.input).includes('direct.post')))
  report.cases.push({name:'Natural private request independently publishes text → image → file',prompt,elapsedMs:Date.now()-started,messages:posts.map(p=>({id:p.id,text:p.blocks.filter(b=>b.kind==='text').map(b=>b.text).join(''),images:p.images?.length??0,files:p.files?.map(f=>f.name)??[]})),apiTools:tools.map(t=>t.input)})
  const beforeUntagged=(await items(a.id)).length;await rpc('session.send',{employee:a.id,text:'18乘24是多少？简短回答。'});await idle(a.id);assert.equal((await items(a.id)).length,beforeUntagged,'An untagged input after private work must use native output');assert.ok((await rpc('session.transcript',{employee:a.id})).text.includes('432'));report.cases.push({name:'Untagged ordinary input after private work returns to native reply',privateMessagesAdded:0})

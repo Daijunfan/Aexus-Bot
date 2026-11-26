@@ -30,8 +30,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  emit({id:req.id,result:{}});
 });
 `,{mode:0o755})
-const env={...process.env,PATH:bin+':'+process.env.PATH,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_TUNNEL_DIR:process.env.AGENTS_COMPANY_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel'),CODEX_BIN:fixture}
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const env={...process.env,PATH:bin+':'+process.env.PATH,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_TUNNEL_DIR:process.env.AEXUS_BOT_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel'),CODEX_BIN:fixture}
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 let service,done;const cli=async(...args)=>{const reply=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:30000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 const until=async(fn)=>{for(let i=0;i<150;i++){if(await fn())return;await new Promise(r=>setTimeout(r,40))}throw new Error('Condition timed out')}
 const start=async()=>{service=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'});done=new Promise(r=>service.once('exit',r));await until(async()=>{try{return (await cli('status')).running}catch{return false}})}
@@ -85,7 +85,7 @@ try{
  ok((await cli('session','transcript',cloud.id)).text.includes('Earlier conversation'),'cleaning the model context preserves the visible conversation')
  await cli('session','close',opened.sessionId)
  const removedRoot=remote+'-removed';fs.renameSync(remote,removedRoot)
- const missing=error=>{const message=String(error.stdout||error.message);assert.match(message,/云端工作目录不存在/);assert.ok(!message.includes('Fatal Python error')&&!message.includes('.agents-company-tmp-'));return true}
+ const missing=error=>{const message=String(error.stdout||error.message);assert.match(message,/云端工作目录不存在/);assert.ok(!message.includes('Fatal Python error')&&!message.includes('.aexus-bot-tmp-'));return true}
  try{
    await assert.rejects(()=>cli('session','open',cloud.id),missing)
    await assert.rejects(()=>cli('workspace','list','.','--employee',cloud.id),missing)

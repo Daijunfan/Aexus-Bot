@@ -13,7 +13,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 
 const require=createRequire(import.meta.url),root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src')
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-plan-readable-'))),desktop=process.argv.includes('--desktop'),captureOnly=process.argv.includes('--capture-only')
-const application=desktop?process.env.AGENTS_COMPANY_TEST_APP:undefined
+const application=desktop?process.env.AEXUS_BOT_TEST_APP:undefined
 assert.ok(!application||captureOnly,'Actual bundle mode supports --desktop --capture-only; fault injection stays in the source fixture')
 const mode=application?'bundle':desktop?'desktop':'web',out=path.join(root,'artifacts/plan-readability',mode)
 const layouts=['table','board','timeline','calendar','plan','list','gallery','chart','feed','form']
@@ -24,8 +24,8 @@ const report={passed:false,mode,scope:application?'Actual supplied application b
 try{
  if(application){
   const control=path.join(temp,'fixture');fs.mkdirSync(control);fs.writeFileSync(path.join(control,'release-all'),'')
-  const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
-  for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_PORT','AGENTS_COMPANY_URL','AGENTS_COMPANY_CLIENT','AGENTS_COMPANY_WEB_URL'].includes(key))delete env[key]
+  const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000',CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
+  for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_SOCKET','AEXUS_BOT_PORT','AEXUS_BOT_URL','AEXUS_BOT_CLIENT','AEXUS_BOT_WEB_URL'].includes(key))delete env[key]
   app=await electron.launch({executablePath:desktopExecutable(application),args:[],env});page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.infinite-canvas').waitFor()
   rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
   const until=async(check,label)=>{for(let i=0;i<250;i++){const result=await check();if(result)return result;await new Promise(resolve=>setTimeout(resolve,40))}throw Error('Timeout '+label)}
@@ -73,8 +73,8 @@ try{
  ].join('\n'))
  await build({configFile:false,root:temp,publicDir:false,esbuild:{jsx:'automatic'},build:{outDir:path.join(temp,'dist'),reportCompressedSize:false},logLevel:'silent'})
  if(desktop){
-  const main=path.join(temp,'electron.cjs');fs.writeFileSync(main,'const {app,BrowserWindow}=require("electron");if(process.platform==="darwin")app.setActivationPolicy("prohibited");app.setPath("userData",process.env.AGENTS_COMPANY_HOME);app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1440,height:1000,useContentSize:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});window.loadURL("about:blank")});app.on("window-all-closed",()=>app.quit());')
-  const env={...f.env,AGENTS_COMPANY_HOME:path.join(temp,'renderer-home')};delete env.ELECTRON_RUN_AS_NODE
+  const main=path.join(temp,'electron.cjs');fs.writeFileSync(main,'const {app,BrowserWindow}=require("electron");if(process.platform==="darwin")app.setActivationPolicy("prohibited");app.setPath("userData",process.env.AEXUS_BOT_HOME);app.whenReady().then(()=>{const window=new BrowserWindow({show:false,width:1440,height:1000,useContentSize:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});window.loadURL("about:blank")});app.on("window-all-closed",()=>app.quit());')
+  const env={...f.env,AEXUS_BOT_HOME:path.join(temp,'renderer-home')};delete env.ELECTRON_RUN_AS_NODE
   app=await electron.launch({executablePath:require('electron'),args:[main],env});page=await app.firstWindow()
  }else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'UTC'})}
  page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));await page.exposeFunction('planCore',rpc)

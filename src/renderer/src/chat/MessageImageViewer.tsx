@@ -7,7 +7,9 @@ import {translate as uiText,useI18n} from '../i18n'
 import {Icon} from '../components/Icon'
 import {api} from '../api'
 import {useDialogFocus} from '../office/useDialogFocus'
+import {isSurfaceNodeActive} from './useMessageSurfaceVisible'
 import {motionAllowed,playMessageMotion} from './surfaceMotion'
+import {emitAmbientFeedback} from './ambientFeedback'
 
 export const galleryKey=(item:GalleryImage)=>JSON.stringify([item.employee??null,item.group??null,item.messageId??null,item.path,...(item.channel?[item.channel]:[]),...(item.worker?[item.worker]:[])])
 export async function readGalleryImage(item:GalleryImage){const value=await api.call<{mimeType:string;data:string}>(item.worker?'worker.file':item.channel?'conversation.file':item.group?'chat.file':'workspace.image',item.worker?{id:item.worker,operation:'image',path:item.path}:item.channel?{conversation:'channel:'+item.channel,operation:'image',path:item.path}:item.group?{id:item.group,path:item.path,operation:'image'}:{employee:item.employee,path:item.path});return `data:${value.mimeType};base64,${value.data}`}
@@ -15,16 +17,16 @@ type Point={x:number;y:number}
 type Gesture={kind:'pan'|'swipe';start:Point;offset:Point;time:number}|{kind:'pinch';distance:number;center:Point;zoom:number;offset:Point}
 
 /** One ordered gallery, bounded nearby reads, and a return transition to the selected photo. */
-export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,history,origin,onClose,onReveal,prepareClose,readImage=readGalleryImage}:{items:GalleryImage[];initialIndex:number;initialSrc:string;history?:GalleryQuery;prepareClose?:(item:GalleryImage)=>Promise<void>;onReveal?:(image:GalleryImage)=>void;origin:(item:GalleryImage)=>HTMLButtonElement|null;onClose:()=>void;readImage?:(item:GalleryImage)=>Promise<string>}){
+export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,history,origin,onClose,onReveal,onSaveToChannel,onOpenLibrary,prepareClose,readImage=readGalleryImage}:{items:GalleryImage[];initialIndex:number;initialSrc:string;history?:GalleryQuery;prepareClose?:(item:GalleryImage)=>Promise<void>;onReveal?:(image:GalleryImage)=>void;onSaveToChannel?:(image:GalleryImage)=>Promise<void>;onOpenLibrary?:()=>void;origin:(item:GalleryImage)=>HTMLButtonElement|null;onClose:()=>void;readImage?:(item:GalleryImage)=>Promise<string>}){
  useI18n()
  const overlay=useRef<HTMLDivElement>(null),viewport=useRef<HTMLDivElement>(null),photo=useRef<HTMLImageElement>(null),closing=useRef(false),entered=useRef(false),direction=useRef(0),animations=useRef(new Set<Animation>())
  const gallery=useGalleryHistory(initialItems,initialIndex,history),{images:items,index}=gallery.page
- const [zoom,setZoom]=useState(1),[offset,setOffset]=useState<Point>({x:0,y:0}),[swipe,setSwipe]=useState<Point>({x:0,y:0}),[dragging,setDragging]=useState(false),[dimensions,setDimensions]=useState(''),[attempt,setAttempt]=useState(0)
+ const [zoom,setZoom]=useState(1),[offset,setOffset]=useState<Point>({x:0,y:0}),[swipe,setSwipe]=useState<Point>({x:0,y:0}),[dragging,setDragging]=useState(false),[dimensions,setDimensions]=useState(''),[attempt,setAttempt]=useState(0),[savingChannel,setSavingChannel]=useState<Record<string,boolean>>({}),[savedChannel,setSavedChannel]=useState<Record<string,boolean>>({}),[saveErrors,setSaveErrors]=useState<Record<string,string>>({}),[copiedImage,setCopiedImage]=useState(false)
  const cache=useRef(new Map<string,Promise<string>>(initialSrc?[[galleryKey(initialItems[initialIndex]),Promise.resolve(initialSrc)]]:[])),[images,setImages]=useState<Record<string,string>>(initialSrc?{[galleryKey(initialItems[initialIndex])]:initialSrc}:{}),[errors,setErrors]=useState<Record<string,boolean>>({})
  const wheelLast=useRef(0),pointers=useRef(new Map<number,Point>()),gesture=useRef<Gesture|null>(null)
  const backdropPress=useRef<{id:number;start:Point;blank:boolean}|null>(null)
  const item=items[index],key=galleryKey(item),src=images[key],name=item.name??item.path.split(/[\\/]/).at(-1)??'Photo',first=Math.max(0,Math.min(index-3,items.length-7)),nearby=items.slice(first,first+7).map((item,offset)=>({item,index:first+offset}))
- useDialogFocus('.message-image-overlay:not([data-message-image-exit]) .message-image-dialog',true,()=>origin(items[index]))
+ useDialogFocus('.message-image-overlay:not([data-message-image-exit]) .message-image-dialog',true,()=>{const el=origin(items[index]);return el&&isSurfaceNodeActive(el)?el:document.createElement('span')})
  const play=(el:Element,frames:Keyframe[],duration:number,done?:()=>void)=>{let animation:Animation|undefined;animation=playMessageMotion(el,frames,duration,()=>{if(animation)animations.current.delete(animation);done?.()});if(animation)animations.current.add(animation)}
  const settle=()=>{for(const animation of animations.current)if(animation.playState==='running')animation.finish()}
  useEffect(()=>{
@@ -45,7 +47,7 @@ export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,h
   if(closing.current)return;closing.current=true;gallery.cancel();settle();if(!after)await prepareClose?.(item).catch(()=>{})
   const node=overlay.current;if(!node)return
   try{
-   origin(item)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
+   const originEl=origin(item);if(originEl&&isSurfaceNodeActive(originEl))originEl.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})
    if(!motionAllowed())return
    // Closing releases the real dialog immediately. Only an inert snapshot animates.
    const transform=thumbnailTransform(),copy=node.cloneNode(true) as HTMLDivElement,copyPhoto=copy.querySelector<HTMLImageElement>('.message-image-viewport>img:not([data-gallery-exit])')
@@ -60,7 +62,7 @@ export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,h
   play(el,[{transform,opacity:.25},{transform:'none',opacity:1}],direction.current?220:250)
  }
  const clampOffset=(next:Point,scale=zoom)=>{const el=photo.current,area=viewport.current;if(!el||!area)return {x:0,y:0};const maxX=Math.max(0,(el.offsetWidth*scale-area.clientWidth)/2),maxY=Math.max(0,(el.offsetHeight*scale-area.clientHeight)/2);return {x:Math.max(-maxX,Math.min(maxX,next.x)),y:Math.max(-maxY,Math.min(maxY,next.y))}}
- const changeZoom=(next:number)=>{if(closing.current||!src||errors[key])return;settle();const value=Math.max(1,Math.min(4,next));setZoom(value);setOffset(clampOffset(offset,value));setSwipe({x:0,y:0})}
+ const changeZoom=(next:number,focalClient?:Point)=>{if(closing.current||!src||errors[key])return;settle();const value=Math.max(1,Math.min(4,next));let nextOffset=offset;if(value===1){nextOffset={x:0,y:0}}else if(focalClient&&viewport.current&&value!==zoom){const box=viewport.current.getBoundingClientRect(),factor=pageScale(),cx=(focalClient.x-(box.left+box.width/2))/factor,cy=(focalClient.y-(box.top+box.height/2))/factor,ratio=value/zoom;nextOffset={x:cx-(cx-offset.x)*ratio,y:cy-(cy-offset.y)*ratio}}setZoom(value);setOffset(clampOffset(nextOffset,value));setSwipe({x:0,y:0})}
  const navigate=(next:GalleryTarget)=>{
   if(closing.current)return
   gallery.select(next,way=>{
@@ -77,7 +79,7 @@ export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,h
    else if(['+','=','-','0','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();if(event.key==='0')changeZoom(1);else if(event.key==='Home'||event.key==='End')navigate(event.key==='Home'?'first':'last');else if(event.key==='-'||event.key==='+'||event.key==='=')changeZoom(zoom+(event.key==='-'?-.5:.5));else if(zoom===1&&(event.key==='ArrowLeft'||event.key==='ArrowRight'))navigate(event.key==='ArrowLeft'?'previous':'next');else if(zoom>1)setOffset(clampOffset({x:offset.x+(event.key==='ArrowLeft'?60:event.key==='ArrowRight'?-60:0),y:offset.y+(event.key==='ArrowUp'?60:event.key==='ArrowDown'?-60:0)}))}
   };window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true)
  },[items,index,zoom,offset,swipe,gallery.loading,gallery.ready])
- useEffect(()=>{const area=viewport.current;if(!area)return;const wheel=(event:WheelEvent)=>{if(event.ctrlKey||event.metaKey){event.preventDefault();changeZoom(zoom+(event.deltaY<0?.25:-.25))}else if(zoom>1){event.preventDefault();setOffset(current=>clampOffset({x:current.x-event.deltaX/pageScale(),y:current.y-event.deltaY/pageScale()}))}else if(Math.abs(event.deltaX)>Math.abs(event.deltaY)&&Math.abs(event.deltaX)>25){event.preventDefault();const now=Date.now(),quiet=now-wheelLast.current>180;wheelLast.current=now;if(quiet)navigate(event.deltaX>0?'next':'previous')}};area.addEventListener('wheel',wheel,{passive:false});return()=>area.removeEventListener('wheel',wheel)},[items,index,zoom,offset,gallery.loading,gallery.ready])
+ useEffect(()=>{const area=viewport.current;if(!area)return;const wheel=(event:WheelEvent)=>{if(event.ctrlKey||event.metaKey){event.preventDefault();changeZoom(zoom+(event.deltaY<0?.25:-.25),{x:event.clientX,y:event.clientY})}else if(zoom>1){event.preventDefault();setOffset(current=>clampOffset({x:current.x-event.deltaX/pageScale(),y:current.y-event.deltaY/pageScale()}))}else if(Math.abs(event.deltaX)>Math.abs(event.deltaY)&&Math.abs(event.deltaX)>25){event.preventDefault();const now=Date.now(),quiet=now-wheelLast.current>180;wheelLast.current=now;if(quiet)navigate(event.deltaX>0?'next':'previous')}};area.addEventListener('wheel',wheel,{passive:false});return()=>area.removeEventListener('wheel',wheel)},[items,index,zoom,offset,gallery.loading,gallery.ready])
  const pointerDown=(event:React.PointerEvent<HTMLDivElement>)=>{
   if(closing.current||event.button!==0||(event.target as HTMLElement).closest('button')||!src||event.pointerType==='mouse'&&zoom===1)return
   event.preventDefault();event.currentTarget.setPointerCapture(event.pointerId);pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});settle();setDragging(true)
@@ -98,6 +100,25 @@ export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,h
   if(!cancel&&start?.kind==='swipe'&&Date.now()-start.time<900){const x=event.clientX-start.start.x,y=event.clientY-start.start.y;if(Math.abs(x)>48&&Math.abs(x)>Math.abs(y)*1.2)navigate(x<0?'next':'previous');else if(Math.abs(y)>110&&Math.abs(y)>Math.abs(x)*1.4)close()}
  }
  const retry=()=>{cache.current.delete(key);setErrors(previous=>({...previous,[key]:false}));setAttempt(value=>value+1)}
+ const copyCurrentImage=async()=>{
+  if(!src||errors[key])return
+  try{
+   const img=photo.current
+   let blob:Blob
+   if(img&&img.complete&&img.naturalWidth>0){
+    const canvas=document.createElement('canvas')
+    canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+    const ctx=canvas.getContext('2d');if(ctx)ctx.drawImage(img,0,0)
+    blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('toBlob failed')),'image/png'))
+   }else{
+    const resp=await fetch(src);blob=await resp.blob()
+   }
+   await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])
+   setCopiedImage(true)
+   emitAmbientFeedback({icon:'check',tone:'success',label:uiText('Copied image'),detail:name})
+   setTimeout(()=>setCopiedImage(false),1800)
+  }catch{}
+ }
  const blankTarget=(target:EventTarget|null)=>target===overlay.current||target===viewport.current||target instanceof HTMLElement&&target.matches('.message-image-dialog,.message-image-dialog>header,.message-image-dialog>footer')
  return createPortal(<div ref={overlay} className="message-image-overlay" onPointerDownCapture={event=>{
   if(event.button!==0){backdropPress.current=null;return}
@@ -113,13 +134,14 @@ export function MessageImageViewer({items:initialItems,initialIndex,initialSrc,h
   if(event.target===viewport.current&&rect&&event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom)return
   event.stopPropagation();void close()
  }}>
-  <section className="message-image-dialog" role="dialog" aria-modal="true" aria-label={uiText('Image preview')} onClick={event=>event.stopPropagation()}>
-   <header><span className="message-image-file"><Icon name="file-media"/><span><strong>{name}</strong><small>{dimensions||uiText(errors[key]?'Preview unavailable':'Loading image…')}{item.conversationTitle&&' · '+item.conversationTitle}</small></span></span>{(history||items.length>1)&&<output className="message-gallery-count" aria-live="polite" aria-label={uiText('Image position')}>{gallery.ready?uiText('Image {0} of {1}',[gallery.page.offset+index+1,gallery.page.total]):uiText(gallery.loading?'Loading gallery…':'Loaded images')}</output>}<a className="message-image-download" href={src&&!errors[key]?src:undefined} download={name} aria-disabled={!src||!!errors[key]} tabIndex={!src||errors[key]?-1:0} aria-label={uiText('Download image')} title={uiText('Download image')}><Icon name="desktop-download"/></a>{onReveal&&item.messageId&&<button aria-label={uiText('Go to image message')} title={uiText('Go to image message')} onClick={()=>close(()=>onReveal(item))}><Icon name="go-to-file"/></button>}<button aria-label={uiText('Close image preview')} title={uiText('Close image preview')} onClick={()=>close()}><Icon name="close"/></button></header>
-   <div ref={viewport} className={`message-image-viewport ${zoom>1?'zoomed':''} ${dragging?'dragging':''}`} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button'))changeZoom(zoom>1?1:2)}} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event=>pointerEnd(event)} onPointerCancel={event=>pointerEnd(event,true)}>
+  <section className={`message-image-dialog${items.length>1?' has-filmstrip':''}`} role="dialog" aria-modal="true" aria-label={uiText('Image preview')} onClick={event=>event.stopPropagation()}>
+   <header><span className="message-image-file"><Icon name="file-media"/><span><strong>{name}</strong><small>{dimensions||uiText(errors[key]?'Preview unavailable':'Loading image…')}{item.conversationTitle&&' · '+item.conversationTitle}</small></span></span>{(history||items.length>1)&&<output className="message-gallery-count" aria-live="polite" aria-label={uiText('Image position')}>{gallery.ready?uiText('Image {0} of {1}',[gallery.page.offset+index+1,gallery.page.total]):uiText(gallery.loading?'Loading gallery…':'Loaded images')}</output>}{onSaveToChannel&&(savedChannel[key]&&onOpenLibrary?<button type="button" className="message-image-channel-save is-saved" aria-label={uiText('Open in Library')} title={uiText('Open channel folder in Library')} onClick={()=>void close(onOpenLibrary)}><Icon name="folder-library"/><span>{uiText('Open in Library')}</span></button>:<button type="button" className="message-image-channel-save" disabled={!!savingChannel[key]||!src||!!errors[key]} aria-label={uiText('Save to channel folder')} title={uiText('Save to channel folder in Library')} onClick={()=>{if(savingChannel[key])return;setSavingChannel(prev=>({...prev,[key]:true}));setSaveErrors(prev=>{const next={...prev};delete next[key];return next});void onSaveToChannel(item).then(()=>setSavedChannel(prev=>({...prev,[key]:true}))).catch((cause:unknown)=>setSaveErrors(prev=>({...prev,[key]:(cause as Error).message||String(cause)}))).finally(()=>setSavingChannel(prev=>({...prev,[key]:false})))}}><Icon name={savingChannel[key]?'loading':'cloud-download'}/><span>{uiText(savingChannel[key]?'Saving…':'Save to Library')}</span></button>)}<button type="button" className="message-image-copy" disabled={!src||!!errors[key]} data-copied={copiedImage?'true':undefined} aria-label={uiText('Copy image')} title={uiText(copiedImage?'Copied image':'Copy image')} onClick={()=>void copyCurrentImage()}><Icon name={copiedImage?'check':'copy'}/></button><a className="message-image-download" href={src&&!errors[key]?src:undefined} download={name} aria-disabled={!src||!!errors[key]} tabIndex={!src||errors[key]?-1:0} aria-label={uiText('Download image')} title={uiText('Download image')}><Icon name="desktop-download"/></a>{onReveal&&item.messageId&&<button aria-label={uiText('Go to image message')} title={uiText('Go to image message')} onClick={()=>close(()=>onReveal(item))}><Icon name="go-to-file"/></button>}<button aria-label={uiText('Close image preview')} title={uiText('Close image preview')} onClick={()=>close()}><Icon name="close"/></button></header>
+   <div ref={viewport} className={`message-image-viewport ${zoom>1?'zoomed':''} ${dragging?'dragging':''}`} onDoubleClick={event=>{if(!(event.target as HTMLElement).closest('button'))changeZoom(zoom>1?1:2.25,{x:event.clientX,y:event.clientY})}} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event=>pointerEnd(event)} onPointerCancel={event=>pointerEnd(event,true)}>
     {src&&!errors[key]?<img key={key} ref={photo} src={src} alt={name} draggable={false} onLoad={enter} onError={()=>setErrors(previous=>({...previous,[key]:true}))} style={{transform:`translate(${offset.x+swipe.x}px,${offset.y+swipe.y}px) scale(${zoom})`}}/>:<div className="message-gallery-placeholder" role="status"><Icon name={errors[key]?'file-media':'loading'}/><strong>{uiText(errors[key]?'Preview unavailable':'Loading image…')}</strong>{errors[key]&&<button onClick={retry}>{uiText('Retry preview')}</button>}</div>}
     {gallery.page.total>1&&<><button className="message-gallery-arrow previous" aria-label={uiText('Previous image')} title={uiText('Previous image')} disabled={!gallery.previous||gallery.loading&&gallery.ready} onClick={()=>navigate('previous')}><Icon name="chevron-left"/></button><button className="message-gallery-arrow next" aria-label={uiText('Next image')} title={uiText('Next image')} disabled={!gallery.next||gallery.loading&&gallery.ready} onClick={()=>navigate('next')}><Icon name="chevron-right"/></button></>}
    </div>
    {(gallery.loading||gallery.error)&&<div className="message-gallery-history-status" role={gallery.error?'alert':'status'}>{gallery.error?uiText('Gallery history could not be loaded. Your current image is kept.'):uiText('Loading gallery…')}{gallery.error&&<button onClick={()=>void gallery.refresh()} title={gallery.error}>{uiText('Retry gallery history')}</button>}</div>}
+   {saveErrors[key]&&<p role="alert" className="message-gallery-history-status">{saveErrors[key]}</p>}
    {item.caption&&<p className="message-gallery-caption">{item.caption}</p>}
    {items.length>1&&<nav className="message-gallery-filmstrip" aria-label={uiText('Gallery thumbnails')}>{nearby.map(({item,index:position})=>{const id=galleryKey(item);return <button key={id} className={position===index?'selected':''} disabled={gallery.loading&&gallery.ready} aria-current={position===index?'true':undefined} aria-label={uiText('Show image {0}: {1}',[gallery.page.offset+position+1,item.name??item.path.split(/[\\/]/).at(-1)])} onClick={()=>navigate(position)}>{images[id]&&!errors[id]?<img src={images[id]} alt=""/>:<Icon name="file-media"/>}<span>{gallery.page.offset+position+1}</span></button>})}</nav>}
    <footer><span>{uiText('Double-click to zoom · Drag to explore')}</span><div className="message-image-zoom" role="toolbar" aria-label={uiText('Image zoom')}><button aria-label={uiText('Zoom out')} title={uiText('Zoom out')} disabled={zoom===1||!src} onClick={()=>changeZoom(zoom-.5)}><Icon name="remove"/></button><output aria-label={uiText('Zoom level')}>{Math.round(zoom*100)}%</output><button aria-label={uiText('Zoom in')} title={uiText('Zoom in')} disabled={zoom===4||!src} onClick={()=>changeZoom(zoom+.5)}><Icon name="add"/></button><i/><button className="message-image-fit" aria-label={uiText('Fit image')} title={uiText('Fit image')} onClick={()=>changeZoom(1)}><Icon name="screen-full"/></button></div><span className="message-image-key">{gallery.page.total>1?'← → · ':''}Esc · {uiText('Close')}</span></footer>

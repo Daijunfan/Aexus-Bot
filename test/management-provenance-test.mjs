@@ -33,7 +33,7 @@ try{
  assert.match(fs.readFileSync((await f.call(managerToken,'api','docs','core/api')).path,'utf8'),/createdByMe/)
  assert.ok((await f.call(managerToken,'api','describe','management.topology')).args.includes('--creator'))
  // Seed one legacy record only in the stopped, isolated fixture store.
- await f.stop();const file=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),store=JSON.parse(fs.readFileSync(file));delete store.sessions.find(n=>n.id===legacy.id).createdBy;fs.writeFileSync(file,JSON.stringify(store));await f.start()
+ await f.stop();const file=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),store=JSON.parse(fs.readFileSync(file));delete store.sessions.find(n=>n.id===legacy.id).createdBy;fs.writeFileSync(file,JSON.stringify(store));await f.start()
  const unknown=await topology(managerToken,'--creator','unknown');assert.deepEqual(ids(unknown),[legacy.id]);assert.equal(unknown.nodes[0].createdBy,null);assert.equal(unknown.nodes[0].createdByMe,null)
  assert.ok(!ids(await topology(managerToken,'--creator','others')).includes(legacy.id));assert.ok(!ids(await topology(managerToken,'--creator','operator')).includes(legacy.id))
  // Removing the creation line by changing role does not erase provenance or widen authority.

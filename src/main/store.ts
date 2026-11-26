@@ -3,26 +3,47 @@ import { storeChanges, type StoreChanges } from '../shared/store-changes'
 import { hasGlobalRole, managementRelations, assertManagementKind } from '../shared/management'
 import { cloudHostTarget } from './cloud-hosts'
 import { remoteTarget } from '../shared/remote'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve, isAbsolute } from 'node:path'
 import { validateMessageWallpaper } from '../shared/message-wallpaper'
-import { DEFAULT_PREFERENCES, THEMES, LANGUAGES, SIDEBAR_MIN, SIDEBAR_MAX, normalizedSidebarWidth, mergePreferences, PRESENTATION_VIEWS, type Preferences, type PreferencesPatch } from '../shared/preferences'
-import { homedir } from 'node:os'
+import {
+  DEFAULT_PREFERENCES,
+  THEMES,
+  LANGUAGES,
+  SIDEBAR_MIN,
+  SIDEBAR_MAX,
+  normalizedSidebarWidth,
+  mergePreferences,
+  PRESENTATION_VIEWS,
+  splitPreferencesPatch,
+  pickUiPreferences,
+  pickCorePreferences,
+  type Preferences,
+  type PreferencesPatch,
+  type UiPreferences,
+} from '../shared/preferences'
 import { randomUUID } from 'node:crypto'
 import { employeeSettings, nativeSessionRefs, type Store, type StoredSession, type TeamSettings } from '../shared/types'
 import { AVATARS, ACCESSORIES } from '../shared/office'
-import { APP_HOME } from '../shared/protocol'
+import { APP_HOME } from '../shared/core-paths'
+import { atomicJson, atomicWrite, deepFreeze } from './atomic-file'
 import { applicationRoot } from './resources'
 import { inside } from './workspaces'
 
 // The app's own record of which sessions it created and their centralized workspaces.
 // Kept separate from anything the engines persist, so sessions started in an editor
-// never show up here.
+// never show up here. High-frequency UI layout & appearance preferences live in a
+// dedicated `ui-preferences.json` file so dragging panels or switching themes never
+// contends with employee state writes (`sessions.json`).
 
-const ROOT = process.env.AGENTS_COMPANY_HOME || join(homedir(), 'AgentsCompany')
+const ROOT = APP_HOME
 const FILE = join(ROOT, 'sessions.json')
+const UI_PREFS_FILE = join(ROOT, 'ui-preferences.json')
+const HOSTS_FILE = join(ROOT, 'cloud-hosts', 'hosts.json')
 
 export type { Engine, StoredSession, Store } from '../shared/types'
+
+export const STORE_NO_WRITE = Symbol('STORE_NO_WRITE')
 
 function canonicalPath(value: string): string {
   return existsSync(value) ? realpathSync(value) : resolve(value)
@@ -80,10 +101,215 @@ function hydrateSession(rawCard: Record<string, any>, rawTeamSettings: Record<st
   }
 }
 
-export function readStore(): Store {
+type FileStatKey = { ino: bigint; mtimeNs: bigint; ctimeNs: bigint; size: bigint }
+
+let cachedStoreEntry: ({
+  file: string
+  hostsKey: FileStatKey | null
+  rawText: string
+  parsed: Store
+  rawObject: any
+} & FileStatKey) | null = null
+
+type UiPreferencesFileData = {
+  version: 1
+  revision: number
+  preferences: UiPreferences
+}
+
+let cachedUiPrefsEntry: ({
+  file: string
+  data: UiPreferencesFileData
+} & FileStatKey) | null = null
+
+let cachedReadOnlyStore: {
+  coreFile: string
+  coreExists: boolean
+  coreKey: FileStatKey | null
+  hostsKey: FileStatKey | null
+  uiFile: string
+  uiExists: boolean
+  uiKey: FileStatKey | null
+  store: Readonly<Store>
+} | null = null
+
+const EMPTY_CORE_STORE: Store = Object.freeze({ sessions: Object.freeze([]) as unknown as StoredSession[] })
+
+const STORE_REVISION_CONFLICT_CODE = 'STORE_REVISION_CONFLICT'
+const MAX_STORE_RETRY_ATTEMPTS = 8
+
+function isRevisionConflictError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === STORE_REVISION_CONFLICT_CODE)
+}
+
+function cloneCachedStore(src: Store): Store {
+  return structuredClone(src)
+}
+
+function statKey(filePath: string): FileStatKey {
+  const st = statSync(filePath, { bigint: true })
+  return { ino: st.ino, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, size: st.size }
+}
+
+function statKeyOrNull(filePath: string): FileStatKey | null {
   try {
-    if (!existsSync(FILE)) return { sessions: [] }
-    const raw = JSON.parse(readFileSync(FILE, 'utf8'))
+    return statKey(filePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function statKeyEquals(a: FileStatKey | null, b: FileStatKey | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.size === b.size
+}
+
+function statMatches(entry: ({ file: string } & FileStatKey) | null, filePath: string, key: FileStatKey): boolean {
+  return Boolean(
+    entry &&
+      entry.file === filePath &&
+      entry.ino === key.ino &&
+      entry.mtimeNs === key.mtimeNs &&
+      entry.ctimeNs === key.ctimeNs &&
+      entry.size === key.size,
+  )
+}
+
+function ensureUiPreferencesCached(fallbackRaw?: Partial<Preferences>): {
+  exists: boolean
+  key: FileStatKey | null
+  revision: number
+  preferences: UiPreferences
+} {
+  try {
+    const key = statKeyOrNull(UI_PREFS_FILE)
+    if (!key) {
+      if (cachedUiPrefsEntry) {
+        cachedUiPrefsEntry = null
+        cachedReadOnlyStore = null
+      }
+      return { exists: false, key: null, revision: 0, preferences: pickUiPreferences(fallbackRaw) }
+    }
+    if (statMatches(cachedUiPrefsEntry, UI_PREFS_FILE, key)) {
+      return {
+        exists: true,
+        key,
+        revision: cachedUiPrefsEntry!.data.revision,
+        preferences: cachedUiPrefsEntry!.data.preferences,
+      }
+    }
+    const raw = JSON.parse(readFileSync(UI_PREFS_FILE, 'utf8'))
+    const rawPrefs = raw && typeof raw === 'object' && raw.preferences && typeof raw.preferences === 'object' ? raw.preferences : raw
+    const data: UiPreferencesFileData = {
+      version: 1,
+      revision: typeof raw?.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 0,
+      preferences: pickUiPreferences(rawPrefs),
+    }
+    cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data: structuredClone(data) }
+    cachedReadOnlyStore = null
+    return { exists: true, key, revision: data.revision, preferences: cachedUiPrefsEntry.data.preferences }
+  } catch (error) {
+    cachedUiPrefsEntry = null
+    cachedReadOnlyStore = null
+    throw new Error('UI preferences store is unreadable; operations stopped: ' + (error as Error).message)
+  }
+}
+
+function readUiPreferencesRecord(fallbackRaw?: Partial<Preferences>): { exists: boolean; revision: number; preferences: UiPreferences } {
+  const entry = ensureUiPreferencesCached(fallbackRaw)
+  return {
+    exists: entry.exists,
+    revision: entry.revision,
+    preferences: entry.exists ? structuredClone(entry.preferences) : entry.preferences,
+  }
+}
+
+function writeUiPreferencesPatch(
+  patch: PreferencesPatch,
+  fallbackRaw?: Partial<Preferences>,
+): { revision: number; preferences: UiPreferences; changed: boolean } {
+  mkdirSync(ROOT, { recursive: true })
+  for (let attempt = 1; ; attempt++) {
+    const before = readUiPreferencesRecord(fallbackRaw)
+    const merged = mergePreferences(before.preferences, patch)
+    const nextPrefs = pickUiPreferences(merged)
+    const uiChanged = !before.exists || JSON.stringify(pickUiPreferences(before.preferences)) !== JSON.stringify(nextPrefs)
+    const expectedRevision = before.revision
+    // Optimistic revision check against disk before atomic swap.
+    let diskRevision = 0
+    if (existsSync(UI_PREFS_FILE)) {
+      const key = statKey(UI_PREFS_FILE)
+      if (statMatches(cachedUiPrefsEntry, UI_PREFS_FILE, key)) {
+        diskRevision = cachedUiPrefsEntry!.data.revision
+      } else {
+        const currentRaw = JSON.parse(readFileSync(UI_PREFS_FILE, 'utf8'))
+        diskRevision = typeof currentRaw?.revision === 'number' ? currentRaw.revision : 0
+      }
+    }
+    if (diskRevision !== expectedRevision) {
+      cachedUiPrefsEntry = null
+      cachedReadOnlyStore = null
+      if (attempt < MAX_STORE_RETRY_ATTEMPTS) continue
+      const conflict = new Error('UI preferences changed during operation; retry against the current state') as Error & { code?: string }
+      conflict.code = STORE_REVISION_CONFLICT_CODE
+      throw conflict
+    }
+    const nextData: UiPreferencesFileData = {
+      version: 1,
+      revision: expectedRevision + 1,
+      preferences: nextPrefs,
+    }
+    atomicJson(UI_PREFS_FILE, nextData, false, 'background')
+    cachedReadOnlyStore = null
+    try {
+      const key = statKey(UI_PREFS_FILE)
+      cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data: structuredClone(nextData) }
+    } catch {
+      cachedUiPrefsEntry = null
+    }
+    return { revision: nextData.revision, preferences: structuredClone(nextData.preferences), changed: uiChanged }
+  }
+}
+
+function combineStorePreferencesFromUi(
+  coreRawPrefs: Partial<Preferences> | undefined,
+  fullAccessDefaultApplied: boolean | undefined,
+  uiPrefs: UiPreferences,
+  uiRevision: number,
+): { preferences: Preferences; preferencesRevision: number } {
+  const corePrefs = pickCorePreferences({
+    ...coreRawPrefs,
+    defaultPermissionMode: coreRawPrefs?.defaultPermissionMode ?? (fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
+  })
+  const merged = mergePreferences({ ...corePrefs, ...uiPrefs })
+  merged.defaultPermissionMode = corePrefs.defaultPermissionMode
+  merged.sidebarWidth = normalizedSidebarWidth(merged.sidebarWidth)
+  return { preferences: merged, preferencesRevision: uiRevision }
+}
+
+function combineStorePreferences(coreRawPrefs: Partial<Preferences> | undefined, fullAccessDefaultApplied?: boolean): { preferences: Preferences; preferencesRevision: number } {
+  const uiEntry = ensureUiPreferencesCached(coreRawPrefs)
+  return combineStorePreferencesFromUi(coreRawPrefs, fullAccessDefaultApplied, uiEntry.preferences, uiEntry.revision)
+}
+
+function ensureCoreStoreCached(): { exists: boolean; key: FileStatKey | null; hostsKey: FileStatKey | null; parsed: Store } {
+  try {
+    const key = statKeyOrNull(FILE)
+    const hostsKey = statKeyOrNull(HOSTS_FILE)
+    if (!key) {
+      if (cachedStoreEntry) {
+        cachedStoreEntry = null
+        cachedReadOnlyStore = null
+      }
+      return { exists: false, key: null, hostsKey, parsed: EMPTY_CORE_STORE }
+    }
+    if (statMatches(cachedStoreEntry, FILE, key) && statKeyEquals(cachedStoreEntry!.hostsKey, hostsKey)) {
+      return { exists: true, key, hostsKey, parsed: cachedStoreEntry!.parsed }
+    }
+    const rawText = readFileSync(FILE, 'utf8')
+    const raw = JSON.parse(rawText)
     const rawTeamSettings =
       raw.teamSettings && typeof raw.teamSettings === 'object' ? (raw.teamSettings as Record<string, TeamSettings>) : {}
     const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).map((card: Record<string, any>) =>
@@ -96,7 +322,7 @@ export function readStore(): Store {
             return templateRest as Partial<StoredSession>
           })()
         : undefined
-    return {
+    const parsed: Store = {
       revision: raw.revision ?? 0,
       avatarCatalog: raw.avatarCatalog,
       fullAccessDefaultApplied: raw.fullAccessDefaultApplied,
@@ -111,9 +337,67 @@ export function readStore(): Store {
         sidebarWidth: normalizedSidebarWidth(raw.preferences?.sidebarWidth),
       },
     }
+    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText, parsed: structuredClone(parsed), rawObject: structuredClone(raw) }
+    cachedReadOnlyStore = null
+    return { exists: true, key, hostsKey, parsed: cachedStoreEntry.parsed }
   } catch (error) {
+    cachedStoreEntry = null
+    cachedReadOnlyStore = null
     throw new Error('Store is unreadable; operations stopped: ' + (error as Error).message)
   }
+}
+
+function readCoreStore(): Store {
+  const entry = ensureCoreStoreCached()
+  return entry.exists ? cloneCachedStore(entry.parsed) : { sessions: [] }
+}
+
+/**
+ * Zero-copy O(1) read-only snapshot fast path.
+ * Rebuilds the combined Store only when `(coreFileStatKey, uiPrefsStatKey)` or in-memory writes change.
+ */
+export function readStoreReadOnly(): Readonly<Store> {
+  const coreEntry = ensureCoreStoreCached()
+  const uiEntry = ensureUiPreferencesCached(coreEntry.parsed.preferences)
+  if (
+    cachedReadOnlyStore &&
+    cachedReadOnlyStore.coreFile === FILE &&
+    cachedReadOnlyStore.coreExists === coreEntry.exists &&
+    statKeyEquals(cachedReadOnlyStore.coreKey, coreEntry.key) &&
+    statKeyEquals(cachedReadOnlyStore.hostsKey, coreEntry.hostsKey) &&
+    cachedReadOnlyStore.uiFile === UI_PREFS_FILE &&
+    cachedReadOnlyStore.uiExists === uiEntry.exists &&
+    statKeyEquals(cachedReadOnlyStore.uiKey, uiEntry.key)
+  ) {
+    return cachedReadOnlyStore.store
+  }
+  const coreSnapshot = coreEntry.exists ? cloneCachedStore(coreEntry.parsed) : { sessions: [] }
+  const { preferences, preferencesRevision } = combineStorePreferencesFromUi(
+    coreSnapshot.preferences,
+    coreSnapshot.fullAccessDefaultApplied,
+    uiEntry.preferences,
+    uiEntry.revision,
+  )
+  const combined: Store = deepFreeze({
+    ...coreSnapshot,
+    preferencesRevision,
+    preferences,
+  })
+  cachedReadOnlyStore = {
+    coreFile: FILE,
+    coreExists: coreEntry.exists,
+    coreKey: coreEntry.key,
+    hostsKey: coreEntry.hostsKey,
+    uiFile: UI_PREFS_FILE,
+    uiExists: uiEntry.exists,
+    uiKey: uiEntry.key,
+    store: combined,
+  }
+  return combined
+}
+
+export function readStore(): Store {
+  return cloneCachedStore(readStoreReadOnly() as Store)
 }
 
 /**
@@ -128,11 +412,51 @@ export function onStoreChange(fn: StoreListener): () => void {
   return () => listeners.delete(fn)
 }
 
-export function writeStore(store: Store): void {
+function notifyStoreListeners(store: Store, changes: StoreChanges): void {
+  for (const listener of listeners) {
+    try {
+      listener(cloneCachedStore(store), changes)
+    } catch (error) {
+      console.error('Store listener:', error)
+    }
+  }
+}
+
+/** Main-process single-writer serial queue for async multi-step store writers. */
+let storeWriteTail: Promise<unknown> = Promise.resolve()
+
+export function enqueueStoreWrite<T>(task: () => Promise<T> | T): Promise<T> {
+  const run = storeWriteTail.then(
+    () => task(),
+    () => task(),
+  )
+  storeWriteTail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+export function writeStore(store: Store, options?: { forcePreferenceChange?: boolean }): void {
   mkdirSync(ROOT, { recursive: true })
-  const current = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : undefined
-  if ((current?.revision ?? 0) !== (store.revision ?? 0))
-    throw new Error('State changed during operation; retry against the current state')
+  let current: any
+  if (existsSync(FILE)) {
+    const key = statKey(FILE)
+    if (statMatches(cachedStoreEntry, FILE, key) && cachedStoreEntry?.rawObject) {
+      current = cachedStoreEntry.rawObject
+    } else {
+      current = JSON.parse(readFileSync(FILE, 'utf8'))
+    }
+  }
+  if ((current?.revision ?? 0) !== (store.revision ?? 0)) {
+    cachedStoreEntry = null
+    cachedReadOnlyStore = null
+    const conflict = new Error('State changed during operation; retry against the current state') as Error & {
+      code?: string
+    }
+    conflict.code = STORE_REVISION_CONFLICT_CODE
+    throw conflict
+  }
   for (const card of store.sessions) {
     assertManagementKind(card, hasGlobalRole(store.access, card), employeeSettings(store, card).mode === 'cloud')
   }
@@ -165,46 +489,112 @@ export function writeStore(store: Store): void {
     store.employeeCreations = Object.fromEntries(Object.entries(store.employeeCreations).filter(([id]) => ids.has(id)))
   }
   store.revision = (current?.revision ?? 0) + 1
+  const { preferencesRevision: _ignoredPrefsRev, ...coreFields } = store
+  const uiDecoupled = existsSync(UI_PREFS_FILE)
+  const persistedPreferences = coreFields.preferences
+    ? uiDecoupled
+      ? (pickCorePreferences(coreFields.preferences) as Preferences)
+      : coreFields.preferences
+    : undefined
   const saved: Store = {
-    ...store,
+    ...coreFields,
+    ...(persistedPreferences !== undefined ? { preferences: persistedPreferences } : {}),
     sessions: store.sessions.map((card) => (card.hostId ? { ...card, remote: undefined } : card)),
   }
-  const temporary = FILE + '.' + randomUUID() + '.tmp'
-  writeFileSync(temporary, JSON.stringify(saved, null, 2), { encoding: 'utf8', mode: 0o600 })
-  renameSync(temporary, FILE)
+  const serialized = JSON.stringify(saved)
+  atomicWrite(FILE, serialized, { mode: 0o600, fsync: 'background' })
+  cachedReadOnlyStore = null
+  try {
+    const key = statKey(FILE)
+    const hostsKey = statKeyOrNull(HOSTS_FILE)
+    const savedClone = structuredClone(saved)
+    const rawTeamSettings: Record<string, TeamSettings> = {}
+    const hydratedSessions = savedClone.sessions.map((card) => hydrateSession(card as Record<string, any>, rawTeamSettings))
+    const nextParsed: Store = {
+      revision: savedClone.revision ?? 0,
+      avatarCatalog: savedClone.avatarCatalog,
+      fullAccessDefaultApplied: savedClone.fullAccessDefaultApplied,
+      access: savedClone.access,
+      lastEmployeeTemplate: savedClone.lastEmployeeTemplate,
+      employeeCreations: savedClone.employeeCreations,
+      sessions: hydratedSessions,
+      preferences: {
+        ...mergePreferences(savedClone.preferences),
+        defaultPermissionMode:
+          savedClone.preferences?.defaultPermissionMode ?? (savedClone.fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
+        sidebarWidth: normalizedSidebarWidth(savedClone.preferences?.sidebarWidth),
+      },
+    }
+    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText: serialized, parsed: structuredClone(nextParsed), rawObject: savedClone }
+  } catch {
+    cachedStoreEntry = null
+  }
+  const { preferences, preferencesRevision } = combineStorePreferences(store.preferences, store.fullAccessDefaultApplied)
+  store.preferences = preferences
+  store.preferencesRevision = preferencesRevision
   const changes = storeChanges(current, saved)
-  for (const listener of listeners) {
+  if (options?.forcePreferenceChange && !changes.fields.includes('preferences')) {
+    changes.fields = [...changes.fields, 'preferences']
+  }
+  notifyStoreListeners(store, changes)
+}
+
+/**
+ * Atomic CAS transaction wrapper with automatic reducer replay (up to 8 attempts).
+ * Return `STORE_NO_WRITE` from the reducer to exit cleanly without touching disk.
+ */
+export function transactStore<T>(
+  reducer: (store: Store) => T | typeof STORE_NO_WRITE,
+  maxAttempts = MAX_STORE_RETRY_ATTEMPTS,
+  options?: { forcePreferenceChange?: boolean },
+): { store: Store; result: T | undefined; changed: boolean } {
+  for (let attempt = 1; ; attempt++) {
+    const store = readStore()
+    const result = reducer(store)
+    if (result === STORE_NO_WRITE) {
+      return { store, result: undefined, changed: false }
+    }
     try {
-      listener(store, changes)
+      writeStore(store, options)
+      return { store, result, changed: true }
     } catch (error) {
-      console.error('Store listener:', error)
+      if (isRevisionConflictError(error) && attempt < maxAttempts) {
+        cachedStoreEntry = null
+        cachedReadOnlyStore = null
+        continue
+      }
+      throw error
     }
   }
 }
 
 export function updateStore(change: (store: Store) => void): Store {
-  const store = readStore()
-  change(store)
-  writeStore(store)
-  return store
+  return transactStore((store) => {
+    change(store)
+  }).store
 }
 
 /** Retain the legacy marker without rewriting any employee permission. */
 export function migrateEmployeePermissionDefaults() {
-  const store = readStore()
-  if (store.fullAccessDefaultApplied) return
-  store.preferences = {
-    ...getPreferences(),
-    defaultPermissionMode: store.sessions.length
-      ? (store.preferences?.defaultPermissionMode ?? 'bypassPermissions')
-      : 'default',
-  }
-  store.fullAccessDefaultApplied = true
-  writeStore(store)
+  transactStore((store) => {
+    if (store.fullAccessDefaultApplied) return STORE_NO_WRITE
+    store.preferences = {
+      ...mergePreferences(store.preferences),
+      defaultPermissionMode: store.sessions.length
+        ? (store.preferences?.defaultPermissionMode ?? 'bypassPermissions')
+        : 'default',
+    }
+    store.fullAccessDefaultApplied = true
+    return true
+  })
 }
 
 export function storePath(): string {
   return FILE
+}
+
+export function uiPreferencesPath(): string {
+  return UI_PREFS_FILE
 }
 
 export function patchSession(
@@ -212,59 +602,57 @@ export function patchSession(
   patch: Partial<StoredSession>,
   creation?: NonNullable<Store['employeeCreations']>[string],
 ): Store {
-  const store = readStore()
-  const at = store.sessions.findIndex((s) => s.id === id)
-  if (at < 0) {
-    const card = { ...(patch as StoredSession), id }
-    store.sessions.push(card)
-    store.lastEmployeeTemplate = {
-      engine: card.engine,
-      kind: card.kind,
-      workspaceMode: card.workspaceMode,
-      hostId: card.hostId,
-      remoteRoot: card.remoteRoot,
-      folderName: card.folderName,
-      directoryMode: card.directoryMode,
-      avatar: card.avatar,
-      accessory: card.accessory,
-      color: card.color,
-      role: card.role,
-      model: card.model,
-      effort: card.effort,
-      permissionMode: card.permissionMode,
-      thinking: card.thinking,
-      planMode: card.planMode,
-      fastMode: card.fastMode,
-      managementRole: card.managementRole,
+  return transactStore((store) => {
+    const at = store.sessions.findIndex((s) => s.id === id)
+    if (at < 0) {
+      const card = { ...(patch as StoredSession), id }
+      store.sessions.push(card)
+      store.lastEmployeeTemplate = {
+        engine: card.engine,
+        kind: card.kind,
+        workspaceMode: card.workspaceMode,
+        hostId: card.hostId,
+        remoteRoot: card.remoteRoot,
+        folderName: card.folderName,
+        directoryMode: card.directoryMode,
+        avatar: card.avatar,
+        accessory: card.accessory,
+        color: card.color,
+        role: card.role,
+        model: card.model,
+        effort: card.effort,
+        permissionMode: card.permissionMode,
+        thinking: card.thinking,
+        planMode: card.planMode,
+        fastMode: card.fastMode,
+        managementRole: card.managementRole,
+      }
+    } else {
+      const previous = store.sessions[at]
+      employeeFields(patch, previous)
+      const next = {
+        ...previous,
+        ...patch,
+        managementRole: previous.managementRole,
+        createdBy: previous.createdBy,
+        accessMode: previous.accessMode,
+        deleting: previous.deleting,
+      }
+      next.nativeSessions = nativeSessionRefs({
+        ...next,
+        nativeSessions: [...nativeSessionRefs(previous), ...(patch.nativeSessions ?? [])],
+      })
+      store.sessions[at] = next
     }
-  } else {
-    const previous = store.sessions[at]
-    employeeFields(patch, previous)
-    const next = {
-      ...previous,
-      ...patch,
-      managementRole: previous.managementRole,
-      createdBy: previous.createdBy,
-      accessMode: previous.accessMode,
-      deleting: previous.deleting,
-    }
-    next.nativeSessions = nativeSessionRefs({
-      ...next,
-      nativeSessions: [...nativeSessionRefs(previous), ...(patch.nativeSessions ?? [])],
-    })
-    store.sessions[at] = next
-  }
-  if (creation) store.employeeCreations = { ...store.employeeCreations, [id]: creation }
-  writeStore(store)
-  return store
+    if (creation) store.employeeCreations = { ...store.employeeCreations, [id]: creation }
+  }).store
 }
 
 export function removeSession(id: string | string[]): Store {
-  const store = readStore()
   const ids = new Set(Array.isArray(id) ? id : [id])
-  store.sessions = store.sessions.filter((s) => !ids.has(s.id))
-  writeStore(store)
-  return store
+  return transactStore((store) => {
+    store.sessions = store.sessions.filter((s) => !ids.has(s.id))
+  }).store
 }
 
 export function employeeFields(patch: Partial<StoredSession>, employee?: StoredSession): Partial<StoredSession> {
@@ -284,7 +672,7 @@ export function employeeFields(patch: Partial<StoredSession>, employee?: StoredS
 }
 
 export function updateEmployee(id: string, patch: Partial<StoredSession>): Store {
-  const employee = readStore().sessions.find((c) => c.id === id)
+  const employee = readStoreReadOnly().sessions.find((c) => c.id === id)
   if (!employee) throw new Error(`no such card ${id}`)
   if (patch.cwd !== undefined && patch.cwd !== employee.cwd) throw new Error('员工工作目录创建后不能更换')
   if (patch.hostId !== undefined && patch.hostId !== employee.hostId) throw new Error('员工宿主创建后不能更换')
@@ -303,6 +691,24 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
     if (!Object.hasOwn(DEFAULT_PREFERENCES, key)) throw Error('Unknown preference: ' + key)
   }
   if (patch.messageWallpaper !== undefined) validateMessageWallpaper(patch.messageWallpaper)
+  if (patch.libraryItemOrder !== undefined) {
+    const order = patch.libraryItemOrder
+    if (!order || typeof order !== 'object' || Array.isArray(order))
+      throw Error('libraryItemOrder must be an object')
+    for (const [sec, items] of Object.entries(order)) {
+      if (sec !== 'workspaces' && sec !== 'messages')
+        throw Error('libraryItemOrder accepts workspaces and messages')
+      if (!Array.isArray(items) || items.length > (sec === 'messages' ? 5000 : 2000))
+        throw Error(`libraryItemOrder.${sec} must be a bounded string array`)
+      const seen = new Set<string>()
+      for (const item of items) {
+        if (typeof item !== 'string' || !item.trim() || item.length > 200)
+          throw Error(`libraryItemOrder.${sec} items must be non-empty IDs`)
+        if (seen.has(item)) throw Error(`Duplicate ID in libraryItemOrder.${sec}: ${item}`)
+        seen.add(item)
+      }
+    }
+  }
   const appearance = patch.viewAppearance
   if (appearance !== undefined) {
     if (
@@ -365,8 +771,50 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
     if (typeof value[key] !== 'string') throw new Error(key + ' must be a model ID')
     value[key] = value[key].trim()
   }
-  const store = readStore()
-  store.preferences = value
-  writeStore(store)
-  return value
+
+  const { ui: uiPatch, core: corePatch, hasUi, hasCore } = splitPreferencesPatch(patch)
+  if (!hasUi && !hasCore) {
+    return getPreferences()
+  }
+
+  // Persist high-frequency UI layout & appearance fields in ui-preferences.json,
+  // completely decoupled from core employee records in sessions.json.
+  let uiChanged = false
+  if (hasUi) {
+    const coreSnapshot = readCoreStore()
+    const uiResult = writeUiPreferencesPatch(uiPatch, coreSnapshot.preferences)
+    uiChanged = uiResult.changed
+  }
+
+  if (hasCore) {
+    const { store } = transactStore(
+      (store) => {
+        const merged = mergePreferences(store.preferences ?? mergePreferences(), corePatch)
+        merged.employeeWorkspacesRoot = merged.employeeWorkspacesRoot.trim()
+        for (const key of ['defaultCodexModel', 'defaultClaudeModel', 'defaultClineModel', 'defaultPiModel'] as const) {
+          merged[key] = merged[key].trim()
+        }
+        store.preferences = merged
+        return merged
+      },
+      MAX_STORE_RETRY_ATTEMPTS,
+      { forcePreferenceChange: uiChanged },
+    )
+    return store.preferences ?? getPreferences()
+  }
+
+  // UI-only preference update: never touched sessions.json or bumped its revision.
+  // Broadcast a lightweight non-authority preference change so desktop zoom and UI clients stay live-synced.
+  const latest = readStore()
+  const rev = latest.revision ?? 0
+  notifyStoreListeners(latest, {
+    baseRevision: rev,
+    revision: rev,
+    fields: ['preferences'],
+    employeeIds: [],
+    authority: false,
+    members: false,
+    inbox: false,
+  })
+  return latest.preferences ?? mergePreferences()
 }

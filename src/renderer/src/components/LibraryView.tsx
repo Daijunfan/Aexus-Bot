@@ -1,1192 +1,2485 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { assetSize, assetTitle } from '../../../shared/asset-presentation';
-import type { AssetNode, AssetTree, AssetView } from '../../../shared/asset-schema';
+import '../styles/library-native.css';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { assetTitle } from '../../../shared/asset-presentation';
+import type { AssetNode, AssetTree } from '../../../shared/asset-schema';
+import type { ChannelView } from '../../../shared/channels';
+import type { ChatGroupView } from '../../../shared/chat-groups';
+import type { LibraryAgentAction, LibraryAgentTask } from '../../../shared/library-agent';
+import type { LibraryItemOrder, LibraryOrderSection } from '../../../shared/preferences';
 import type {
-  LibraryDomainId,
+  LibraryDomainSummary,
+  LibraryFileHighlight,
   LibraryOverview as OverviewData,
-  LibrarySection,
+  LibrarySearchDomain,
+  LibrarySearchItem,
+  LibrarySearchResponse,
 } from '../../../shared/library-api';
 import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
-import { revealFile } from '../file-actions';
-import { translate as uiText, useI18n } from '../i18n';
-import { AssetGlyph } from './AssetIdentity';
-import { BackButton } from './BackButton';
-import { FileWorkspace } from './FileWorkspace';
-import { Icon } from './Icon';
-import { LibraryAccessDialog } from './LibraryAccessDialog';
-import { LibraryCloudHosts } from './LibraryCloudHosts';
-import { LibraryFilesExplorer, canOpenNodeInReader } from './LibraryFilesExplorer';
-import { LibraryOverview } from './LibraryOverview';
+import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
+import { interfaceLanguage } from '../i18n';
+import { LibraryDropOverlay } from '../library/LibraryDropOverlay';
 import {
-  LibraryStudyReader,
-  type ReaderCommand,
-  type ReaderFrameState,
-} from './LibraryStudyReader';
-import { LibrarySuperSearch } from './LibrarySuperSearch';
+  LibraryBotActivityDock,
+  LibraryBotComposerPopover,
+  type LibraryBotComposerRequest,
+  LibrarySelectionBotBar,
+  type LibrarySelectionTarget,
+  useLibraryAgentTasks,
+} from '../library/LibraryBotBridge';
+import type { LibraryListTableHandle } from '../library/LibraryListTable';
+import { LibraryModals } from '../library/LibraryModals';
+import { LibrarySearchResults, type LibrarySearchResultsHandle } from '../library/LibrarySearchResults';
+import type { LibraryShelfGridHandle } from '../library/LibraryShelfGrid';
+import { LibraryShelfStage } from '../library/LibraryShelfStage';
+import { LibrarySidebar } from '../library/LibrarySidebar';
+import { emitAmbientFeedback } from '../chat/ambientFeedback';
+import { LibraryTopbar } from '../library/LibraryTopbar';
+import {
+  clearLibraryWorkspaceCaches,
+  entriesShallowEqual,
+  fetchLibraryCatalog,
+  folderCacheKey,
+  invalidateLibraryAssetRoot,
+  invalidateLibraryChannelFolders,
+  invalidateLibraryFolderCache,
+  invalidateLibraryHostFolders,
+  loadLibraryPrefs,
+  peekLibraryCatalogCache,
+  peekLibraryFolderCache,
+  saveLibraryPrefs,
+  setLibraryFolderCache,
+} from '../library/libraryCache';
+import {
+  createStudySetMutation,
+  importReaderFilesMutation,
+  openStudySetExportMutation,
+  renameStudySetMutation,
+  submitAddBookMutation,
+  submitFolderDialogMutation,
+  submitWebImportMutation,
+  trashNodeMutation,
+  trashStudySetMutation,
+  uploadToCurrentFolderMutation,
+  type MutationDeps,
+} from '../library/libraryMutations';
+import { lt, useI18n } from '../library/libraryText';
+import {
+  defaultSortDir,
+  type AccessDialogState,
+  type AddBookModalState,
+  type FolderDialogState,
+  type FolderSort,
+  type FolderSortDir,
+  type HostModalState,
+  type LibraryViewMode,
+  type PageHeaderInfo,
+  type StudySetRenameState,
+} from '../library/libraryTypes';
+import {
+  CATALOG_CHANNELS,
+  employeeMatchesFolderName,
+  englishCount,
+  findNodeInTree,
+  localizedCrumbLabel,
+  sessionSignature,
+  sortCardsByOrder,
+  type Action,
+  type Crumb,
+  type InspectTarget,
+  type ShelfFolderCard,
+  type StudySetSummary,
+} from '../library/libraryViewModel';
+import type { StudioTarget } from '../library/NativeStudyStudio';
+export type { StudioTarget };
 
-type Action = (cmd: string, args?: Record<string, unknown>, propagateError?: boolean) => Promise<any>;
-
-type InspectTarget = {
-  title: string;
-  assetRoot: string;
-  initialFolder: string;
-  initialFile: string;
-  initialFileName: string;
-  readOnly?: boolean;
-};
-
-type StudySetSummary = {
-  id: string;
-  title: string;
-  documentCount: number;
-  cardCount: number;
-  deletedAt?: string | null;
-};
-
-type ReaderTreeNode = {
-  name: string;
-  path: string;
-  kind: 'directory' | 'file';
-  children?: ReaderTreeNode[];
-};
-
-const DOMAIN_COLORS: Record<LibraryDomainId, string> = {
-  employees: '#4c7ef3',
-  privateChats: '#8b5cf6',
-  groupsAndChannels: '#0ea5e9',
-  reader: '#10b981',
-  notebook: '#f59e0b',
-  shared: '#ec4899',
-  hosts: '#64748b',
-};
-
-const DOMAIN_ROOT_MAP: Partial<Record<LibraryDomainId, string>> = {
-  employees: 'agents',
-  privateChats: 'messages',
-  groupsAndChannels: 'messages',
-  notebook: 'plan',
-  shared: 'shared',
-};
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += 32768) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
-  }
-  return btoa(parts.join(''));
+export function parseReaderJumpTarget(
+  raw: unknown,
+  jumpSeq: number,
+): StudioTarget | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const documentId =
+    typeof rec.documentId === 'string' && rec.documentId.trim() ? rec.documentId.trim() : undefined;
+  const studySetId =
+    typeof rec.studySetId === 'string' && rec.studySetId.trim() ? rec.studySetId.trim() : undefined;
+  const cardId =
+    typeof rec.cardId === 'string' && rec.cardId.trim() ? rec.cardId.trim() : undefined;
+  const page =
+    typeof rec.page === 'number' && Number.isFinite(rec.page) && rec.page >= 1
+      ? Math.floor(rec.page)
+      : undefined;
+  const quote =
+    typeof rec.quote === 'string' && rec.quote.trim() ? rec.quote.trim() : undefined;
+  if (!documentId && !studySetId && !cardId) return null;
+  return {
+    ...(documentId ? { documentId } : {}),
+    ...(studySetId ? { studySetId } : {}),
+    ...(cardId ? { cardId } : {}),
+    ...(page !== undefined ? { page } : {}),
+    ...(quote ? { quote } : {}),
+    jumpSeq,
+  };
 }
+import {
+  consumePendingLibrarySearchHit,
+  LIBRARY_OPEN_FOLDER_EVENT,
+  LIBRARY_OPEN_HIT_EVENT,
+  LIBRARY_TARGET_FOLDER_KEY,
+  LIBRARY_TARGET_LABEL_KEY,
+  type LibraryFolderJumpDetail,
+} from '../library/openChannelInLibrary';
+import { openAssetNodeTarget, openSearchHitTarget, type OpenTargetDeps } from '../library/resolveOpenTarget';
+import { READER_TARGET_JUMP_EVENT, READER_TARGET_JUMP_KEY } from '../chat/MessageVisualCard';
+import { activeDialog } from '../office/useDialogFocus';
 
-function readSavedSidebarWidth(): number {
+const loadNativeStudyStudio = () =>
+  import('../library/NativeStudyStudio').then((m) => ({ default: m.NativeStudyStudio }));
+const NativeStudyStudio = lazy(loadNativeStudyStudio);
+const LibraryFileInspector = lazy(() =>
+  import('../library/LibraryFileInspector').then((m) => ({ default: m.LibraryFileInspector })),
+);
+
+function consumePendingTargetFolder(): { folderId: string; label?: string } | null {
   try {
-    const raw = Number(localStorage.getItem('aexus.librarySidebarWidth'));
-    if (Number.isFinite(raw) && raw >= 210 && raw <= 380) return raw;
+    const targetId = sessionStorage.getItem(LIBRARY_TARGET_FOLDER_KEY);
+    if (!targetId) return null;
+    const targetLabel = sessionStorage.getItem(LIBRARY_TARGET_LABEL_KEY) || undefined;
+    sessionStorage.removeItem(LIBRARY_TARGET_FOLDER_KEY);
+    sessionStorage.removeItem(LIBRARY_TARGET_LABEL_KEY);
+    return { folderId: targetId, label: targetLabel };
   } catch {
-    /* Ignore localStorage failures in restricted frames. */
+    return null;
   }
-  return 258;
 }
 
-export function LibraryView({
-  store,
-  view,
-  act,
-}: {
+function studySetsEqual(a: StudySetSummary[], b: StudySetSummary[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].title !== b[i].title ||
+      a[i].cardCount !== b[i].cardCount ||
+      a[i].documentCount !== b[i].documentCount ||
+      a[i].dueCount !== b[i].dueCount ||
+      a[i].revision !== b[i].revision
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function cloudHostsEqual(a: CloudHost[], b: CloudHost[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].name !== b[i].name ||
+      a[i].host !== b[i].host ||
+      a[i].defaultDirectory !== b[i].defaultDirectory ||
+      a[i].status?.connected !== b[i].status?.connected
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stringListEqual(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function libraryItemOrderEqual(a?: LibraryItemOrder, b?: LibraryItemOrder): boolean {
+  if (a === b) return true;
+  return (
+    stringListEqual(a?.workspaces, b?.workspaces) &&
+    stringListEqual(a?.messages, b?.messages)
+  );
+}
+
+function librarySessionsKey(sessions: Store['sessions']): string {
+  return sessions
+    .filter((s) => !s.deleting)
+    .map(
+      (s) =>
+        `${s.id}:${s.title}:${s.avatar ?? ''}:${s.color ?? ''}:${s.cwd ?? ''}:${s.managementRole ?? ''}:${s.engine}:${s.workspaceMode ?? ''}:${s.hostId ?? ''}:${s.initialization?.status ?? ''}`,
+    )
+    .join('\n');
+}
+
+type LibraryViewProps = {
   store: Store;
   view: ViewState;
   act: Action;
-}) {
-  useI18n();
-  const activeSection: LibrarySection =
-    view.librarySection ??
-    (view.readerDocumentId || view.readerWorkspace ? 'reader' : 'files');
+  active?: boolean;
+};
 
-  // Keep MarginReader warmed up so switching between the unified shelf and any book/study set is instantaneous.
-  const [readerMounted, setReaderMounted] = useState(activeSection === 'reader');
+const LibraryViewInner = memo(function LibraryViewInner({
+  store,
+  view,
+  act,
+  active = true,
+  lang,
+}: LibraryViewProps & { lang: ReturnType<typeof interfaceLanguage> }) {
+
+  const initialPrefs = useMemo(() => loadLibraryPrefs(), []);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialPrefs.sidebarCollapsed);
+  const [messagesSectionSignal, setMessagesSectionSignal] = useState(0);
+  const [quickLook, setQuickLook] = useState<{ files: AssetNode[]; initialIndex: number } | null>(null);
+
+  const initialPendingTarget = useRef<{ folderId: string; label?: string } | null>(null);
+  if (initialPendingTarget.current === null && active) {
+    initialPendingTarget.current = consumePendingTargetFolder();
+  }
+  const initialFolder = initialPendingTarget.current?.folderId
+    ? initialPendingTarget.current.folderId
+    : view.libraryHostId
+      ? `host:${view.libraryHostId}`
+      : view.librarySection === 'hosts'
+        ? 'hosts'
+        : 'root';
+  const initialFolderLabel =
+    initialPendingTarget.current?.label ||
+    (initialFolder === 'hosts' ? lt('Cloud Hosts', '云主机') : initialFolder);
+  const [history, setHistory] = useState<{ stack: Crumb[][]; index: number }>(() => ({
+    stack: [
+      initialFolder === 'root'
+        ? [{ id: 'root', label: lt('All Spaces', '全部空间') }]
+        : [
+            { id: 'root', label: lt('All Spaces', '全部空间') },
+            { id: initialFolder, label: initialFolderLabel },
+          ],
+    ],
+    index: 0,
+  }));
+
+  const currentTrail = history.stack[history.index] ?? [{ id: 'root', label: lt('All Spaces', '全部空间') }];
+  const currentCrumb = currentTrail[currentTrail.length - 1] ?? { id: 'root', label: lt('All Spaces', '全部空间') };
+  const currentFolderId = currentCrumb.id;
+  const isRootCategory =
+    currentFolderId === 'root' || currentFolderId === 'study-sets' || currentFolderId === 'hosts';
+
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(initialPrefs.viewMode);
+  const [folderSort, setFolderSort] = useState<FolderSort>(initialPrefs.folderSort);
+  const [folderSortDir, setFolderSortDir] = useState<FolderSortDir>(initialPrefs.folderSortDir);
+  const [showHidden, setShowHidden] = useState<boolean>(initialPrefs.showHidden);
+
+  const handleViewModeChange = useCallback((mode: LibraryViewMode) => {
+    setViewMode(mode);
+    saveLibraryPrefs({ viewMode: mode });
+  }, []);
+  const handleFolderSortChange = useCallback((sort: FolderSort) => {
+    const dir = defaultSortDir(sort);
+    setFolderSort(sort);
+    setFolderSortDir(dir);
+    saveLibraryPrefs({ folderSort: sort, folderSortDir: dir });
+  }, []);
+  const handleHeaderSort = useCallback(
+    (sort: FolderSort) => {
+      if (sort === folderSort) {
+        const nextDir: FolderSortDir = folderSortDir === 'asc' ? 'desc' : 'asc';
+        setFolderSortDir(nextDir);
+        saveLibraryPrefs({ folderSortDir: nextDir });
+        return;
+      }
+      const nextDir = defaultSortDir(sort);
+      setFolderSort(sort);
+      setFolderSortDir(nextDir);
+      saveLibraryPrefs({ folderSort: sort, folderSortDir: nextDir });
+    },
+    [folderSort, folderSortDir],
+  );
+  const handleShowHiddenChange = useCallback((hidden: boolean) => {
+    setShowHidden(hidden);
+    saveLibraryPrefs({ showHidden: hidden });
+  }, []);
+
+  const readerJumpSeqRef = useRef(0);
+  const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(() => {
+    try {
+      const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
+      if (rawJump) {
+        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
+        const parsedJump = parseReaderJumpTarget(JSON.parse(rawJump), 1);
+        if (parsedJump) {
+          readerJumpSeqRef.current = 1;
+          return parsedJump;
+        }
+      }
+    } catch {
+      /* ignore malformed storage */
+    }
+    if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
+      return {
+        workspace: view.readerWorkspace,
+        documentId: view.readerDocumentId,
+        ...(view.readerWorkspace ? { singlePane: true } : {}),
+      };
+    }
+    return null;
+  });
+  const [inspectTarget, setInspectTarget] = useState<InspectTarget | null>(null);
+  const studioDataSyncTimerRef = useRef(0);
+  useEffect(
+    () => () => {
+      if (studioDataSyncTimerRef.current) window.clearTimeout(studioDataSyncTimerRef.current);
+    },
+    [],
+  );
+
+  const [assetsTree, setAssetsTree] = useState<AssetTree | null>(() => peekLibraryCatalogCache()?.tree ?? null);
+  const [studySets, setStudySets] = useState<StudySetSummary[]>(() => peekLibraryCatalogCache()?.studySets ?? []);
+  const [cloudHosts, setCloudHosts] = useState<CloudHost[]>(() => peekLibraryCatalogCache()?.cloudHosts ?? []);
+  const [chatGroups, setChatGroups] = useState<ChatGroupView[]>(() => peekLibraryCatalogCache()?.chatGroups ?? []);
+  const [channels, setChannels] = useState<ChannelView[]>(() => peekLibraryCatalogCache()?.channels ?? []);
+  const [localItemOrder, setLocalItemOrder] = useState<LibraryItemOrder | null>(null);
+  const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+
+  const cloudHostsRef = useRef(cloudHosts);
+  cloudHostsRef.current = cloudHosts;
+
   useEffect(() => {
-    if (activeSection === 'reader') {
-      setReaderMounted(true);
+    setLocalItemOrder(null);
+  }, [store.preferences?.libraryItemOrder]);
+
+  const currentFolderCacheKey = folderCacheKey(currentFolderId, folderSort, showHidden);
+  const [folderState, setFolderState] = useState<{
+    key: string;
+    entries: AssetNode[];
+    nextOffset: number | null;
+  }>(() => {
+    const cached = !isRootCategory
+      ? peekLibraryFolderCache(currentFolderId, folderSort, showHidden)
+      : null;
+    return cached
+      ? { key: cached.key, entries: cached.entries, nextOffset: cached.nextOffset }
+      : { key: '', entries: [], nextOffset: null };
+  });
+
+  const cachedFolder =
+    !isRootCategory && folderState.key !== currentFolderCacheKey
+      ? peekLibraryFolderCache(currentFolderId, folderSort, showHidden)
+      : null;
+  const sameFolderFallback = useMemo(() => {
+    if (
+      isRootCategory ||
+      cachedFolder ||
+      folderState.key === currentFolderCacheKey ||
+      folderState.entries.length === 0 ||
+      !folderState.key.startsWith(`${currentFolderId}::`)
+    ) {
+      return false;
+    }
+    const suffix = folderState.key.slice(currentFolderId.length + 2);
+    return /^(name|modified|size)::(0|1)$/.test(suffix);
+  }, [
+    isRootCategory,
+    cachedFolder,
+    folderState.key,
+    folderState.entries.length,
+    currentFolderCacheKey,
+    currentFolderId,
+  ]);
+  const folderEntries = isRootCategory
+    ? []
+    : folderState.key === currentFolderCacheKey
+      ? folderState.entries
+      : (cachedFolder?.entries ?? (sameFolderFallback ? folderState.entries : []));
+  const sortedFolderEntries = useMemo(() => {
+    if (folderEntries.length <= 1) {
+      return folderEntries;
+    }
+    if (!sameFolderFallback && folderSortDir === defaultSortDir(folderSort)) {
+      return folderEntries;
+    }
+    const sign = folderSortDir === 'asc' ? 1 : -1;
+    return [...folderEntries].sort((a, b) => {
+      const dirDiff = Number(Boolean(b.directory)) - Number(Boolean(a.directory));
+      if (dirDiff !== 0) return dirDiff;
+      if (folderSort === 'size') {
+        const diff = (a.bytes ?? 0) - (b.bytes ?? 0);
+        if (diff !== 0) return diff * sign;
+      } else if (folderSort === 'modified') {
+        const diff = (a.modifiedAt ?? 0) - (b.modifiedAt ?? 0);
+        if (diff !== 0) return diff * sign;
+      } else {
+        return a.name.localeCompare(b.name) * sign;
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }, [folderEntries, folderSort, folderSortDir, sameFolderFallback]);
+  const folderNextOffset = isRootCategory
+    ? null
+    : folderState.key === currentFolderCacheKey
+      ? folderState.nextOffset
+      : (cachedFolder?.nextOffset ?? (sameFolderFallback ? folderState.nextOffset : null));
+
+  const [folderLoading, setFolderLoading] = useState(false);
+  const [folderLoadingMore, setFolderLoadingMore] = useState(false);
+  const [folderError, setFolderError] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const folderReqSeqRef = useRef(0);
+
+  const [searchQuery, setSearchQuery] = useState(view.libraryQuery ?? '');
+  const [searchDomain, setSearchDomain] = useState<'all' | LibrarySearchDomain>('all');
+  const [searchResult, setSearchResult] = useState<LibrarySearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchResultsRef = useRef<LibrarySearchResultsHandle>(null);
+
+  const [hostModal, setHostModal] = useState<HostModalState>({ open: false });
+  const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [accessDialog, setAccessDialog] = useState<AccessDialogState>(null);
+  const [studySetCreateOpen, setStudySetCreateOpen] = useState(false);
+  const [folderDialog, setFolderDialog] = useState<FolderDialogState>(null);
+  const [studySetRename, setStudySetRename] = useState<StudySetRenameState>(null);
+  const [studySetExport, setStudySetExport] = useState<any | null>(null);
+  const [addBookModal, setAddBookModal] = useState<AddBookModalState>(null);
+  const [webImportOpen, setWebImportOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const readerImportInputRef = useRef<HTMLInputElement>(null);
+  const shelfScrollRef = useRef<HTMLDivElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const shelfGridRef = useRef<LibraryShelfGridHandle>(null);
+  const listTableRef = useRef<LibraryListTableHandle>(null);
+  const shelfScrollMapRef = useRef<Map<string, number>>(new Map());
+  const pendingScrollRestoreRef = useRef<'reset' | 'restore'>('reset');
+  const lastFolderNavAtRef = useRef(0);
+  const openingAssetRef = useRef<string | null>(null);
+  const openingReleaseTimerRef = useRef<number>(0);
+  const openSeqRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      if (openingReleaseTimerRef.current) window.clearTimeout(openingReleaseTimerRef.current);
+    },
+    [],
+  );
+
+  const showToast = useCallback((text: string, undo?: () => void) => {
+    emitAmbientFeedback({
+      source: 'library',
+      tone: undo ? 'info' : 'success',
+      icon: undo ? 'history' : 'check',
+      label: text,
+      durationMs: undo ? 5200 : 3200,
+      queue: true,
+      ...(undo ? { action: { label: lt('Undo', '撤销'), onClick: undo } } : {}),
+    });
+  }, []);
+
+  const storeRef = useRef(store);
+  storeRef.current = store;
+  const lastSessionSignatureRef = useRef('');
+  const catalogEventTimerRef = useRef(0);
+  const pendingCatalogChannelsRef = useRef<Set<string>>(new Set());
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const currentFolderIdRef = useRef(currentFolderId);
+  currentFolderIdRef.current = currentFolderId;
+  const loadCurrentFolderRef = useRef<() => Promise<void>>(async () => {});
+
+  const applyCatalogSnapshot = useCallback(
+    (snap: {
+      tree: AssetTree | null;
+      studySets: StudySetSummary[];
+      cloudHosts: CloudHost[];
+      chatGroups: ChatGroupView[];
+      channels: ChannelView[];
+    }) => {
+      if (snap.tree) setAssetsTree((prev) => (prev === snap.tree ? prev : snap.tree));
+      setStudySets((prev) => (studySetsEqual(prev, snap.studySets) ? prev : snap.studySets));
+      setCloudHosts((prev) => (cloudHostsEqual(prev, snap.cloudHosts) ? prev : snap.cloudHosts));
+      setChatGroups(snap.chatGroups);
+      setChannels(snap.channels);
+    },
+    [],
+  );
+
+  const refreshCatalogs = useCallback(
+    async (force = true) => {
+      const snap = await fetchLibraryCatalog(force, applyCatalogSnapshot);
+      applyCatalogSnapshot(snap);
+      lastSessionSignatureRef.current = sessionSignature(storeRef.current.sessions);
+    },
+    [applyCatalogSnapshot],
+  );
+
+  const loadOverview = useCallback(async (refresh?: boolean) => {
+    try {
+      const ov = await api.call<OverviewData>('library.overview', refresh ? { refresh: true } : {});
+      if (ov) setOverview(ov);
+    } catch {
+      /* Overview is supplementary; the shelf renders without it. */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active) return;
+    setStudySetCreateOpen(false);
+    setFolderDialog(null);
+    setStudySetRename(null);
+    setAddBookModal(null);
+    setWebImportOpen(false);
+    setStudySetExport(null);
+    setHostModal((prev) => (prev.open || prev.host !== undefined ? { open: false } : prev));
+    setStorageModalOpen(false);
+    setAccessDialog(null);
+    setQuickLook(null);
+    setShelfBotComposer(null);
+  }, [active]);
+
+  const refreshCatalogChannels = useCallback(async (eventChannels: Set<string>) => {
+    if (!activeRef.current) return;
+    const wantsTree =
+      eventChannels.has('reader:changed') ||
+      eventChannels.has('store:changed') ||
+      eventChannels.has('access:changed') ||
+      eventChannels.has('conversation:files-changed') ||
+      eventChannels.has('chat:changed') ||
+      eventChannels.has('channel:changed');
+    const wantsSets = eventChannels.has('reader:changed');
+    const wantsHosts =
+      eventChannels.has('hosts:changed') ||
+      eventChannels.has('host:health') ||
+      eventChannels.has('store:changed') ||
+      eventChannels.has('access:changed');
+    const wantsGroups =
+      eventChannels.has('chat:changed') ||
+      eventChannels.has('store:changed') ||
+      eventChannels.has('access:changed');
+    const wantsChannelViews =
+      eventChannels.has('channel:changed') ||
+      eventChannels.has('access:changed');
+    if (!wantsTree && !wantsSets && !wantsHosts && !wantsGroups && !wantsChannelViews) return;
+
+    const storeOnly =
+      eventChannels.has('store:changed') &&
+      !eventChannels.has('reader:changed') &&
+      !eventChannels.has('access:changed') &&
+      !eventChannels.has('hosts:changed') &&
+      !eventChannels.has('host:health') &&
+      !eventChannels.has('conversation:files-changed') &&
+      !eventChannels.has('chat:changed') &&
+      !eventChannels.has('channel:changed');
+    if (storeOnly) {
+      const next = sessionSignature(storeRef.current.sessions);
+      if (next === lastSessionSignatureRef.current) return;
+      lastSessionSignatureRef.current = next;
+    }
+
+    const tasks: Promise<unknown>[] = [];
+    if (wantsTree) {
+      tasks.push(
+        api
+          .call<AssetTree>('assets.tree', {})
+          .then((tree) => {
+            if (tree) setAssetsTree((prev) => (prev === tree ? prev : tree));
+          })
+          .catch(() => {}),
+      );
+    }
+    if (wantsSets) {
+      tasks.push(
+        api
+          .call<{ sets?: StudySetSummary[]; studySets?: StudySetSummary[] }>('reader.call', {
+            method: 'study.list',
+            params: {},
+          })
+          .then((res) => {
+            const nextSets = (res?.sets ?? res?.studySets ?? []).filter((s) => !s.deletedAt);
+            setStudySets((prev) => (studySetsEqual(prev, nextSets) ? prev : nextSets));
+          })
+          .catch(() => {}),
+      );
+    }
+    if (wantsHosts) {
+      tasks.push(
+        api
+          .call<CloudHost[]>('host.list', {})
+          .then((hosts) => {
+            const nextHosts = Array.isArray(hosts) ? hosts : [];
+            setCloudHosts((prev) => (cloudHostsEqual(prev, nextHosts) ? prev : nextHosts));
+          })
+          .catch(() => {}),
+      );
+    }
+    if (wantsGroups) {
+      tasks.push(
+        api
+          .call<ChatGroupView[]>('chat.list', {})
+          .then((groups) => {
+            if (Array.isArray(groups)) setChatGroups(groups);
+          })
+          .catch(() => {}),
+      );
+    }
+    if (wantsChannelViews) {
+      tasks.push(
+        api
+          .call<ChannelView[]>('channel.list', {})
+          .then((items) => {
+            if (Array.isArray(items)) setChannels(items);
+          })
+          .catch(() => {}),
+      );
+    }
+    await Promise.all(tasks);
+  }, []);
+
+  useEffect(() => {
+    void refreshCatalogs(false);
+    const overviewTimer = window.setTimeout(() => {
+      void loadOverview();
+    }, 500);
+    const flushPendingCatalogs = () => {
+      if (!activeRef.current || !pendingCatalogChannelsRef.current.size) return;
+      const channels = new Set(pendingCatalogChannelsRef.current);
+      pendingCatalogChannelsRef.current.clear();
+      void refreshCatalogChannels(channels);
+    };
+    const off = api.onEvent((e) => {
+      if (e.channel === 'channel:changed' && !['channels', 'posts', 'sources'].includes(e.payload?.kind)) {
+        return;
+      }
+      if (!CATALOG_CHANNELS.includes(e.channel)) return;
+
+      if (e.channel === 'conversation:files-changed' && typeof e.payload?.conversation === 'string') {
+        invalidateLibraryAssetRoot(e.payload.conversation);
+      } else if (e.channel === 'reader:changed') {
+        invalidateLibraryAssetRoot('reader:library');
+      } else if (e.channel === 'channel:changed') {
+        invalidateLibraryChannelFolders();
+      } else if (e.channel === 'hosts:changed') {
+        invalidateLibraryHostFolders();
+        clearLibraryWorkspaceCaches();
+      } else if (e.channel === 'access:changed') {
+        invalidateLibraryFolderCache();
+        clearLibraryWorkspaceCaches();
+      } else if (e.channel === 'store:changed') {
+        const nextSig = sessionSignature(storeRef.current.sessions);
+        if (nextSig !== lastSessionSignatureRef.current) {
+          invalidateLibraryFolderCache();
+          clearLibraryWorkspaceCaches();
+        }
+      }
+
+      if (
+        e.channel === 'conversation:files-changed' &&
+        activeRef.current &&
+        typeof e.payload?.conversation === 'string' &&
+        currentFolderIdRef.current.split('|')[0] === e.payload.conversation
+      ) {
+        void loadCurrentFolderRef.current();
+      }
+      pendingCatalogChannelsRef.current.add(e.channel);
+      if (catalogEventTimerRef.current) return;
+      catalogEventTimerRef.current = window.setTimeout(() => {
+        catalogEventTimerRef.current = 0;
+        flushPendingCatalogs();
+      }, 250);
+    });
+    return () => {
+      off();
+      window.clearTimeout(overviewTimer);
+      if (catalogEventTimerRef.current) {
+        window.clearTimeout(catalogEventTimerRef.current);
+        catalogEventTimerRef.current = 0;
+      }
+    };
+  }, [loadOverview, refreshCatalogChannels, refreshCatalogs]);
+
+  useEffect(() => {
+    if (!active || !pendingCatalogChannelsRef.current.size) return;
+    const channels = new Set(pendingCatalogChannelsRef.current);
+    pendingCatalogChannelsRef.current.clear();
+    void refreshCatalogChannels(channels);
+  }, [active, refreshCatalogChannels]);
+
+  useEffect(() => {
+    if (storageModalOpen) void loadOverview();
+  }, [storageModalOpen, loadOverview]);
+
+  const loadCurrentFolder = useCallback(async () => {
+    const seq = ++folderReqSeqRef.current;
+    const cacheKey = folderCacheKey(currentFolderId, folderSort, showHidden);
+    if (currentFolderId === 'root' || currentFolderId === 'study-sets' || currentFolderId === 'hosts') {
+      setFolderError('');
+      setFolderLoading(false);
+      setFolderLoadingMore(false);
       return;
     }
-    const timer = window.setTimeout(() => setReaderMounted(true), 120);
-    return () => window.clearTimeout(timer);
-  }, [activeSection]);
+    if (currentFolderId.startsWith('host:')) {
+      const hostId = currentFolderId.split('|')[0].slice(5);
+      const targetHost = cloudHostsRef.current.find((item) => item.id === hostId);
+      if (targetHost?.vm?.access && targetHost.vm.access !== 'ssh') {
+        setFolderState({ key: cacheKey, entries: [], nextOffset: null });
+        setFolderLoading(false);
+        setFolderLoadingMore(false);
+        setFolderError(
+          lt(
+            `SSH file access is not enabled for "${targetHost.name}" (VM access: ${targetHost.vm.access}). Configure SSH credentials to browse files.`,
+            `云主机「${targetHost.name}」尚未启用 SSH 文件访问（当前访问方式：${targetHost.vm.access}），请先完成 SSH 配置。`,
+          ),
+        );
+        return;
+      }
+    }
 
-  const [sidebarWidth, setSidebarWidth] = useState(readSavedSidebarWidth);
-  const [sectionOpen, setSectionOpen] = useState({
-    studies: true,
-    reader: true,
-    spaces: true,
-    hosts: true,
+    const cached = peekLibraryFolderCache(currentFolderId, folderSort, showHidden);
+    if (cached) {
+      setFolderState({ key: cached.key, entries: cached.entries, nextOffset: cached.nextOffset });
+      setFolderLoading(false);
+      setFolderLoadingMore(false);
+      setFolderError('');
+    } else {
+      setFolderLoading(true);
+      setFolderLoadingMore(false);
+      setFolderError('');
+    }
+
+    try {
+      const res = await api.call<{ entries: AssetNode[]; nextOffset?: number | null }>('assets.children', {
+        id: currentFolderId,
+        hidden: showHidden,
+        sort: folderSort,
+        limit: 500,
+      });
+      if (seq !== folderReqSeqRef.current) return;
+      const nextEntries = res.entries ?? [];
+      const nextOffset = typeof res.nextOffset === 'number' ? res.nextOffset : null;
+      setLibraryFolderCache(currentFolderId, folderSort, showHidden, nextEntries, nextOffset);
+      if (cached && entriesShallowEqual(cached.entries, nextEntries) && cached.nextOffset === nextOffset) {
+        return;
+      }
+      setFolderState({ key: cacheKey, entries: nextEntries, nextOffset });
+    } catch (err) {
+      if (seq !== folderReqSeqRef.current) return;
+      if (!cached) {
+        setFolderError(err instanceof Error ? err.message : String(err));
+        setFolderState({ key: cacheKey, entries: [], nextOffset: null });
+      }
+    } finally {
+      if (seq === folderReqSeqRef.current) setFolderLoading(false);
+    }
+  }, [currentFolderId, folderSort, showHidden]);
+  loadCurrentFolderRef.current = loadCurrentFolder;
+
+  const loadMoreCurrentFolder = useCallback(async () => {
+    if (folderLoading || folderLoadingMore || folderNextOffset === null) return;
+    const seq = folderReqSeqRef.current;
+    const offset = folderNextOffset;
+    const cacheKey = folderCacheKey(currentFolderId, folderSort, showHidden);
+    setFolderLoadingMore(true);
+    setFolderError('');
+    try {
+      const res = await api.call<{ entries: AssetNode[]; nextOffset?: number | null }>('assets.children', {
+        id: currentFolderId,
+        hidden: showHidden,
+        sort: folderSort,
+        offset,
+        limit: 500,
+      });
+      if (seq !== folderReqSeqRef.current) return;
+      const appended = res.entries ?? [];
+      const nextOffset = typeof res.nextOffset === 'number' ? res.nextOffset : null;
+      setFolderState((prev) => {
+        const merged = prev.key === cacheKey ? [...prev.entries, ...appended] : appended;
+        setLibraryFolderCache(currentFolderId, folderSort, showHidden, merged, nextOffset);
+        return { key: cacheKey, entries: merged, nextOffset };
+      });
+    } catch (err) {
+      if (seq !== folderReqSeqRef.current) return;
+      setFolderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (seq === folderReqSeqRef.current) setFolderLoadingMore(false);
+    }
+  }, [currentFolderId, folderLoading, folderLoadingMore, folderNextOffset, folderSort, showHidden]);
+
+  useEffect(() => {
+    if (!studioTarget && !inspectTarget && !isRootCategory) {
+      void loadCurrentFolder();
+    } else if (isRootCategory) {
+      setFolderError('');
+      setFolderLoading(false);
+    }
+  }, [loadCurrentFolder, studioTarget, inspectTarget, isRootCategory]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResult(null);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.call<LibrarySearchResponse>('library.search', {
+          query: q,
+          ...(searchDomain !== 'all' ? { domains: [searchDomain] } : {}),
+          limit: 80,
+        });
+        if (!cancelled) setSearchResult(res);
+      } catch {
+        if (!cancelled) setSearchResult({ query: q, total: 0, countsByDomain: {} as any, indexing: false, items: [] });
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 140);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, searchDomain]);
+
+  const modalOpen =
+    studySetCreateOpen ||
+    folderDialog !== null ||
+    hostModal.open ||
+    storageModalOpen ||
+    accessDialog !== null ||
+    studySetRename !== null ||
+    addBookModal !== null ||
+    webImportOpen ||
+    studySetExport !== null ||
+    quickLook !== null;
+  const modalOpenRef = useRef(modalOpen);
+  modalOpenRef.current = modalOpen;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (!activeRef.current || modalOpenRef.current || activeDialog()) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => {
+          const next = !prev;
+          saveLibraryPrefs({ sidebarCollapsed: next });
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const saveCurrentShelfScroll = useCallback(() => {
+    const el =
+      viewMode === 'list' && !isRootCategory ? listScrollRef.current : shelfScrollRef.current;
+    if (el && !studioTarget && !inspectTarget && !searchQuery.trim()) {
+      shelfScrollMapRef.current.set(currentFolderId, el.scrollTop);
+    }
+  }, [currentFolderId, inspectTarget, isRootCategory, searchQuery, studioTarget, viewMode]);
+
+  useEffect(() => {
+    if (studioTarget || inspectTarget || searchQuery.trim()) return;
+    const mode = pendingScrollRestoreRef.current;
+    const targetTop = mode === 'restore' ? (shelfScrollMapRef.current.get(currentFolderId) ?? 0) : 0;
+    const raf = requestAnimationFrame(() => {
+      const el =
+        viewMode === 'list' && !isRootCategory ? listScrollRef.current : shelfScrollRef.current;
+      if (el) el.scrollTop = targetTop;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [currentFolderId, inspectTarget, isRootCategory, searchQuery, studioTarget, viewMode]);
+
+  const pushTrail = useCallback(
+    (nextTrail: Crumb[]) => {
+      saveCurrentShelfScroll();
+      pendingScrollRestoreRef.current = 'reset';
+      lastFolderNavAtRef.current = performance.now();
+      setStudioTarget(null);
+      setInspectTarget(null);
+      setSearchQuery('');
+      setSearchResult(null);
+      setSelectedId(null);
+      setHistory((prev) => {
+        const current = prev.stack[prev.index];
+        if (current && current[current.length - 1]?.id === nextTrail[nextTrail.length - 1]?.id) {
+          return prev;
+        }
+        const sliced = prev.stack.slice(0, prev.index + 1);
+        return { stack: [...sliced, nextTrail], index: sliced.length };
+      });
+    },
+    [saveCurrentShelfScroll],
+  );
+
+  const navigateToFolder = useCallback(
+    (folderId: string, label: string, parentTrail?: Crumb[]) => {
+      if (folderId === 'root') {
+        pushTrail([{ id: 'root', label: lt('All Spaces', '全部空间') }]);
+        return;
+      }
+      const base = parentTrail ?? [{ id: 'root', label: lt('All Spaces', '全部空间') }];
+      const existingIdx = base.findIndex((c) => c.id === folderId);
+      const nextTrail =
+        existingIdx >= 0 ? base.slice(0, existingIdx + 1) : [...base, { id: folderId, label }];
+      pushTrail(nextTrail);
+    },
+    [pushTrail],
+  );
+
+  const prevActiveRef = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (!active) return;
+    const pendingHit = consumePendingLibrarySearchHit();
+    if (pendingHit) {
+      void openSearchHitTarget(pendingHit, openDepsRef.current);
+      return;
+    }
+    const pendingFolder = consumePendingTargetFolder();
+    if (pendingFolder) {
+      setStudioTarget(null);
+      setInspectTarget(null);
+      if (pendingFolder.folderId.startsWith('channel:') || pendingFolder.folderId.startsWith('group:')) {
+        setMessagesSectionSignal((n) => n + 1);
+      }
+      navigateToFolder(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
+    } else if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
+      let pendingJump: StudioTarget | null = null;
+      try {
+        const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
+        if (rawJump) {
+          sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
+          pendingJump = parseReaderJumpTarget(
+            JSON.parse(rawJump),
+            (readerJumpSeqRef.current += 1),
+          );
+        }
+      } catch {
+        /* ignore malformed storage */
+      }
+      if (pendingJump) {
+        setStudioTarget(pendingJump);
+      } else {
+        setStudioTarget((prev) => {
+          if (
+            prev &&
+            !view.readerWorkspace &&
+            (!view.readerDocumentId || prev.documentId === view.readerDocumentId) &&
+            (prev.studySetId || prev.documentId || prev.cardId)
+          ) {
+            return prev;
+          }
+          return {
+            workspace: view.readerWorkspace,
+            documentId: view.readerDocumentId,
+            ...(view.readerWorkspace ? { singlePane: true } : {}),
+          };
+        });
+      }
+      setInspectTarget(null);
+    } else if (view.libraryHostId) {
+      setStudioTarget(null);
+      setInspectTarget(null);
+      navigateToFolder(`host:${view.libraryHostId}`, view.libraryHostId);
+    } else if (view.librarySection === 'hosts') {
+      setStudioTarget(null);
+      setInspectTarget(null);
+      navigateToFolder('hosts', lt('Cloud Hosts', '云主机'));
+    } else if (becameActive) {
+      setStudioTarget((prev) => (prev?.workspace ? null : prev));
+    }
+    if (view.libraryQuery !== undefined) {
+      setSearchQuery(view.libraryQuery);
+    }
+  }, [active, navigateToFolder, view.readerDocumentId, view.readerWorkspace, view.librarySection, view.libraryHostId, view.libraryQuery]);
+
+  useEffect(() => {
+    const onOpenFolder = (event: Event) => {
+      const detail = (event as CustomEvent<LibraryFolderJumpDetail>).detail;
+      if (!detail?.folderId) return;
+      try {
+        sessionStorage.removeItem(LIBRARY_TARGET_FOLDER_KEY);
+        sessionStorage.removeItem(LIBRARY_TARGET_LABEL_KEY);
+      } catch {}
+      if (detail.folderId.startsWith('channel:') || detail.folderId.startsWith('group:')) {
+        setMessagesSectionSignal((n) => n + 1);
+      }
+      navigateToFolder(detail.folderId, detail.label || detail.folderId);
+    };
+    window.addEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
+    const flushReaderJump = (detail?: {
+      documentId?: string;
+      studySetId?: string;
+      cardId?: string;
+      page?: number;
+      quote?: string;
+    }) => {
+      let rawTarget: unknown = detail;
+      if (!rawTarget) {
+        try {
+          const raw = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
+          if (raw) {
+            sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
+            rawTarget = JSON.parse(raw);
+          }
+        } catch {}
+      }
+      const nextJump = parseReaderJumpTarget(rawTarget, (readerJumpSeqRef.current += 1));
+      if (nextJump) {
+        setInspectTarget(null);
+        setStudioTarget((prev) => {
+          if (
+            prev &&
+            ((nextJump.studySetId && prev.studySetId === nextJump.studySetId) ||
+              (nextJump.documentId && prev.documentId === nextJump.documentId) ||
+              (!nextJump.studySetId && !nextJump.documentId))
+          ) {
+            return {
+              ...prev,
+              ...nextJump,
+            };
+          }
+          return nextJump;
+        });
+      }
+    };
+    const onReaderJump = (event: Event) => {
+      try {
+        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
+      } catch {}
+      flushReaderJump((event as CustomEvent).detail);
+    };
+    const onOpenHit = (event: Event) => {
+      if (!activeRef.current) return;
+      const hit = (event as CustomEvent<LibrarySearchItem>).detail;
+      if (!hit) return;
+      consumePendingLibrarySearchHit();
+      void openSearchHitTarget(hit, openDepsRef.current);
+    };
+    window.addEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
+    flushReaderJump();
+    window.addEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
+    return () => {
+      window.removeEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
+      window.removeEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
+      window.removeEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
+    };
+  }, [navigateToFolder]);
+
+  const drillIntoSubfolder = useCallback(
+    (folderId: string, label: string) => navigateToFolder(folderId, label, currentTrail),
+    [currentTrail, navigateToFolder],
+  );
+
+  const canGoBack = Boolean(studioTarget || inspectTarget || history.index > 0 || currentTrail.length > 1);
+  const canGoForward = !studioTarget && !inspectTarget && history.index < history.stack.length - 1;
+  const activeViewerBackRef = useRef<(() => void) | null>(null);
+  const registerViewerBack = useCallback((handler: (() => void) | null) => {
+    activeViewerBackRef.current = handler;
+  }, []);
+
+  const closeStudioToShelf = useCallback(() => {
+    openingAssetRef.current = null;
+    pendingScrollRestoreRef.current = 'restore';
+    setStudioTarget(null);
+    invalidateLibraryFolderCache(currentFolderId);
+    void refreshCatalogs(true);
+    if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
+      void act('view.open', { kind: 'library', librarySection: 'files' });
+    }
+  }, [act, currentFolderId, refreshCatalogs, view.librarySection, view.readerDocumentId, view.readerWorkspace]);
+
+  const selectTrailFromStudio = useCallback(
+    (trailIndex: number) => {
+      const nextTrail = currentTrail.slice(0, trailIndex + 1);
+      if (nextTrail.length === 0 || nextTrail.length >= currentTrail.length) {
+        closeStudioToShelf();
+        return;
+      }
+      openingAssetRef.current = null;
+      invalidateLibraryFolderCache(currentFolderId);
+      void refreshCatalogs(true);
+      if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
+        void act('view.open', { kind: 'library', librarySection: 'files' });
+      }
+      pushTrail(nextTrail);
+    },
+    [
+      act,
+      closeStudioToShelf,
+      currentFolderId,
+      currentTrail,
+      pushTrail,
+      refreshCatalogs,
+      view.librarySection,
+      view.readerDocumentId,
+      view.readerWorkspace,
+    ],
+  );
+
+  const closeInspectorToShelf = useCallback(() => {
+    openingAssetRef.current = null;
+    pendingScrollRestoreRef.current = 'restore';
+    setInspectTarget(null);
+  }, []);
+
+  const selectTrailFromInspector = useCallback(
+    (trailIndex: number) => {
+      openingAssetRef.current = null;
+      const nextTrail = currentTrail.slice(0, trailIndex + 1);
+      if (nextTrail.length === 0 || nextTrail.length >= currentTrail.length) {
+        closeInspectorToShelf();
+        return;
+      }
+      pushTrail(nextTrail);
+    },
+    [closeInspectorToShelf, currentTrail, pushTrail],
+  );
+
+  const goBack = useCallback(() => {
+    openingAssetRef.current = null;
+    setSearchQuery('');
+    setSearchResult(null);
+    if (studioTarget) {
+      closeStudioToShelf();
+      return;
+    }
+    if (inspectTarget) {
+      closeInspectorToShelf();
+      return;
+    }
+    saveCurrentShelfScroll();
+    pendingScrollRestoreRef.current = 'restore';
+    if (history.index > 0) {
+      setHistory((prev) =>
+        prev.index > 0 ? { ...prev, index: Math.max(0, prev.index - 1) } : prev,
+      );
+      setSelectedId(null);
+      return;
+    }
+    if (currentTrail.length > 1) {
+      const parentTrail = currentTrail.slice(0, -1);
+      setHistory((prev) => ({ stack: [parentTrail, ...prev.stack], index: 0 }));
+      setSelectedId(null);
+    }
+  }, [
+    closeInspectorToShelf,
+    closeStudioToShelf,
+    currentTrail,
+    history.index,
+    inspectTarget,
+    saveCurrentShelfScroll,
+    studioTarget,
+  ]);
+
+  const goForward = useCallback(() => {
+    setSearchQuery('');
+    setSearchResult(null);
+    if (history.index < history.stack.length - 1) {
+      saveCurrentShelfScroll();
+      pendingScrollRestoreRef.current = 'restore';
+      setHistory((prev) =>
+        prev.index < prev.stack.length - 1
+          ? { ...prev, index: Math.min(prev.stack.length - 1, prev.index + 1) }
+          : prev,
+      );
+      setSelectedId(null);
+    }
+  }, [history.index, history.stack.length, saveCurrentShelfScroll]);
+
+  const libraryHistoryNavRef = useRef({
+    canGoBack,
+    canGoForward,
+    hasViewer: Boolean(studioTarget || inspectTarget),
+    goBack,
+    goForward,
   });
+  libraryHistoryNavRef.current = {
+    canGoBack,
+    canGoForward,
+    hasViewer: Boolean(studioTarget || inspectTarget),
+    goBack,
+    goForward,
+  };
 
-  // Quick search & overview bar state
-  const [quickQuery, setQuickQuery] = useState(view.libraryQuery ?? '');
-  const [searchSeed, setSearchSeed] = useState<{ query: string; kind: string; seq: number }>({
-    query: view.libraryQuery ?? '',
-    kind: 'all',
-    seq: 0,
-  });
-  const quickSearchRef = useRef<HTMLInputElement>(null);
-  const beforeSearchSection = useRef<LibrarySection>('files');
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('library:nav-state', {
+        detail: {
+          canBack: active && canGoBack,
+          canForward: active && canGoForward,
+        },
+      }),
+    );
+  }, [active, canGoBack, canGoForward]);
 
-  // Overview summary strip data
-  const [overview, setOverview] = useState<OverviewData | null>(null);
+  useEffect(
+    () => () => {
+      window.dispatchEvent(
+        new CustomEvent('library:nav-state', {
+          detail: { canBack: false, canForward: false },
+        }),
+      );
+    },
+    [],
+  );
 
-  // MarginReader state & command bridge
-  const [studySets, setStudySets] = useState<StudySetSummary[]>([]);
-  const [readerTree, setReaderTree] = useState<ReaderTreeNode[]>([]);
-  const [readerExpanded, setReaderExpanded] = useState<Set<string>>(() => new Set());
-  const [readerState, setReaderState] = useState<ReaderFrameState>({
-    folder: '.',
-    document: null,
-    studySetId: null,
-    homeSection: 'library',
-  });
-  const [readerCommand, setReaderCommand] = useState<ReaderCommand | null>(null);
-  const [importingToReader, setImportingToReader] = useState(false);
-  const readerImportInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onShellHistoryHotkey = (event: Event) => {
+      if (!activeRef.current || modalOpenRef.current || activeDialog()) return;
+      const delta = (event as CustomEvent<{ delta?: number }>).detail?.delta;
+      const nav = libraryHistoryNavRef.current;
+      if (delta === -1 && nav.canGoBack) {
+        event.preventDefault();
+        if (nav.hasViewer && activeViewerBackRef.current) {
+          activeViewerBackRef.current();
+        } else {
+          nav.goBack();
+        }
+      } else if (delta === 1 && nav.canGoForward) {
+        event.preventDefault();
+        nav.goForward();
+      }
+    };
+    window.addEventListener('shell:history-hotkey', onShellHistoryHotkey);
+    return () => window.removeEventListener('shell:history-hotkey', onShellHistoryHotkey);
+  }, []);
 
-  // Software spaces tree state
-  const [assetsTree, setAssetsTree] = useState<AssetTree | null>(null);
-  const [assetBranches, setAssetBranches] = useState<Record<string, AssetNode[]>>({});
-  const [spaceExpanded, setSpaceExpanded] = useState<Set<string>>(() => new Set(['agents']));
-  const [activeSpaceNodeId, setActiveSpaceNodeId] = useState<string>('root');
-  const [filesScope, setFilesScope] = useState<AssetView | ''>('');
+  const hostNameFor = useCallback(
+    (hostId: string): string | null => {
+      const listed = cloudHosts.find((host) => host.id === hostId);
+      if (listed?.name) return listed.name;
+      const overviewHosts = (overview as unknown as { hosts?: unknown } | null)?.hosts;
+      if (Array.isArray(overviewHosts)) {
+        const match = (overviewHosts as Array<{ id?: string; name?: string }>).find(
+          (host) => host?.id === hostId,
+        );
+        if (match?.name) return match.name;
+      }
+      return null;
+    },
+    [cloudHosts, overview],
+  );
 
-  // Cloud hosts tree state
-  const [hosts, setHosts] = useState<CloudHost[]>([]);
-  const [hostCreateSignal, setHostCreateSignal] = useState(0);
-  const [checkingAllHosts, setCheckingAllHosts] = useState(false);
+  const resolveCrumbLabel = useCallback(
+    (crumb: Crumb): string => {
+      if (crumb.id.startsWith('host:')) {
+        const hostId = crumb.id.split('|')[0].slice(5);
+        if (crumb.label.startsWith('host:') || crumb.label === hostId || crumb.label === crumb.id) {
+          const name = hostNameFor(hostId);
+          if (name) return name;
+        }
+      }
+      if (crumb.id.startsWith('channel:') || crumb.id.startsWith('group:')) {
+        const rootId = crumb.id.split('|')[0];
+        if (crumb.id.includes('|')) {
+          const tail = crumb.id.slice(crumb.id.indexOf('|') + 1);
+          if (!tail.includes('/') && crumb.label === tail) {
+            for (const session of store.sessions) {
+              if (!session.deleting && employeeMatchesFolderName(session, tail)) {
+                return session.title;
+              }
+            }
+          }
+        }
+        if (crumb.label === crumb.id || crumb.label === rootId) {
+          const treeNode = findNodeInTree(assetsTree, rootId);
+          if (treeNode) return assetTitle(treeNode);
+        }
+      }
+      return localizedCrumbLabel(crumb.id, crumb.label);
+    },
+    [assetsTree, hostNameFor, store.sessions],
+  );
 
-  // Access modals, file preview, banners
-  const [accessModal, setAccessModal] = useState<'reader' | 'host' | null>(null);
-  const [inspectFile, setInspectFile] = useState<InspectTarget | null>(null);
-  const [readerError, setReaderError] = useState('');
+  const resolvedParentTrail = useMemo(
+    () => currentTrail.map((crumb) => ({ id: crumb.id, label: resolveCrumbLabel(crumb) })),
+    [currentTrail, resolveCrumbLabel],
+  );
 
-  const navigate = useCallback(
-    (section: LibrarySection, extra: Partial<ViewState> = {}) => {
-      setReaderError('');
-      void act('view.open', { kind: 'library', librarySection: section, ...extra });
+  const employeesById = useMemo(
+    () => new Map(store.sessions.filter((s) => !s.deleting).map((s) => [s.id, s])),
+    [store.sessions],
+  );
+  const effectiveItemOrder = useMemo<LibraryItemOrder | undefined>(() => {
+    const persisted = store.preferences?.libraryItemOrder;
+    if (!localItemOrder) return persisted;
+    return { ...(persisted ?? {}), ...localItemOrder };
+  }, [localItemOrder, store.preferences?.libraryItemOrder]);
+  const readerDocCount = overview?.reader.documentCount;
+  const notebookPageCount = overview?.notebook.pageCount;
+
+  const unifiedShelfCards = useMemo<ShelfFolderCard[]>(() => {
+    const cards: ShelfFolderCard[] = [];
+    cards.push({
+      id: 'reader:library',
+      title: lt('Study Library', '精读书库'),
+      subtitle: lt('Books, PDFs & Study Studio documents', '书籍、PDF 文献与精读文档'),
+      count: readerDocCount,
+      variety: 'reader',
+      section: 'study',
+    });
+    for (const set of studySets) {
+      const due = Math.max(0, Number(set.dueCount ?? 0) || 0);
+      cards.push({
+        id: `study-set:${set.id}`,
+        title: set.title,
+        subtitle: lt(
+          `${englishCount(set.cardCount ?? 0, 'card')} · ${englishCount(set.documentCount ?? 0, 'doc')}${due > 0 ? ` · ${due} due` : ''}`,
+          `${set.cardCount ?? 0} 张脑图卡片 · ${set.documentCount ?? 0} 份文献${due > 0 ? ` · ${due} 待复习` : ''}`,
+        ),
+        count: set.cardCount ?? 0,
+        variety: 'study-set',
+        section: 'study',
+        studySetId: set.id,
+        studySet: set,
+      });
+    }
+    const rawWorkspaces: ShelfFolderCard[] = [];
+    const agentsBranch = assetsTree?.children?.find((n) => n.id === 'agents');
+    for (const child of agentsBranch?.children ?? []) {
+      if (child.id === 'shared') {
+        rawWorkspaces.push({
+          id: 'shared',
+          title: lt('Shared Workspace', '团队共享空间'),
+          subtitle: lt('Cross-agent shared files', '全体员工共享文件目录'),
+          count: child.fileCount,
+          variety: 'shared',
+          section: 'workspaces',
+          node: child,
+        });
+      } else if (child.id.startsWith('employee:')) {
+        const empId = child.id.slice('employee:'.length);
+        const emp = employeesById.get(empId);
+        rawWorkspaces.push({
+          id: child.id,
+          title: emp?.title || assetTitle(child),
+          subtitle: child.host?.kind === 'remote' ? child.host.name : lt('Local Mac', '本机工作区'),
+          count: child.fileCount,
+          variety: 'employee',
+          section: 'workspaces',
+          employeeId: empId,
+          node: child,
+        });
+      }
+    }
+    const planBranch = assetsTree?.children?.find((n) => n.id === 'plan');
+    if (planBranch) {
+      rawWorkspaces.push({
+        id: 'plan',
+        title: lt('Mission Pages & Exports', 'Mission 页面与导出'),
+        subtitle: lt('Notebook folders & exported files', '规划文档目录与导出产物'),
+        count: notebookPageCount ?? planBranch.fileCount,
+        variety: 'notebook',
+        section: 'workspaces',
+        node: planBranch,
+      });
+    }
+    cards.push(...sortCardsByOrder(rawWorkspaces, effectiveItemOrder?.workspaces));
+
+    const rawMessages: ShelfFolderCard[] = [];
+    const groupsById = new Map(chatGroups.map((item) => [item.id, item]));
+    const channelsById = new Map(channels.map((item) => [item.id, item]));
+    const messagesBranch = assetsTree?.children?.find((n) => n.id === 'messages');
+    for (const grp of messagesBranch?.children?.find((n) => n.id === 'groups')?.children ?? []) {
+      const groupId = grp.id.startsWith('group:') ? grp.id.slice('group:'.length) : grp.id;
+      const group = groupsById.get(groupId);
+      rawMessages.push({
+        id: grp.id,
+        title: group?.name || assetTitle(grp),
+        subtitle: lt('Group shared files', '群组共享文件'),
+        count: grp.fileCount,
+        variety: 'group',
+        section: 'messages',
+        group,
+        node: grp,
+      });
+    }
+    for (const ch of messagesBranch?.children?.find((n) => n.id === 'channels')?.children ?? []) {
+      const channelId = ch.id.startsWith('channel:') ? ch.id.slice('channel:'.length) : ch.id;
+      const channel = channelsById.get(channelId);
+      rawMessages.push({
+        id: ch.id,
+        title: channel?.name || assetTitle(ch),
+        subtitle: lt('Channel media & posts', '频道文件与归档'),
+        count: ch.fileCount,
+        variety: 'channel',
+        section: 'messages',
+        channel,
+        node: ch,
+      });
+    }
+    const directFolder = messagesBranch?.children?.find((n) => n.id === 'direct');
+    if (directFolder && (directFolder.children?.length ?? 0) > 0) {
+      rawMessages.push({
+        id: 'direct',
+        title: lt('Private Chat Attachments', '私聊附件库'),
+        subtitle: lt(
+          `${englishCount(directFolder.children!.length, 'conversation')}`,
+          `${directFolder.children!.length} 个私聊会话附件`,
+        ),
+        count: directFolder.fileCount,
+        variety: 'direct',
+        section: 'messages',
+        node: directFolder,
+      });
+    }
+    cards.push(...sortCardsByOrder(rawMessages, effectiveItemOrder?.messages));
+
+    for (const host of cloudHosts) {
+      cards.push({
+        id: `host:${host.id}`,
+        title: host.name,
+        subtitle: `${host.host} · ${host.os}`,
+        meta: host.defaultDirectory || '~',
+        variety: 'host',
+        section: 'hosts',
+        host,
+      });
+    }
+    return cards;
+  }, [
+    assetsTree,
+    channels,
+    chatGroups,
+    cloudHosts,
+    effectiveItemOrder,
+    employeesById,
+    lang,
+    notebookPageCount,
+    readerDocCount,
+    studySets,
+  ]);
+
+  const workspaceCards = useMemo(
+    () => unifiedShelfCards.filter((c) => c.section === 'workspaces'),
+    [unifiedShelfCards],
+  );
+  const messageCards = useMemo(
+    () => unifiedShelfCards.filter((c) => c.section === 'messages'),
+    [unifiedShelfCards],
+  );
+
+  const openDepsRef = useRef<OpenTargetDeps>(null as unknown as OpenTargetDeps);
+  openDepsRef.current = {
+    act,
+    cloudHosts,
+    currentCrumb,
+    currentFolderId,
+    openSeqRef,
+    resolveCrumbLabel,
+    drillIntoSubfolder,
+    navigateToFolder,
+    loadCurrentFolder,
+    refreshCatalogs: () => refreshCatalogs(true),
+    loadOverview,
+    setStudioTarget,
+    setInspectTarget,
+    clearSearch: () => {
+      setSearchQuery('');
+      setSearchResult(null);
+    },
+    showToast,
+  };
+
+  const mutationDepsRef = useRef<MutationDeps>(null as unknown as MutationDeps);
+  mutationDepsRef.current = {
+    currentFolderId,
+    loadCurrentFolder,
+    refreshCatalogs,
+    loadOverview,
+    setBusyAction,
+    setStudioTarget,
+    setStudySetCreateOpen,
+    setFolderDialog,
+    setStudySetRename,
+    setStudySetExport,
+    setAddBookModal,
+    setWebImportOpen,
+    showToast,
+  };
+
+  const openAssetNode = useCallback(async (node: AssetNode) => {
+    if (openingAssetRef.current === node.id) return;
+    openingAssetRef.current = node.id;
+    if (openingReleaseTimerRef.current) window.clearTimeout(openingReleaseTimerRef.current);
+    try {
+      await openAssetNodeTarget(node, openDepsRef.current);
+    } catch (cause) {
+      openDepsRef.current.showToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      openingReleaseTimerRef.current = window.setTimeout(() => {
+        if (openingAssetRef.current === node.id) openingAssetRef.current = null;
+      }, 320);
+    }
+  }, []);
+
+  const openShelfCard = useCallback(
+    (card: ShelfFolderCard) => {
+      if (card.studySetId) {
+        setStudioTarget({ studySetId: card.studySetId });
+        return;
+      }
+      drillIntoSubfolder(card.id, card.title);
+    },
+    [drillIntoSubfolder],
+  );
+
+  const openSearchHit = useCallback(async (hit: LibrarySearchItem) => {
+    await openSearchHitTarget(hit, openDepsRef.current);
+  }, []);
+
+  const openQuickLookForEntry = useCallback(
+    (entry: AssetNode) => {
+      if (entry.directory) return;
+      const files = sortedFolderEntries.filter((item) => !item.directory);
+      const idx = files.findIndex((item) => item.id === entry.id);
+      if (idx >= 0) {
+        setSelectedId(entry.id);
+        setQuickLook({ files, initialIndex: idx });
+      }
+    },
+    [sortedFolderEntries],
+  );
+
+  const handleImportReaderFiles = useCallback(
+    (files: FileList | File[] | null) => importReaderFilesMutation(files, mutationDepsRef.current),
+    [],
+  );
+  const handleUploadToCurrentFolder = useCallback(
+    (files: FileList | File[] | null) => uploadToCurrentFolderMutation(files, mutationDepsRef.current),
+    [],
+  );
+
+  const currentTreeNode = useMemo(
+    () =>
+      findNodeInTree(assetsTree, currentFolderId) ||
+      folderEntries.find((n) => n.id === currentFolderId) ||
+      null,
+    [assetsTree, currentFolderId, folderEntries],
+  );
+
+  const canWriteCurrentFolder = useMemo(() => {
+    if (isRootCategory) return false;
+    if (currentFolderId === 'plan' || currentFolderId.startsWith('notebook:') || currentFolderId.startsWith('published:')) {
+      return false;
+    }
+    if (currentTreeNode?.readOnly) return false;
+    return (
+      currentFolderId === 'shared' ||
+      currentFolderId.startsWith('shared|') ||
+      currentFolderId.startsWith('employee:') ||
+      currentFolderId.startsWith('host:') ||
+      currentFolderId.startsWith('reader:library') ||
+      currentFolderId.startsWith('group:') ||
+      currentFolderId.startsWith('channel:')
+    );
+  }, [currentFolderId, currentTreeNode?.readOnly, isRootCategory]);
+
+  const handleRefreshOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    try {
+      const ov = await api.call<OverviewData>('library.overview', { refresh: true }).catch(() => null);
+      if (ov) setOverview(ov);
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const handleSelectOverviewDomain = useCallback(
+    (domain: LibraryDomainSummary) => {
+      if (domain.id === 'hosts') navigateToFolder('hosts', lt('Cloud Hosts', '云主机'));
+      else if (domain.id === 'reader') navigateToFolder('reader:library', lt('Study Library', '精读书库'));
+      else if (domain.assetRootId) navigateToFolder(domain.assetRootId, domain.name);
+    },
+    [navigateToFolder],
+  );
+
+  const handleSelectOverviewFile = useCallback(
+    (file: LibraryFileHighlight) => {
+      void openSearchHit({
+        id: file.id,
+        domain: 'files',
+        title: file.name,
+        subtitle: file.ownerLabel,
+        kind: file.kind,
+        bytes: file.bytes,
+        modifiedAt: file.modifiedAt,
+        assetId: file.assetId,
+        assetPath: file.path,
+        canOpenInReader: file.canOpenInReader,
+        score: 1,
+      });
+    },
+    [openSearchHit],
+  );
+
+  const pageHeaderInfo = useMemo<PageHeaderInfo>(() => {
+    if (currentFolderId === 'root') {
+      return {
+        title: lt('Library', '资源库'),
+        subtitle: lt(
+          'Unified workspaces, Aexus Study sets, books, conversation vaults, and SSH cloud folders.',
+          '统一管理员工工作空间、Aexus 精读学习集、精读书库、会话附件与云主机目录。',
+        ),
+      };
+    }
+    if (currentFolderId === 'study-sets') {
+      return {
+        title: lt('Study Sets', '学习集'),
+        subtitle: lt(
+          'Study Studio mind-map & FSRS flashcard workspaces linked to your documents.',
+          '关联多篇文献的精读摘录脑图与 FSRS 间隔重复闪卡空间。',
+        ),
+      };
+    }
+    if (currentFolderId === 'hosts') {
+      return {
+        title: lt('Cloud Hosts', '云主机目录'),
+        subtitle: lt(
+          'Browse remote SSH servers as folders and manage host credentials & employee permissions.',
+          '以文件夹方式浏览远端 SSH 服务器目录，并管理主机凭据与员工访问授权。',
+        ),
+      };
+    }
+    if (currentFolderId.startsWith('host:')) {
+      const hostId = currentFolderId.split('|')[0].slice(5);
+      const h = cloudHosts.find((item) => item.id === hostId);
+      return {
+        title: resolveCrumbLabel(currentCrumb),
+        subtitle: h ? `${h.host} · ${h.defaultDirectory || '~'}` : lt('Remote SSH directory', '远端 SSH 目录'),
+      };
+    }
+    return {
+      title: resolveCrumbLabel(currentCrumb),
+      subtitle: lt(
+        `${englishCount(folderEntries.length, 'item')} in this folder`,
+        `当前目录共 ${folderEntries.length} 项内容`,
+      ),
+    };
+  }, [cloudHosts, currentCrumb, currentFolderId, folderEntries.length, lang, resolveCrumbLabel]);
+
+  const displayedRootCards = useMemo(() => {
+    if (currentFolderId === 'study-sets') return unifiedShelfCards.filter((c) => c.variety === 'study-set');
+    if (currentFolderId === 'hosts') return unifiedShelfCards.filter((c) => c.variety === 'host');
+    return unifiedShelfCards;
+  }, [currentFolderId, unifiedShelfCards]);
+
+  const activeHostInFolder = useMemo(() => {
+    if (!currentFolderId.startsWith('host:')) return null;
+    const hostId = currentFolderId.split('|')[0].slice(5);
+    return cloudHosts.find((h) => h.id === hostId) ?? null;
+  }, [cloudHosts, currentFolderId]);
+
+  const activeEmployeeInFolder = useMemo(() => {
+    if (!currentFolderId.startsWith('employee:')) return null;
+    const empId = currentFolderId.split('|')[0].slice('employee:'.length);
+    return employeesById.get(empId) ?? null;
+  }, [currentFolderId, employeesById]);
+
+  const activeGroupInFolder = useMemo(() => {
+    if (!currentFolderId.startsWith('group:')) return null;
+    const groupId = currentFolderId.split('|')[0].slice('group:'.length);
+    return chatGroups.find((g) => g.id === groupId) ?? null;
+  }, [chatGroups, currentFolderId]);
+
+  const activeChannelInFolder = useMemo(() => {
+    if (!currentFolderId.startsWith('channel:')) return null;
+    const channelId = currentFolderId.split('|')[0].slice('channel:'.length);
+    return channels.find((c) => c.id === channelId) ?? null;
+  }, [channels, currentFolderId]);
+
+  const storageSegments = useMemo(() => {
+    const domains = overview?.domains ?? [];
+    if (!domains.length) return [];
+    const segments = domains.map((domain) => ({
+      id: domain.id,
+      pct: overview?.totalBytes ? Math.max(3, Math.round((domain.bytes / overview.totalBytes) * 100)) : 14,
+    }));
+    const sum = segments.reduce((total, segment) => total + segment.pct, 0);
+    if (sum <= 100 || sum === 0) return segments;
+    return segments.map((segment) => ({ ...segment, pct: (segment.pct / sum) * 100 }));
+  }, [overview]);
+
+  const onBackToConversation = useCallback(() => void act('view.close'), [act]);
+  const onOpenAccess = useCallback((target: 'reader' | 'host') => setAccessDialog({ target }), []);
+  const onOpenCreateStudySet = useCallback(() => setStudySetCreateOpen(true), []);
+  const onOpenHostModal = useCallback((host?: CloudHost | null) => setHostModal({ open: true, host }), []);
+  const onOpenStorageModal = useCallback(() => setStorageModalOpen(true), []);
+  const onReorderHosts = useCallback(
+    async (hostIds: string[]): Promise<boolean> => {
+      const previous = cloudHostsRef.current;
+      const byId = new Map(previous.map((h) => [h.id, h]));
+      const supplied = new Set(hostIds);
+      const optimistic = [
+        ...hostIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])),
+        ...previous.filter((h) => !supplied.has(h.id)),
+      ];
+      setCloudHosts(optimistic);
+      try {
+        const saved = await api.call<CloudHost[]>('host.reorder', { hostIds });
+        if (Array.isArray(saved)) setCloudHosts(saved);
+        return true;
+      } catch (err) {
+        setCloudHosts(previous);
+        showToast((err as Error).message);
+        return false;
+      }
+    },
+    [showToast],
+  );
+  const reorderSectionItems = useCallback(
+    async (section: LibraryOrderSection, itemIds: string[]): Promise<boolean> => {
+      const seen = new Set<string>();
+      const normalized = itemIds.filter(
+        (id) => typeof id === 'string' && id.length > 0 && !seen.has(id) && (seen.add(id), true),
+      );
+      const previousStored = storeRef.current.preferences?.libraryItemOrder?.[section];
+      const merged = [
+        ...normalized,
+        ...(previousStored ?? []).filter((id) => !seen.has(id)),
+      ];
+      setLocalItemOrder((prev) => ({ ...(prev ?? {}), [section]: merged }));
+      try {
+        await api.call('settings.set', { libraryItemOrder: { [section]: merged } });
+        return true;
+      } catch (err) {
+        setLocalItemOrder((prev) => {
+          if (!prev) return null;
+          const next = { ...prev };
+          delete next[section];
+          return Object.keys(next).length ? next : null;
+        });
+        showToast((err as Error).message);
+        return false;
+      }
+    },
+    [showToast],
+  );
+  const onReorderWorkspaces = useCallback(
+    (itemIds: string[]) => reorderSectionItems('workspaces', itemIds),
+    [reorderSectionItems],
+  );
+  const onReorderMessages = useCallback(
+    (itemIds: string[]) => reorderSectionItems('messages', itemIds),
+    [reorderSectionItems],
+  );
+  const onToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      saveLibraryPrefs({ sidebarCollapsed: next });
+      return next;
+    });
+  }, []);
+  const onCollapseSidebar = useCallback(() => {
+    setSidebarCollapsed(true);
+    saveLibraryPrefs({ sidebarCollapsed: true });
+  }, []);
+  const onClearSearch = useCallback(() => {
+    setSearchQuery('');
+    setSearchResult(null);
+    searchResultsRef.current?.resetSelection();
+    searchInputRef.current?.focus();
+  }, []);
+  const onSearchKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing) return;
+      if (e.key === 'Escape') {
+        if (searchQuery) {
+          e.stopPropagation();
+          setSearchQuery('');
+          setSearchResult(null);
+          searchResultsRef.current?.resetSelection();
+        } else {
+          searchInputRef.current?.blur();
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        searchResultsRef.current?.moveSelection(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        searchResultsRef.current?.moveSelection(-1);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        searchResultsRef.current?.openActive();
+      }
+    },
+    [searchQuery],
+  );
+  const onOpenChannelFeed = useCallback(
+    (channelId: string) => void act('view.open', { kind: 'messages', channelId }),
+    [act],
+  );
+  const onOpenBotChat = useCallback(
+    (target: { employeeId?: string; chatId?: string }) => {
+      if (target.employeeId) {
+        void act('view.open', { kind: 'messages', employee: target.employeeId });
+      } else if (target.chatId) {
+        void act('view.open', { kind: 'messages', chatId: target.chatId });
+      }
     },
     [act],
   );
 
-  const sendReaderCommand = useCallback(
-    (command: string, payload?: Record<string, unknown>) => {
-      setReaderMounted(true);
-      setReaderCommand({ seq: Date.now() + Math.random(), command, payload });
-      if (activeSection !== 'reader' || view.readerWorkspace) {
-        void act('view.open', { kind: 'library', librarySection: 'reader' });
-      }
-    },
-    [act, activeSection, view.readerWorkspace],
-  );
+  const [shelfBotComposer, setShelfBotComposer] = useState<LibraryBotComposerRequest | null>(null);
+  const shelfBotBridge = useLibraryAgentTasks({
+    active: active && !studioTarget && !inspectTarget,
+  });
 
-  const refreshOverview = useCallback(async () => {
-    try {
-      const next = await api.call<OverviewData>('library.overview');
-      setOverview(next);
-    } catch {
-      /* Overview badge stays optional if indexing is in progress. */
-    }
-  }, []);
-
-  const refreshReaderSidebar = useCallback(async () => {
-    try {
-      const [studiesRes, treeRes] = await Promise.all([
-        api.call<{ sets?: StudySetSummary[] }>('reader.call', { method: 'study.list', params: {} }),
-        api.call<{ entries?: ReaderTreeNode[] }>('reader.call', {
-          method: 'fs.tree',
-          params: { depth: 5 },
-        }),
-      ]);
-      const activeSets = (studiesRes?.sets ?? []).filter((s) => !s.deletedAt);
-      setStudySets(activeSets);
-      setReaderTree(Array.isArray(treeRes?.entries) ? treeRes.entries : []);
-    } catch {
-      /* Study sidebar will populate once reader runtime initializes. */
-    }
-  }, []);
-
-  const refreshSpacesSidebar = useCallback(async () => {
-    try {
-      const next = await api.call<AssetTree>('assets.tree', {});
-      setAssetsTree(next);
-    } catch {
-      /* Spaces tree retries on explicit refresh or event updates. */
-    }
-  }, []);
-
-  const refreshHostsSidebar = useCallback(async () => {
-    try {
-      const list = await api.call<CloudHost[]>('host.list');
-      setHosts(list ?? []);
-    } catch {
-      /* Host list stays passive without probing SSH. */
-    }
-  }, []);
-
-  useEffect(() => {
-    void Promise.all([
-      refreshOverview(),
-      refreshReaderSidebar(),
-      refreshSpacesSidebar(),
-      refreshHostsSidebar(),
-    ]);
-  }, [refreshOverview, refreshReaderSidebar, refreshSpacesSidebar, refreshHostsSidebar]);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = api.onEvent((event) => {
-      if (
-        ['store:changed', 'chat:changed', 'channel:changed', 'hosts:changed', 'host:health', 'access:changed', 'reader:changed'].includes(
-          event.channel,
-        )
-      ) {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          void refreshOverview();
-          if (['hosts:changed', 'host:health'].includes(event.channel)) {
-            void refreshHostsSidebar();
-          }
-          if (['store:changed', 'chat:changed', 'channel:changed'].includes(event.channel)) {
-            void refreshSpacesSidebar();
-          }
-          if (event.channel === 'reader:changed') {
-            void refreshReaderSidebar();
-          }
-        }, 250);
-      }
-    });
-    return () => {
-      clearTimeout(timer);
-      off();
-    };
-  }, [refreshOverview, refreshHostsSidebar, refreshSpacesSidebar]);
-
-  const loadSpaceBranch = useCallback(async (nodeId: string) => {
-    try {
-      const res = await api.call<{ entries: AssetNode[] }>('assets.children', {
-        id: nodeId,
-        hidden: false,
-        offset: 0,
-        limit: 120,
-      });
-      setAssetBranches((prev) => ({ ...prev, [nodeId]: res.entries ?? [] }));
-    } catch {
-      /* Branch errors are handled when opening in stage. */
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!assetsTree) return;
-    const visit = (node: AssetNode) => {
-      if (!spaceExpanded.has(node.id)) return;
-      if (node.location && !assetBranches[node.id]) {
-        void loadSpaceBranch(node.id);
-      }
-      for (const child of node.location ? assetBranches[node.id] ?? [] : node.children ?? []) {
-        if (child.directory) visit(child);
-      }
-    };
-    visit(assetsTree);
-  }, [assetsTree, spaceExpanded, assetBranches, loadSpaceBranch]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        if (activeSection !== 'search') {
-          beforeSearchSection.current = activeSection;
-        }
-        setSearchSeed((prev) => ({ query: quickQuery, kind: prev.kind, seq: prev.seq + 1 }));
-        navigate('search');
-        requestAnimationFrame(() => quickSearchRef.current?.focus());
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [activeSection, navigate, quickQuery]);
-
-  const openInReader = useCallback(
-    async (opts: {
-      path?: string;
-      documentId?: string;
-      studySetId?: string;
-      assetId?: string;
-      inPlace?: boolean;
-    }) => {
-      setReaderError('');
-      try {
-        let physicalPath = opts.path;
-        if (!physicalPath && !opts.studySetId && !opts.documentId && opts.assetId) {
-          const info = await api.call<{ physicalPath?: string }>('assets.info', { id: opts.assetId });
-          physicalPath = info.physicalPath;
-        }
-        const isInsideReaderRoot = Boolean(opts.assetId?.startsWith('reader:library'));
-        const shouldImport = Boolean(physicalPath && !opts.inPlace && !isInsideReaderRoot);
-        const opened = await api.call<{ workspace?: string; document?: { id: string; path: string } }>(
-          'reader.open',
-          {
-            ...(physicalPath ? { path: physicalPath, ...(shouldImport ? { importToLibrary: true } : {}) } : {}),
-            ...(opts.documentId ? { documentId: opts.documentId } : {}),
-            ...(opts.studySetId ? { studySetId: opts.studySetId } : {}),
+  const buildSelectionTargetFromCard = useCallback(
+    (card: ShelfFolderCard): LibrarySelectionTarget | null => {
+      if (card.studySet) {
+        return {
+          id: card.id,
+          title: card.title,
+          kindLabel: lt('Study Set', '学习集'),
+          source: {
+            kind: 'study-set',
+            studySetId: card.studySet.id,
+            studySetTitle: card.studySet.title,
           },
-        );
-        const isDefaultWorkspace = !opts.inPlace || !physicalPath || isInsideReaderRoot;
-        setReaderMounted(true);
-        await act('view.open', {
-          kind: 'library',
-          librarySection: 'reader',
-          ...(!isDefaultWorkspace && opened?.workspace ? { readerWorkspace: opened.workspace } : {}),
-          ...(opened?.document?.id ? { readerDocumentId: opened.document.id } : {}),
-        });
-        if (isDefaultWorkspace) {
-          if (opts.studySetId) {
-            setReaderCommand({ seq: Date.now(), command: 'open-study', payload: { setId: opts.studySetId } });
-          } else if (opened?.document?.path) {
-            setReaderCommand({
-              seq: Date.now(),
-              command: 'open-document',
-              payload: { path: opened.document.path },
-            });
-          }
-        }
-        void refreshReaderSidebar();
-      } catch (cause) {
-        setReaderError((cause as Error).message);
+          primaryAction: 'mindmap.synthesize',
+          primaryLabel: lt('AI Synthesize', 'AI 总结脑图'),
+          secondaryAction: 'mindmap.cloze',
+          secondaryLabel: lt('Generate Cloze', '生成闪卡'),
+        };
+      }
+      if (card.host) {
+        return {
+          id: card.id,
+          title: card.host.name,
+          kindLabel: lt('Cloud Host', '云主机'),
+          source: {
+            kind: 'cloud-host',
+            hostId: card.host.id,
+            hostName: card.host.name,
+          },
+          primaryAction: 'host.diagnose',
+          primaryLabel: lt('AI Diagnose Host', 'AI 巡检诊断'),
+        };
+      }
+      if (card.employeeId) {
+        return {
+          id: card.id,
+          title: card.title,
+          kindLabel: lt('Bot Workspace', '员工工作区'),
+          source: {
+            kind: 'library-file',
+            assetRoot: card.id,
+            assetPath: '.',
+            fileName: card.title,
+          },
+          primaryAction: 'file.ask',
+          primaryLabel: lt('Assign Workspace Task', '派发目录任务'),
+          employeeId: card.employeeId,
+        };
+      }
+      return {
+        id: card.id,
+        title: card.title,
+        kindLabel: lt('Space', '目录空间'),
+        source: {
+          kind: 'library-file',
+          assetRoot: card.id,
+          assetPath: '.',
+          fileName: card.title,
+        },
+        primaryAction: 'file.ask',
+        primaryLabel: lt('Ask AI Team', '派 AI 分析'),
+      };
+    },
+    [],
+  );
+
+  const buildSelectionTargetFromEntry = useCallback((entry: AssetNode): LibrarySelectionTarget | null => {
+    const isPdfLike = !entry.directory && /\.(pdf|epub|mobi|azw3)$/i.test(entry.name);
+    const isCodeLike =
+      !entry.directory && /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|sh|sql|css|json|ya?ml)$/i.test(entry.name);
+    if (isPdfLike && entry.location?.asset === 'reader:library') {
+      return {
+        id: entry.id,
+        title: entry.name,
+        kindLabel: lt('Study Book', '精读文献'),
+        source: {
+          kind: 'reader-document',
+          documentTitle: entry.name,
+          assetRoot: entry.location.asset,
+          assetPath: entry.location.path,
+          fileName: entry.name,
+        },
+        primaryAction: 'pdf.book-outline',
+        primaryLabel: lt('AI Guide → Map', 'AI 导读建脑图'),
+        secondaryAction: 'file.summarize',
+        secondaryLabel: lt('Summarize', '提炼摘要'),
+      };
+    }
+    return {
+      id: entry.id,
+      title: entry.name,
+      kindLabel: entry.directory ? lt('Folder', '文件夹') : lt('File', '文件'),
+      source: {
+        kind: 'library-file',
+        assetRoot: entry.location?.asset ?? currentFolderId.split('|')[0],
+        assetPath: entry.location?.path ?? entry.name,
+        fileName: entry.name,
+      },
+      primaryAction: isCodeLike ? 'file.review' : 'file.summarize',
+      primaryLabel: isCodeLike ? lt('AI Code Review', 'AI 审查') : lt('AI Summarize', 'AI 提炼摘要'),
+      secondaryAction: 'file.ask',
+      secondaryLabel: lt('Ask Question', '指定提问'),
+      ...(entry.owner?.employee ? { employeeId: entry.owner.employee } : {}),
+    };
+  }, [currentFolderId]);
+
+  const selectedBotTarget = useMemo<LibrarySelectionTarget | null>(() => {
+    if (!selectedId || studioTarget || inspectTarget || searchQuery.trim()) return null;
+    if (isRootCategory) {
+      const card = displayedRootCards.find((c) => c.id === selectedId);
+      return card ? buildSelectionTargetFromCard(card) : null;
+    }
+    const entry = sortedFolderEntries.find((e) => e.id === selectedId);
+    return entry ? buildSelectionTargetFromEntry(entry) : null;
+  }, [
+    buildSelectionTargetFromCard,
+    buildSelectionTargetFromEntry,
+    displayedRootCards,
+    inspectTarget,
+    isRootCategory,
+    searchQuery,
+    selectedId,
+    sortedFolderEntries,
+    studioTarget,
+  ]);
+
+  const openBotComposerForTarget = useCallback(
+    (
+      target: LibrarySelectionTarget,
+      action?: LibraryAgentAction,
+      employeeId?: string,
+      anchorRect?: DOMRect,
+    ) => {
+      setShelfBotComposer({
+        title: target.title,
+        subtitle: target.kindLabel,
+        source: target.source,
+        defaultAction: action ?? target.primaryAction,
+        defaultEmployeeId: employeeId ?? target.employeeId,
+        anchorRect: anchorRect ?? null,
+      });
+    },
+    [],
+  );
+
+  const onAskBotCard = useCallback(
+    (card: ShelfFolderCard, anchorRect: DOMRect) => {
+      setSelectedId(card.id);
+      const target = buildSelectionTargetFromCard(card);
+      if (target) openBotComposerForTarget(target, target.primaryAction, target.employeeId, anchorRect);
+    },
+    [buildSelectionTargetFromCard, openBotComposerForTarget],
+  );
+
+  const onAskBotEntry = useCallback(
+    (entry: AssetNode, anchorRect: DOMRect) => {
+      setSelectedId(entry.id);
+      const target = buildSelectionTargetFromEntry(entry);
+      if (target) openBotComposerForTarget(target, target.primaryAction, target.employeeId, anchorRect);
+    },
+    [buildSelectionTargetFromEntry, openBotComposerForTarget],
+  );
+
+  const onLocateShelfBotTask = useCallback((task: LibraryAgentTask) => {
+    const studySetId = task.appliedArtifacts?.studySetId || task.source.studySetId;
+    const documentId = task.source.documentId;
+    if (studySetId || documentId) {
+      const cardId =
+        task.appliedArtifacts?.createdCardIds?.[0] ||
+        task.appliedArtifacts?.updatedCardIds?.[0] ||
+        task.appliedArtifacts?.sourceCardId ||
+        task.source.cardId;
+      setInspectTarget(null);
+      setStudioTarget({
+        ...(task.source.workspace ? { workspace: task.source.workspace } : {}),
+        ...(studySetId ? { studySetId } : {}),
+        ...(documentId ? { documentId } : {}),
+        ...(cardId ? { cardId } : {}),
+      });
+    }
+  }, []);
+  const onOpenMkdir = useCallback(() => setFolderDialog({ kind: 'mkdir', initialValue: '' }), []);
+  const onOpenWebImport = useCallback(() => setWebImportOpen(true), []);
+  const onTriggerReaderImport = useCallback(() => readerImportInputRef.current?.click(), []);
+  const onTriggerUpload = useCallback(() => uploadInputRef.current?.click(), []);
+  const onOpenPrimaryCreate = useCallback(
+    () =>
+      currentFolderId === 'hosts'
+        ? setHostModal({ open: true, host: null })
+        : setStudySetCreateOpen(true),
+    [currentFolderId],
+  );
+  const onEditHost = useCallback((host: CloudHost) => setHostModal({ open: true, host }), []);
+  const onHostPermissions = useCallback(
+    (host: CloudHost) => setAccessDialog({ target: 'host', resourceIds: [`host:${host.id}`] }),
+    [],
+  );
+  const onRenameStudySet = useCallback(
+    (set: StudySetSummary) => setStudySetRename({ id: set.id, initialTitle: set.title }),
+    [],
+  );
+  const onStudySetPermissions = useCallback(
+    (set: StudySetSummary) => setAccessDialog({ target: 'reader', resourceIds: [`study:${set.id}`] }),
+    [],
+  );
+  const studySetsRef = useRef(studySets);
+  studySetsRef.current = studySets;
+  const onAddBookToStudy = useCallback((entry: AssetNode) => {
+    setAddBookModal({
+      path: entry.location!.path,
+      name: entry.name,
+      defaultSetId: studySetsRef.current[0]?.id ?? '__new__',
+    });
+  }, []);
+  const onRenameEntry = useCallback(
+    (entry: AssetNode) => setFolderDialog({ kind: 'rename', node: entry, initialValue: entry.name }),
+    [],
+  );
+  const onOpenEntry = useCallback((entry: AssetNode) => void openAssetNode(entry), [openAssetNode]);
+  const onTrashEntry = useCallback((entry: AssetNode) => void trashNodeMutation(entry, mutationDepsRef.current), []);
+  const onExportStudySet = useCallback(
+    (set: StudySetSummary) => void openStudySetExportMutation(set, busyAction, mutationDepsRef.current),
+    [busyAction],
+  );
+  const onTrashStudySet = useCallback(
+    (set: StudySetSummary) => void trashStudySetMutation(set, busyAction, mutationDepsRef.current),
+    [busyAction],
+  );
+
+  const onQuickLookClose = useCallback(
+    (lastId: string | null) => {
+      setQuickLook(null);
+      if (lastId) {
+        setSelectedId(lastId);
+        if (viewMode === 'list') listTableRef.current?.scrollToEntryId(lastId);
+        else shelfGridRef.current?.scrollToEntryId(lastId);
       }
     },
-    [act, refreshReaderSidebar],
+    [viewMode],
   );
 
-  const importFilesToStudyLibrary = async (files: File[]) => {
-    if (!files.length || importingToReader) return;
-    setImportingToReader(true);
-    setReaderError('');
-    try {
-      const status = await api.call<{ root: string }>('reader.status');
-      for (const file of files) {
-        const task = await api.call<{ uploadId: string; chunkSize: number }>('reader.call', {
-          workspace: status.root,
-          method: 'import.begin',
-          params: { path: file.name, totalBytes: file.size },
-        });
-        let committed = false;
-        try {
-          const step = Math.max(64 * 1024, Math.min(512 * 1024, Number(task.chunkSize) || 512 * 1024));
-          for (let offset = 0; offset < file.size; offset += step) {
-            const bytes = new Uint8Array(await file.slice(offset, offset + step).arrayBuffer());
-            await api.call('reader.call', {
-              workspace: status.root,
-              method: 'import.chunk',
-              params: { uploadId: task.uploadId, offset, contentBase64: bytesToBase64(bytes) },
-            });
-          }
-          await api.call('reader.call', {
-            workspace: status.root,
-            method: 'import.finish',
-            params: { uploadId: task.uploadId, activate: true },
-          });
-          committed = true;
-        } finally {
-          if (!committed) {
-            await api
-              .call('reader.call', {
-                workspace: status.root,
-                method: 'import.abort',
-                params: { uploadId: task.uploadId },
-              })
-              .catch(() => {});
-          }
-        }
-      }
-      await refreshReaderSidebar();
-      await refreshOverview();
-      sendReaderCommand('open-folder', { folder: '.' });
-    } catch (cause) {
-      setReaderError((cause as Error).message);
-    } finally {
-      setImportingToReader(false);
+  const onQuickLookOpenFull = useCallback(
+    (entry: AssetNode) => {
+      setQuickLook(null);
+      void openAssetNode(entry);
+    },
+    [openAssetNode],
+  );
+
+  const onCloseStudySetCreate = useCallback(() => setStudySetCreateOpen(false), []);
+  const onCreateStudySet = useCallback(
+    (title: string, desc: string) => createStudySetMutation(title, desc, mutationDepsRef.current),
+    [],
+  );
+  const onCloseFolderDialog = useCallback(() => setFolderDialog(null), []);
+  const onSubmitFolderDialog = useCallback(
+    (dialog: NonNullable<FolderDialogState>, value: string) =>
+      submitFolderDialogMutation(dialog, value, mutationDepsRef.current),
+    [],
+  );
+  const onCloseStudySetRename = useCallback(() => setStudySetRename(null), []);
+  const onSubmitStudySetRename = useCallback(
+    (id: string, title: string) =>
+      renameStudySetMutation(id, title, busyAction, mutationDepsRef.current),
+    [busyAction],
+  );
+  const onCloseAddBook = useCallback(() => setAddBookModal(null), []);
+  const onSubmitAddBook = useCallback(
+    (modal: NonNullable<AddBookModalState>, setId: string) =>
+      submitAddBookMutation(modal, setId, busyAction, mutationDepsRef.current),
+    [busyAction],
+  );
+  const onCloseWebImport = useCallback(() => setWebImportOpen(false), []);
+  const onSubmitWebImport = useCallback(
+    (url: string, name: string) =>
+      submitWebImportMutation(url, name, busyAction, mutationDepsRef.current),
+    [busyAction],
+  );
+  const onCloseHostModal = useCallback(() => setHostModal({ open: false }), []);
+  const onSavedHost = useCallback(
+    (saved: CloudHost) => {
+      setHostModal({ open: false });
+      invalidateLibraryHostFolders();
+      void refreshCatalogs(true);
+      showToast(lt(`Saved host "${saved.name}"`, `已保存云主机「${saved.name}」`));
+    },
+    [refreshCatalogs, showToast],
+  );
+  const onRemovedHost = useCallback(() => {
+    setHostModal({ open: false });
+    invalidateLibraryHostFolders();
+    if (currentFolderIdRef.current.startsWith('host:')) {
+      navigateToFolder('root', lt('All Spaces', '全部空间'));
     }
-  };
-
-  const spaceNodes = useMemo(
-    () => (assetsTree?.children ?? []).filter((n) => n.id !== 'reader' && n.id !== 'hosts'),
-    [assetsTree],
-  );
-
-  const renderSpaceTree = (nodes: AssetNode[], depth: number): React.ReactNode =>
-    nodes
-      .filter((n) => n.directory)
-      .map((node) => {
-        const isExpanded = spaceExpanded.has(node.id);
-        const childNodes = node.location ? assetBranches[node.id] ?? [] : node.children ?? [];
-        const hasChildren = Boolean(node.location || (node.children && node.children.some((c) => c.directory)));
-        const selected = activeSection === 'files' && activeSpaceNodeId === node.id;
-        return (
-          <div key={node.id} className="library-tree-group">
-            <div
-              className={`library-nav-row${selected ? ' is-active' : ''}`}
-              style={{ paddingLeft: 10 + depth * 12 }}
-            >
-              {hasChildren ? (
-                <button
-                  type="button"
-                  className="library-nav-disclosure"
-                  aria-expanded={isExpanded}
-                  aria-label={assetTitle(node)}
-                  onClick={() =>
-                    setSpaceExpanded((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(node.id)) next.delete(node.id);
-                      else next.add(node.id);
-                      return next;
-                    })
-                  }
-                >
-                  <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} />
-                </button>
-              ) : (
-                <span className="library-nav-spacer" />
-              )}
-              <button
-                type="button"
-                className="library-nav-btn"
-                onClick={() => {
-                  setActiveSpaceNodeId(node.id);
-                  setFilesScope('');
-                  navigate('files');
-                }}
-              >
-                <AssetGlyph node={node} />
-                <span className="library-nav-label">
-                  {node.owner ? assetTitle(node) : uiText(assetTitle(node))}
-                </span>
-                {node.fileCount !== undefined && (
-                  <small className="library-nav-count">{node.fileCount}</small>
-                )}
-              </button>
-            </div>
-            {isExpanded && childNodes.some((c) => c.directory) && renderSpaceTree(childNodes, depth + 1)}
-          </div>
-        );
-      });
-
-  const readerDirs = useMemo(
-    () => readerTree.filter((e) => e.kind === 'directory' && !e.name.startsWith('.')),
-    [readerTree],
-  );
-
-  const renderReaderDirs = (dirs: ReaderTreeNode[], depth: number): React.ReactNode =>
-    dirs
-      .filter((d) => d.kind === 'directory' && !d.name.startsWith('.'))
-      .map((dir) => {
-        const subDirs = (dir.children ?? []).filter((c) => c.kind === 'directory' && !c.name.startsWith('.'));
-        const isExpanded = readerExpanded.has(dir.path);
-        const active =
-          activeSection === 'reader' &&
-          !view.readerWorkspace &&
-          !readerState.studySetId &&
-          readerState.homeSection === 'library' &&
-          readerState.folder === dir.path;
-        return (
-          <div key={dir.path} className="library-tree-group">
-            <div
-              className={`library-nav-row${active ? ' is-active' : ''}`}
-              style={{ paddingLeft: 10 + depth * 12 }}
-            >
-              {subDirs.length > 0 ? (
-                <button
-                  type="button"
-                  className="library-nav-disclosure"
-                  aria-expanded={isExpanded}
-                  onClick={() =>
-                    setReaderExpanded((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(dir.path)) next.delete(dir.path);
-                      else next.add(dir.path);
-                      return next;
-                    })
-                  }
-                >
-                  <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} />
-                </button>
-              ) : (
-                <span className="library-nav-spacer" />
-              )}
-              <button
-                type="button"
-                className="library-nav-btn"
-                onClick={() => sendReaderCommand('open-folder', { folder: dir.path })}
-              >
-                <Icon name="folder" />
-                <span className="library-nav-label">{dir.name}</span>
-              </button>
-            </div>
-            {isExpanded && subDirs.length > 0 && renderReaderDirs(subDirs, depth + 1)}
-          </div>
-        );
-      });
-
-  const backLabel =
-    view.returnTo?.kind === 'plan'
-      ? 'Back to Mission'
-      : view.returnTo?.kind === 'messages'
-        ? 'Back to conversation'
-        : 'Back to Library';
-
-  const totalOverviewBytes = Math.max(1, overview?.totalBytes ?? 0);
+    void refreshCatalogs(true);
+  }, [navigateToFolder, refreshCatalogs]);
+  const onOpenHostAccessFromModal = useCallback((hostId: string) => {
+    setHostModal({ open: false });
+    setAccessDialog({ target: 'host', resourceIds: [`host:${hostId}`] });
+  }, []);
+  const onCloseStorageModal = useCallback(() => setStorageModalOpen(false), []);
+  const onRefreshOverviewModal = useCallback(() => void handleRefreshOverview(), [handleRefreshOverview]);
+  const onCloseAccessDialog = useCallback(() => setAccessDialog(null), []);
+  const onCloseStudyExport = useCallback(() => setStudySetExport(null), []);
+  const onRefreshCatalogsModal = useCallback(() => void refreshCatalogs(true), [refreshCatalogs]);
 
   return (
     <section
-      className="library-view library-unified"
-      aria-label={uiText('Library')}
-      style={{ '--library-sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
+      className={`library-view${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}`}
+      data-tone={
+        ['default', 'black', 'space', 'midnight', 'sage'].includes(
+          store.preferences?.viewAppearance?.library?.theme ?? store.preferences?.theme ?? 'white',
+        )
+          ? 'dark'
+          : 'light'
+      }
+      data-view-frozen={!active ? 'true' : undefined}
+      style={!active ? { contain: 'layout style paint' } : undefined}
+      aria-label={lt('Library', '资源库')}
+      hidden={!active}
+      inert={!active}
+      onPointerDownCapture={(event) => {
+        if ((event.target as Element | null)?.closest('.library-card-actions')) return;
+        handleTelegramRipplePointerDown(event, '.library-nav-row, .library-file-card, .library-folder-card');
+      }}
+      onClickCapture={(event) => {
+        if ((event.target as Element | null)?.closest('.library-card-actions')) return;
+        handleTelegramRippleClick(event, '.library-nav-row, .library-file-card, .library-folder-card');
+      }}
     >
-      <aside className="library-explorer-sidebar" aria-label={uiText('Library')}>
-        <div className="library-sidebar-head">
-          {view.returnTo && (
-            <div className="library-sidebar-back">
-              <BackButton
-                label={backLabel}
-                ariaLabel={backLabel}
-                onClick={() => void act('view.close')}
-              />
-            </div>
-          )}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          const list = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          void handleUploadToCurrentFolder(list);
+        }}
+      />
+      <input
+        ref={readerImportInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.epub,.mobi,.azw3,.doc,.docx,.md,.markdown,.txt,.html"
+        hidden
+        onChange={(e) => {
+          const list = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          void handleImportReaderFiles(list);
+        }}
+      />
 
-          <label className="library-sidebar-search">
-            <Icon name="search" />
-            <input
-              ref={quickSearchRef}
-              type="search"
-              data-library-quick-search="true"
-              aria-label={uiText('Search library (⌘K)')}
-              placeholder={uiText('Search files, chats, notes…')}
-              value={quickQuery}
-              onChange={(e) => {
-                const next = e.target.value;
-                setQuickQuery(next);
-                setSearchSeed((prev) => ({ ...prev, query: next, seq: prev.seq + 1 }));
-                if (next.trim()) {
-                  if (activeSection !== 'search') {
-                    beforeSearchSection.current = activeSection;
-                    navigate('search');
-                  }
-                } else if (activeSection === 'search') {
-                  navigate(beforeSearchSection.current || 'files');
-                }
+      <LibrarySidebar
+        collapsed={sidebarCollapsed}
+        hasReturnTo={Boolean(view.returnTo)}
+        hasActiveSubView={Boolean(studioTarget || inspectTarget)}
+        currentFolderId={currentFolderId}
+        rootCardCount={unifiedShelfCards.length}
+        workspaceCards={workspaceCards}
+        messageCards={messageCards}
+        studySetCount={studySets.length}
+        readerDocCount={readerDocCount}
+        cloudHosts={cloudHosts}
+        employeesById={employeesById}
+        overview={overview}
+        storageSegments={storageSegments}
+        messagesSectionSignal={messagesSectionSignal}
+        onBackToConversation={onBackToConversation}
+        onCollapseSidebar={onCollapseSidebar}
+        onNavigateToFolder={navigateToFolder}
+        onOpenAccess={onOpenAccess}
+        onOpenCreateStudySet={onOpenCreateStudySet}
+        onOpenHostModal={onOpenHostModal}
+        onOpenStorageModal={onOpenStorageModal}
+        onReorderWorkspaces={onReorderWorkspaces}
+        onReorderMessages={onReorderMessages}
+        onReorderHosts={onReorderHosts}
+      />
+
+      <LibraryDropOverlay
+        disabled={Boolean(studioTarget || inspectTarget)}
+        canWriteCurrentFolder={canWriteCurrentFolder}
+        currentFolderId={currentFolderId}
+        onImportReaderFiles={handleImportReaderFiles}
+        onUploadToCurrentFolder={handleUploadToCurrentFolder}
+      >
+        {studioTarget ? (
+          <Suspense fallback={<div style={{ flex: 1, minWidth: 0, minHeight: 0 }} />}>
+            <NativeStudyStudio
+              target={studioTarget}
+              {...({ active })}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={onToggleSidebar}
+              hasReturnToConversation={Boolean(view.returnTo)}
+              parentTrail={resolvedParentTrail}
+              onSelectParentTrail={selectTrailFromStudio}
+              registerBackHandler={registerViewerBack}
+              onBackToShelf={closeStudioToShelf}
+              onBackToConversation={view.returnTo ? onBackToConversation : undefined}
+              employees={store.sessions}
+              onOpenBotChat={onOpenBotChat}
+              onDataChanged={() => {
+                invalidateLibraryAssetRoot('reader:library');
+                invalidateLibraryFolderCache(currentFolderId);
+                if (studioDataSyncTimerRef.current) window.clearTimeout(studioDataSyncTimerRef.current);
+                studioDataSyncTimerRef.current = window.setTimeout(() => {
+                  studioDataSyncTimerRef.current = 0;
+                  void refreshCatalogs(true);
+                }, 600);
               }}
             />
-            <kbd>⌘K</kbd>
-          </label>
-
-          <button
-            type="button"
-            className={`library-overview-pill${activeSection === 'overview' ? ' is-active' : ''}`}
-            data-library-overview-trigger="true"
-            onClick={() => navigate('overview')}
-          >
-            <div className="library-overview-pill-top">
-              <span>
-                <Icon name="pie-chart" />
-                <strong>{overview ? assetSize(overview.totalBytes) : '—'}</strong>
-              </span>
-              <small>
-                {overview
-                  ? overview.totalFiles === 1
-                    ? uiText('1 item · 7 domains')
-                    : uiText('{0} items · 7 domains', [overview.totalFiles])
-                  : uiText('Storage Overview')}
-              </small>
-            </div>
-            <div className="library-overview-mini-bar" aria-hidden="true">
-              {(overview?.domains ?? []).map((d) =>
-                d.bytes > 0 ? (
-                  <span
-                    key={d.id}
-                    style={{
-                      width: `${Math.max(3, (d.bytes / totalOverviewBytes) * 100)}%`,
-                      background: DOMAIN_COLORS[d.id],
-                    }}
-                  />
-                ) : null,
-              )}
-            </div>
-          </button>
-        </div>
-
-        <div className="library-explorer-tree">
-          <div className="library-tree-section library-shelf-home-section">
-            <button
-              type="button"
-              data-library-shelf-home="true"
-              className={`library-nav-row library-nav-leaf library-shelf-home-btn${
-                activeSection === 'files' && activeSpaceNodeId === 'root' && !filesScope
-                  ? ' is-active'
-                  : ''
-              }`}
-              onClick={() => {
-                setActiveSpaceNodeId('root');
-                setFilesScope('');
-                navigate('files');
+          </Suspense>
+        ) : inspectTarget ? (
+          <Suspense fallback={<div style={{ flex: 1, minWidth: 0, minHeight: 0 }} />}>
+            <LibraryFileInspector
+              key={`${inspectTarget.assetRoot}|${inspectTarget.initialFile}`}
+              target={inspectTarget}
+              active={active}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={onToggleSidebar}
+              parentTrail={resolvedParentTrail}
+              onSelectParentTrail={selectTrailFromInspector}
+              registerBackHandler={registerViewerBack}
+              onBack={closeInspectorToShelf}
+              employees={store.sessions}
+              onOpenBotChat={onOpenBotChat}
+              onSaved={() => {
+                invalidateLibraryFolderCache(currentFolderId);
+                void loadCurrentFolder();
+                void refreshCatalogs(true);
               }}
-            >
-              <Icon name="folder-library" />
-              <span className="library-nav-label">{uiText('All Folders')}</span>
-            </button>
-          </div>
-
-          {/* Section 1: Study Sets & Infinite Mindmap */}
-          <div className="library-tree-section">
-            <div className="library-section-heading">
-              <button
-                type="button"
-                className="library-section-toggle"
-                onClick={() => setSectionOpen((s) => ({ ...s, studies: !s.studies }))}
-              >
-                <Icon name={sectionOpen.studies ? 'chevron-down' : 'chevron-right'} />
-                <span>{uiText('Study Sets')}</span>
-                <small>{studySets.length}</small>
-              </button>
-              <div className="library-section-actions">
-                <button
-                  type="button"
-                  data-library-create-study="true"
-                  title={uiText('New Study Set')}
-                  aria-label={uiText('New Study Set')}
-                  onClick={() => sendReaderCommand('create-study')}
-                >
-                  <Icon name="add" />
-                </button>
-                <button
-                  type="button"
-                  title={uiText('Deleted Study Sets')}
-                  aria-label={uiText('Deleted Study Sets')}
-                  onClick={() => sendReaderCommand('deleted-studies')}
-                >
-                  <Icon name="trash" />
-                </button>
-                <button
-                  type="button"
-                  data-library-reader-access="true"
-                  title={uiText('Authorized people')}
-                  aria-label={`${uiText('Study Sets')} · ${uiText('Authorized people')}`}
-                  onClick={() => setAccessModal('reader')}
-                >
-                  <Icon name="person" />
-                </button>
-              </div>
-            </div>
-
-            {sectionOpen.studies && (
-              <div className="library-section-items">
-                <button
-                  type="button"
-                  className={`library-nav-row library-nav-leaf${
-                    activeSection === 'reader' &&
-                    !view.readerWorkspace &&
-                    !readerState.studySetId &&
-                    readerState.homeSection === 'studies'
-                      ? ' is-active'
-                      : ''
-                  }`}
-                  onClick={() => sendReaderCommand('open-study-collection')}
-                >
-                  <Icon name="layers" />
-                  <span className="library-nav-label">{uiText('All Study Sets')}</span>
-                </button>
-                {studySets.map((set) => {
-                  const active =
-                    activeSection === 'reader' &&
-                    !view.readerWorkspace &&
-                    readerState.studySetId === set.id;
-                  return (
-                    <button
-                      key={set.id}
-                      type="button"
-                      data-study-set-nav={set.id}
-                      className={`library-nav-row library-nav-leaf${active ? ' is-active' : ''}`}
-                      onClick={() => sendReaderCommand('open-study', { setId: set.id })}
-                    >
-                      <Icon name="symbol-interface" />
-                      <span className="library-nav-label">{set.title}</span>
-                      <small className="library-nav-count">{set.cardCount}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Section 2: Study Library Bookshelf */}
-          <div className="library-tree-section">
-            <div className="library-section-heading">
-              <button
-                type="button"
-                className="library-section-toggle"
-                onClick={() => setSectionOpen((s) => ({ ...s, reader: !s.reader }))}
-              >
-                <Icon name={sectionOpen.reader ? 'chevron-down' : 'chevron-right'} />
-                <span>{uiText('Study Library')}</span>
-              </button>
-              <div className="library-section-actions">
-                <button
-                  type="button"
-                  title={uiText('Save webpage')}
-                  aria-label={uiText('Save webpage')}
-                  onClick={() => sendReaderCommand('import-url')}
-                >
-                  <Icon name="globe" />
-                </button>
-                <input
-                  ref={readerImportInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  accept=".pdf,.epub,.mobi,.azw3,.docx,.doc,.md,.markdown,.txt,.html,.htm,.png,.jpg,.jpeg,.webp,.mp3,.mp4,.m4a,.wav"
-                  onChange={(e) => {
-                    const files = [...(e.target.files ?? [])];
-                    e.target.value = '';
-                    void importFilesToStudyLibrary(files);
-                  }}
+            />
+          </Suspense>
+        ) : (
+          <>
+            <LibraryTopbar
+              sidebarCollapsed={sidebarCollapsed}
+              currentTrail={currentTrail}
+              resolveCrumbLabel={resolveCrumbLabel}
+              canGoBack={canGoBack}
+              canGoForward={canGoForward}
+              searchQuery={searchQuery}
+              searchInputRef={searchInputRef}
+              viewMode={viewMode}
+              currentFolderId={currentFolderId}
+              canWriteCurrentFolder={canWriteCurrentFolder}
+              activeHostInFolder={activeHostInFolder}
+              busyAction={busyAction}
+              onToggleSidebar={onToggleSidebar}
+              onGoBack={goBack}
+              onGoForward={goForward}
+              onSelectTrail={pushTrail}
+              onSearchChange={setSearchQuery}
+              onSearchKeyDown={onSearchKeyDown}
+              onClearSearch={onClearSearch}
+              onViewModeChange={handleViewModeChange}
+              onOpenChannelFeed={onOpenChannelFeed}
+              onOpenHostSettings={onEditHost}
+              onOpenMkdir={onOpenMkdir}
+              onOpenWebImport={onOpenWebImport}
+              onTriggerReaderImport={onTriggerReaderImport}
+              onTriggerUpload={onTriggerUpload}
+              onOpenPrimaryCreate={onOpenPrimaryCreate}
+              botActivitySlot={
+                <LibraryBotActivityDock
+                  tasks={shelfBotBridge.tasks}
+                  employees={store.sessions}
+                  activeCount={shelfBotBridge.activeCount}
+                  awaitingCount={shelfBotBridge.awaitingCount}
+                  onApplyTask={shelfBotBridge.applyTask}
+                  onCancelTask={shelfBotBridge.cancelTask}
+                  onDismissTask={shelfBotBridge.dismissTask}
+                  onLocateTask={onLocateShelfBotTask}
+                  onOpenBotChat={onOpenBotChat}
                 />
-                <button
-                  type="button"
-                  data-library-import-doc="true"
-                  disabled={importingToReader}
-                  title={uiText('Import Document')}
-                  aria-label={uiText('Import Document')}
-                  onClick={() => readerImportInputRef.current?.click()}
-                >
-                  <Icon name={importingToReader ? 'loading' : 'cloud-upload'} />
-                </button>
-                {api.mode !== 'web' && (
-                  <button
-                    type="button"
-                    title={uiText('Open Study Folder')}
-                    aria-label={uiText('Open Study Folder')}
-                    onClick={() =>
-                      void api
-                        .call<{ root: string }>('reader.status')
-                        .then((st) => revealFile({ local: true, path: st.root }))
-                        .catch((e) => setReaderError((e as Error).message))
-                    }
-                  >
-                    <Icon name="folder-opened" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {sectionOpen.reader && (
-              <div className="library-section-items">
-                <button
-                  type="button"
-                  data-study-library-root="true"
-                  className={`library-nav-row library-nav-leaf${
-                    activeSection === 'reader' &&
-                    !view.readerWorkspace &&
-                    !readerState.studySetId &&
-                    readerState.homeSection !== 'studies' &&
-                    readerState.folder === '.'
-                      ? ' is-active'
-                      : ''
-                  }`}
-                  onClick={() => sendReaderCommand('open-folder', { folder: '.' })}
-                >
-                  <Icon name="book" />
-                  <span className="library-nav-label">{uiText('My Study Library')}</span>
-                </button>
-                {renderReaderDirs(readerDirs, 1)}
-                <button
-                  type="button"
-                  className="library-nav-row library-nav-leaf"
-                  onClick={() => sendReaderCommand('open-trash')}
-                >
-                  <Icon name="trash" />
-                  <span className="library-nav-label">{uiText('Reader Trash')}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Section 3: Software Spaces (Agent Workspaces, Private Mac Storage, Groups, Channels, Mission, Shared) */}
-          <div className="library-tree-section">
-            <div className="library-section-heading">
-              <button
-                type="button"
-                className="library-section-toggle"
-                onClick={() => setSectionOpen((s) => ({ ...s, spaces: !s.spaces }))}
-              >
-                <Icon name={sectionOpen.spaces ? 'chevron-down' : 'chevron-right'} />
-                <span>{uiText('Software Spaces')}</span>
-              </button>
-              <div className="library-section-actions">
-                <button
-                  type="button"
-                  title={uiText('Refresh spaces')}
-                  aria-label={uiText('Refresh spaces')}
-                  onClick={() => void refreshSpacesSidebar()}
-                >
-                  <Icon name="refresh" />
-                </button>
-              </div>
-            </div>
-
-            {sectionOpen.spaces && (
-              <div className="library-section-items" role="tree" aria-label={uiText('Software Spaces')}>
-                {renderSpaceTree(spaceNodes, 0)}
-              </div>
-            )}
-          </div>
-
-          {/* Section 4: Cloud Hosts (Direct in-sidebar host nodes) */}
-          <div className="library-tree-section">
-            <div className="library-section-heading">
-              <button
-                type="button"
-                className="library-section-toggle"
-                onClick={() => setSectionOpen((s) => ({ ...s, hosts: !s.hosts }))}
-              >
-                <Icon name={sectionOpen.hosts ? 'chevron-down' : 'chevron-right'} />
-                <span>{uiText('Cloud Hosts')}</span>
-                <small>{hosts.length}</small>
-              </button>
-              <div className="library-section-actions">
-                <button
-                  type="button"
-                  data-library-add-host="true"
-                  title={uiText('Add Host')}
-                  aria-label={uiText('Add Host')}
-                  onClick={() => {
-                    setHostCreateSignal((s) => s + 1);
-                    navigate('hosts');
-                  }}
-                >
-                  <Icon name="add" />
-                </button>
-                <button
-                  type="button"
-                  title={uiText('Check All')}
-                  aria-label={uiText('Check All')}
-                  disabled={checkingAllHosts || !hosts.length}
-                  onClick={() => {
-                    if (checkingAllHosts || !hosts.length) return;
-                    setCheckingAllHosts(true);
-                    void Promise.all(
-                      hosts.map((h) => api.call('host.check', { id: h.id }).catch(() => {})),
-                    )
-                      .then(() => refreshHostsSidebar())
-                      .finally(() => setCheckingAllHosts(false));
-                  }}
-                >
-                  <Icon name={checkingAllHosts ? 'loading' : 'refresh'} />
-                </button>
-                <button
-                  type="button"
-                  data-library-host-access="true"
-                  title={uiText('Authorized people')}
-                  aria-label={`${uiText('Cloud Hosts')} · ${uiText('Authorized people')}`}
-                  onClick={() => setAccessModal('host')}
-                >
-                  <Icon name="person" />
-                </button>
-              </div>
-            </div>
-
-            {sectionOpen.hosts && (
-              <div className="library-section-items">
-                {hosts.map((host) => {
-                  const active = activeSection === 'hosts' && view.libraryHostId === host.id;
-                  const lampClass =
-                    host.status?.connected === true
-                      ? 'is-online'
-                      : host.status?.connected === false
-                        ? 'is-failed'
-                        : 'is-unknown';
-                  return (
-                    <button
-                      key={host.id}
-                      type="button"
-                      data-library-host-nav={host.id}
-                      className={`library-nav-row library-nav-leaf${active ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setHostCreateSignal(0);
-                        navigate('hosts', { libraryHostId: host.id });
-                      }}
-                    >
-                      <span className={`library-health-lamp ${lampClass}`} />
-                      <span className="library-nav-label">{host.name}</span>
-                      <small className="library-nav-badge">{host.os}</small>
-                    </button>
-                  );
-                })}
-                {hosts.length === 0 && (
-                  <button
-                    type="button"
-                    className="library-nav-row library-nav-leaf library-nav-empty"
-                    onClick={() => {
-                      setHostCreateSignal((s) => s + 1);
-                      navigate('hosts');
-                    }}
-                  >
-                    <Icon name="server-environment" />
-                    <span className="library-nav-label">{uiText('Add Host')}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div
-          className="library-sidebar-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            const startX = e.clientX;
-            const startW = sidebarWidth;
-            let finalW = startW;
-            const onMove = (ev: PointerEvent) => {
-              finalW = Math.max(210, Math.min(380, startW + ev.clientX - startX));
-              setSidebarWidth(finalW);
-            };
-            const onUp = () => {
-              document.removeEventListener('pointermove', onMove);
-              document.removeEventListener('pointerup', onUp);
-              try {
-                localStorage.setItem('aexus.librarySidebarWidth', String(finalW));
-              } catch {
-                /* Ignore storage error. */
               }
-            };
-            document.addEventListener('pointermove', onMove);
-            document.addEventListener('pointerup', onUp);
-          }}
-        />
-      </aside>
-
-      <div className="library-content">
-        {readerError && (
-          <div className="library-error-banner" role="alert">
-            <Icon name="warning" />
-            <span>{readerError}</span>
-            <button type="button" onClick={() => setReaderError('')}>
-              <Icon name="close" />
-            </button>
-          </div>
-        )}
-
-        {activeSection === 'overview' && (
-          <LibraryOverview
-            act={act}
-            onNavigate={navigate}
-            onOpenFilesScope={(scope, rootId) => {
-              const targetRoot =
-                rootId || (scope === 'Agents' ? 'agents' : scope === 'Messages' ? 'messages' : scope === 'Plan' ? 'plan' : 'root');
-              setFilesScope(scope);
-              setActiveSpaceNodeId(targetRoot);
-              navigate('files');
-            }}
-            onSearchWith={(query = '', kind = 'all') => {
-              setQuickQuery(query);
-              setSearchSeed((prev) => ({ query, kind, seq: prev.seq + 1 }));
-              navigate('search');
-            }}
-            onOpenInReader={(opts) => void openInReader(opts)}
-            onInspectFile={(file) => {
-              const domainRoot = DOMAIN_ROOT_MAP[file.domain];
-              if (domainRoot) setActiveSpaceNodeId(domainRoot);
-              setInspectFile({
-                title: file.name,
-                assetRoot: file.assetId,
-                initialFolder: file.path.split('/').slice(0, -1).join('/'),
-                initialFile: file.path,
-                initialFileName: file.name,
-                readOnly: file.assetId.startsWith('published:'),
-              });
-            }}
-          />
-        )}
-
-        {activeSection === 'files' && (
-          <LibraryFilesExplorer
-            initialViewScope={filesScope}
-            controlledRootId={activeSpaceNodeId}
-            hideInternalTree
-            studySets={studySets}
-            cloudHosts={hosts}
-            onRootChange={(nextRoot) => setActiveSpaceNodeId(nextRoot)}
-            onOpenInReader={(opts) => void openInReader(opts)}
-            onOpenStudySet={(setId) => sendReaderCommand('open-study', { setId })}
-            onOpenStudyLibrary={() => sendReaderCommand('open-folder', { folder: '.' })}
-            onOpenHost={(hostId) => {
-              setHostCreateSignal(0);
-              navigate('hosts', { libraryHostId: hostId });
-            }}
-            onCreateStudySet={() => sendReaderCommand('create-study')}
-            onCreateHost={() => {
-              setHostCreateSignal((s) => s + 1);
-              navigate('hosts');
-            }}
-          />
-        )}
-
-        {activeSection === 'search' && (
-          <LibrarySuperSearch
-            store={store}
-            initialQuery={searchSeed.query}
-            initialKind={searchSeed.kind}
-            focusSignal={searchSeed.seq}
-            act={act}
-            onNavigate={navigate}
-            onOpenInReader={(opts) => void openInReader(opts)}
-            onInspectSearchItem={(item) => {
-              if (!item.assetId || !item.assetPath) return;
-              setInspectFile({
-                title: item.title,
-                assetRoot: item.assetId,
-                initialFolder: item.assetPath.split('/').slice(0, -1).join('/'),
-                initialFile: item.assetPath,
-                initialFileName: item.title,
-                readOnly: item.assetId.startsWith('published:'),
-              });
-            }}
-            onClearToLibrary={() => {
-              setQuickQuery('');
-              navigate(beforeSearchSection.current || 'files');
-            }}
-          />
-        )}
-
-        {readerMounted && (
-          <div className="library-stage-pane" hidden={activeSection !== 'reader'}>
-            <LibraryStudyReader
-              store={store}
-              view={view}
-              act={act}
-              embedded
-              readerCommand={readerCommand}
-              onReaderState={setReaderState}
-              onContentChanged={() => {
-                void refreshReaderSidebar();
-                void refreshOverview();
-              }}
-              onBackToShelf={() => {
-                setActiveSpaceNodeId(activeSpaceNodeId || 'root');
-                navigate('files');
-              }}
-              onBackFromExternal={() => {
-                setActiveSpaceNodeId(activeSpaceNodeId || 'root');
-                navigate('files');
-              }}
-              onOpenExternalAccess={() => setAccessModal('reader')}
             />
-          </div>
-        )}
 
-        {activeSection === 'hosts' && (
-          <LibraryCloudHosts
-            view={view}
-            embeddedHostMode
-            embeddedHostId={view.libraryHostId ?? null}
-            createSignal={hostCreateSignal}
-            onHostsChanged={setHosts}
-            onSelectHost={(hostId) => navigate('hosts', { libraryHostId: hostId })}
-            onBackToShelf={() => {
-              setActiveSpaceNodeId('root');
-              navigate('files');
-            }}
-          />
+            {searchQuery.trim() ? (
+              <LibrarySearchResults
+                ref={searchResultsRef}
+                searchQuery={searchQuery}
+                searchDomain={searchDomain}
+                searchResult={searchResult}
+                searching={searching}
+                cloudHosts={cloudHosts}
+                onDomainChange={setSearchDomain}
+                onOpenHit={openSearchHit}
+                onClearSearch={onClearSearch}
+              />
+            ) : (
+              <LibraryShelfStage
+                isRootCategory={isRootCategory}
+                currentFolderId={currentFolderId}
+                pageHeaderInfo={pageHeaderInfo}
+                viewMode={viewMode}
+                displayedRootCards={displayedRootCards}
+                folderEntries={sortedFolderEntries}
+                folderLoading={folderLoading}
+                folderLoadingMore={folderLoadingMore}
+                folderNextOffset={folderNextOffset}
+                folderSort={folderSort}
+                folderSortDir={folderSortDir}
+                showHidden={showHidden}
+                folderError={folderError}
+                selectedId={selectedId}
+                canWriteCurrentFolder={canWriteCurrentFolder}
+                activeEmployeeInFolder={activeEmployeeInFolder}
+                activeGroupInFolder={activeGroupInFolder}
+                activeChannelInFolder={activeChannelInFolder}
+                activeHostInFolder={activeHostInFolder}
+                cloudHosts={cloudHosts}
+                employeesById={employeesById}
+                shelfScrollRef={shelfScrollRef}
+                listScrollRef={listScrollRef}
+                shelfGridRef={shelfGridRef}
+                listTableRef={listTableRef}
+                lastFolderNavAtRef={lastFolderNavAtRef}
+                onSelectId={setSelectedId}
+                onSortChange={handleFolderSortChange}
+                onHeaderSort={handleHeaderSort}
+                onShowHiddenChange={handleShowHiddenChange}
+                onLoadMore={() => void loadMoreCurrentFolder()}
+                onOpenShelfCard={openShelfCard}
+                onAskBotCard={onAskBotCard}
+                onOpenHostModal={onOpenHostModal}
+                onOpenCreateStudySet={onOpenCreateStudySet}
+                onEditHost={onEditHost}
+                onHostPermissions={onHostPermissions}
+                onRenameStudySet={onRenameStudySet}
+                onExportStudySet={onExportStudySet}
+                onStudySetPermissions={onStudySetPermissions}
+                onTrashStudySet={onTrashStudySet}
+                onOpenEntry={onOpenEntry}
+                onAskBotEntry={onAskBotEntry}
+                onQuickLookEntry={openQuickLookForEntry}
+                onAddBookToStudy={onAddBookToStudy}
+                onRenameEntry={onRenameEntry}
+                onTrashEntry={onTrashEntry}
+                onTriggerReaderImport={onTriggerReaderImport}
+                onTriggerUpload={onTriggerUpload}
+                showToast={showToast}
+              />
+            )}
+          </>
         )}
-      </div>
+      </LibraryDropOverlay>
 
-      {accessModal && (
-        <LibraryAccessDialog
-          target={accessModal}
-          onClose={() => setAccessModal(null)}
-          onSaved={() => {
-            void refreshReaderSidebar();
-            void refreshOverview();
-          }}
+      <LibraryModals
+        active={active}
+        studySetCreateOpen={studySetCreateOpen}
+        folderDialog={folderDialog}
+        studySetRename={studySetRename}
+        addBookModal={addBookModal}
+        webImportOpen={webImportOpen}
+        hostModal={hostModal}
+        storageModalOpen={storageModalOpen}
+        accessDialog={accessDialog}
+        studySetExport={studySetExport}
+        quickLook={quickLook}
+        studySets={studySets}
+        overview={overview}
+        overviewLoading={overviewLoading}
+        busyAction={busyAction}
+        currentFolderId={currentFolderId}
+        onCloseStudySetCreate={onCloseStudySetCreate}
+        onCreateStudySet={onCreateStudySet}
+        onCloseFolderDialog={onCloseFolderDialog}
+        onSubmitFolderDialog={onSubmitFolderDialog}
+        onCloseStudySetRename={onCloseStudySetRename}
+        onSubmitStudySetRename={onSubmitStudySetRename}
+        onCloseAddBook={onCloseAddBook}
+        onSubmitAddBook={onSubmitAddBook}
+        onCloseWebImport={onCloseWebImport}
+        onSubmitWebImport={onSubmitWebImport}
+        onCloseHostModal={onCloseHostModal}
+        onSavedHost={onSavedHost}
+        onRemovedHost={onRemovedHost}
+        onOpenHostAccessFromModal={onOpenHostAccessFromModal}
+        onCloseStorageModal={onCloseStorageModal}
+        onRefreshOverview={onRefreshOverviewModal}
+        onSelectOverviewDomain={handleSelectOverviewDomain}
+        onSelectOverviewFile={handleSelectOverviewFile}
+        onCloseAccessDialog={onCloseAccessDialog}
+        onCloseStudyExport={onCloseStudyExport}
+        onRefreshCatalogs={onRefreshCatalogsModal}
+        onQuickLookOpenFull={onQuickLookOpenFull}
+        onQuickLookClose={onQuickLookClose}
+        showToast={showToast}
+      />
+
+      {active && selectedBotTarget && !modalOpen && !shelfBotComposer && (
+        <LibrarySelectionBotBar
+          target={selectedBotTarget}
+          employees={store.sessions}
+          busyEmployeeIds={shelfBotBridge.busyEmployeeIds}
+          onInvokeAction={(target, action, empId, rect) =>
+            openBotComposerForTarget(target, action, empId, rect)
+          }
+          onOpenBotChat={onOpenBotChat}
+          onDismiss={() => setSelectedId(null)}
         />
       )}
 
-      {inspectFile &&
-        createPortal(
-          <div
-            className="asset-workspace-overlay"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && !e.defaultPrevented) {
-                e.preventDefault();
-                e.stopPropagation();
-                setInspectFile(null);
-              }
-            }}
-          >
-            <div className="panel-backdrop" onClick={() => setInspectFile(null)} />
-            <section
-              className="team-workspace"
-              role="dialog"
-              aria-modal="true"
-              aria-label={uiText('Preview or edit file')}
-            >
-              <header className="workspace-header">
-                <button
-                  type="button"
-                  aria-label={uiText('Back to files')}
-                  onClick={() => setInspectFile(null)}
-                >
-                  <Icon name="arrow-left" />
-                </button>
-                <div>
-                  <strong>{inspectFile.title}</strong>
-                  <small>{inspectFile.assetRoot}</small>
-                </div>
-                {canOpenNodeInReader({
-                  id: inspectFile.assetRoot,
-                  name: inspectFile.initialFileName,
-                  directory: false,
-                  locked: false,
-                }) && (
-                  <button
-                    type="button"
-                    className="btn primary"
-                    style={{ marginLeft: 'auto' }}
-                    onClick={() => {
-                      const target = inspectFile;
-                      setInspectFile(null);
-                      void openInReader({
-                        assetId: `${target.assetRoot}|${encodeURIComponent(target.initialFile)}`,
-                        inPlace: true,
-                      });
-                    }}
-                  >
-                    <Icon name="book" />
-                    <span>{uiText('Open in Study Reader')}</span>
-                  </button>
-                )}
-              </header>
-              <FileWorkspace
-                folderName={inspectFile.assetRoot}
-                assetRoot={inspectFile.assetRoot}
-                initialFolder={inspectFile.initialFolder}
-                initialFile={inspectFile.initialFile}
-                initialFileName={inspectFile.initialFileName}
-                readOnly={inspectFile.readOnly}
-                revealAvailable={api.mode !== 'web'}
-              />
-            </section>
-          </div>,
-          document.body,
-        )}
+      {active && shelfBotComposer && (
+        <LibraryBotComposerPopover
+          request={shelfBotComposer}
+          employees={store.sessions}
+          groups={shelfBotBridge.groups}
+          busyEmployeeIds={shelfBotBridge.busyEmployeeIds}
+          onDispatch={shelfBotBridge.dispatchTask}
+          onOpenBotChat={onOpenBotChat}
+          onClose={() => setShelfBotComposer(null)}
+        />
+      )}
     </section>
   );
-}
+}, (prev, next) => {
+  if (!prev.active && !next.active) return true;
+  return (
+    prev.active === next.active &&
+    prev.lang === next.lang &&
+    prev.view === next.view &&
+    prev.act === next.act &&
+    prev.store.preferences?.language === next.store.preferences?.language &&
+    prev.store.preferences?.theme === next.store.preferences?.theme &&
+    prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
+    prev.store.preferences?.viewAppearance?.library?.theme ===
+      next.store.preferences?.viewAppearance?.library?.theme &&
+    prev.store.preferences?.viewAppearance?.library?.themeColor ===
+      next.store.preferences?.viewAppearance?.library?.themeColor &&
+    libraryItemOrderEqual(
+      prev.store.preferences?.libraryItemOrder,
+      next.store.preferences?.libraryItemOrder,
+    ) &&
+    librarySessionsKey(prev.store.sessions) === librarySessionsKey(next.store.sessions)
+  );
+});
+
+export const LibraryView = memo(function LibraryView(props: LibraryViewProps) {
+  const { language } = useI18n();
+  const lang = language || interfaceLanguage();
+  return <LibraryViewInner {...props} lang={lang} />;
+});

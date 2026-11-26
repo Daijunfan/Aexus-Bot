@@ -10,19 +10,19 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 
 const native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),probe=net.createServer()
 await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),out=path.join(f.root,'artifacts/chat-editing'),mode=native?'desktop':'web'
+const f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),out=path.join(f.root,'artifacts/chat-editing'),mode=native?'desktop':'web'
 fs.mkdirSync(out,{recursive:true})
 let browser,context,app,page
 const invariant=message=>{const {text,editedAt,editRevision,...identity}=message;return JSON.parse(JSON.stringify(identity))}
 const draftContent=draft=>draft?Object.fromEntries(Object.entries(draft).filter(([key])=>key!=='updatedAt')):undefined
 try{
  if(native){
-  await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
-  app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[f.root],env});page=await app.firstWindow()
+  await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+  app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[f.root],env});page=await app.firstWindow()
  }else{
   browser=await chromium.launch({...(process.platform==='darwin'?{channel:'chrome'}:{}),headless:true});context=await browser.newContext({viewport:{width:1440,height:1000}});page=await context.newPage()
   await page.addInitScript(()=>Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false}))
-  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
+  await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
  }
  page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',error=>errors.push(error.message))
  // Editing must not be confused with a visible-reply acknowledgement in this fixture.

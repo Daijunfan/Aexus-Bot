@@ -4,6 +4,7 @@ import type { StoredSession } from '../../../shared/types'
 import { api } from '../api'
 import { EmployeePortrait } from './EmployeePortrait'
 import { ENGINE_DEFINITIONS } from '../../../shared/engines'
+import '../styles/creation-forms.css'
 
 export function CloneEmployeeForm({
   source,
@@ -14,7 +15,7 @@ export function CloneEmployeeForm({
 }) {
   useI18n()
 
-  const [title, setTitle] = useState(source.title + ' 副本')
+  const [title, setTitle] = useState(uiText('{0} Copy', [source.title]))
   const [mode, setMode] = useState<'default' | 'bind'>('default')
   const [cwd, setCwd] = useState('')
   const [suggested, setSuggested] = useState('')

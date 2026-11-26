@@ -10,8 +10,8 @@ const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(
 let f
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  f=await fixtureCore({},entry)
  const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,value.error);return value.data}
  const denied=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.equal(value.ok,false,cmd+' must reject');return value.error}
@@ -105,13 +105,13 @@ try{
 
  // A known native context is enough to withhold uncertain replay even when old receipt metadata is missing.
  await f.stop()
- const file=path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'),history=JSON.parse(fs.readFileSync(file,'utf8')),record=history.find(m=>m.id===interrupted.id),delivery=record.deliveries.find(d=>d.employeeId===reviewer.id)
+ const file=path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'),history=JSON.parse(fs.readFileSync(file,'utf8')),record=history.find(m=>m.id===interrupted.id),delivery=record.deliveries.find(d=>d.employeeId===reviewer.id)
  Object.keys(delivery).forEach(key=>{if(!['employeeId','mode'].includes(key))delete delivery[key]});Object.assign(delivery,{status:'failed',error:'Legacy missing receipt metadata'})
  fs.writeFileSync(file,JSON.stringify(history));await f.start()
  const guarded=await rpc('chat.retry',{id:group.id,messageId:interrupted.id})
  assert.deepEqual(guarded.retriedEmployeeIds,[]);assert.deepEqual(guarded.skippedEmployeeIds,[reviewer.id])
  checks.push('Restart does not replay accepted work; recorded native input blocks uncertain retries despite missing legacy receipt fields')
- const out=process.env.AGENTS_COMPANY_TEST_ARTIFACTS??path.join(root,'artifacts/message-delivery-recovery')
+ const out=process.env.AEXUS_BOT_TEST_ARTIFACTS??path.join(root,'artifacts/message-delivery-recovery')
  fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'reserved-queue.json'),JSON.stringify({passed:true,checks,paidTestCalls:0,productionStateUsed:false},null,2)+'\n')
  console.log('PASS '+checks.join('; '))
 }finally{await f?.close();fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100})}

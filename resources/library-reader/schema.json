@@ -770,6 +770,99 @@
       }
     },
     {
+      "method": "document.ink.list",
+      "description": "List Core-persisted freehand PDF handwriting strokes on a document (shared across desktop, Web and authorized AI employees).",
+      "agentAccess": "workspace",
+      "options": {
+        "id": {
+          "type": "string",
+          "description": "Stable document ID returned by document.open.",
+          "required": true
+        },
+        "page": {
+          "type": "number",
+          "description": "Optional one-based PDF page filter.",
+          "integer": true,
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "method": "document.ink.add",
+      "description": "Persist a freehand PDF handwriting stroke directly to the document record without editing the original PDF.",
+      "agentAccess": "workspace",
+      "mutates": true,
+      "options": {
+        "id": {
+          "type": "string",
+          "description": "Stable document ID returned by document.open.",
+          "required": true
+        },
+        "expectedRevision": {
+          "type": "number",
+          "description": "Current document revision; stale writes fail with CONFLICT.",
+          "required": true,
+          "integer": true,
+          "minimum": 1
+        },
+        "page": {
+          "type": "number",
+          "description": "One-based PDF page number.",
+          "required": true,
+          "integer": true,
+          "minimum": 1
+        },
+        "points": {
+          "type": "array",
+          "description": "2–4096 normalized [x,y] points within 0..1.",
+          "required": true
+        },
+        "color": {
+          "type": "string",
+          "description": "Stroke CSS color (e.g. #ef4444).",
+          "required": true
+        },
+        "width": {
+          "type": "number",
+          "description": "Stroke width (0..32, default 2.4)."
+        },
+        "strokeId": {
+          "type": "string",
+          "description": "Optional client stroke ID for idempotent retries."
+        }
+      }
+    },
+    {
+      "method": "document.ink.remove",
+      "description": "Recoverably remove a document-level PDF handwriting stroke by strokeId, or clear all strokes on a page.",
+      "agentAccess": "workspace",
+      "mutates": true,
+      "options": {
+        "id": {
+          "type": "string",
+          "description": "Stable document ID returned by document.open.",
+          "required": true
+        },
+        "expectedRevision": {
+          "type": "number",
+          "description": "Current document revision; stale writes fail with CONFLICT.",
+          "required": true,
+          "integer": true,
+          "minimum": 1
+        },
+        "strokeId": {
+          "type": "string",
+          "description": "Specific stroke ID to remove."
+        },
+        "page": {
+          "type": "number",
+          "description": "Clear all strokes on this one-based PDF page when strokeId is omitted.",
+          "integer": true,
+          "minimum": 1
+        }
+      }
+    },
+    {
       "method": "reader.position.set",
       "description": "Validate and persist a jump/reading position. Positions use last-write-wins.",
       "agentAccess": "workspace",
@@ -3199,6 +3292,10 @@
           "type": "string",
           "description": "Note body, at most 20000 characters."
         },
+        "note": {
+          "type": "string",
+          "description": "Optional supplementary card note/commentary, at most 20000 characters."
+        },
         "color": {
           "type": "string",
           "description": "Highlight color."
@@ -3230,6 +3327,290 @@
         "zoneId": {
           "type": "string",
           "description": "Optional existing zone UUID for a new floating topic."
+        },
+        "trace": {
+          "type": "object",
+          "nullable": true,
+          "additionalProperties": false,
+          "description": "Optional cross-modal source provenance anchor linking this MindMap note back to a document (documentId, page, section, quote, quoteOffset), channel post (channelId, channelPostId, channelName, author, url), conversation message (conversation, conversationTitle, messageId), or Mission page/block (missionPageId, missionBlockId, missionPageTitle).",
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Study Reader document UUID."
+            },
+            "page": {
+              "type": "number",
+              "integer": true,
+              "minimum": 1,
+              "maximum": 50000,
+              "description": "1-based source PDF/document page."
+            },
+            "section": {
+              "type": "number",
+              "integer": true,
+              "minimum": 0,
+              "maximum": 50000,
+              "description": "0-based source document section."
+            },
+            "quote": {
+              "type": "string",
+              "maxLength": 2000,
+              "description": "Quoted excerpt snippet."
+            },
+            "quoteOffset": {
+              "type": "number",
+              "integer": true,
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "0-based character offset of the quoted excerpt."
+            },
+            "channelId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source channel ID."
+            },
+            "channelPostId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source channel post ID."
+            },
+            "channelName": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source channel display name."
+            },
+            "author": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source author display name."
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Source URL starting with https://, http://, or aexus://."
+            },
+            "conversation": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source conversation reference."
+            },
+            "conversationTitle": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source conversation title."
+            },
+            "messageId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source message ID."
+            },
+            "missionPageId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Mission Notebook page ID."
+            },
+            "missionBlockId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Mission Notebook block ID."
+            },
+            "missionPageTitle": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source Mission Notebook page title."
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "study.notes.batchCreate",
+      "description": "Atomically create 1–500 independent MindMap note cards or subtrees in a single transaction, resolving intra-batch parentClientId references.",
+      "agentAccess": "workspace",
+      "mutates": true,
+      "options": {
+        "setId": {
+          "type": "string",
+          "description": "Study set UUID.",
+          "required": true
+        },
+        "expectedRevision": {
+          "type": "number",
+          "description": "Current study-set revision; stale writes fail with CONFLICT.",
+          "required": true,
+          "integer": true,
+          "minimum": 1
+        },
+        "items": {
+          "type": "array",
+          "description": "1–500 ordered MindMap note definitions; parentClientId may reference an earlier item clientId in the same batch.",
+          "required": true,
+          "minItems": 1,
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "maxLength": 160,
+                "description": "Optional temporary batch-local ID referenced by descendant parentClientId."
+              },
+              "parentClientId": {
+                "type": "string",
+                "maxLength": 160,
+                "nullable": true,
+                "description": "Optional clientId of an earlier item in the same batch."
+              },
+              "parentId": {
+                "type": "string",
+                "nullable": true,
+                "description": "Optional existing parent card UUID, or null for root."
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Card title, 1–200 characters."
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 20000,
+                "description": "Note body, at most 20000 characters."
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 20000,
+                "description": "Optional supplementary card note, at most 20000 characters."
+              },
+              "color": {
+                "type": "string",
+                "description": "Highlight color."
+              },
+              "tags": {
+                "type": "array",
+                "maxItems": 30,
+                "description": "At most 30 unique text tags, each 1–60 characters."
+              },
+              "submap": {
+                "type": "boolean",
+                "description": "Create an empty submap root."
+              },
+              "x": {
+                "type": "number",
+                "minimum": -1000000000,
+                "maximum": 1000000000,
+                "description": "Optional floating world x; requires y and no parent."
+              },
+              "y": {
+                "type": "number",
+                "minimum": -1000000000,
+                "maximum": 1000000000,
+                "description": "Optional floating world y; requires x and no parent."
+              },
+              "zoneId": {
+                "type": "string",
+                "description": "Optional existing zone UUID for a new floating topic."
+              },
+              "trace": {
+                "type": "object",
+                "nullable": true,
+                "additionalProperties": false,
+                "description": "Optional cross-modal source provenance anchor linking this MindMap note back to a document (documentId, page, section, quote, quoteOffset), channel post (channelId, channelPostId, channelName, author, url), conversation message (conversation, conversationTitle, messageId), or Mission page/block (missionPageId, missionBlockId, missionPageTitle).",
+                "properties": {
+                  "documentId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source Study Reader document UUID."
+                  },
+                  "page": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 1,
+                    "maximum": 50000,
+                    "description": "1-based source PDF/document page."
+                  },
+                  "section": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 0,
+                    "maximum": 50000,
+                    "description": "0-based source document section."
+                  },
+                  "quote": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "description": "Quoted excerpt snippet."
+                  },
+                  "quoteOffset": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "0-based character offset of the quoted excerpt."
+                  },
+                  "channelId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source channel ID."
+                  },
+                  "channelPostId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source channel post ID."
+                  },
+                  "channelName": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Source channel display name."
+                  },
+                  "author": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Source author display name."
+                  },
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Source URL starting with https://, http://, or aexus://."
+                  },
+                  "conversation": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Source conversation reference."
+                  },
+                  "conversationTitle": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Source conversation title."
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source message ID."
+                  },
+                  "missionPageId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source Mission Notebook page ID."
+                  },
+                  "missionBlockId": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Source Mission Notebook block ID."
+                  },
+                  "missionPageTitle": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Source Mission Notebook page title."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3922,6 +4303,100 @@
         "collapsed": {
           "type": "boolean",
           "description": "Collapse or expand child cards."
+        },
+        "trace": {
+          "type": "object",
+          "nullable": true,
+          "additionalProperties": false,
+          "description": "Optional cross-modal source provenance anchor linking this MindMap note back to a document (documentId, page, section, quote, quoteOffset), channel post (channelId, channelPostId, channelName, author, url), conversation message (conversation, conversationTitle, messageId), or Mission page/block (missionPageId, missionBlockId, missionPageTitle).",
+          "properties": {
+            "documentId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Study Reader document UUID."
+            },
+            "page": {
+              "type": "number",
+              "integer": true,
+              "minimum": 1,
+              "maximum": 50000,
+              "description": "1-based source PDF/document page."
+            },
+            "section": {
+              "type": "number",
+              "integer": true,
+              "minimum": 0,
+              "maximum": 50000,
+              "description": "0-based source document section."
+            },
+            "quote": {
+              "type": "string",
+              "maxLength": 2000,
+              "description": "Quoted excerpt snippet."
+            },
+            "quoteOffset": {
+              "type": "number",
+              "integer": true,
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "0-based character offset of the quoted excerpt."
+            },
+            "channelId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source channel ID."
+            },
+            "channelPostId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source channel post ID."
+            },
+            "channelName": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source channel display name."
+            },
+            "author": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source author display name."
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Source URL starting with https://, http://, or aexus://."
+            },
+            "conversation": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source conversation reference."
+            },
+            "conversationTitle": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source conversation title."
+            },
+            "messageId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source message ID."
+            },
+            "missionPageId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Mission Notebook page ID."
+            },
+            "missionBlockId": {
+              "type": "string",
+              "maxLength": 160,
+              "description": "Source Mission Notebook block ID."
+            },
+            "missionPageTitle": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Source Mission Notebook page title."
+            }
+          }
         }
       }
     },

@@ -8,8 +8,8 @@ import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 import {spawn} from 'node:child_process'
 import {writeNativeProfiles,FIXTURE_SECRET} from './fixtures/native-profiles.mjs'
-const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-process-transport-')),require=createRequire(import.meta.url),relays=[],previousHome=process.env.AGENTS_COMPANY_HOME,previousClineData=process.env.CLINE_DATA_DIR,previousHomeDirectory=process.env.HOME
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'state')
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-process-transport-')),require=createRequire(import.meta.url),relays=[],previousHome=process.env.AEXUS_BOT_HOME,previousClineData=process.env.CLINE_DATA_DIR,previousHomeDirectory=process.env.HOME
+process.env.AEXUS_BOT_HOME=path.join(temp,'state')
 let received,upstreamCancelled=false
 const upstream=http.createServer(async(req,res)=>{
  let text='';for await(const chunk of req)text+=chunk;received=JSON.parse(text)
@@ -44,7 +44,7 @@ try{
  const before=JSON.stringify(received);await local.post(body);assert.equal(JSON.stringify(received),before,'native history references resolve identically on later requests')
  assert.equal((await local.post({...body,fail:true})).status,429,'provider errors are not hidden')
  const unavailable=local.relay.stage([image]);assert.throws(()=>unavailable.verify(),/did not deliver/)
- assert.throws(()=>projectClineRequest({messages:[{role:'user',content:'[agents-company-image:00000000-0000-0000-0000-000000000000]'}]},path.join(local.directory,'company-images')),/missing/)
+ assert.throws(()=>projectClineRequest({messages:[{role:'user',content:'[aexus-bot-image:00000000-0000-0000-0000-000000000000]'}]},path.join(local.directory,'company-images')),/missing/)
  assert.equal((await fetch(local.url)).status,403);assert.equal((await local.post(body,{headers:{Origin:'http://untrusted.example'}})).status,403)
  const controller=new AbortController(),held=local.post({hold:true},{signal:controller.signal});void held.catch(()=>{})
  for(let i=0;i<50&&!received.hold;i++)await new Promise(r=>setTimeout(r,10));controller.abort();await assert.rejects(held)
@@ -69,8 +69,8 @@ try{
  const mcp=await prepareClineCompatibility(path.join(temp,'mcp-unicode'),undefined,{tools:[],call:async(name,input)=>{bridged={name,input};return {content:[{type:'text',text:expected}]}},close(){}});relays.push(mcp)
  const child=spawn(mcp.mcpServer.command,mcp.mcpServer.args,{env:{...process.env,...mcp.mcpServer.env},stdio:['pipe','pipe','pipe']});child.stdout.setEncoding('utf8')
  try{
-  const reply=await new Promise((resolve,reject)=>{let buffer='';const timer=setTimeout(()=>reject(Error('MCP Unicode fixture timed out')),5000);child.once('error',reject);child.stdout.on('data',value=>{buffer+=value;if(buffer.includes('\n')){clearTimeout(timer);try{resolve(JSON.parse(buffer.split('\n')[0]))}catch(error){reject(error)}}});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:'unicode-call',method:'tools/call',params:{name:'agents_company_discussion_post',arguments:toolInput}})+'\n')})
-  assert.deepEqual(bridged,{name:'agents_company_discussion_post',input:toolInput});assert.equal(reply.result.content[0].text,expected,'full Chinese and emoji context must survive chunk boundaries byte-exactly')
+  const reply=await new Promise((resolve,reject)=>{let buffer='';const timer=setTimeout(()=>reject(Error('MCP Unicode fixture timed out')),5000);child.once('error',reject);child.stdout.on('data',value=>{buffer+=value;if(buffer.includes('\n')){clearTimeout(timer);try{resolve(JSON.parse(buffer.split('\n')[0]))}catch(error){reject(error)}}});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:'unicode-call',method:'tools/call',params:{name:'aexus_bot_discussion_post',arguments:toolInput}})+'\n')})
+  assert.deepEqual(bridged,{name:'aexus_bot_discussion_post',input:toolInput});assert.equal(reply.result.content[0].text,expected,'full Chinese and emoji context must survive chunk boundaries byte-exactly')
  }finally{child.stdin.end();child.kill('SIGTERM');await mcp.close()}
  // Native configuration is the only upstream source. Rewriting it (as the native
  // client would) keeps headers and credentials; a stale employee-private relay
@@ -98,4 +98,4 @@ try{
  setNative({deepseek:{settings:{provider:'deepseek',baseUrl:'http://employee-profile.invalid/v1',model:'deepseek-flash',apiKey:FIXTURE_SECRET}}})
  await assert.rejects(()=>prepareClineCompatibility(path.join(temp,'untrusted')),/Unsupported Cline provider endpoint/)
  console.log('PASS Cline compatibility transport: synthetic native profile only, actual image bytes, native resume, unchanged thinking/stream/errors, private route, cancellation and cloud tool filtering; Pi extension/Core bridge')
-}finally{for(const relay of relays)await relay.close();upstream.closeAllConnections();await new Promise(resolve=>upstream.close(resolve));fs.rmSync(temp,{recursive:true,force:true});if(previousHome===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previousHome;if(previousClineData===undefined)delete process.env.CLINE_DATA_DIR;else process.env.CLINE_DATA_DIR=previousClineData;if(previousHomeDirectory===undefined)delete process.env.HOME;else process.env.HOME=previousHomeDirectory}
+}finally{for(const relay of relays)await relay.close();upstream.closeAllConnections();await new Promise(resolve=>upstream.close(resolve));fs.rmSync(temp,{recursive:true,force:true});if(previousHome===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previousHome;if(previousClineData===undefined)delete process.env.CLINE_DATA_DIR;else process.env.CLINE_DATA_DIR=previousClineData;if(previousHomeDirectory===undefined)delete process.env.HOME;else process.env.HOME=previousHomeDirectory}

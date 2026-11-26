@@ -9,8 +9,8 @@ const require=createRequire(import.meta.url),{_electron:electron,expect}=require
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-tui-'))),home=path.join(temp,'state'),work=path.join(temp,'work'),projects=path.join(temp,'projects'),external=path.join(temp,'Existing Project'),sub=path.join(work,'mini-notion-workspace','Department')
 for(const folder of [home,external,sub])fs.mkdirSync(folder,{recursive:true})
 fs.writeFileSync(path.join(external,'keep.md'),'keep existing files')
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_WORKSPACES:work,AGENTS_COMPANY_PROJECTS:projects,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_WORKSPACES:work,AEXUS_BOT_PROJECTS:projects,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(20000)
 const errors=[];page.on('pageerror',e=>errors.push(e.message))
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[path.join(project,'bin/agents'),...args,'--json'],{env,timeout:20000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 let n=0;const ok=(value,label)=>{assert.ok(value,label);n++;console.log('PASS '+label)}

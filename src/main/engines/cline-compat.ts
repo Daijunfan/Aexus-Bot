@@ -9,13 +9,14 @@ import https from 'node:https'
 import {randomUUID} from 'node:crypto'
 import type {ImageInput} from '../../shared/types'
 import type {RemoteLaunch} from '../tunnel'
+import {atomicWrite} from '../atomic-file'
 import {processProvider} from './configuration'
 
 export type ClineMcpBridge={tools:{name:string;description:string;inputSchema:Record<string,unknown>}[];call:(name:string,args:Record<string,unknown>,signal:AbortSignal,callId?:string)=>Promise<unknown>;close:()=>void}
 
 const cloudTools=['execute','read_file','write_file','edit_file','list_files'].map(name=>'tunnel__'+name).concat('tunnel__'+DISCUSSION_TOOL.name,'tunnel__'+DOCUMENTATION_TOOL.name,'tunnel__'+API_TOOL.name)
 const readJson=(file:string)=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{}
-const writeJson=(file:string,value:unknown)=>{const temporary=file+'.'+randomUUID()+'.tmp';fs.writeFileSync(temporary,JSON.stringify(value),{mode:0o600});fs.renameSync(temporary,file)}
+const writeJson=(file:string,value:unknown)=>{atomicWrite(file,JSON.stringify(value),{fsync:false})}
 
 /** Cline 3.0.65 ACP discards images. Project only approved attachment references
  * into the native Chat Completions request; preserve every other model field. */
@@ -28,7 +29,7 @@ export function projectClineRequest(body:any,directory:string,remote=false){
     const content=parts.flatMap((part:any)=>{
       if(part.type!=='text'||typeof part.text!=='string')return [part]
       const images:any[]=[]
-      const text=part.text.replace(/\[agents-company-image:([a-f0-9-]{36})\]/g,(_marker:string,id:string)=>{
+      const text=part.text.replace(/\[aexus-bot-image:([a-f0-9-]{36})\]/g,(_marker:string,id:string)=>{
         const attachment=readJson(path.join(directory,id+'.json'))
         if(!Array.isArray(attachment)||!attachment.length)throw Error('Cline image attachment is missing or invalid')
         for(const image of attachment){
@@ -60,12 +61,12 @@ export async function prepareClineCompatibility(directory:string,remote?:RemoteL
   if(native)copyNativeConnection(path.join(native.root,'settings/models.json'),path.join(settings,'models.json'))
   if(native&&!['deepseek','openai-compatible'].includes(native.provider))throw Error('The active native Cline provider is not supported by this adapter: '+native.provider)
   const config=readJson(file),provider=native?.settings??config.providers?.[providerId]?.settings??{},previous=readJson(upstreamFile)
-  const prior=typeof provider.baseUrl==='string'&&!provider.baseUrl.includes('/agents-company-relay/')?provider.baseUrl:(!previous.provider||previous.provider===providerId?previous.baseUrl:undefined)
+  const prior=typeof provider.baseUrl==='string'&&!provider.baseUrl.includes('/aexus-bot-relay/')?provider.baseUrl:(!previous.provider||previous.provider===providerId?previous.baseUrl:undefined)
   // Only Core/operator configuration may select a custom upstream. Legacy local test profiles
   // can still use loopback for the official provider, but cannot override a configured gateway.
   const target=new URL(selection.baseUrl||(!selection.native?prior:undefined)||'https://api.deepseek.com')
   if(target.username||target.password||target.search||target.hash||!(target.protocol==='https:'&&(!!selection.baseUrl||target.hostname==='api.deepseek.com')||target.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(target.hostname)))throw Error('Unsupported Cline provider endpoint')
-  const prefix='/agents-company-relay/'+randomUUID(),active=new Set<http.ClientRequest>(),mcpRequests=new Map<unknown,AbortController>()
+  const prefix='/aexus-bot-relay/'+randomUUID(),active=new Set<http.ClientRequest>(),mcpRequests=new Map<unknown,AbortController>()
   const server=http.createServer(async(request,response)=>{
     const mcp=!!bridge&&request.url===prefix+'/mcp'
     if(request.headers.origin||request.method!=='POST'||request.url!==prefix+'/chat/completions'&&!mcp){
@@ -157,7 +158,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
     stage(input:ImageInput[]){
       if(!input.length)return undefined
       const id=randomUUID();writeJson(path.join(images,id+'.json'),input.map(({mimeType,data})=>({mimeType,data})))
-      return {marker:`[agents-company-image:${id}]`,verify(){if(!fs.existsSync(path.join(images,id+'.applied')))throw Error('Cline did not deliver the image to its provider request')}}
+      return {marker:`[aexus-bot-image:${id}]`,verify(){if(!fs.existsSync(path.join(images,id+'.applied')))throw Error('Cline did not deliver the image to its provider request')}}
     },
     close(){return closing??=(async()=>{
       for(const controller of mcpRequests.values())controller.abort()

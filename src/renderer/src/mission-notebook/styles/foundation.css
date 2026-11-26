@@ -252,3 +252,12 @@ svg {
 .selected {
   background: var(--selected);
 }
+
+/* Dark-mode-safe diagram tokens for Mermaid content. */
+.mission-notebook-root,
+.mission-workspace {
+  --mermaid-ink: var(--text);
+  --mermaid-muted: var(--muted);
+  --mermaid-surface: var(--surface);
+  --mermaid-border: var(--border);
+}

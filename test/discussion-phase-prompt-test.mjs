@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
 
-const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-phase-prompts-')),home=path.join(temp,'home'),entry=path.join(temp,'test.cjs'),previous=process.env.AGENTS_COMPANY_HOME
-process.env.AGENTS_COMPANY_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
+const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-phase-prompts-')),home=path.join(temp,'home'),entry=path.join(temp,'test.cjs'),previous=process.env.AEXUS_BOT_HOME
+process.env.AEXUS_BOT_HOME=home;fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let core
 try{
  fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({sessions:[{id:'reader',title:'Reader',engine:'codex',kind:'worker',group:'Studio',cwd:temp,createdAt:1,initialization:{status:'ready'},managementRole:'employee'}],groups:['Studio'],rooms:{}}))
@@ -28,4 +28,4 @@ try{
  core.updateChatDelivery('reader',groupContext,{deliveredAt:200,readAt:201})
  assert.equal(metadata(op(()=>core.chatTaskPrompt(groupContext,'reader',delegation,accepted))).acknowledgment.acknowledged,true)
  console.log('PASS group/channel ACK projections preserve authentic context without response/history instructions or writes; formal prompts omit repeated manuals and show acknowledged:true after native completion receipts; no engines')
-}finally{core?.closeChannels();if(previous===undefined)delete process.env.AGENTS_COMPANY_HOME;else process.env.AGENTS_COMPANY_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}
+}finally{core?.closeChannels();if(previous===undefined)delete process.env.AEXUS_BOT_HOME;else process.env.AEXUS_BOT_HOME=previous;fs.rmSync(temp,{recursive:true,force:true})}

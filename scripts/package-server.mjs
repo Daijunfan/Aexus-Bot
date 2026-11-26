@@ -21,7 +21,7 @@ function copy(relative){
   fs.mkdirSync(path.dirname(target),{recursive:true})
   fs.cpSync(source,target,{recursive:true,filter:file=>{
     const name=path.basename(file)
-    if(['.git','.tunnel','.agents-company','workspaces','__pycache__','.DS_Store','artifacts','test-results'].includes(name)||name.startsWith('._')||name.startsWith('.env'))return false
+    if(['.git','.tunnel','.aexus-bot','workspaces','__pycache__','.DS_Store','artifacts','test-results'].includes(name)||name.startsWith('._')||name.startsWith('.env'))return false
     if(relative==='Modules/Tunnel'&&path.dirname(file)===path.join(source,'profiles')&&fs.statSync(file).isFile())return name.endsWith('.example.json')
     return true
   }})
@@ -39,7 +39,7 @@ const approvedResources=['out/main/daemon.js','out/main/message-index-worker.js'
 for(const plugin of plugins){
   const directory=path.join(root,'build/plugins',plugin.directory)
   if(fs.existsSync(path.join(directory,'source-location.json')))throw Error('Server distribution requires portable plugins; run build:plugins:release first')
-  if(!fs.existsSync(path.join(directory,'agents-company.plugin.json')))throw Error('Required built plugin is missing: '+plugin.directory)
+  if(!fs.existsSync(path.join(directory,'aexus-bot.plugin.json')))throw Error('Required built plugin is missing: '+plugin.directory)
 }
 fs.mkdirSync(output,{recursive:true})
 fs.rmSync(stage,{recursive:true,force:true});fs.mkdirSync(stage,{recursive:true})

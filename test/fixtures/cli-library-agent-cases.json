@@ -1,0 +1,118 @@
+[
+  {
+    "args": ["library", "agent-presets", "--context-kind", "reader-selection", "--study-set-id", "set-1"],
+    "expected": {
+      "cmd": "library.agent-presets",
+      "args": { "contextKind": "reader-selection", "studySetId": "set-1" }
+    }
+  },
+  {
+    "args": [
+      "library",
+      "agent-sync-context",
+      "--source",
+      "{\"kind\":\"reader-document\",\"documentId\":\"doc-1\",\"studySetId\":\"set-1\"}",
+      "--max-chars",
+      "8000"
+    ],
+    "expected": {
+      "cmd": "library.agent-sync-context",
+      "args": {
+        "source": { "kind": "reader-document", "documentId": "doc-1", "studySetId": "set-1" },
+        "maxChars": 8000
+      }
+    }
+  },
+  {
+    "args": [
+      "library",
+      "agent-dispatch",
+      "--action",
+      "pdf.explain",
+      "--employee-id",
+      "emp-1",
+      "--prompt",
+      "Explain equation 3",
+      "--source",
+      "{\"kind\":\"reader-selection\",\"documentId\":\"doc-1\",\"page\":3,\"excerpt\":\"Attention(Q,K,V)=softmax(QK^T/sqrt(d_k))V\"}",
+      "--write-back",
+      "{\"mode\":\"auto\",\"target\":\"card-comment\"}",
+      "--grant-access",
+      "true",
+      "--post-to-direct",
+      "true"
+    ],
+    "expected": {
+      "cmd": "library.agent-dispatch",
+      "args": {
+        "action": "pdf.explain",
+        "employeeId": "emp-1",
+        "prompt": "Explain equation 3",
+        "source": {
+          "kind": "reader-selection",
+          "documentId": "doc-1",
+          "page": 3,
+          "excerpt": "Attention(Q,K,V)=softmax(QK^T/sqrt(d_k))V"
+        },
+        "writeBack": { "mode": "auto", "target": "card-comment" },
+        "grantAccess": true,
+        "postToDirect": true
+      }
+    }
+  },
+  {
+    "args": ["library", "agent-tasks", "--study-set-id", "set-1", "--status", "active", "--limit", "25"],
+    "expected": {
+      "cmd": "library.agent-tasks",
+      "args": { "studySetId": "set-1", "status": "active", "limit": 25 }
+    }
+  },
+  {
+    "args": ["library", "agent-get", "lat_123"],
+    "expected": {
+      "cmd": "library.agent-get",
+      "args": { "id": "lat_123" }
+    }
+  },
+  {
+    "args": [
+      "library",
+      "agent-apply",
+      "--task-id",
+      "lat_123",
+      "--target",
+      "mindmap-children",
+      "--payload",
+      "{\"children\":[{\"title\":\"Intuition\",\"text\":\"Scaled dot product\"}]}"
+    ],
+    "expected": {
+      "cmd": "library.agent-apply",
+      "args": {
+        "taskId": "lat_123",
+        "target": "mindmap-children",
+        "payload": { "children": [{ "title": "Intuition", "text": "Scaled dot product" }] }
+      }
+    }
+  },
+  {
+    "args": ["library", "agent-cancel", "lat_123"],
+    "expected": {
+      "cmd": "library.agent-cancel",
+      "args": { "id": "lat_123" }
+    }
+  },
+  {
+    "args": ["library", "agent-dismiss", "lat_123", "--remove", "true"],
+    "expected": {
+      "cmd": "library.agent-dismiss",
+      "args": { "id": "lat_123", "remove": true }
+    }
+  },
+  {
+    "args": ["host", "reorder", "--ids", "[\"host-b\",\"host-a\"]"],
+    "expected": {
+      "cmd": "host.reorder",
+      "args": { "hostIds": ["host-b", "host-a"] }
+    }
+  }
+]

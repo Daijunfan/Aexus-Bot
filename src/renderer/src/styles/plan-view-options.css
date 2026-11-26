@@ -20,3 +20,7 @@
 
 .plan-batch-summary{display:flex;align-items:baseline;gap:7px;flex:none}.plan-batch-actions>button{white-space:nowrap}
 @media(max-width:650px){.plan-batch-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;gap:8px}.plan-batch-actions{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.plan-batch .plan-batch-close{grid-column:3;grid-row:1}.plan-batch-toolbar>button:not(.plan-batch-close){grid-column:2;grid-row:1}.plan-batch-summary{gap:5px}.plan-batch-summary>span{font-size:9px}.plan-batch-actions>button{min-height:32px}}
+.plan-property-choices input,.plan-selection-cell input{transition:background-color 130ms ease,border-color 130ms ease,transform 150ms cubic-bezier(.22,1.2,.36,1)}
+.plan-property-choices input:checked,.plan-selection-cell input:checked{transform:scale(1.03)}
+.plan-view-option-tabs b,.plan-options-trigger>b,.plan-assignee-avatars>b{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.plan-property-choices input,.plan-selection-cell input{transition:none}.plan-property-choices input:checked,.plan-selection-cell input:checked{transform:none}}

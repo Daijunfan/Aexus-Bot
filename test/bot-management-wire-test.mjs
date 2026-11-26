@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto'
 import {build} from 'esbuild'
 
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-bot-wire-')),require=createRequire(import.meta.url),calls=[],checks=[]
-process.env.AGENTS_COMPANY_HOME=path.join(temp,'state');delete process.env.AGENTS_COMPANY_TEST_BOTS_URL
+process.env.AEXUS_BOT_HOME=path.join(temp,'state');delete process.env.AEXUS_BOT_TEST_BOTS_URL
 fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 const bots=Array.from({length:53},(_,i)=>({agentId:'grok-'+i,name:'Grok '+i,description:'Instructions '+i,title:'Analyst',kind:'GROK_BOT_AGENT_KIND_AGENT',avatarShape:'cloud',avatarColor:'blue',viewerIsOwner:true})),rooms=Array.from({length:3},(_,i)=>({agentId:'room-'+i,name:'Room '+i,kind:i===0?2:i===1?'ROOM':'GROK_BOT_AGENT_KIND_ROOM',description:'Group goal',memberAgentIds:['grok-0','grok-1'],viewerCanManage:true})),grokItems=[...bots,...rooms]
 const dots=Array.from({length:29},(_,i)=>({id:'dot-'+i,display_name:'Dot '+i,description:'Native Dot instructions',messaging_room_id:i===28?undefined:'dot-room-'+i,is_primary:i===0,is_paused:false,active_root_thread_id:'thread-'+i}))
@@ -73,5 +73,5 @@ try{
  const connected=await native.connectNativeProfile(d.items.at(-1));assert.equal(connected.messagingId,'initialized-room');await native.controlNative(d.items[0],'pause',randomUUID());assert.equal(dots[0].is_paused,true);await native.controlNative(d.items[0],'resume',randomUUID());assert.equal(dots[0].is_paused,false);await native.controlNative(d.items[1],'primary',randomUUID());assert.equal(dots[1].is_primary,true)
  await native.controlNative(g.items[0],'interrupt',randomUUID());await native.controlNative(g.items[0],'new-conversation',randomUUID());const duplicated=await native.controlNative(g.items[0],'duplicate',randomUUID());assert.notEqual(duplicated.nativeId,g.items[0].nativeId);await native.deleteNative(bot);await native.deleteNative(dot);assert.ok(!grokItems.some(item=>item.agentId===bot.nativeId));assert.ok(!dots.some(item=>item.id===dot.nativeId));pass('Both providers use the correct native room, runtime, primary, interrupt, reset, duplicate and deletion endpoints')
  assert.ok(!calls.some(call=>/Billing|Payment|OnDemand|Spend/.test(call.route)))
- const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/bot-management/wire');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,paidModelCalls:0,productionStateUsed:false},null,2)+'\n')
+ const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/bot-management/wire');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,paidModelCalls:0,productionStateUsed:false},null,2)+'\n')
 }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true})}

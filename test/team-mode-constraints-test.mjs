@@ -13,7 +13,7 @@ try{
  }
  const cli=await f.raw(null,'group','add','Forbidden CLI','--mode','cloud','--plugin','mininotion','--host-id',host.id);assert.equal(cli.ok,false);assert.match(cli.error,/云端团队不支持插件/)
  const state=await rpc('session.list');assert.deepEqual(state.groups,initial.groups);assert.deepEqual(state.teamRoots,initial.teamRoots)
- await f.stop();const file=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),legacy=JSON.parse(fs.readFileSync(file));legacy.groups.push('Unbound legacy');legacy.teamSettings={...legacy.teamSettings,'Unbound legacy':{mode:'build'}};fs.writeFileSync(file,JSON.stringify(legacy));await f.start()
+ await f.stop();const file=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),legacy=JSON.parse(fs.readFileSync(file));legacy.groups.push('Unbound legacy');legacy.teamSettings={...legacy.teamSettings,'Unbound legacy':{mode:'build'}};fs.writeFileSync(file,JSON.stringify(legacy));await f.start()
  const configured=await f.request(null,'group.configure',{name:'Unbound legacy',mode:'cloud',pluginId:'mininotion',hostId:host.id,directory:'/srv/projects'});assert.equal(configured.ok,false);assert.match(configured.error,/云端团队不支持插件/)
  await rpc('group.add',{name:'Local project',mode:'build'});const plugin=await f.request(null,'group.add',{name:'Local plugin',mode:'work',pluginId:'mininotion'});assert.equal(plugin.ok,false);assert.match(plugin.error,/团队不再绑定插件/)
  const valid=await rpc('session.list');assert.equal(valid.teamSettings['Local project'].mode,'build');assert.ok(!valid.groups.includes('Local plugin'));assert.ok(!valid.teamSettings['Local plugin'])

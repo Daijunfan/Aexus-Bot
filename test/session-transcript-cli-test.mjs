@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {COMMANDS} from '../src/shared/api-registry.ts'
 
-const parse=(...args)=>JSON.parse(execFileSync(process.execPath,['bin/agents','session','transcript',...args,'--json'],{cwd:new URL('..',import.meta.url),env:{...process.env,AGENTS_COMPANY_PARSE_ONLY:'1'},encoding:'utf8'}))
+const parse=(...args)=>JSON.parse(execFileSync(process.execPath,['bin/agents','session','transcript',...args,'--json'],{cwd:new URL('..',import.meta.url),env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'}))
 assert.deepEqual(parse('fixture_id'),{cmd:'session.transcript',args:{id:'fixture_id',thinking:false}})
 for(const limit of [1,2,1000]){
  const positional=parse('fixture_id','--limit',String(limit),'--thinking'),employee=parse('--employee','fixture_id','--limit',String(limit),'--thinking')

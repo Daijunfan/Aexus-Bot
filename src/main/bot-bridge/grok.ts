@@ -14,7 +14,9 @@
 //   { kind:"message", role:"assistant", toAgent:{...} }                      ← agent↔agent noise
 
 import { EventEmitter } from 'node:events';
-import { getGrokAuth, CredentialError } from './credentials';
+import * as creds from './credentials';
+const { CredentialError } = creds;
+const resolveGrokAuth = async (opts?: any) => (creds.getGrokAuthAsync ? await creds.getGrokAuthAsync(opts) : creds.getGrokAuth(opts));
 import { httpJson, httpStream } from './http';
 import type {BotIssue} from '../../shared/bot-workers';
 
@@ -42,8 +44,9 @@ function headers(auth) {
 }
 
 export async function rpc(method, body, { auth, timeoutMs = 45_000, service = 'GrokBotService', signal }:any = {}) {
-  const a = auth || getGrokAuth();
+  const a = auth || (await resolveGrokAuth());
   if (a.expired) {
+    creds.clearCredentialCache?.();
     throw new CredentialError('Grok Bot 登录已过期，请打开一次 Grok Bot 应用刷新会话。', 'expired');
   }
   let res;
@@ -59,6 +62,7 @@ export async function rpc(method, body, { auth, timeoutMs = 45_000, service = 'G
     throw new Error(`Grok Bot ${method} 网络错误：${err.message}`);
   }
   if (res.status === 401 || res.status === 403) {
+    creds.clearCredentialCache?.();
     throw new CredentialError('Grok Bot 拒绝了这个会话（401/403），请打开一次 Grok Bot 应用。', 'unauthorized');
   }
   if (res.status < 200 || res.status >= 300) {
@@ -75,9 +79,13 @@ export function turnFailure(value):BotIssue {
 
 let usageCache;
 export function invalidateUsage(){usageCache=undefined;}
+creds.onCredentialCacheCleared?.(() => {
+  usageCache = undefined;
+});
 /** Read-only account availability; never changes a plan or enables spending. */
-export function usageStatus(){
-  const auth=getGrokAuth(),now=Date.now();
+export async function usageStatus(){
+  const auth = await resolveGrokAuth();
+  const now = Date.now();
   if(usageCache?.accountId===auth.accountId&&now-usageCache.at<60_000)return usageCache.promise;
   const promise=rpc('GetSandUsageStatus',{}, {auth,service:'DashboardService'}).then(value=>{
     if(typeof value.hasAvailableUsage!=='boolean')throw Error('Grok did not return account availability');

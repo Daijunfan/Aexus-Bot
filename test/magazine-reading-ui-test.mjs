@@ -8,17 +8,17 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {magazinePdf} from './fixtures/magazine-pdf.mjs'
-const root=process.cwd(),web=process.argv.includes('--web'),mode=web?'web':'desktop',require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/magazine-reading/'+mode),checks=[],errors=[]
+const root=process.cwd(),web=process.argv.includes('--web'),mode=web?'web':'desktop',require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/magazine-reading/'+mode),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r))
 let f,app,browser,page
 try{
- f=await fixtureCore(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{})
+ f=await fixtureCore(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{})
  const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
  await rpc('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}});await f.cli('group','add','Magazine studio')
  const reader=await f.create('Reading assistant','Magazine studio'),peer=await f.create('Reviewer','Magazine studio'),token=await f.token(reader.id),group=await rpc('chat.create',{name:'Magazine review',members:[reader.id,peer.id],ownerId:reader.id})
  fs.writeFileSync(path.join(reader.cwd,'Atlas.pdf'),magazinePdf())
- if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
- else{await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const target=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:target?desktopExecutable(target):require('electron'),args:target?[]:[root],env});page=await app.firstWindow()}
+ if(web){browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const target=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:target?desktopExecutable(target):require('electron'),args:target?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.locator('.company-navigation').waitFor()
  await page.getByRole('button',{name:'Message',exact:true}).click();await page.getByRole('button',{name:'Private',exact:true}).click();await page.getByRole('button',{name:'Message Reading assistant',exact:true}).click()
  await page.getByPlaceholder('Message Reading assistant…',{exact:true}).fill('Read pages 3 and 5; explain each point beside its original page in one message.');await page.getByPlaceholder('Message Reading assistant…',{exact:true}).press('Enter');await f.until(async()=>!(await f.status(reader.id)).busy,'request accepted')

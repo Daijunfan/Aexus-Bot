@@ -111,7 +111,7 @@ agents conversation notice-delete 'group:cg_GROUP_ID' --id cn_NOTICE_ID --expect
 }
 ```
 
-Equivalent native tool call: `agents_company_api` with `command:"conversation.notice-create"` and `args:{conversation,clientRequestId,spec}`. It uses the current Agent credential and native tool-approval policy; it does not acquire the human user's identity. `api.describe` and `api.list --prefix conversation.` expose the same canonical schema.
+Equivalent native tool call: `aexus_bot_api` with `command:"conversation.notice-create"` and `args:{conversation,clientRequestId,spec}`. It uses the current Agent credential and native tool-approval policy; it does not acquire the human user's identity. `api.describe` and `api.list --prefix conversation.` expose the same canonical schema.
 
 Creation requires a caller/conversation-scoped `clientRequestId`; unchanged retries return the same notice ID. Reusing it with another payload is rejected. Reusing a deleted creation ID does not resurrect the notice. Updates/deletion require `expectedRevision`; invalid arguments or stale revisions are rejected before writing. Pause/resume is `notice-update` with `enabled:false/true`. A completed one-time notice requires a future rule before being re-enabled. Listing and history are paginated (limit 1–100).
 

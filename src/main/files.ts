@@ -5,12 +5,13 @@ import {directoryName,needsDirectoryName} from '../shared/directory-names'
 import {directoryPath,migrationLink} from './directory-aliases'
 import {fileVersion} from './read-cache'
 import {atomicJson} from './atomic-file'
+import {invalidateWorkspacePathCache} from './workspaces'
 import type {PrincipalRef} from '../shared/management'
 
 export type WorkspaceTrash={id:string;path:string;deletedAt:number;bytes?:number;directory?:boolean;version?:string;by?:PrincipalRef;restoredAt?:number}
 /** Only actual recoverable blobs are listed; old manifests remain compatible. */
 export function workspaceTrash(root:string,relative?:string):WorkspaceTrash[]{
-  const directory=workspacePath(root,'.agents-company/trash')
+  const directory=workspacePath(root,'.aexus-bot/trash')
   if(!fs.existsSync(directory))return []
   return fs.readdirSync(directory).filter(name=>/^[a-f0-9-]{36}\.json$/.test(name)).flatMap(name=>{
     const manifest=path.join(directory,name),id=name.slice(0,-5),blob=path.join(directory,id)
@@ -35,8 +36,14 @@ export function workspacePath(root:string,value='.',write=false) {
   if(part==='..'||part.startsWith('..'+path.sep)||path.isAbsolute(part))throw new Error('文件路径超出工作目录')
   let parent=file;while(!fs.existsSync(parent))parent=path.dirname(parent)
   const real=fs.realpathSync(parent)
-  if(real!==root&&!real.startsWith(root+path.sep))throw new Error('软链接指向工作目录外部')
-  if(write&&(!part||part.split(path.sep).includes('.agents-company')))throw new Error('不能修改工作目录本身或宿主管理文件')
+  let canonicalRoot=root
+  try{
+    let rootAnchor=root,suffix=''
+    while(!fs.existsSync(rootAnchor)){suffix=path.join(path.basename(rootAnchor),suffix);rootAnchor=path.dirname(rootAnchor)}
+    canonicalRoot=suffix?path.join(fs.realpathSync(rootAnchor),suffix):fs.realpathSync(rootAnchor)
+  }catch{}
+  if(real!==canonicalRoot&&!real.startsWith(canonicalRoot+path.sep))throw new Error('软链接指向工作目录外部')
+  if(write&&(!part||part.split(path.sep).includes('.aexus-bot')))throw new Error('不能修改工作目录本身或宿主管理文件')
   return file
 }
 const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex')
@@ -52,11 +59,11 @@ export function workspaceFiles(root:string,operation:string,args:Record<string,a
   }
   if(operation==='trash-info'||operation==='restore-rollback'){
     if(!/^[a-f0-9-]{36}$/.test(args.id))throw Error('Invalid trash identity')
-    const directory=workspacePath(root,'.agents-company/trash'),manifest=path.join(directory,args.id+'.json');if(!fs.lstatSync(manifest).isFile()||fs.lstatSync(manifest).isSymbolicLink())throw Error('Trash receipt unavailable')
+    const directory=workspacePath(root,'.aexus-bot/trash'),manifest=path.join(directory,args.id+'.json');if(!fs.lstatSync(manifest).isFile()||fs.lstatSync(manifest).isSymbolicLink())throw Error('Trash receipt unavailable')
     const value=JSON.parse(fs.readFileSync(manifest,'utf8')),target=workspacePath(root,value.path,true),blob=path.join(directory,args.id),available=fs.existsSync(blob)
     if(operation==='trash-info')return {...value,id:args.id,available,originalExists:fs.existsSync(target),already:!!value.restoredAt&&!available}
     if(available||!value.restoredAt||!fs.existsSync(target)||value.restoredVersion!==fileVersion(target))throw Error('Restored file changed; refresh before retrying')
-    fs.renameSync(target,blob);delete value.restoredAt;delete value.restoredVersion;atomicJson(manifest,value,true);return {rolledBack:true}
+    fs.renameSync(target,blob);invalidateWorkspacePathCache(target);delete value.restoredAt;delete value.restoredVersion;atomicJson(manifest,value,true);return {rolledBack:true}
   }
   if(operation==='copy-info'){
     if(!fs.existsSync(file)){const removed=workspaceTrash(root,path.relative(root,file).split(path.sep).join('/'))[0];return {exists:false,...(removed?{trashed:true,trashId:removed.id,deletedAt:removed.deletedAt}:{})}}
@@ -72,13 +79,14 @@ export function workspaceFiles(root:string,operation:string,args:Record<string,a
   if(['copy-write','copy-commit','copy-replace','copy-remove'].includes(operation)){
     workspacePath(root,args.path,true)
     if(!path.relative(root,file).split(path.sep).some(p=>/^\.agents-transfer-[a-f0-9-]{36}$/.test(p)))throw Error('Invalid transfer staging path')
-    if(operation==='copy-remove'){fs.rmSync(file,{recursive:true,force:true});return {removed:true}}
+    if(operation==='copy-remove'){fs.rmSync(file,{recursive:true,force:true});invalidateWorkspacePathCache(file);return {removed:true}}
     if(operation==='copy-commit'||operation==='copy-replace'){
       const to=workspacePath(root,String(args.to),true)
-      if(operation==='copy-replace'){if(fileVersion(to)!==args.expectedVersion)throw Error('Shared file changed while uploading');fs.renameSync(file,to);return {path:args.to}}
+      if(operation==='copy-replace'){if(fileVersion(to)!==args.expectedVersion)throw Error('Shared file changed while uploading');fs.renameSync(file,to);invalidateWorkspacePathCache(file);invalidateWorkspacePathCache(to);return {path:args.to}}
       if(fs.existsSync(to))throw Error('目标已有同名文件，未覆盖')
       if(fs.statSync(file).isDirectory())fs.renameSync(file,to)
       else{fs.linkSync(file,to);fs.unlinkSync(file)}
+      invalidateWorkspacePathCache(file);invalidateWorkspacePathCache(to)
       return {path:args.to}
     }
     if(!Number.isSafeInteger(args.offset)||args.offset<0||typeof args.data!=='string'||args.data.length>349528)throw Error('Invalid transfer chunk')
@@ -106,11 +114,11 @@ export function workspaceFiles(root:string,operation:string,args:Record<string,a
       if(typeof args.contentBase64!=='string'||args.contentBase64.length>14*1024*1024)throw new Error('图片不能超过 10 MB')
       const bytes=Buffer.from(args.contentBase64,'base64')
       if(bytes.length>10*1024*1024||!imageMime(bytes))throw new Error('请选择 10 MB 以内的 PNG、JPEG、GIF 或 WebP 图片')
-      fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{flag:args.create?'wx':'w'});return {path:args.path,saved:true}
+      fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{flag:args.create?'wx':'w'});invalidateWorkspacePathCache(path.dirname(file));return {path:args.path,saved:true}
     }
-    fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,String(args.content??''));return {path:args.path,saved:true}
+    fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,String(args.content??''));invalidateWorkspacePathCache(path.dirname(file));return {path:args.path,saved:true}
   }
-  if(operation==='mkdir'){fs.mkdirSync(file,{recursive:false});return {path:args.path,created:true}}
+  if(operation==='mkdir'){fs.mkdirSync(file,{recursive:false});invalidateWorkspacePathCache(file);return {path:args.path,created:true}}
   if(operation==='move') {
     const next=workspacePath(root,String(args.to),true)
     if(args.expectedVersion!==undefined&&fileVersion(file)!==args.expectedVersion)throw Error('File changed; refresh before renaming')
@@ -118,25 +126,27 @@ export function workspaceFiles(root:string,operation:string,args:Record<string,a
       const a=fs.statSync(file),b=fs.statSync(next),caseOnly=a.dev===b.dev&&a.ino===b.ino&&file.toLowerCase()===next.toLowerCase()&&!fs.readdirSync(path.dirname(next)).includes(path.basename(next))
       if(!caseOnly)throw new Error('目标路径已存在')
     }
-    fs.renameSync(file,next);return {path:args.to}
+    fs.renameSync(file,next);invalidateWorkspacePathCache(file);invalidateWorkspacePathCache(next);return {path:args.to}
   }
   if(operation==='trash') {
-    const directory=workspacePath(root,'.agents-company/trash'),id=randomUUID()
+    const directory=workspacePath(root,'.aexus-bot/trash'),id=randomUUID()
     const stat=fs.lstatSync(file),manifest=path.join(directory,id+'.json'),value={path:path.relative(root,file).split(path.sep).join('/'),deletedAt:Date.now(),bytes:stat.size,directory:stat.isDirectory(),version:fileVersion(file),...(trashOptions?.by?{by:trashOptions.by}:{})}
     if(trashOptions?.expectedVersion!==undefined&&value.version!==trashOptions.expectedVersion)throw Error('File changed; refresh before deleting')
     fs.mkdirSync(directory,{recursive:true,mode:0o700});atomicJson(manifest,value,true)
     try{if(trashOptions?.expectedVersion!==undefined&&fileVersion(file)!==trashOptions.expectedVersion)throw Error('File changed; refresh before deleting');fs.renameSync(file,path.join(directory,id))}catch(error){fs.unlinkSync(manifest);throw error}
+    invalidateWorkspacePathCache(file)
     return {id,path:args.path}
   }
   if(operation==='restore') {
     if(!/^[a-f0-9-]+$/.test(args.id))throw new Error('无效回收记录')
-    const directory=workspacePath(root,'.agents-company/trash'),info=JSON.parse(fs.readFileSync(path.join(directory,args.id+'.json'),'utf8'))
+    const directory=workspacePath(root,'.aexus-bot/trash'),info=JSON.parse(fs.readFileSync(path.join(directory,args.id+'.json'),'utf8'))
     const next=workspacePath(root,info.path,true)
     if(fs.existsSync(next))throw new Error('原路径已有文件')
     const manifest=path.join(directory,args.id+'.json'),blob=path.join(directory,args.id)
     if(trashOptions?.keepReceipt)atomicJson(manifest,{...info,restoredAt:Date.now()},true)
     fs.renameSync(blob,next)
     if(trashOptions?.keepReceipt){try{atomicJson(manifest,{...info,restoredAt:Date.now(),restoredVersion:fileVersion(next)},true)}catch(error){fs.renameSync(next,blob);throw error}}else fs.unlinkSync(manifest)
+    invalidateWorkspacePathCache(next)
     return {path:info.path}
   }
   throw new Error('Unknown file operation')

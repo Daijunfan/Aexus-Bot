@@ -194,7 +194,7 @@ export function matchesRule(row: Page, rule: FilterRule, database: Database, pag
       ? dateWall(propertyDateValue(row, column)).slice(0, 10)
       : String(raw ?? '')
   ).toLocaleLowerCase();
-  const expected = rule.value.toLocaleLowerCase();
+  const expected = String(rule.value ?? '').toLocaleLowerCase();
   if (column && isDateProperty(column) && expected.includes('t')) {
     const actualTime = dateEpoch(propertyDateValue(row, column)),
       expectedTime = dateEpoch(rule.value);
@@ -248,7 +248,7 @@ export function matchesRule(row: Page, rule: FilterRule, database: Database, pag
 const activeFilter = (rule: FilterGroup | FilterRule): boolean =>
   'rules' in rule
     ? rule.rules.some(activeFilter)
-    : rule.operator === 'empty' || rule.operator === 'not_empty' || rule.value.length > 0;
+    : rule.operator === 'empty' || rule.operator === 'not_empty' || String(rule.value ?? '').length > 0;
 
 export function matchesFilters(
   row: Page,
@@ -322,9 +322,24 @@ function recordsByParent(pages: Page[]): Map<string, Page[]> {
   return index;
 }
 
+const rowSearchTextCache = new WeakMap<Page, { columnsRef: Database['columns']; lowerText: string }>();
+
 export function queryRows(page: Page, view: DatabaseView, pages: Page[], search = ''): Page[] {
   const database = page.database!;
   const needle = search.trim().toLocaleLowerCase();
+  const hasCrossRowColumns = needle
+    ? database.columns.some((c) => c.type === 'relation' || c.type === 'rollup' || c.type === 'formula' || Boolean(c.system))
+    : false;
+  const rowFullText = (row: Page): string => {
+    if (!hasCrossRowColumns) {
+      const cached = rowSearchTextCache.get(row);
+      if (cached && cached.columnsRef === database.columns) return cached.lowerText;
+      const lowerText = `${row.title} ${database.columns.map((column) => readColumnValue(row, column, pages)).join(' ')}`.toLocaleLowerCase();
+      rowSearchTextCache.set(row, { columnsRef: database.columns, lowerText });
+      return lowerText;
+    }
+    return `${row.title} ${database.columns.map((column) => readColumnValue(row, column, pages)).join(' ')}`.toLocaleLowerCase();
+  };
   const rows = (recordsByParent(pages).get(page.id) || []).filter(
     (row) =>
       !row.trashedAt &&
@@ -335,11 +350,7 @@ export function queryRows(page: Page, view: DatabaseView, pages: Page[], search 
           (view.subItemFilter !== 'children' || !!row.subItemOf) &&
           (subItemDisplay(view) !== 'card' || !row.subItemOf))) &&
       matchesFilters(row, view.filters, database, pages) &&
-      (!needle ||
-        row.title.toLocaleLowerCase().includes(needle) ||
-        `${row.title} ${database.columns.map((column) => readColumnValue(row, column, pages)).join(' ')}`
-          .toLocaleLowerCase()
-          .includes(needle)),
+      (!needle || row.title.toLocaleLowerCase().includes(needle) || rowFullText(row).includes(needle)),
   );
   const sorts = (view.sorts || []).map((sort) => {
     const column = databaseColumn(database, sort.property);
@@ -374,8 +385,8 @@ export function queryRows(page: Page, view: DatabaseView, pages: Page[], search 
       const bv = sortValue(b, index);
       let result = 0;
       if (isEmpty(av) || isEmpty(bv)) result = Number(isEmpty(av)) - Number(isEmpty(bv));
-      else if (column?.type === 'date')
-        result = dateEpoch(a.values[column.id]) - dateEpoch(b.values[column.id]);
+      else if (column && isDateProperty(column))
+        result = dateEpoch(propertyDateValue(a, column)) - dateEpoch(propertyDateValue(b, column));
       else if (sort.optionOrder) {
         const rank = (value: string) => sort.optionOrder!.get(value) ?? sort.optionOrder!.size;
         const compare = (left: string, right: string) =>

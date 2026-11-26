@@ -5,8 +5,8 @@ import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-'))),project=path.resolve(import.meta.dirname,'..'),home=path.join(temp,'state'),run=promisify(execFile)
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work')}
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work')}
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 let daemon,done;const start=async()=>{daemon=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'});done=new Promise(r=>daemon.once('exit',r));for(let i=0;i<100;i++){try{await cli('status');return}catch{await new Promise(r=>setTimeout(r,40))}}throw new Error('Service did not start')}
 const stop=async()=>{daemon.kill('SIGTERM');await done}
 const cli=async(...args)=>{const data=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:10000})).stdout);assert.ok(data.ok,data.error);return data.data}

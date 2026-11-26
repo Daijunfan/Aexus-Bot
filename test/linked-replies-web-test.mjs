@@ -6,7 +6,7 @@ import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const application=await profileApplication(),f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js')),out=path.join(f.root,'artifacts/linked-replies');fs.mkdirSync(out,{recursive:true});let browser,page
+const application=await profileApplication(),f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js')),out=path.join(f.root,'artifacts/linked-replies');fs.mkdirSync(out,{recursive:true});let browser,page
 try{
  await f.cli('group','add','Product Studio');const a=await f.create('Aster','Product Studio'),b=await f.create('Rowan','Product Studio'),manager=await f.create('Mira','Product Studio','manager'),secretary=await f.create('Kira','Product Studio','secretary')
  await f.cli('avatar','update','byte','--enabled','true');await f.cli('avatar','update','marmalade','--enabled','true');await f.cli('card','avatar',a.id,'fate-saber-chibi');await f.cli('card','avatar',b.id,'byte');await f.cli('card','avatar',manager.id,'marmalade')
@@ -15,7 +15,7 @@ try{
  const nativeInitial=(await f.cli('session','transcript','--employee',a.id)).items;await f.call(await f.token(a.id),'direct','post','--text',nativeInitial.at(-1).blocks.filter(block=>block.kind==='text').map(block=>block.text).join('\n\n'),'--client-message-id','linked-source-reply');const initial=(await f.cli('direct','history','--employee',a.id)).items,source=initial.at(-1)
  browser=await chromium.launch({...(process.env.AGENTS_BROWSER_CHANNEL?{channel:process.env.AGENTS_BROWSER_CHANNEL}:process.platform==='darwin'?{channel:'chrome'}:{}),headless:true})
  const context=await browser.newContext({viewport:{width:1440,height:980},recordVideo:{dir:path.join(out,'video'),size:{width:1440,height:980}}});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',error=>errors.push(error.message))
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
  const call=(cmd,args={})=>page.evaluate(([cmd,args])=>window.agents.call(cmd,args),[cmd,args]),items=async()=>(await call('direct.history',{employee:a.id})).items
  await call('settings.set',{theme:'white'});await page.getByRole('button',{name:'Message',exact:true}).click();await page.getByRole('button',{name:'Message Aster',exact:true}).click()
  const composer=page.locator('.composer textarea'),preview=page.getByLabel('Reply preview'),row=id=>page.locator(`[data-chat-item="${id}"]`)

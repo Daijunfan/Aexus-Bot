@@ -27,7 +27,7 @@ onReaderSessions(sessions=>{for(const [id,root]of tracked)if(!sessions.some(sess
 /** Remote originals are a temporary reading cache, never a mirror of the group folder. */
 export async function readingFile(end:FileEndpoint,conversation:string,version:string){
  if(!end.remote)return {root:end.root,path:end.path}
- const root=path.join(APP_HOME,'reader-cache',conversation.replace(':','-'));fs.mkdirSync(root,{recursive:true,mode:0o700})
+ const root=path.join(APP_HOME,'reader-cache',conversation.replace(/:/g,'-'));fs.mkdirSync(root,{recursive:true,mode:0o700})
  if(!isActiveReaderWorkspace(root))cleanup(root)
  const data=readJson<Record<string,Cached>>(manifest(root),()=>({})),relative=end.path,file=workspacePath(root,relative)
  if(fs.existsSync(file)){

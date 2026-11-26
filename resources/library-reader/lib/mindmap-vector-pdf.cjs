@@ -3,7 +3,7 @@ const fs=require('node:fs'),PDFDocument=require('pdfkit'),SVGtoPDF=require('svg-
 // Only known platform fonts are consulted. SVG font-family values never become
 // filesystem paths. Fonts are subset into the PDF; original font files stay local.
 function fonts(doc){
- const choices=process.platform==='darwin'?[['Arial Unicode MS','/System/Library/Fonts/Supplemental/Arial Unicode.ttf']]:process.platform==='win32'?[['Microsoft YaHei','C:/Windows/Fonts/msyh.ttc','MicrosoftYaHei'],['Arial','C:/Windows/Fonts/arial.ttf']]:[['Noto Sans CJK','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','NotoSansCJKsc-Regular'],['DejaVu Sans','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']];
+ const choices=process.platform==='darwin'?[['Arial Unicode MS','/System/Library/Fonts/Supplemental/Arial Unicode.ttf'],['Hiragino Sans GB','/System/Library/Fonts/Hiragino Sans GB.ttc','HiraginoSansGB-W3'],['Songti SC','/System/Library/Fonts/Supplemental/Songti.ttc','STSongti-SC-Regular']]:process.platform==='win32'?[['Microsoft YaHei','C:/Windows/Fonts/msyh.ttc','MicrosoftYaHei'],['Arial','C:/Windows/Fonts/arial.ttf']]:[['Noto Sans CJK','/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','NotoSansCJKsc-Regular'],['DejaVu Sans','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']];
  let selected;
  for(const [name,file,face]of choices){if(!fs.existsSync(file))continue;try{doc.registerFont('ReaderUnicode',file,face);doc.font('ReaderUnicode');selected={name,file,face};break;}catch{}}
  return selected;

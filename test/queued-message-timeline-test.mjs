@@ -9,7 +9,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
 const root=process.cwd(),require=createRequire(import.meta.url),web=process.argv.includes('--web'),mode=web?'web':'desktop'
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/queued-message-timeline/'+mode)
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/queued-message-timeline/'+mode)
 fs.mkdirSync(out,{recursive:true});fs.rmSync(path.join(out,'result.json'),{force:true})
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 
@@ -18,10 +18,10 @@ const errors=[],checks=[]
 const pass=label=>{checks.push(label);console.log('PASS '+mode+': '+label)}
 
 try{
-  const application=process.env.AGENTS_COMPANY_TEST_APP
+  const application=process.env.AEXUS_BOT_TEST_APP
   f=await fixtureCore({
-    ...(application?{AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(application,'Contents/Resources/plugins')}:{}),
-    ...(web?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{}),
+    ...(application?{AEXUS_BOT_BUILTIN_PLUGINS:path.join(application,'Contents/Resources/plugins')}:{}),
+    ...(web?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{}),
   })
   const core=async(cmd,args={},auth=null)=>{const value=await f.request(auth,cmd,args);assert.ok(value.ok,cmd+': '+value.error);return value.data}
   await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'white'},plan:{theme:'white'}}})
@@ -34,11 +34,11 @@ try{
     browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})})
     page=await browser.newPage({viewport:{width:1440,height:960}})
     await page.goto('http://127.0.0.1:'+port)
-    await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim())
+    await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim())
     await page.getByRole('button',{name:'Enter workspace',exact:true}).click()
   }else{
     await f.stop()
-    const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'960'}
+    const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'960'}
     delete env.ELECTRON_RUN_AS_NODE
     app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env})
     page=await app.firstWindow()

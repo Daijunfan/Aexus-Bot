@@ -1,4 +1,4 @@
-"""The same scoped editor protocol as Agents Company's local workspace API."""
+"""The same scoped editor protocol as Aexus Bot's local workspace API."""
 import hashlib
 import json
 from pathlib import Path
@@ -8,9 +8,214 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
+
+_SEARCH_SKIP_DIRS = {
+    ".git", "node_modules", ".aexus-bot", ".margin-reader", ".mininotion",
+    "dist", "build", "out", "release", ".venv", "venv", "__pycache__",
+    "target", ".next", ".cache", "Pods", "backups",
+}
+_SEARCH_TEXT_EXTS = {
+    "md", "markdown", "txt", "json", "yaml", "yml", "toml", "csv",
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rs", "go", "java",
+    "c", "cpp", "h", "css", "html", "htm", "sql", "sh", "log", "tex", "xml",
+}
+
+def _build_snippet(text, needle_lower):
+    idx = text.lower().find(needle_lower)
+    if idx < 0:
+        return None
+    line = text.count("\n", 0, idx) + 1
+    start = max(0, idx - 60)
+    end = min(len(text), idx + len(needle_lower) + 100)
+    raw = re.sub(r"\s+", " ", text[start:end]).strip()
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return dict(snippet=prefix + raw + suffix, line=line)
+
+def _search_workspace(root, args):
+    query = str(args.get("query") or "").strip()
+    needle = query.lower()
+    limit = max(1, min(200, int(args.get("limit") or 60)))
+    max_bytes = max(1024, min(2 * 1024 * 1024, int(args.get("maxBytes") or 524288)))
+    include_files = bool(args.get("includeFiles", True))
+    include_content = bool(args.get("includeContent", True)) and bool(needle)
+    deadline = time.monotonic() + 3.5
+    file_hits = []
+    content_hits = []
+    truncated = False
+    scanned = 0
+    engine = "python"
+
+    rg = shutil.which("rg")
+    if rg and include_content:
+        engine = "rg"
+        cmd = [
+            rg, "--json", "--ignore-case", "--fixed-strings",
+            "--max-count", "1",
+            "--max-filesize", str(max_bytes),
+            "--no-follow",
+        ]
+        for skip in sorted(_SEARCH_SKIP_DIRS):
+            cmd.extend(["--glob", f"!**/{skip}/**"])
+        cmd.extend(["--", query, "."])
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=3.2,
+                check=False,
+            )
+            seen_content = set()
+            for raw_line in proc.stdout.splitlines():
+                if len(content_hits) >= limit:
+                    truncated = True
+                    break
+                try:
+                    ev = json.loads(raw_line)
+                except Exception:
+                    continue
+                if ev.get("type") != "match":
+                    continue
+                data = ev.get("data") or {}
+                rel = (data.get("path") or {}).get("text") or ""
+                if rel.startswith("./"):
+                    rel = rel[2:]
+                if not rel or rel in seen_content:
+                    continue
+                try:
+                    resolved = (root / rel).resolve()
+                    resolved.relative_to(root)
+                    if (root / rel).is_symlink() or not resolved.is_file():
+                        continue
+                    st = resolved.lstat()
+                except Exception:
+                    continue
+                seen_content.add(rel)
+                line_num = int(data.get("line_number") or 1)
+                line_text = re.sub(r"\s+", " ", (data.get("lines") or {}).get("text") or "").strip()[:200]
+                content_hits.append(dict(
+                    path=rel,
+                    name=Path(rel).name,
+                    bytes=st.st_size,
+                    modifiedAt=st.st_mtime * 1000,
+                    line=line_num,
+                    snippet=line_text,
+                ))
+        except Exception:
+            engine = "python"
+
+    if include_files or (include_content and engine != "rg"):
+        fd = shutil.which("fd") if include_files and not (include_content and engine != "rg") else None
+        if fd and needle:
+            cmd = [fd, "--type", "f", "--fixed-strings", "--ignore-case", "--color", "never"]
+            for skip in sorted(_SEARCH_SKIP_DIRS):
+                cmd.extend(["--exclude", skip])
+            cmd.extend([query, "."])
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if engine == "python":
+                    engine = "fd"
+                for line in proc.stdout.splitlines():
+                    if len(file_hits) >= limit:
+                        truncated = True
+                        break
+                    rel = line.strip()
+                    if rel.startswith("./"):
+                        rel = rel[2:]
+                    if not rel:
+                        continue
+                    try:
+                        p = root / rel
+                        if p.is_symlink():
+                            continue
+                        resolved = p.resolve()
+                        resolved.relative_to(root)
+                        st = resolved.lstat()
+                        file_hits.append(dict(
+                            path=rel,
+                            name=resolved.name,
+                            bytes=st.st_size,
+                            modifiedAt=st.st_mtime * 1000,
+                        ))
+                        scanned += 1
+                    except Exception:
+                        continue
+                return dict(files=file_hits, content=content_hits, engine=engine, truncated=truncated, scannedFiles=scanned)
+            except Exception:
+                pass
+
+        stack = [(root, "", False)]
+        content_reads = 0
+        while stack:
+            if time.monotonic() > deadline or scanned >= 50000:
+                truncated = True
+                break
+            folder, rel_dir, hidden_parent = stack.pop()
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            for entry in entries:
+                name = entry.name
+                if entry.is_symlink() or name == ".DS_Store" or name.startswith(".agents-transfer-"):
+                    continue
+                if name in _SEARCH_SKIP_DIRS:
+                    continue
+                hidden = hidden_parent or name.startswith(".")
+                if hidden:
+                    continue
+                rel = f"{rel_dir}/{name}" if rel_dir else name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((Path(entry.path), rel, hidden))
+                elif entry.is_file(follow_symlinks=False):
+                    scanned += 1
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if include_files and len(file_hits) < limit:
+                        if not needle or needle in name.lower() or needle in rel.lower():
+                            file_hits.append(dict(
+                                path=rel,
+                                name=name,
+                                bytes=st.st_size,
+                                modifiedAt=st.st_mtime * 1000,
+                            ))
+                    if include_content and engine != "rg" and len(content_hits) < limit and 0 < st.st_size <= max_bytes and content_reads < 2000:
+                        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                        if ext in _SEARCH_TEXT_EXTS:
+                            content_reads += 1
+                            try:
+                                raw_bytes = Path(entry.path).read_bytes()
+                                if b"\0" in raw_bytes:
+                                    continue
+                                text = raw_bytes.decode("utf-8", errors="ignore")
+                                hit = _build_snippet(text, needle)
+                                if hit:
+                                    content_hits.append(dict(
+                                        path=rel,
+                                        name=name,
+                                        bytes=st.st_size,
+                                        modifiedAt=st.st_mtime * 1000,
+                                        line=hit["line"],
+                                        snippet=hit["snippet"],
+                                    ))
+                            except Exception:
+                                pass
+    return dict(files=file_hits, content=content_hits, engine=engine, truncated=truncated, scannedFiles=scanned)
 
 _asset_jobs = {}
 _asset_caches = {}
@@ -36,7 +241,7 @@ def asset_inventory(root, args):
                 except OSError as error:
                     errors.append(str(error)); entries = []
                 for entry in entries:
-                    if entry.is_symlink() or entry.name == ".agents-company" or entry.name.startswith(".agents-transfer-"): continue
+                    if entry.is_symlink() or entry.name == ".aexus-bot" or entry.name.startswith(".agents-transfer-"): continue
                     hidden = private or entry.name.startswith(".")
                     if entry.is_dir(follow_symlinks=False):
                         count, count_visible = walk(Path(entry.path), hidden)
@@ -86,7 +291,7 @@ def workspace_files(root, operation, args):
             relative = file.relative_to(root)
         except ValueError:
             raise ValueError('文件路径或软链接超出工作目录')
-        if write and (file == root or '.agents-company' in relative.parts):
+        if write and (file == root or '.aexus-bot' in relative.parts):
             raise ValueError('不能修改工作目录本身或宿主管理文件')
         return file
     def digest(file):
@@ -103,7 +308,7 @@ def workspace_files(root, operation, args):
         finally:
             temporary.unlink(missing_ok=True)
     def removed_files():
-        result=[];directory=root/'.agents-company'/'trash'
+        result=[];directory=root/'.aexus-bot'/'trash'
         if not directory.exists(): return result
         for manifest in directory.glob('*.json'):
             if manifest.is_symlink() or not manifest.is_file(): continue
@@ -120,9 +325,9 @@ def workspace_files(root, operation, args):
             stat = folder.stat()
             rows.append(dict(fromPath=str(folder), name=folder.name, parent=str(folder.parent), siblings=os.listdir(folder.parent), inode=stat.st_ino, device=stat.st_dev))
             for entry in os.scandir(folder):
-                if entry.is_dir(follow_symlinks=False) and entry.name != '.agents-company' and not entry.name.startswith('.agents-transfer-'): walk(Path(entry.path))
+                if entry.is_dir(follow_symlinks=False) and entry.name != '.aexus-bot' and not entry.name.startswith('.agents-transfer-'): walk(Path(entry.path))
         walk(root)
-        metadata = root / '.agents-company' / 'directory-renames.json'
+        metadata = root / '.aexus-bot' / 'directory-renames.json'
         return dict(root=str(root), directories=rows, aliasesBefore=metadata.read_text(encoding='utf-8') if metadata.exists() else None)
     if operation == 'directory-rollback':
         plan = args['plan']
@@ -131,7 +336,7 @@ def workspace_files(root, operation, args):
             old, new = Path(item['from']), Path(item['to'])
             if not old.is_symlink() or old.resolve() != new.resolve(): raise ValueError('Migration link changed before rollback')
             old.unlink(); new.rename(old)
-        metadata = Path(plan['root']) / '.agents-company' / 'directory-renames.json'
+        metadata = Path(plan['root']) / '.aexus-bot' / 'directory-renames.json'
         if plan.get('aliasesBefore') is None:
             metadata.unlink(missing_ok=True)
         else:
@@ -162,7 +367,7 @@ def workspace_files(root, operation, args):
             next_root = Path(rebased(str(root)))
             aliases = [dict(fromPath=Path(item['from']).relative_to(root).as_posix(), toPath=Path(rebased(item['from'])).relative_to(next_root).as_posix()) for item in plan['renames'] if Path(item['from']) != root]
             if aliases:
-                metadata = next_root / '.agents-company' / 'directory-renames.json'
+                metadata = next_root / '.aexus-bot' / 'directory-renames.json'
                 metadata.parent.mkdir(exist_ok=True)
                 metadata.write_text(json.dumps(dict(version=1, aliases=[{'from':i['fromPath'], 'to':i['toPath']} for i in aliases])), encoding='utf-8')
             return dict(root=str(next_root), renamed=len(completed), paths=[dict(fromPath=i['from'], toPath=rebased(i['from'])) for i in plan['renames']])
@@ -173,6 +378,8 @@ def workspace_files(root, operation, args):
             raise
     if operation == 'inventory':
         return asset_inventory(root, args)
+    if operation == 'search':
+        return _search_workspace(root, args)
     if operation == 'shared-list':
         entries=[]
         def walk(folder):
@@ -183,7 +390,7 @@ def workspace_files(root, operation, args):
                     st=child.stat();entries.append(dict(path=child.relative_to(root).as_posix(),name=child.name,bytes=st.st_size,modifiedAt=st.st_mtime*1000,version=version(child),regular=True,directory=False))
         walk(root);return dict(entries=entries,trash=removed_files())
     if operation in ['trash-info','restore-rollback']:
-        identity=str(uuid.UUID(args['id']));directory=root/'.agents-company'/'trash';manifest=directory/(identity+'.json')
+        identity=str(uuid.UUID(args['id']));directory=root/'.aexus-bot'/'trash';manifest=directory/(identity+'.json')
         if manifest.is_symlink() or not manifest.is_file(): raise ValueError('Trash receipt unavailable')
         item=json.loads(manifest.read_text(encoding='utf-8'));target=locate(item['path'],True);blob=directory/identity;available=blob.exists()
         if operation=='trash-info': return dict(item,id=identity,available=available,originalExists=target.exists(),already=bool(item.get('restoredAt')) and not available)
@@ -322,7 +529,7 @@ def workspace_files(root, operation, args):
                 raise ValueError('目标路径已存在')
         file.rename(target)
         return dict(path=args['to'])
-    trash = locate('.agents-company/trash')
+    trash = locate('.aexus-bot/trash')
     if operation == 'trash':
         identity = str(uuid.uuid4())
         trash.mkdir(parents=True, exist_ok=True)

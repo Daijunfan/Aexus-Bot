@@ -28,7 +28,7 @@ export function useMessageRowState<T,>(slot:string,initial:T):[T,Dispatch<SetSta
  return [value,update]
 }
 
-export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,renderItem,enabled=true,renderAllBelow=200,following,onProgrammaticScroll}:{
+export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,renderItem,enabled=true,renderAllBelow=24,following,onProgrammaticScroll}:{
  items:readonly T[];scrollRef:RefObject<HTMLDivElement|null>;apiRef:RefObject<MessageViewportHandle|null>;renderItem:(item:T,index:number)=>ReactNode;enabled?:boolean;renderAllBelow?:number;following:()=>boolean;onProgrammaticScroll:(top:number)=>void
 }){
  const root=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,HTMLDivElement>()),owners=useRef(new Map<string,number>()),rowState=useRef(new Map<string,Map<string,unknown>>()),detailsDefaults=useRef(new WeakMap<HTMLDetailsElement,boolean>()),alive=useRef(true),pendingEnd=useRef(false),navigation=useRef<{cancel:()=>void}|null>(null)
@@ -39,8 +39,9 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
  const [ownerVersion,setOwnerVersion]=useState(0),[activeOwners,setActiveOwners]=useState<string[]>([]),[margin,setMargin]=useState(0),[scrollElement,setScrollElement]=useState<HTMLDivElement|null>(null)
  const callbacks=useRef({following,onProgrammaticScroll});callbacks.current={following,onProgrammaticScroll}
  const indices=useMemo(()=>new Map(items.map((item,index)=>[item.id,index])),[items]),currentIndices=useRef(indices);currentIndices.current=indices
- // The parent's DOM ref attaches after child layout effects on the first mount.
- useEffect(()=>setScrollElement(scrollRef.current),[scrollRef,enabled])
+ // Sync scrollElement immediately when already attached, with effect fallback for parent ref order.
+ useLayoutEffect(()=>{if(scrollRef.current&&scrollElement!==scrollRef.current)setScrollElement(scrollRef.current)},[scrollRef,enabled,scrollElement])
+ useEffect(()=>{if(scrollElement!==scrollRef.current)setScrollElement(scrollRef.current)},[scrollRef,enabled,scrollElement])
  useEffect(()=>{for(const id of rowState.current.keys())if(!indices.has(id))rowState.current.delete(id);for(const id of rowRefs.current.keys())if(!indices.has(id))rowRefs.current.delete(id)},[indices])
  const pin=useCallback((id:string)=>{
   const count=owners.current.get(id)??0;owners.current.set(id,count+1);if(!count&&alive.current)setOwnerVersion(value=>value+1)
@@ -86,12 +87,13 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
   const update=()=>{if(!alive.current)return;const selection=getSelection(),ids=[owner(document.activeElement),...(!selection?.isCollapsed?[owner(selection?.anchorNode??null),owner(selection?.focusNode??null)]:[])],next=[...new Set(ids.filter((id):id is string=>!!id))];setActiveOwners(previous=>previous.length===next.length&&previous.every((id,index)=>id===next[index])?previous:next)}
   const blur=()=>queueMicrotask(update)
   const cancel=cancelNavigation
+  const cancelPointer=(event:PointerEvent)=>{if((event.target as Element|null)?.closest('button, a, input, textarea, select, [role="button"], .message-actions, .message-annotations, .message-photo, .group-reply-link, .group-thread-link'))return;cancel()}
   const manual=()=>{if(writtenTop.current===null||Math.abs(scroll.scrollTop-writtenTop.current)>1)markUserScroll()}
   const key=(event:KeyboardEvent)=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)&&!(event.target as Element)?.closest('input,textarea,[contenteditable=true]'))cancel()}
   const toggle=(event:Event)=>{const details=event.target;if(!(details instanceof HTMLDetailsElement))return;const row=details.closest<HTMLElement>('[data-message-owner]'),id=row?.dataset.messageOwner;if(row&&id)rememberDetails(id,details,Array.from(row.querySelectorAll('details')).indexOf(details))}
   scroll.addEventListener('focusin',update);scroll.addEventListener('focusout',blur);document.addEventListener('selectionchange',update)
-  scroll.addEventListener('wheel',cancel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancel);scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true)
-  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancel);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);userScrolled.current=false}
+  scroll.addEventListener('wheel',cancel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancelPointer,{passive:true});scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true)
+  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancelPointer);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);userScrolled.current=false}
  },[enabled,scrollRef,scrollElement,rememberDetails])
  const handle=useMemo<MessageViewportHandle>(()=>({
   managed:enabled,
@@ -102,7 +104,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
    navigation.current?.cancel()
    if(signal?.aborted||!currentIndices.current.has(id)||!scrollRef.current)return Promise.resolve(null)
    return new Promise(resolve=>{
-    let frame=0,done=false,stable=0,startedIndex:number|undefined,last:number[]|undefined
+    let frame=0,frames=0,done=false,stable=0,startedIndex:number|undefined,last:number[]|undefined
     const release=enabled?pin(id):()=>{}
     const finish=(node:HTMLElement|null)=>{if(done)return;done=true;cancelAnimationFrame(frame);signal?.removeEventListener('abort',cancel);if(navigation.current?.cancel===cancel)navigation.current=null;release();resolve(node)}
     const cancel=()=>{if(enabled&&alive.current&&scrollRef.current)virtual.scrollToOffset(scrollRef.current.scrollTop);finish(null)}
@@ -110,9 +112,14 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
     const step=()=>{
      const scroll=scrollRef.current,index=currentIndices.current.get(id)
      if(!alive.current||signal?.aborted||!scroll?.isConnected||index===undefined){finish(null);return}
-     if(enabled&&!virtual.scrollElement){frame=requestAnimationFrame(step);return}
+     if(++frames>90){
+      const fallback=enabled?rows.current.get(id):[...scroll.querySelectorAll<HTMLElement>('[data-chat-item]')].find(node=>node.dataset.chatItem===id)
+      finish((fallback?.matches('[data-chat-item]')?fallback:fallback?.querySelector<HTMLElement>('[data-chat-item]'))??null)
+      return
+     }
+     if((enabled&&!virtual.scrollElement)||scroll.clientHeight===0){frame=requestAnimationFrame(step);return}
      const wrapper=enabled?rows.current.get(id):[...scroll.querySelectorAll<HTMLElement>('[data-chat-item]')].find(node=>node.dataset.chatItem===id)
-     if(startedIndex!==index){startedIndex=index;if(enabled)virtual.scrollToIndex(index,{align:block==='nearest'?'auto':block,behavior:'auto'});else{wrapper?.scrollIntoView({block,behavior:'instant'});callbacks.current.onProgrammaticScroll(scroll.scrollTop)}}
+     if(startedIndex!==index||(enabled&&!wrapper&&frames%2===0)){startedIndex=index;if(enabled)virtual.scrollToIndex(index,{align:block==='nearest'?'auto':block,behavior:'auto'});else{wrapper?.scrollIntoView({block,behavior:'instant'});callbacks.current.onProgrammaticScroll(scroll.scrollTop)}}
      const message=wrapper?.matches('[data-chat-item]')?wrapper:wrapper?.querySelector<HTMLElement>('[data-chat-item]')
      if(wrapper&&!message){finish(null);return}
      if(wrapper&&message){
@@ -122,10 +129,11 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
        const remembered=offset!==undefined&&offset<=-rect.height/scale?(parseFloat(getComputedStyle(scroll).getPropertyValue('--message-read-inset'))||0):offset
        const inset=remembered===undefined?0:Math.min(remembered,(bottom-top)/scale-24)*scale
        const delta=block==='start'?rect.top-top-inset:block==='end'?rect.bottom-bottom:block==='center'?(rect.top+rect.bottom-top-bottom)/2:rect.top<top&&rect.bottom>bottom?0:rect.top<top?rect.top-top:rect.bottom>bottom?rect.bottom-bottom:0
-       const target=Math.max(0,Math.min(scroll.scrollHeight-scroll.clientHeight,scroll.scrollTop+delta/scale))
+       const maxScroll=Math.max(0,scroll.scrollHeight-scroll.clientHeight)
+       const target=Math.max(0,Math.min(maxScroll,scroll.scrollTop+delta/scale))
        // Consume pending anchor corrections before handing the row to quote/highlight navigation.
        if(Math.abs(target-scroll.scrollTop)>1){if(enabled)virtual.scrollToOffset(target);else{scroll.scrollTop=target;callbacks.current.onProgrammaticScroll(scroll.scrollTop)}stable=0;last=undefined}
-       else if(rect.bottom>top&&rect.top<bottom){finish(message);return}
+       else{finish(message);return}
       }
      }
      frame=requestAnimationFrame(step)

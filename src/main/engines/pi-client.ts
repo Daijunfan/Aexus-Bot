@@ -27,8 +27,8 @@ export function piClient(options:{nativeWorker?:boolean;onProcess?:(child:ChildP
   if(provider.baseUrl&&!native){
     models.providers={...models.providers,[provider.provider]:{baseUrl:provider.baseUrl,api:'openai-completions',apiKey:'$DEEPSEEK_API_KEY',models:[{id:provider.model}]}}
     atomicJson(modelsFile,models,true)
-  }else if(!native&&models.providers?.['agents-company']){
-    delete models.providers['agents-company'];atomicJson(modelsFile,models,true)
+  }else if(!native&&models.providers?.['aexus-bot']){
+    delete models.providers['aexus-bot'];atomicJson(modelsFile,models,true)
   }
 
   const policy=path.join(options.directory,'company-permissions.mjs')

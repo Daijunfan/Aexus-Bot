@@ -13,8 +13,8 @@ old.groups.push('Old Work');old.teamRoots['Old Work']=oldWork;old.teamSettings={
 const oldBound=path.join(temp,'old-bound');fs.mkdirSync(oldBound);old.groups.push('Old Bound');old.teamRoots['Old Bound']=oldBound;old.teamSettings['Old Bound']={mode:'work',pluginId:'mininotion',directoryMode:'bind'}
 old.sessions.push({id:'old-owner',title:'Owner',engine:'codex',group:'Old Work',cwd:oldWork,createdAt:1},{id:'old-child',title:'Child',engine:'codex',group:'Old Work',cwd:path.join(oldWork,'child'),createdAt:1})
 fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify(old))
-const env={...process.env,AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_WORKSPACES:work,AGENTS_COMPANY_PROJECTS:projects}
-const executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const env={...process.env,AEXUS_BOT_HOME:home,AEXUS_BOT_WORKSPACES:work,AEXUS_BOT_PROJECTS:projects}
+const executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 const server=spawn(executable,[...prefix,'serve'],{env,stdio:['ignore','pipe','pipe']}),done=new Promise(r=>server.once('exit',r));let log='';server.stderr.on('data',d=>log+=d)
 const cli=async(...args)=>{const reply=JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:20000})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 let checks=0;const ok=(value,label)=>{assert.ok(value,label);checks++;console.log('PASS '+label)}
@@ -30,9 +30,9 @@ try{
   const boundEmployee=await cli('card','create','--title','Bound worker','--group','Plans','--directory-mode','bind','--cwd',existingFolder)
   const pluginApi=fs.readFileSync(path.join(project,'build/plugins/mini-notion/API.md'),'utf8')
   for(const employee of [defaultEmployee,boundEmployee]){
-    assert.equal(fs.readFileSync(path.join(employee.cwd,'.agents-company/plugins/mininotion/API.md'),'utf8'),pluginApi)
-    assert.ok(fs.existsSync(path.join(employee.cwd,'.agents-company/bin/mininotion')))
-    assert.ok(fs.readFileSync(path.join(employee.cwd,'AGENTS.md'),'utf8').includes('.agents-company/README.md'))
+    assert.equal(fs.readFileSync(path.join(employee.cwd,'.aexus-bot/plugins/mininotion/API.md'),'utf8'),pluginApi)
+    assert.ok(fs.existsSync(path.join(employee.cwd,'.aexus-bot/bin/mininotion')))
+    assert.ok(fs.readFileSync(path.join(employee.cwd,'AGENTS.md'),'utf8').includes('.aexus-bot/README.md'))
   }
   ok(defaultEmployee.cwd===path.join(pluginRoot,'Default worker')&&boundEmployee.cwd===existingFolder,'default and bound Work employees each receive their own copied plugin API and launcher')
   await cli('group','add','More plans','--mode','work','--plugin','mininotion')
@@ -44,7 +44,7 @@ try{
   const hire=(title,cwd,mode='create',group='Plans')=>cli('card','create','--title',title,'--group',group,'--cwd',cwd,'--directory-mode',mode,'--avatar','cloud')
   const worker=await hire('Writer','department/writer')
   const manager=await hire('Manager','department','existing')
-  ok(worker.cwd===path.join(manager.cwd,'writer')&&fs.existsSync(path.join(worker.cwd,'.agents-company/bin/mininotion')),'create and existing modes support nested staff workspaces with bound CLI launchers')
+  ok(worker.cwd===path.join(manager.cwd,'writer')&&fs.existsSync(path.join(worker.cwd,'.aexus-bot/bin/mininotion')),'create and existing modes support nested staff workspaces with bound CLI launchers')
   await assert.rejects(()=>hire('Root','.','existing'))
   await assert.rejects(()=>hire('Wrong new','department','create'))
   await assert.rejects(()=>hire('Wrong existing','missing','existing'))
@@ -70,7 +70,7 @@ try{
   await cli('group','migrate','Old Work')
   const oldChild=(await cli('session','list')).sessions.find(c=>c.id==='old-child'),oldOwner=(await cli('session','list')).sessions.find(c=>c.id==='old-owner')
   ok(oldOwner.cwd===path.join(pluginBase,'Old Work','old-work')&&oldChild.cwd===path.join(oldOwner.cwd,'child')&&fs.readFileSync(path.join(oldChild.cwd,'plan.md'),'utf8')==='Existing plugin work','legacy Work migration preserves nested work and makes former root owners strict descendants')
-  ok(JSON.parse(fs.readFileSync(path.join(oldChild.cwd,'.agents-company/workspace.json'))).workspace===oldChild.cwd,'migration refreshes employee CLI guides and launchers to the canonical scope')
+  ok(JSON.parse(fs.readFileSync(path.join(oldChild.cwd,'.aexus-bot/workspace.json'))).workspace===oldChild.cwd,'migration refreshes employee CLI guides and launchers to the canonical scope')
   await cli('view','open','team','--name','Plans');ok((await cli('view','get')).kind==='team','CLI can open Team details without a renderer')
   await cli('view','close');ok((await cli('view','get')).kind==='home','CLI close works without a window')
   await cli('view','open','employee');await cli('view','close')

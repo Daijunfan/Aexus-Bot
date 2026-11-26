@@ -6,7 +6,7 @@ import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 
 const run=promisify(execFile),root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-team-views-')))
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_SHARED_DIR:path.join(temp,'shared'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work')}
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_SHARED_DIR:path.join(temp,'shared'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work')}
 let service,ended
 const cli=async(...args)=>{const reply=JSON.parse((await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:20000}).catch(error=>{if(error.stdout)return {stdout:error.stdout};throw error})).stdout);assert.ok(reply.ok,reply.error);return reply.data}
 const start=async()=>{service=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:'ignore'});ended=new Promise(resolve=>service.once('exit',resolve));for(let i=0;i<100;i++){try{await cli('status');return}catch{await new Promise(resolve=>setTimeout(resolve,40))}}throw Error('CLI service did not start')}

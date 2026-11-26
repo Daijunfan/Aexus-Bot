@@ -21,8 +21,8 @@ export function claudeSdkPath(){
 }
 export function exposeClaudeSdk(){
   const file=claudeSdkPath()
-  if(file){process.env.AGENTS_COMPANY_CLAUDE_SDK=file;process.env.AGENTS_COMPANY_CLAUDE_BIN=engineExecutable('claude',true)}
-  else {delete process.env.AGENTS_COMPANY_CLAUDE_SDK;delete process.env.AGENTS_COMPANY_CLAUDE_BIN}
+  if(file){process.env.AEXUS_BOT_CLAUDE_SDK=file;process.env.AEXUS_BOT_CLAUDE_BIN=engineExecutable('claude',true)}
+  else {delete process.env.AEXUS_BOT_CLAUDE_SDK;delete process.env.AEXUS_BOT_CLAUDE_BIN}
 }
 export async function loadClaudeSdk():Promise<typeof import('@anthropic-ai/claude-agent-sdk')>{
   const file=claudeSdkPath()

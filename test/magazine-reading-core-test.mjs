@@ -6,7 +6,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {magazinePdf} from './fixtures/magazine-pdf.mjs'
 import {nativeToolResult} from '../src/main/native-tool-result.ts'
 import {messageImageIndices,remapMessageImages} from '../src/shared/message-inline-images.ts'
-const f=await fixtureCore(),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/magazine-reading/core'),checks=[]
+const f=await fixtureCore(),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/magazine-reading/core'),checks=[]
 fs.mkdirSync(out,{recursive:true})
 const rpc=async(cmd,args={},token=null)=>{const result=await f.request(token,cmd,args);assert.ok(result.ok,cmd+': '+result.error);return result.data},denied=async(cmd,args,token)=>{const result=await f.request(token,cmd,args);assert.equal(result.ok,false,cmd+' must fail');return result.error}
 try{

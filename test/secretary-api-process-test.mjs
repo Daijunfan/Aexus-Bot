@@ -8,14 +8,14 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {writeNativeProfiles} from './fixtures/native-profiles.mjs'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-api-process-'))),checks=[];let f
 try{
- fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  let fixture=fs.readFileSync(path.join(root,'test/fixtures/process-adapter.cjs'),'utf8')
- fixture=fixture.replace("title:name==='agents_company_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='agents_company_documentation'?'Aexus documentation':name==='agents_company_api'?'Aexus API':'Aexus discussion'")
+ fixture=fixture.replace("title:name==='aexus_bot_documentation'?'Aexus documentation':'Aexus discussion'","title:name==='aexus_bot_documentation'?'Aexus documentation':name==='aexus_bot_api'?'Aexus API':'Aexus discussion'")
  const marker=' const post=control&&employee?workPostArgs(text,control,employee):undefined';assert.equal(fixture.split(marker).length,2)
  const hook=`
  const apiFile=control&&employee?path.join(control,employee+'.api-request.json'):undefined;
- if(apiFile&&fs.existsSync(apiFile)){const input=JSON.parse(fs.readFileSync(apiFile,'utf8'));try{const response=await nativeTool('agents_company_api',input);if(response.error||response.isError||response.result?.isError)throw Error(JSON.stringify(response));const envelope=acp?JSON.parse(response.result.content[0].text):response.result;if(!envelope?.ok)throw Error(JSON.stringify(response));note('api-result',envelope);finish('API_TRANSPORT_OK')}catch(error){note('api-result',{ok:false,error:error.message});finish('API_TRANSPORT_ERROR')}return}
+ if(apiFile&&fs.existsSync(apiFile)){const input=JSON.parse(fs.readFileSync(apiFile,'utf8'));try{const response=await nativeTool('aexus_bot_api',input);if(response.error||response.isError||response.result?.isError)throw Error(JSON.stringify(response));const envelope=acp?JSON.parse(response.result.content[0].text):response.result;if(!envelope?.ok)throw Error(JSON.stringify(response));note('api-result',envelope);finish('API_TRANSPORT_OK')}catch(error){note('api-result',{ok:false,error:error.message});finish('API_TRANSPORT_ERROR')}return}
  `
  fixture=fixture.replace(marker,hook+marker);const fixtureFile=path.join(temp,'api-process.cjs');fs.writeFileSync(fixtureFile,fixture,{mode:0o755});f=await fixtureCore({CLINE_BIN:fixtureFile,PI_BIN:fixtureFile},entry)
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data}
@@ -43,7 +43,7 @@ try{
   const state=await call('messenger.state'),order=(engine==='cline'?sources:[...sources].reverse()).map(source=>'channel:'+source.channelId);await call('messenger.reorder',{scope:'all',order,expectedOrder:state.orders?.all??[]});assert.deepEqual((await rpc('messenger.state')).orders.all,order)
   const readerSession=(await f.status(reader.id)).sessionId;if(readerSession)await rpc('session.close',{id:readerSession})
   const synthetic='Long native transcript '.repeat(12000)+'NATIVE_END'
-  fs.mkdirSync(path.join(f.env.AGENTS_COMPANY_HOME,'transcripts'),{recursive:true});fs.writeFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'transcripts',reader.id+'.json'),JSON.stringify([{id:'large',role:'assistant',blocks:[{kind:'text',text:synthetic}],at:Date.now()}]))
+  fs.mkdirSync(path.join(f.env.AEXUS_BOT_HOME,'transcripts'),{recursive:true});fs.writeFileSync(path.join(f.env.AEXUS_BOT_HOME,'transcripts',reader.id+'.json'),JSON.stringify([{id:'large',role:'assistant',blocks:[{kind:'text',text:synthetic}],at:Date.now()}]))
   const large=await call('session.transcript',{employee:reader.id,limit:1});assert.equal(large.kind,'api-result-page')
   const leaf=await call('api.result',{id:large.id,path:'/data/items/0/blocks/0/text',offset:synthetic.length-12});assert.match(leaf.content,/NATIVE_END/)
   assert.deepEqual(await rpc('terminal.list'),[]);checks.push(engine+' registered native transport: plan.query → schedule.update → get → delete → query, real employee identity/revisions, native channel authorization/fetch and user-visible channel order; compact discovery, malformed request recovery and large-result continuation')

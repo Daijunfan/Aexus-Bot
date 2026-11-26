@@ -11,7 +11,7 @@ export type WebSession={id:string;digest:string;csrf:string;expires:number}
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex')
 export function createWebAuth(secure:boolean){
   const sessions=new Map<string,WebSession>(),attempts=new Map<string,{count:number;until:number}>()
-  const cookieName='agents_company_session',ttl=8*3600*1000
+  const cookieName='aexus_bot_session',ttl=8*3600*1000
   const controlDigest=()=>digest(fs.readFileSync(path.join(APP_HOME,'control.token'),'utf8').trim())
   function valid(session:WebSession){try{return sessions.get(session.id)===session&&session.expires>Date.now()&&session.digest===controlDigest()}catch{return false}}
   function session(req:IncomingMessage){

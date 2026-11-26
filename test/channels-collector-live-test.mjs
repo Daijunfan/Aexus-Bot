@@ -12,8 +12,8 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 if(!process.argv.includes('--confirm-live'))throw Error('This remote read/publication probe requires --confirm-live')
 // The private probe configuration identifies an authorized host and three existing records.
 // {host,project,probeScript,recordIds:[telegramId,xId,youtubeId],remotePort?:15152}
-const configFile=process.env.AGENTS_COMPANY_COLLECTOR_PROBE
-if(!configFile)throw Error('Set AGENTS_COMPANY_COLLECTOR_PROBE to the private JSON probe configuration')
+const configFile=process.env.AEXUS_BOT_COLLECTOR_PROBE
+if(!configFile)throw Error('Set AEXUS_BOT_COLLECTOR_PROBE to the private JSON probe configuration')
 const {host,project,probeScript,recordIds,remotePort=15152}=JSON.parse(fs.readFileSync(configFile,'utf8'))
 assert.ok(host&&project&&probeScript&&Array.isArray(recordIds)&&recordIds.length===3,'Probe host, project, script and three record IDs are required')
 assert.ok(Number.isInteger(remotePort)&&remotePort>1024&&remotePort<=65535,'Valid remote probe port required')

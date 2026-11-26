@@ -608,61 +608,43 @@
   .save-status:not(.error) { display:none; }
 }
 
-/* Use the same light/dark content palette for rich text, blocks and previews. */
+/* Use the same light/dark content palette for rich text, blocks and previews (direct attribute matching avoids :has() ancestor invalidation on every block mutation). */
 .bn-container [data-style-type="textColor"][data-value="gray"],
-.bn-container [data-text-color="gray"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="gray"]) { color: var(--content-gray-text); }
+.bn-container [data-text-color="gray"] { color: var(--content-gray-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="gray"],
-.bn-container [data-background-color="gray"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="gray"]) { background-color: var(--content-gray-background); }
+.bn-container [data-background-color="gray"] { background-color: var(--content-gray-background); }
 .bn-container [data-style-type="textColor"][data-value="brown"],
-.bn-container [data-text-color="brown"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="brown"]) { color: var(--content-brown-text); }
+.bn-container [data-text-color="brown"] { color: var(--content-brown-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="brown"],
-.bn-container [data-background-color="brown"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="brown"]) { background-color: var(--content-brown-background); }
+.bn-container [data-background-color="brown"] { background-color: var(--content-brown-background); }
 .bn-container [data-style-type="textColor"][data-value="orange"],
-.bn-container [data-text-color="orange"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="orange"]) { color: var(--content-orange-text); }
+.bn-container [data-text-color="orange"] { color: var(--content-orange-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="orange"],
-.bn-container [data-background-color="orange"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="orange"]) { background-color: var(--content-orange-background); }
+.bn-container [data-background-color="orange"] { background-color: var(--content-orange-background); }
 .bn-container [data-style-type="textColor"][data-value="yellow"],
-.bn-container [data-text-color="yellow"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="yellow"]) { color: var(--content-yellow-text); }
+.bn-container [data-text-color="yellow"] { color: var(--content-yellow-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="yellow"],
-.bn-container [data-background-color="yellow"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="yellow"]) { background-color: var(--content-yellow-background); }
+.bn-container [data-background-color="yellow"] { background-color: var(--content-yellow-background); }
 .bn-container [data-style-type="textColor"][data-value="green"],
-.bn-container [data-text-color="green"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="green"]) { color: var(--content-green-text); }
+.bn-container [data-text-color="green"] { color: var(--content-green-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="green"],
-.bn-container [data-background-color="green"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="green"]) { background-color: var(--content-green-background); }
+.bn-container [data-background-color="green"] { background-color: var(--content-green-background); }
 .bn-container [data-style-type="textColor"][data-value="blue"],
-.bn-container [data-text-color="blue"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="blue"]) { color: var(--content-blue-text); }
+.bn-container [data-text-color="blue"] { color: var(--content-blue-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="blue"],
-.bn-container [data-background-color="blue"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="blue"]) { background-color: var(--content-blue-background); }
+.bn-container [data-background-color="blue"] { background-color: var(--content-blue-background); }
 .bn-container [data-style-type="textColor"][data-value="purple"],
-.bn-container [data-text-color="purple"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="purple"]) { color: var(--content-purple-text); }
+.bn-container [data-text-color="purple"] { color: var(--content-purple-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="purple"],
-.bn-container [data-background-color="purple"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="purple"]) { background-color: var(--content-purple-background); }
+.bn-container [data-background-color="purple"] { background-color: var(--content-purple-background); }
 .bn-container [data-style-type="textColor"][data-value="pink"],
-.bn-container [data-text-color="pink"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="pink"]) { color: var(--content-pink-text); }
+.bn-container [data-text-color="pink"] { color: var(--content-pink-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="pink"],
-.bn-container [data-background-color="pink"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="pink"]) { background-color: var(--content-pink-background); }
+.bn-container [data-background-color="pink"] { background-color: var(--content-pink-background); }
 .bn-container [data-style-type="textColor"][data-value="red"],
-.bn-container [data-text-color="red"],
-.bn-container .bn-block:has(> .bn-block-content[data-text-color="red"]) { color: var(--content-red-text); }
+.bn-container [data-text-color="red"] { color: var(--content-red-text); }
 .bn-container [data-style-type="backgroundColor"][data-value="red"],
-.bn-container [data-background-color="red"],
-.bn-container .bn-block:has(> .bn-block-content[data-background-color="red"]) { background-color: var(--content-red-background); }
+.bn-container [data-background-color="red"] { background-color: var(--content-red-background); }
 .page-scroll .bn-block-content[data-background-color]:not([data-background-color='default']) {
   padding: 3px 6px !important;
   margin-block: 1px;

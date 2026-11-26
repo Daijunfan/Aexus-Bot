@@ -23,7 +23,7 @@ const modelsFrom=(result:any,provider:Pick<ReturnType<typeof processProvider>,'n
 export async function discoverCline(){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'agents-cline-discovery-'))
   const client=await clineClient({cwd:directory,directory,env:{CLINE_API_KEY:engineEnvironment('cline').CLINE_API_KEY||'discovery-only-no-inference'}})
-  try{const protocol=await client.call('initialize',{protocolVersion:1,clientInfo:{name:'agents-company',version:'1'},clientCapabilities:{}});if(protocol.protocolVersion!==1)throw Error('Unsupported Cline ACP version');const session=await client.call('session/new',{cwd:directory,mcpServers:[]});return {version:protocol.agentInfo?.version,models:modelsFrom(session,client),provider:client.provider,model:client.model,managedReasoning:client.managedReasoning}}finally{await client.close();fs.rmSync(directory,{recursive:true,force:true})}
+  try{const protocol=await client.call('initialize',{protocolVersion:1,clientInfo:{name:'aexus-bot',version:'1'},clientCapabilities:{}});if(protocol.protocolVersion!==1)throw Error('Unsupported Cline ACP version');const session=await client.call('session/new',{cwd:directory,mcpServers:[]});return {version:protocol.agentInfo?.version,models:modelsFrom(session,client),provider:client.provider,model:client.model,managedReasoning:client.managedReasoning}}finally{await client.close();fs.rmSync(directory,{recursive:true,force:true})}
 }
 export async function openCline(context:EngineStart){
   const {args,card,cardId,sessionId,cwd,permissionMode,host}=context
@@ -73,7 +73,7 @@ export async function openCline(context:EngineStart){
     else if(update.sessionUpdate==='tool_call_update'&&['completed','failed'].includes(update.status))send({kind:'tool-end',id:update.toolCallId,name:update.title??'Cline tool',output:typeof update.rawOutput==='string'?update.rawOutput:JSON.stringify(update.rawOutput??{}),exitCode:update.status==='failed'?1:0})
   }})}catch(error){tunnel?.close();throw error}
   try{
-    await client.call('initialize',{protocolVersion:1,clientInfo:{name:'agents-company',version:'1'},clientCapabilities:{}})
+    await client.call('initialize',{protocolVersion:1,clientInfo:{name:'aexus-bot',version:'1'},clientCapabilities:{}})
     const session=await client.call(card?.clineSessionId?'session/load':'session/new',{...(card?.clineSessionId?{sessionId:card.clineSessionId}:{}),cwd:launch?.cwd??cwd,mcpServers:client.mcpServer?[{name:'tunnel',...client.mcpServer,env:Object.entries(client.mcpServer.env??{}).map(([name,value])=>({name,value}))}]:[]})
     state.sessionId=card?.clineSessionId??session.sessionId
     patchSession(cardId,{clineConfigRoot:directory,model:state.model,thinking:false,effort:undefined})

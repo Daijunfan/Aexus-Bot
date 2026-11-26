@@ -1,4 +1,10 @@
 /* Three modes are centered on the window, independent of the header actions. */
+.office-layout{position:relative}
+.office-layout>.message-view,.office-layout>.library-view,.office-layout>.mission-workspace{position:absolute;top:0;right:0;bottom:0;left:0;width:auto;height:auto}
+.office-layout>.office-view-reveal-veil{position:absolute;top:0;right:0;bottom:0;left:0;z-index:2;pointer-events:none;opacity:0;background:var(--bg,var(--theme-wash,transparent))}
+.office-layout.shared-open>.message-view,.office-layout.shared-open>.library-view,.office-layout.shared-open>.mission-workspace,.office-layout.shared-open>.office-view-reveal-veil{left:clamp(260px,var(--shared-drawer-width,320px),calc(100vw - 300px))}
+.office-layout>.message-view[hidden]{display:grid!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;contain:layout style paint}
+.office-layout>.library-view[hidden],.office-layout>.mission-workspace[hidden]{display:flex!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;contain:style}
 .app.in-office{--company-header-height:max(76px,calc(52px / var(--page-zoom,1)))}
 .company-header{z-index:70;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:18px;padding:0 24px}
 .company-header .company-brand{padding-left:max(62px,calc(62px / var(--page-zoom,1)));font-size:15px;gap:10px}
@@ -14,9 +20,9 @@
 .company-navigation button:focus-visible,.company-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .company-view-menu button:focus-visible{outline-offset:-2px}
 .nav-unread{display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--button-ink);font-size:10px;font-variant-numeric:tabular-nums}
-.company-navigation .app-view-button .nav-unread{position:absolute;right:9px;top:6px;box-shadow:0 0 0 2px var(--bg-elev);font-size:9px;min-width:15px;height:15px}
+.company-navigation .app-view-button .nav-unread{position:static;margin-left:2px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;box-shadow:none}
 /* Menu chrome stays visible while a long saved-view list scrolls. */
-.company-view-menu{position:absolute;z-index:150;top:calc(100% + 13px);left:0;display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--company-header-height,76px) - 22px);padding:9px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:17px;box-shadow:0 18px 55px #15213920,0 3px 10px #15213907;overflow:hidden}
+.company-view-menu{position:absolute;z-index:150;top:calc(100% + 13px);left:0;display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--company-header-height,76px) - 22px);padding:9px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--surface-border-subtle,var(--border));border-radius:17px;box-shadow:var(--shadow-popover,0 18px 55px #15213920),var(--surface-specular,none);overflow:hidden}
 .view-menu-heading{display:flex;align-items:center;justify-content:space-between;flex-shrink:0;padding:10px 10px 13px;color:var(--fg-faint);font-size:10px;letter-spacing:1.4px}
 .view-menu-heading small{letter-spacing:0;font-size:11px}
 .company-view-list{min-height:0;max-height:min(440px,55vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
@@ -40,9 +46,9 @@
 .view-order-actions span{margin-right:auto}
 .view-order-actions button{padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-alt);color:var(--fg);font-size:11px}
 .view-order-actions button:disabled{opacity:.4}
-.app-error{z-index:500}
 @media(max-width:1180px){.company-header .company-brand span{display:none}.company-header .company-actions button{font-size:11px;width:auto;padding:8px 10px}.company-header .company-actions button span{font-size:16px;margin-right:4px}.company-navigation .app-view-button{width:160px}}
-@media(max-width:900px){.company-header{gap:10px;padding-inline:18px}.company-header .brand-symbol{display:none}.company-header .company-brand{padding-left:60px}.company-navigation .app-view-button{width:140px}.company-navigation .company-view-trigger>.codicon:first-child{display:none}.company-navigation .app-view-button .nav-unread{right:4px;top:-3px}}
+@media(max-width:900px){.office-layout.shared-open>.message-view,.office-layout.shared-open>.library-view,.office-layout.shared-open>.mission-workspace,.office-layout.shared-open>.office-view-reveal-veil{left:clamp(260px,var(--shared-drawer-width,320px),calc(100vw - 74px))}.company-header{gap:10px;padding-inline:18px}.company-header .brand-symbol{display:none}.company-header .company-brand{padding-left:60px}.company-navigation .app-view-button{width:140px}.company-navigation .company-view-trigger>.codicon:first-child{display:none}}
+@media(max-width:760px){.office-layout>.message-view[hidden]{display:flex!important}}
 @media(max-width:700px){.company-header{gap:5px;padding-inline:12px}.company-navigation .app-view-button{width:120px;font-size:12px;gap:7px}.company-navigation .app-view-button>.codicon{font-size:17px}.company-header .company-actions{gap:4px}}
 @media(max-width:600px){.app.in-office{--company-header-height:116px}.company-header{grid-template-columns:1fr auto;grid-template-rows:42px 1fr;gap:0;padding:6px 14px}.company-header .company-brand{font-size:12px;padding-left:66px}.company-header .company-brand span{display:block}.company-header .company-actions{grid-column:2;grid-row:1}.company-navigation{grid-column:1/-1;grid-row:2;width:min(100%,440px);gap:3px;padding:4px}.company-navigation>.app-view-button{flex:1;min-width:0}.company-navigation .app-view-button{width:100%;height:42px;min-height:42px;padding-inline:9px}.company-view-menu{width:min(320px,calc(100vw - 40px))}}
 @media(prefers-reduced-motion:reduce){.company-navigation .app-view-button,.company-view-option,.company-header .company-actions button{transition:none}}

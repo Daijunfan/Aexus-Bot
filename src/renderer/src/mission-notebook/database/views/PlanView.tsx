@@ -1,7 +1,10 @@
 import { EventSummary } from '../../components/EventSummary';
+import { interfaceLanguage, useI18n } from '../../../i18n';
+import { missionLocale } from '../../i18nCatalog';
 import { eventPresenter, eventDescription, eventValue } from '../../../../../shared/mission-notebook/scheduling/presentation';
 import { AppSelect } from '../../components/AppSelect';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isOsWindowHidden } from '../../../chat/surfaceMotion';
 import { AppearanceTheme, recordAppearanceStyle } from '../../appearance';
 import { conditionalColor } from '../../../../../shared/mission-notebook/database/model';
 import { conditionalColorStyle } from '../conditionalColors';
@@ -9,6 +12,7 @@ import { TimeGrid } from './TimeGrid';
 import { WindowedCards } from './WindowedCards';
 import { DateInput } from '../DateInput';
 import { CalendarCheck, ChevronLeft, ChevronRight, Plus, SlidersHorizontal } from 'lucide-react';
+import { isMissionSurfaceActive } from '../../presentation';
 import { useWorkspace } from '../../store';
 import { IconButton } from '../../ui';
 import { readProperty } from '../../../../../shared/mission-notebook/model';
@@ -30,12 +34,36 @@ import type { Page, DatabaseView } from '../../../../../shared/mission-notebook/
 import type { ViewProps } from '../../../../../shared/mission-notebook/database/views/types';
 import { isTaskDatabase } from '../../planning/taskDatabase';
 
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+const planModeLabels: Record<string, [string, string]> = {
+  week: ['Week plan', '周计划'],
+  day: ['Day plan', '日计划'],
+  agenda: ['Agenda', '议程'],
+  hourWeek: ['Week schedule', '周时间表'],
+  hourDay: ['Day schedule', '日时间表'],
+};
+const planModeLabel = (mode: string) => {
+  const entry = planModeLabels[mode];
+  return entry ? mt(entry[0], entry[1]) : (planModes as Record<string, string>)[mode] ?? mode;
+};
+
 export function PlanView({ page, view, rows, updateView, openRow, addRow }: ViewProps) {
+  useI18n();
   const theme = useContext(AppearanceTheme);
-  const { workspace, patch, create, setModal } = useWorkspace();
+  const { workspace, patch, create, setModal, setPageMenu } = useWorkspace();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60000);
+    const timer = setInterval(() => {
+      if (
+        isOsWindowHidden() ||
+        (typeof document !== 'undefined' && document.documentElement.dataset.windowHidden === 'true') ||
+        !isMissionSurfaceActive(rootRef.current)
+      ) {
+        return;
+      }
+      setNow(new Date());
+    }, 60000);
     return () => clearInterval(timer);
   }, []);
   const plan = useMemo(() => planProjection(page, view, rows, now), [page, view, rows, now]);
@@ -114,6 +142,10 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
       key={row.id}
       data-record-id={row.id}
       draggable={!readonlyDates && !page.locked && !row.locked}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setPageMenu({ id: row.id, x: event.clientX, y: event.clientY });
+      }}
       onDragStart={(event) => {
         event.dataTransfer.setData('application/x-mini-row', row.id);
         event.dataTransfer.setData('application/x-mini-date', date);
@@ -123,7 +155,7 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
         {plan.doneProperty && (
           <input
             type="checkbox"
-            aria-label={`完成 ${row.title || '无标题'}`}
+            aria-label={mt(`Mark ${row.title || 'Untitled'} as complete`, `完成 ${row.title || '无标题'}`)}
             checked={plan.isDone(row)}
             disabled={page.locked || row.locked}
             onChange={(event) => complete(row, event.target.checked)}
@@ -149,15 +181,19 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
         <SubitemPreview row={row} onOpen={openRow} />
       )}
       {plan.dateProperty && (
-        <DateInput
-          compact
-          pageId={row.id}
-          propertyId={plan.dateProperty.id}
-          label={`${row.title || '无标题'} 的计划日期`}
-          value={propertyDateValue(row, plan.dateProperty)}
-          disabled={readonlyDates || page.locked || row.locked}
-          onChange={(value) => patch(row.id, { values: { ...row.values, [plan.dateProperty!.id]: value } })}
-        />
+        <div className="plan-card-date" draggable={false}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+          <DateInput
+            compact
+            pageId={row.id}
+            propertyId={plan.dateProperty.id}
+            label={mt(`Planned date for ${row.title || 'Untitled'}`, `${row.title || '无标题'} 的计划日期`)}
+            value={propertyDateValue(row, plan.dateProperty)}
+            disabled={readonlyDates || page.locked || row.locked}
+            onChange={(value) => patch(row.id, { values: { ...row.values, [plan.dateProperty!.id]: value } })}
+          />
+        </div>
       )}
     </div>
   );
@@ -187,7 +223,7 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
         <span>{title}</span>
         <small>{ids.length}</small>
         <IconButton
-          label={`在 ${date || '未排期'} 添加计划`}
+          label={mt(`Add a plan on ${date || 'Unscheduled'}`, `在 ${date || '未排期'} 添加计划`)}
           disabled={page.locked}
           onClick={() => add(date)}
         >
@@ -200,7 +236,7 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
       </WindowedCards>
       <button className="plan-add" disabled={readonlyDates || page.locked} onClick={() => add(date)}>
         <Plus size={13} />
-        新建计划
+        {mt('New plan', '新建计划')}
       </button>
     </section>
   );
@@ -208,8 +244,8 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
     return (
       <div className="empty-state">
         <CalendarCheck size={32} />
-        <h3>为计划添加日期属性</h3>
-        <p>按日或按周安排任务，拖动卡片即可调整排期。</p>
+        <h3>{mt('Add a date property for planning', '为计划添加日期属性')}</h3>
+        <p>{mt('Plan tasks by day or week, and drag cards to reschedule.', '按日或按周安排任务，拖动卡片即可调整排期。')}</p>
         <button
           className="primary-button"
           disabled={page.locked}
@@ -219,18 +255,18 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
                 ...page.database!,
                 columns: [
                   ...page.database!.columns,
-                  { id: crypto.randomUUID(), name: '计划日期', type: 'date' },
+                  { id: crypto.randomUUID(), name: mt('Planned date', '计划日期'), type: 'date' },
                 ],
               },
             })
           }
         >
-          添加计划日期
+          {mt('Add planned date', '添加计划日期')}
         </button>
       </div>
     );
   return (
-    <div className={`plan-view plan-${mode}`}>
+    <div ref={rootRef} className={`plan-view plan-${mode}`}>
       <div className="plan-controls">
         <strong>
           {plan.from}
@@ -238,11 +274,11 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
         </strong>
         <details className="schedule-fields">
           <summary>
-            <SlidersHorizontal size={14} /> 日期属性
+            <SlidersHorizontal size={14} /> {mt('Date properties', '日期属性')}
           </summary>
           <div>
             <AppSelect
-              aria-label="计划日期属性"
+              aria-label={mt('Planned date property', '计划日期属性')}
               value={plan.dateProperty.id}
               onChange={(event) => updateView({ calendarBy: event.target.value })}
             >
@@ -254,11 +290,11 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
             </AppSelect>
             {dates.length > 1 && (
               <AppSelect
-                aria-label="计划结束日期"
+                aria-label={mt('Plan end date', '计划结束日期')}
                 value={plan.endProperty?.id || ''}
                 onChange={(event) => updateView({ timelineEnd: event.target.value })}
               >
-                <option value="">同一日期范围</option>
+                <option value="">{mt('Same date range', '同一日期范围')}</option>
                 {dates
                   .filter((column) => column.id !== plan.dateProperty!.id)
                   .map((column) => (
@@ -271,13 +307,13 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
           </div>
         </details>
         <AppSelect
-          aria-label="计划布局"
+          aria-label={mt('Plan layout', '计划布局')}
           value={mode}
           onChange={(event) => updateView({ planMode: event.target.value as DatabaseView['planMode'] })}
         >
-          {Object.entries(planModes).map(([mode, name]) => (
+          {Object.keys(planModes).map((mode) => (
             <option key={mode} value={mode}>
-              {name}
+              {planModeLabel(mode)}
             </option>
           ))}
         </AppSelect>
@@ -287,40 +323,40 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
             checked={!!view.planHideCompleted}
             onChange={(event) => updateView({ planHideCompleted: event.target.checked })}
           />
-          隐藏已完成
+          {mt('Hide completed', '隐藏已完成')}
         </label>
         <button className="text-button" onClick={() => updateView(navigateViewDate(view, 'today'))}>
-          今天
+          {mt('Today', '今天')}
         </button>
-        <IconButton label="上一计划周期" onClick={() => updateView(navigateViewDate(view, 'previous'))}>
+        <IconButton label={mt('Previous plan period', '上一计划周期')} onClick={() => updateView(navigateViewDate(view, 'previous'))}>
           <ChevronLeft size={16} />
         </IconButton>
-        <IconButton label="下一计划周期" onClick={() => updateView(navigateViewDate(view, 'next'))}>
+        <IconButton label={mt('Next plan period', '下一计划周期')} onClick={() => updateView(navigateViewDate(view, 'next'))}>
           <ChevronRight size={16} />
         </IconButton>
       </div>
       <div className="plan-summary">
         <CalendarCheck size={14} />
         <span>
-          {rows.length} 项计划 · 已完成 {plan.completed} 项
+          {mt(`${rows.length} plans · ${plan.completed} completed`, `${rows.length} 项计划 · 已完成 ${plan.completed} 项`)}
         </span>
-        {plan.overdue.length > 0 && <span className="plan-overdue-count">{plan.overdue.length} 项逾期</span>}
+        {plan.overdue.length > 0 && <span className="plan-overdue-count">{mt(`${plan.overdue.length} overdue`, `${plan.overdue.length} 项逾期`)}</span>}
         <button
           className="plan-backlog-toggle"
           aria-expanded={hasBacklog}
           onClick={() => updateView({ planShowBacklog: !hasBacklog })}
         >
-          未排期 {plan.unscheduled.length}
+          {mt(`Unscheduled ${plan.unscheduled.length}`, `未排期 ${plan.unscheduled.length}`)}
         </button>
       </div>
       <div className="plan-body">
         {hasBacklog && (
           <aside className="plan-backlog">
-            {lane('', '未排期', plan.unscheduled, 'unscheduled')}
+            {lane('', mt('Unscheduled', '未排期'), plan.unscheduled, 'unscheduled')}
             {plan.overdue.length > 0 && (
               <section className="plan-overdue">
                 <header>
-                  逾期 <small>{plan.overdue.length}</small>
+                  {mt('Overdue', '逾期')} <small>{plan.overdue.length}</small>
                 </header>
                 {plan.overdue.map((id) => card(record(id)))}
               </section>
@@ -344,19 +380,19 @@ export function PlanView({ page, view, rows, updateView, openRow, addRow }: View
             {!days.length && (
               <div className="plan-agenda-empty">
                 <CalendarCheck size={22} />
-                <span>这一周期还没有计划</span>
+                <span>{mt('No plans in this period yet', '这一周期还没有计划')}</span>
                 <button
                   className="text-button"
                   onClick={() => add(plan.from)}
                   disabled={readonlyDates || page.locked}
                 >
-                  <Plus size={14} /> 添加计划
+                  <Plus size={14} /> {mt('Add plan', '添加计划')}
                 </button>
               </div>
             )}
             {days.map((day) => {
               const date = parseDay(day.date)!;
-              const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][date.getDay()];
+              const weekday = new Intl.DateTimeFormat(missionLocale(), { weekday: 'short' }).format(date);
               return lane(day.date, `${weekday} ${date.getMonth() + 1}/${date.getDate()}`, day.records);
             })}
           </div>

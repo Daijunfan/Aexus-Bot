@@ -14,7 +14,7 @@ async function mailboxClient(workspace, mailbox, { timeoutMs = 300000, pollMs = 
   async function readHost() {
     let host;
     try { host = JSON.parse(await fs.readFile(await checkedFile('host.json'), 'utf8')); }
-    catch (error) { if (error.code === 'SCOPE_DENIED') throw error; throw new ReaderError('HOST_UNAVAILABLE', 'The assigned plugin mailbox is unavailable. Reopen the employee in Agents Company.'); }
+    catch (error) { if (error.code === 'SCOPE_DENIED') throw error; throw new ReaderError('HOST_UNAVAILABLE', 'The assigned plugin mailbox is unavailable. Reopen the employee in Aexus Bot.'); }
     assert(typeof host?.workspace === 'string' && path.resolve(host.workspace) === root, 'SCOPE_DENIED', 'Mailbox workspace differs from the requested workspace.');
     assert(Number.isSafeInteger(host.pid) && host.pid > 0, 'HOST_UNAVAILABLE', 'Mailbox host metadata is invalid.');
     try { process.kill(host.pid, 0); }
@@ -26,9 +26,9 @@ async function mailboxClient(workspace, mailbox, { timeoutMs = 300000, pollMs = 
     return host;
   }
   const host = await readHost();
-  let auth = boundary.token || process.env.AGENTS_COMPANY_TOKEN?.trim();
-  if (!auth && process.env.AGENTS_COMPANY_TOKEN_FILE) {
-    try { auth = (await fs.readFile(process.env.AGENTS_COMPANY_TOKEN_FILE, 'utf8')).trim(); }
+  let auth = boundary.token || process.env.AEXUS_BOT_TOKEN?.trim();
+  if (!auth && process.env.AEXUS_BOT_TOKEN_FILE) {
+    try { auth = (await fs.readFile(process.env.AEXUS_BOT_TOKEN_FILE, 'utf8')).trim(); }
     catch { throw new ReaderError('AUTH_REQUIRED', 'The assigned employee credential is unreadable. Reopen the employee; no global credential fallback is used.'); }
   }
   assert(auth, 'AUTH_REQUIRED', 'Assigned employee credentials are missing. No global credential fallback is used.');

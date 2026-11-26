@@ -3,12 +3,13 @@ import {closeWorkspacePdfs} from './workspace-pdf'
 import {startGroupRetention,stopGroupRetention} from './group-history'
 import {startPlanRetention,stopPlanRetention} from './plan-preferences'
 import {startMissions,stopMissions,reconcileMissions,recordMissionFailure} from './missions'
-import {startEngineering,stopEngineering,recordEngineeringFailure,recordEngineeringStart} from './engineering'
+import {startLibraryAgentBridge,stopLibraryAgentBridge,recordLibraryAgentStart,recordLibraryAgentTurnEnd,recordLibraryAgentFailure} from './library-agent'
+import {startNotebookAgentBridge,stopNotebookAgentBridge,recordNotebookAgentStart,recordNotebookAgentTurnEnd,recordNotebookAgentFailure} from './notebook-agent'
 import {startQuestions,stopQuestions} from './chat-questions'
 import {closeWorkers,setWorkerEmitter} from './native-workers'
 import {startScriptMonitors,stopScriptMonitors} from './script-monitors'
 import {notifyScheduleEvent,notifySessionSchedule} from './scheduler/service'
-import {catalog as chatStoredGroups,messages as chatStoredMessages} from './chat-group-store'
+import {catalogReadOnly as chatStoredGroupsReadOnly,chatMessageIndex,flushAllPendingChatGroups} from './chat-group-store'
 import {startBotWorkers,stopBotWorkers} from './bot-workers'
 import {ensureChannelContent} from './channel-content'
 import {channelStorageSettings,closeChannelStorageTransport} from './channel-storage-transport'
@@ -32,32 +33,78 @@ import {closeUploads} from './uploads'
 import {closeInstallations} from './engines/installer'
 import {closeEngineLogins} from './engines/login'
 import {exposeClaudeSdk} from './engines/claude-sdk'
+import {ensureHomeMigrated} from './home-migration'
 import {acquireRuntimeLock} from './runtime-lock'
 import {publishReply,beginReplyTurn,endReplyTurn,recordDirectReply,acknowledgeDirectReply} from './reply-receipts'
-import {setDirectEmitter,setDirectReplyHandlers,setDirectClearHandler,recordDirectReceipt} from './direct-messages'
-import {recordNativeInput} from './transcripts'
+import {flushAllPendingDirectMessages,setDirectEmitter,setDirectReplyHandlers,setDirectClearHandler,recordDirectReceipt} from './direct-messages'
+import {flushAllPendingTranscripts,recordNativeInput,scheduleTranscriptSave,transcriptItemsReadOnly} from './transcripts'
 import {setManagementActivityEmitter,setManagementTask,clearManagementInteraction,pruneManagementActivity,resetManagementActivity} from './management-activity'
 import {startInitializations,stopInitializations} from './initialization'
-import {readStore,migrateEmployeePermissionDefaults} from './store'
-import {employeeSettings} from '../shared/types'
-import {ensureEmployeeBootstrap} from './plugins/documents'
+import {readStoreReadOnly,migrateEmployeePermissionDefaults,type Store} from './store'
+import {employeeSettings,type Item} from '../shared/types'
+import type {StoreChanges} from '../shared/store-changes'
+import {ensureApiDocuments} from './api-documents'
+import {ensureCompanyLauncher,ensureEmployeeBootstrap} from './plugins/documents'
 import {initializeManagement} from './management'
 import {closeTransfers} from './transfers'
 import {onPluginWindows,closePluginWindows} from './plugins/windows'
-import { startScheduler, stopScheduler, reconcileSchedules } from './scheduler/service'
-import { getLive,setEmitter, closeAll,revokeInvalidDelegations } from './sessions'
+import { startScheduler, stopScheduler, reconcileSchedules, wakeScheduler } from './scheduler/service'
+import { getLive,sessionSnapshot,setEmitter, closeAll,revokeInvalidDelegations } from './sessions'
+import { flushBackgroundSyncsSync } from './atomic-file'
+import { flushNotebookBackgroundSyncsSync } from './mission-notebook/storage'
 import { onStoreChange } from './store'
 import { onViewChange } from './presentation'
-import { publishEvent, setDesktopEvent, startServer, stopServer } from './server'
+import { publishCoreOnlyEvent, publishEvent, publishFollowerEvent, setDesktopEvent, startServer, stopServer } from './server'
 import {closeLibraryReader} from './library-reader'
+import {closeLibrarySearchIndex} from './library/search-index'
 import { closePlugins } from './plugins/runtime'
-import { closeMissionNotebook, setNotebookEmitter } from './mission-notebook'
+import { closeMissionNotebook, setNotebookEmitter, warmMissionNotebook } from './mission-notebook'
 import {setTerminalEmitter,closeTerminals} from './terminals'
 import {closeRemoteFiles} from './tunnel'
-import { conversation,transcriptItems,markTurnEnd, markTurnStart, recordClaude, recordCodex, recordAgent, recordUser, recordOutboundReceipt, recordError, saveTranscript } from './transcripts'
+import { conversation,markTurnEnd, markTurnStart, recordClaude, recordCodex, recordAgent, recordUser, recordOutboundReceipt, recordError } from './transcripts'
+
+const FRAME_COALESCE_MS = 16
+
+const STREAM_COALESCE_CHANNELS = new Set([
+  'session:message',
+  'session:codex',
+  'session:agent',
+  'session:context-event',
+])
+
+const SESSION_BARRIER_CHANNELS = new Set([
+  'session:turn-start',
+  'session:turn-end',
+  'session:interrupted',
+  'session:error',
+  'session:closed',
+  'session:end',
+  'session:user',
+])
+
+export function mergeStoreChangesLossless(earlier: StoreChanges, later: StoreChanges): StoreChanges {
+  return {
+    baseRevision: earlier.baseRevision,
+    revision: later.revision,
+    fields: [...new Set([...earlier.fields, ...later.fields])],
+    employeeIds: [...new Set([...earlier.employeeIds, ...later.employeeIds])],
+    authority: earlier.authority || later.authority,
+    members: earlier.members || later.members,
+    inbox: earlier.inbox || later.inbox,
+  }
+}
+
+/** Wake background schedulers and remote channel sync immediately after host resume/unlock. */
+export function wakeRuntime() {
+  wakeScheduler()
+  if (channelStorageSettings()) {
+    void ensureChannelContent().catch(error => console.error('[Channel storage]', error.message))
+  }
+}
 
 /** One event stream for the CLI, persistence, and the optional desktop shell. */
 export function startRuntime(notify: (channel: string, payload: any) => void = () => {}) {
+  ensureHomeMigrated()
   const releaseLock=acquireRuntimeLock()
   startChannels()
   const stopExports=startChannelExports()
@@ -67,7 +114,22 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   exposeClaudeSdk()
   setDesktopEvent(notify)
   setWorkerEmitter(id=>publishEvent('workers:changed',{id}))
-  setChatEmitter((id,editedMessageId,messageId,kind)=>{publishEvent('chat:changed',{id,...(editedMessageId?{editedMessageId}:{}),...(messageId?{messageId}:{}),...(kind?{kind}:{})});const entry=(messageId||editedMessageId)&&chatStoredMessages(id).find(m=>m.id===(messageId??editedMessageId));if(entry&&!entry.deletedAt&&!entry.bot?.delivery&&(!kind||kind==='published'))notifyScheduleEvent({type:'message.received',conversation:'group:'+id,id:entry.id+':'+(entry.editRevision??0),messageId:entry.id,sequence:entry.sequence},entry.author.kind==='agent'?entry.author.employeeId:undefined);if(kind==='published'&&entry&&entry.author.kind==='agent'&&!entry.notice&&!entry.deletedAt){const group=chatStoredGroups().groups.find(group=>group.id===id);if(group)publishEvent('conversation:notification',{conversation:'group:'+id,name:group.name,messageId:entry.id,text:entry.text.slice(0,140),directedToUser:entry.kind==='question'||!!entry.replyTo&&chatStoredMessages(id).some(message=>message.id===entry.replyTo&&message.author.kind==='operator')})}})
+  setChatEmitter((id,editedMessageId,messageId,kind)=>{
+    publishEvent('chat:changed',{id,...(editedMessageId?{editedMessageId}:{}),...(messageId?{messageId}:{}),...(kind?{kind}:{})})
+    const lookupId=messageId??editedMessageId
+    const idx=lookupId?chatMessageIndex(id):undefined
+    const entry=lookupId&&idx?idx.byId.get(lookupId):undefined
+    if(entry&&!entry.deletedAt&&!entry.bot?.delivery&&(!kind||kind==='published')){
+      notifyScheduleEvent({type:'message.received',conversation:'group:'+id,id:entry.id+':'+(entry.editRevision??0),messageId:entry.id,sequence:entry.sequence},entry.author.kind==='agent'?entry.author.employeeId:undefined)
+    }
+    if(kind==='published'&&entry&&entry.author.kind==='agent'&&!entry.notice&&!entry.deletedAt){
+      const group=chatStoredGroupsReadOnly().groups.find(group=>group.id===id)
+      if(group){
+        const parent=entry.replyTo&&idx?idx.byId.get(entry.replyTo):undefined
+        publishEvent('conversation:notification',{conversation:'group:'+id,name:group.name,messageId:entry.id,text:entry.text.slice(0,140),directedToUser:entry.kind==='question'||parent?.author.kind==='operator'})
+      }
+    }
+  })
   setConversationFilesEmitter(conversation=>publishEvent('conversation:files-changed',{conversation}))
   setConversationPolicyEmitter(conversation=>{reconcileSchedules();reconcilePostTriggers();revokeInvalidDelegations();reconcileConversationNotices();publishEvent('conversation:controls',{conversation});if(conversation.startsWith('group:'))publishEvent('chat:changed',{id:conversation.slice(6)})})
   setPlanEmitter(()=>publishEvent('plan:changed',{}))
@@ -78,34 +140,162 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   setManagementActivityEmitter(state=>publishEvent('management:activity',state))
   migrateEmployeePermissionDefaults()
   initializeManagement()
-  const initial=readStore()
-  for(const card of initial.sessions)if(!card.deleting&&employeeSettings(initial,card).mode!=='cloud')try{ensureEmployeeBootstrap(card,initial)}catch(error){console.error('[employee initialization]',card.id,String(error))}
+  const initial=readStoreReadOnly()
+  const localCards=initial.sessions.filter(card=>!card.deleting&&employeeSettings(initial,card).mode!=='cloud')
+  if(localCards.length){
+    let shared:{documentation:string;launcher:string}|undefined
+    try{shared={documentation:ensureApiDocuments(),launcher:ensureCompanyLauncher()}}catch{}
+    for(const card of localCards)try{ensureEmployeeBootstrap(card,initial as Store,shared)}catch(error){console.error('[employee initialization]',card.id,String(error))}
+  }
+
+  // 16ms Leading + Trailing coalescers for session:patch, streaming output events, and store:changed
+  const sessionPatchState = new Map<string, { timer: ReturnType<typeof setTimeout>; dirty: boolean }>()
+  const sessionPatchSignatures = new Map<string, string>()
+
+  const clearSessionPatchTimer = (sessionId: string) => {
+    const cur = sessionPatchState.get(sessionId)
+    if (cur) {
+      clearTimeout(cur.timer)
+      sessionPatchState.delete(sessionId)
+    }
+  }
+
+  const emitSessionPatchCore = (sessionId: string) => {
+    const state = getLive(sessionId)
+    if (!state) return
+    try {
+      const summary = sessionSnapshot(sessionId, true, readStoreReadOnly())
+      const sig = JSON.stringify({
+        busy: summary.busy,
+        acknowledging: summary.acknowledging,
+        error: summary.error,
+        activityPreview: summary.activityPreview,
+        currentTask: summary.currentTask,
+        approvals: summary.approvals?.length ?? 0,
+        model: summary.model,
+        effort: summary.effort,
+        thinking: summary.thinking,
+        planMode: summary.planMode,
+        fastMode: summary.fastMode,
+        permissionMode: summary.permissionMode,
+        pendingMessages: summary.pendingMessages?.length ?? 0,
+        lastReply: summary.lastReply,
+      })
+      if (sessionPatchSignatures.get(sessionId) === sig) return
+      sessionPatchSignatures.set(sessionId, sig)
+      publishEvent('session:patch', { sessionId, cardId: state.cardId, summary })
+    } catch {
+      /* session may have closed concurrently */
+    }
+  }
+
+  const armSessionPatchCooldown = (sessionId: string) => {
+    const entry = {
+      dirty: false,
+      timer: setTimeout(() => {
+        const cur = sessionPatchState.get(sessionId)
+        sessionPatchState.delete(sessionId)
+        if (cur?.dirty) {
+          emitSessionPatchCore(sessionId)
+          armSessionPatchCooldown(sessionId)
+        }
+      }, FRAME_COALESCE_MS),
+    }
+    entry.timer.unref?.()
+    sessionPatchState.set(sessionId, entry)
+  }
+
+  const scheduleSessionPatch = (sessionId: string, immediate = false) => {
+    if (immediate) {
+      clearSessionPatchTimer(sessionId)
+      emitSessionPatchCore(sessionId)
+      return
+    }
+    const existing = sessionPatchState.get(sessionId)
+    if (existing) {
+      existing.dirty = true
+      return
+    }
+    // Leading edge: emit at 0ms immediately, then coalesce subsequent updates within 16ms
+    emitSessionPatchCore(sessionId)
+    armSessionPatchCooldown(sessionId)
+  }
+
+  // Per-(sessionId, channel) 16ms Leading+Trailing stream coalescer for UI/Web CoreEvents
+  const streamFrames = new Map<string, { timer: ReturnType<typeof setTimeout>; sessionId: string; channel: string; trailingPayload: any; hasTrailing: boolean }>()
+
+  const armStreamCooldown = (key: string, sessionId: string, channel: string) => {
+    const entry = {
+      sessionId,
+      channel,
+      trailingPayload: undefined as any,
+      hasTrailing: false,
+      timer: setTimeout(() => {
+        const cur = streamFrames.get(key)
+        streamFrames.delete(key)
+        if (cur?.hasTrailing) {
+          publishCoreOnlyEvent(cur.channel, cur.trailingPayload)
+          armStreamCooldown(key, cur.sessionId, cur.channel)
+        }
+      }, FRAME_COALESCE_MS),
+    }
+    entry.timer.unref?.()
+    streamFrames.set(key, entry)
+  }
+
+  const flushSessionStreamFrames = (sessionId: string, emitTrailing: boolean) => {
+    for (const [key, entry] of [...streamFrames.entries()]) {
+      if (entry.sessionId !== sessionId) continue
+      clearTimeout(entry.timer)
+      streamFrames.delete(key)
+      if (emitTrailing && entry.hasTrailing) {
+        publishCoreOnlyEvent(entry.channel, entry.trailingPayload)
+      }
+    }
+  }
+
+  const emitStreamCoalesced = (sessionId: string, channel: string, payload: any) => {
+    const key = `${sessionId}\0${channel}`
+    const existing = streamFrames.get(key)
+    if (!existing) {
+      // Leading edge: 0ms immediate dispatch to both Core UI and CLI followers
+      publishEvent(channel, payload)
+      armStreamCooldown(key, sessionId, channel)
+      return
+    }
+    existing.trailingPayload = payload
+    existing.hasTrailing = true
+    // Raw CLI socket followers still receive every token chunk without delay
+    publishFollowerEvent(channel, payload)
+  }
+
   const broadcast = (channel: string, payload: any) => {
     const id = payload?.sessionId
     if (id) {
       const state=getLive(id),cardId=payload.cardId??state?.cardId
+      if (payload && cardId && payload.cardId === undefined) payload.cardId = cardId
       if(cardId&&channel==='session:turn-start'&&state?.currentTask&&!state.privateInitialization&&!state.acknowledging)beginReplyTurn(cardId,state.currentTask.messageId)
-      if(cardId&&!state?.privateInitialization&&(channel==='session:error'||channel==='session:result'&&payload.success===false)){const error=String(payload.error??payload.message??'Employee execution failed');recordMissionFailure(cardId,state?.currentTask,error);recordEngineeringFailure(cardId,state?.currentTask,error)}
-      if(cardId&&channel==='session:turn-start'&&!state?.privateInitialization){recordEngineeringStart(cardId,state?.currentTask);setManagementTask(cardId,state?.currentTask);updateChatDelivery(cardId,state?.currentTask?.chat,{status:'running',sessionId:id,taskId:state?.currentTask?.messageId})}
+      if(cardId&&!state?.privateInitialization&&(channel==='session:error'||channel==='session:interrupted'||channel==='session:result'&&payload.success===false)){const error=String(payload.error??payload.message??(channel==='session:interrupted'?'Employee turn interrupted':'Employee execution failed'));if(channel!=='session:interrupted')recordMissionFailure(cardId,state?.currentTask,error);recordLibraryAgentFailure(cardId,state?.currentTask,error);recordNotebookAgentFailure(cardId,state?.currentTask,error)}
+      if(cardId&&channel==='session:turn-start'&&!state?.privateInitialization){recordLibraryAgentStart(cardId,state?.currentTask);recordNotebookAgentStart(cardId,state?.currentTask);setManagementTask(cardId,state?.currentTask);updateChatDelivery(cardId,state?.currentTask?.chat,{status:'running',sessionId:id,taskId:state?.currentTask?.messageId})}
       if(cardId&&state?.currentTask?.chat&&['session:turn-end','session:error','session:interrupted','session:closed'].includes(channel))updateChatDelivery(cardId,state.currentTask.chat,{status:channel==='session:turn-end'?'completed':channel==='session:error'?'failed':'interrupted',...(channel==='session:error'?{error:String(payload.message)}:{})})
       if(cardId&&channel==='session:turn-end'&&!state?.privateInitialization&&!state?.acknowledging&&state?.currentTask)notifySessionSchedule(cardId,state.currentTask.messageId,id)
       if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel))setManagementTask(cardId)
-      if(['session:interrupted','session:error','session:closed','session:end'].includes(channel)){const cardId=payload.cardId??getLive(id)?.cardId;if(cardId)clearManagementInteraction(cardId)}
+      if(['session:interrupted','session:error','session:closed','session:end'].includes(channel)){const cid=payload.cardId??getLive(id)?.cardId;if(cid)clearManagementInteraction(cid)}
       if (channel === 'session:message') recordClaude(id, payload.message)
-      if(channel==='session:input-context')recordNativeInput(id,payload.context,payload.body)
+      if(channel==='session:input-context')recordNativeInput(id,payload.context,payload.body,'coalesced')
       if(channel==='session:context-event'){
         const value=payload.payload
         if(payload.event==='session:message')recordClaude(id,value.message)
         if(payload.event==='session:agent')recordAgent(id,value.event)
         if(payload.event==='session:codex')recordCodex(id,value.event)
         if(payload.event==='session:error')recordError(id,value.message)
-        if(['session:turn-end','session:error'].includes(payload.event))saveTranscript(id)
+        if(['session:turn-end','session:error'].includes(payload.event))scheduleTranscriptSave(id)
       }
       if (channel === 'session:agent') recordAgent(id,payload.event)
       if (channel === 'session:codex') recordCodex(id, payload.event)
       if (channel === 'session:user') {const item=recordUser(id,payload.text,payload.images,payload.reply,payload.author,payload.files,payload.taskId,payload.sourceView);payload.itemId=item.id;payload.createdAt=item.createdAt}
       if (channel === 'session:receipt') {
-        recordOutboundReceipt(id,payload.taskId,payload.stage)
+        recordOutboundReceipt(id,payload.taskId,payload.stage,'coalesced')
         if(cardId)recordDirectReceipt(cardId,payload.taskId,payload.stage)
         const task=state?.currentTask
         if(cardId&&task&&task.messageId===payload.taskId&&task.chat)updateChatDelivery(cardId,task.chat,{deliveredAt:Date.now()})
@@ -113,9 +303,26 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       if (channel === 'session:turn-start') markTurnStart(id)
       if (channel === 'session:turn-end' || channel === 'session:interrupted') markTurnEnd(id)
       if (channel === 'session:error') recordError(id, payload.message)
-      if (['session:user', 'session:turn-end', 'session:interrupted', 'session:error'].includes(channel)) saveTranscript(id)
-      if(channel==='session:turn-end'&&!conversation(id).error){const state=getLive(id);if(state&&!state.privateInitialization&&!state.acknowledging)publishReply(state.cardId,transcriptItems(id),state.currentTask?.messageId)}
-      if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel))endReplyTurn(cardId,state?.currentTask?.messageId)
+      if (['session:user', 'session:turn-end', 'session:interrupted', 'session:error'].includes(channel)) scheduleTranscriptSave(id)
+      if(channel==='session:turn-end'&&!conversation(id).error){const state=getLive(id);if(state&&!state.privateInitialization&&!state.acknowledging){const items=transcriptItemsReadOnly(id) as Item[];publishReply(state.cardId,items,state.currentTask?.messageId);recordLibraryAgentTurnEnd(state.cardId,state.currentTask,items);recordNotebookAgentTurnEnd(state.cardId,state.currentTask,items)}}
+      if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel)){endReplyTurn(cardId,state?.currentTask?.messageId);queueMicrotask(()=>wakeScheduler())}
+      if (channel === 'session:closed') {
+        clearSessionPatchTimer(id)
+        flushSessionStreamFrames(id, false)
+        sessionPatchSignatures.delete(id)
+        publishEvent('session:patch', { sessionId: id, cardId, closed: true })
+      } else if (
+        ['session:turn-start', 'session:turn-end', 'session:interrupted', 'session:error', 'session:changed', 'session:user', 'session:receipt'].includes(channel)
+      ) {
+        if (SESSION_BARRIER_CHANNELS.has(channel)) {
+          flushSessionStreamFrames(id, true)
+        }
+        scheduleSessionPatch(id, true)
+      } else if (STREAM_COALESCE_CHANNELS.has(channel)) {
+        scheduleSessionPatch(id, false)
+        emitStreamCoalesced(id, channel, payload)
+        return
+      }
     }
     publishEvent(channel, payload)
   }
@@ -124,10 +331,44 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   setDirectReplyHandlers((employee,reference)=>{recordDirectReply(employee,reference);notifyScheduleEvent({type:'message.received',id:reference.messageId,conversation:'employee:'+employee,messageId:reference.messageId,sequence:reference.sequence},employee)},acknowledgeDirectReply)
   setDirectClearHandler(clearDirectMessengerState)
   setTerminalEmitter(broadcast)
-  const unsubscribe = onStoreChange((store,changes) => { if(changes.authority){reconcileMissions();reconcilePostTriggers();reconcileConversationNotices();reconcileSchedules();revokeInvalidDelegations();pruneManagementActivity()} broadcast('store:changed', {...store,changes}) })
+
+  // 16ms Leading + Trailing coalescer for store:changed with lossless StoreChanges union
+  let storeFrameTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingStoreEvent: { store: Store; changes: StoreChanges } | undefined
+  const armStoreCooldown = () => {
+    storeFrameTimer = setTimeout(() => {
+      storeFrameTimer = undefined
+      if (pendingStoreEvent) {
+        const next = pendingStoreEvent
+        pendingStoreEvent = undefined
+        broadcast('store:changed', { ...next.store, changes: next.changes })
+        armStoreCooldown()
+      }
+    }, FRAME_COALESCE_MS)
+    storeFrameTimer.unref?.()
+  }
+
+  const unsubscribe = onStoreChange((store,changes) => {
+    if(changes.authority){
+      reconcileMissions()
+      reconcilePostTriggers()
+      reconcileConversationNotices()
+      reconcileSchedules()
+      revokeInvalidDelegations()
+      pruneManagementActivity()
+    }
+    if (!storeFrameTimer) {
+      broadcast('store:changed', { ...store, changes })
+      armStoreCooldown()
+      return
+    }
+    pendingStoreEvent = pendingStoreEvent
+      ? { store, changes: mergeStoreChangesLossless(pendingStoreEvent.changes, changes) }
+      : { store, changes }
+  })
   const unwindows=onPluginWindows(windows=>broadcast('plugin:windows',windows))
   const unview = onViewChange((state,clientId) => publishEvent('view:changed',state,clientId))
-  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startScheduler(broadcast);startMissions(broadcast);startEngineering(broadcast);startQuestions(broadcast);startPlanRetention(broadcast);startBotWorkers();startScriptMonitors(notifyScheduleEvent,()=>{reconcileSchedules(false);publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention();startPostTriggers()})
+  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startScheduler(broadcast);startMissions(broadcast);startLibraryAgentBridge(broadcast);startNotebookAgentBridge(broadcast);startQuestions(broadcast);startPlanRetention(broadcast);startBotWorkers();startScriptMonitors(notifyScheduleEvent,()=>{reconcileSchedules(false);publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention();startPostTriggers();warmMissionNotebook()})
   return async (saved?:()=>void) => {
     // Save guards run before teardown. After they pass, cancel every producer
     // before awaiting drains: those drains may themselves be waiting on an engine.
@@ -137,7 +378,12 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     stopPlanRetention();stopQuestions();stopConversationNotices();stopGroupRetention();stopExports()
     setConversationPolicyEmitter(()=>{});setConversationFilesEmitter(()=>{})
     unwindows();unsubscribe();unview();stopServer()
-    const producers=[stopEngineering(),stopMissions(),stopBotWorkers(),stopScriptMonitors(),stopPostTriggers(),stopInitializations(),stopScheduler()]
+    if (storeFrameTimer) {
+      clearTimeout(storeFrameTimer)
+      storeFrameTimer = undefined
+    }
+    pendingStoreEvent = undefined
+    const producers=[stopNotebookAgentBridge(),stopLibraryAgentBridge(),stopMissions(),stopBotWorkers(),stopScriptMonitors(),stopPostTriggers(),stopInitializations(),stopScheduler()]
     await Promise.all([...producers,closeWorkers(),closeAll(),closeTerminals()])
     // A producer already inside a dispatch may have opened a session while the
     // first close was in flight. No producers remain after the drain above.
@@ -154,9 +400,18 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       closePlugins(),
       Promise.resolve().then(()=>closeChannels()),
       closeMessageIndex(),
+      closeLibrarySearchIndex(),
       closeAssetPreviews(),
       assetIndex.close()
     ])
+    for (const cur of sessionPatchState.values()) clearTimeout(cur.timer)
+    sessionPatchState.clear()
+    sessionPatchSignatures.clear()
+    for (const cur of streamFrames.values()) clearTimeout(cur.timer)
+    streamFrames.clear()
+    await Promise.all([flushAllPendingTranscripts(), flushAllPendingChatGroups(), flushAllPendingDirectMessages()])
+    flushBackgroundSyncsSync()
+    flushNotebookBackgroundSyncsSync()
     setChatEmitter(()=>{});setPlanEmitter(()=>{});setNotebookEmitter(()=>{});setMessengerEmitter(()=>{});setChannelsEmitter(()=>{});releaseLock()
   }
 }

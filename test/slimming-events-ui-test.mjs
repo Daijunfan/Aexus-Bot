@@ -6,13 +6,13 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port),AC_NATIVE_WORKER_FIXTURE:'1'}),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(f.root,'artifacts/slimming-final/events')),checks=[],measurements=[];fs.mkdirSync(out,{recursive:true});let browser,page
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port),AC_NATIVE_WORKER_FIXTURE:'1'}),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(f.root,'artifacts/slimming-final/events')),checks=[],measurements=[];fs.mkdirSync(out,{recursive:true});let browser,page
 const rpc=async(cmd,args={})=>{const reply=await f.request(null,cmd,args);assert.ok(reply.ok,reply.error);return reply.data}
 try{
  await rpc('settings.set',{language:'en'});await rpc('group.add',{name:'Design'});await rpc('group.add',{name:'Engineering'})
  const a=await f.create('Aster','Design'),b=await f.create('Rowan','Engineering'),group=await rpc('chat.create',{name:'Release review',members:[a.id,b.id]})
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1380,height:960}});const errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(20000)
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
  console.log('EVENT CASE: authenticated browser');await page.evaluate(()=>{const call=window.agents.call;window.requestAudit=[];window.agents.call=async(cmd,args)=>{window.requestAudit.push({cmd,args,at:performance.now()});return call(cmd,args)}})
  const clear=async()=>{await page.waitForTimeout(600);await page.evaluate(()=>window.requestAudit=[])}
  const audit=async(label,deny)=>{await page.waitForTimeout(600);const requests=await page.evaluate(()=>window.requestAudit),counts={};for(const request of requests)counts[request.cmd]=(counts[request.cmd]??0)+1;assert.ok(!requests.some(deny),label+': '+JSON.stringify(counts));measurements.push({label,counts});return requests}

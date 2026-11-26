@@ -8,14 +8,14 @@ import {createRequire} from 'node:module'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {profileApplication} from './fixtures/profile-application.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Agents-company1.md','share_chat/Agents-company1-channel-views.md']
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Aexus-Bot1.md','share_chat/Aexus-Bot1-channel-views.md']
 if(process.getuid?.()===0){const{uid,gid}=fs.statSync(root);for(const file of [...logs,'test/employee-view-refresh-ui-test.mjs','src/renderer/src/styles/employee-workbench.css'])fs.chownSync(path.join(root,file),uid,gid);process.setgroups([gid]);process.setgid(gid);process.setuid(uid);const user=os.userInfo();Object.assign(process.env,{HOME:user.homedir,USER:user.username,LOGNAME:user.username,TMPDIR:'/tmp'})}
 const out=path.join(root,'artifacts/employee-view-refresh');fs.mkdirSync(out,{recursive:true})
 const note=text=>{console.log(text);for(const file of logs)fs.appendFileSync(path.join(root,file),'\n- ['+new Date().toISOString()+'] '+text+'\n')}
 const built=await profileApplication();note('PASS 独立 main/preload/renderer 构建，未覆盖根 out/，未打包或安装。')
 async function run(native){
  const mode=native?'desktop':'web',probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
- const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-view-refresh-')),f=await fixtureCore({CLAUDE_CONFIG_DIR:path.join(temp,'claude'),...(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})},path.join(built.directory,'out/main/daemon.js'))
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-view-refresh-')),f=await fixtureCore({CLAUDE_CONFIG_DIR:path.join(temp,'claude'),...(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})},path.join(built.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,cmd+': '+result.error);return result.data}
  const report={passed:false,mode,platform:process.platform,checks:[],errors:[],paidModelCalls:0,productionDataUsed:false};let browser,app,page
  const pass=text=>{report.checks.push(text);note('PASS '+mode+'：'+text)}
@@ -29,8 +29,8 @@ async function run(native){
   const recurring=await rpc('schedule.create',{spec:{name:'Weekly progress review',action:{type:'agent',employeeId:a.id,prompt:'Review team progress.'},rule:{kind:'weekly',days:[1,3,5],time:'09:30',timezone:'Asia/Shanghai'},enabled:false}})
   const signal=await rpc('schedule.create',{spec:{name:'On a review request',action:{type:'agent',employeeId:a.id,prompt:'Prepare a review.'},rule:{kind:'event',event:'signal',cooldownSeconds:60}}})
   await rpc('schedule.create',{spec:{name:'Other employee only',action:{type:'agent',employeeId:b.id,prompt:'Unrelated.'},afterSeconds:86400,enabled:false}})
-  if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
-  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+  if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[built.directory],env});page=await app.firstWindow()}
+  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
   page.setDefaultTimeout(12000);page.on('pageerror',error=>report.errors.push(error.message));await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.infinite-canvas')).toBeVisible()
   const ui=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),profile=page.locator('.employee-profile-page'),toolbar=page.locator('.employee-details-toolbar'),controls=page.locator('.conversation-layer .session-settings'),tab=name=>profile.getByRole('tab',{name,exact:true}),shot=name=>page.screenshot({path:path.join(out,mode+'-'+name+'.png'),animations:'disabled'})
   await ui('view.open',{kind:'conversation',employee:a.id});await expect(toolbar).toBeVisible();await expect(controls.locator('[data-control=model]')).toBeVisible()

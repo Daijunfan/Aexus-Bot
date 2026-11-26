@@ -2,17 +2,16 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { JSDOM } = require('jsdom');
-const JSZip = require('jszip');
 const { normalizeSection, tocFromHeadings, dataImage, IMAGE_MIME } = require('./html.cjs');
 const { assert, fail, LIMITS, escapeHtml, safePath, readBounded } = require('./safety.cjs');
-const FORMATS = [...require('./av-document.cjs').FORMATS,'mrv','pdf','doc','docx','epub','mobi','azw3','azw','kf8','txt','md','markdown','html','htm','xhtml','rtf','odt','fb2','csv','json','xml','log','yaml','yml','rst','png','jpg','jpeg','gif','webp','avif','bmp'];
+const FORMATS = ['mov','mp4','m4v','mp3','m4a','wav','ogg','webm','mrv','pdf','doc','docx','epub','mobi','azw3','azw','kf8','txt','md','markdown','html','htm','xhtml','rtf','odt','fb2','csv','json','xml','log','yaml','yml','rst','png','jpg','jpeg','gif','webp','avif','bmp'];
 function textDecode(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return require('iconv-lite').decode(bytes, 'utf16-le');
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return require('iconv-lite').decode(bytes, 'utf16-be');
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return require('iconv-lite').decode(bytes, 'gb18030'); }
 }
 async function zipLoad(bytes) {
+  const JSZip = require('jszip');
   const zip = await JSZip.loadAsync(bytes);
   const entries = Object.values(zip.files);
   assert(entries.length <= LIMITS.zipEntries, 'TOO_LARGE', 'Archive contains too many entries.');
@@ -37,7 +36,7 @@ function zipTarget(base, href) {
   if (target.startsWith('../') || target === '..') return null;
   return { path: target, ...(anchor ? { anchor: decodeURIComponent(anchor) } : {}) };
 }
-function xml(source) { return new JSDOM(source, { contentType: 'application/xml' }); }
+function xml(source) { const { JSDOM } = require('jsdom'); return new JSDOM(source, { contentType: 'application/xml' }); }
 async function parseEpub(bytes) {
   const zip = await zipLoad(bytes);
   if (zip.file('META-INF/encryption.xml')) {
@@ -73,6 +72,7 @@ async function parseEpub(bytes) {
     const node = { id: `original-${toc.length + 1}`, title: title.trim().slice(0, 500) || 'Untitled', parentId, locator: target, source: 'original' }; toc.push(node); return node.id;
   }
   if (nav?.href) {
+    const { JSDOM } = require('jsdom');
     const dom = new JSDOM(await zipText(zip, nav.href));
     try {
       const root = [...dom.window.document.querySelectorAll('nav')].find(n => (n.getAttribute('epub:type') || '').split(/\s+/).includes('toc')) || dom.window.document.querySelector('nav');
@@ -89,7 +89,7 @@ async function parseEpub(bytes) {
   }
   return { title, kind: 'flow', sections, toc: toc.length ? toc : tocFromHeadings(sections), warnings: sections.flatMap(s => s.warnings) };
 }
-async function parsePdf(bytes, password) {
+async function parsePdf(bytes, password, fullText = false) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({ data: new Uint8Array(bytes), password, verbosity: 0, isEvalSupported: false, useSystemFonts: true, ...require('./pdf-resources.cjs')() });
   let pdf;
@@ -97,13 +97,24 @@ async function parsePdf(bytes, password) {
     pdf = await task.promise;
     assert(pdf.numPages <= 10000, 'TOO_LARGE', 'PDF exceeds the 10,000-page indexing limit.');
     const sections = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i); const content = await page.getTextContent();
-      let text = '';
-      for (const item of content.items) if ('str' in item) text += item.str + (item.hasEOL ? '\n' : ' ');
-      const viewport = page.getViewport({ scale: 1 });
-      sections.push({ title: `Page ${i}`, text: text.trim(), html: `<pre>${escapeHtml(text.trim())}</pre>`, blocks: [{ text: text.trim(), anchor: null }], anchors: [], headings: [], warnings: [], width: viewport.width, height: viewport.height });
-      page.cleanup();
+    const deferText = !fullText && pdf.numPages > 80;
+    if (deferText) {
+      const firstPage = await pdf.getPage(1);
+      const vp = firstPage.getViewport({ scale: 1 });
+      firstPage.cleanup();
+      for (let i = 1; i <= pdf.numPages; i++) {
+        sections.push({ title: `Page ${i}`, text: '', width: vp.width, height: vp.height });
+      }
+    } else {
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i); const content = await page.getTextContent();
+        let text = '';
+        for (const item of content.items) if ('str' in item) text += item.str + (item.hasEOL ? '\n' : ' ');
+        const trimmed = text.trim();
+        const viewport = page.getViewport({ scale: 1 });
+        sections.push({ title: `Page ${i}`, text: trimmed, width: viewport.width, height: viewport.height });
+        page.cleanup();
+      }
     }
     const toc = [];
     const walk = async (nodes, parentId = null) => { for (const n of nodes || []) {
@@ -116,7 +127,7 @@ async function parsePdf(bytes, password) {
     await walk(await pdf.getOutline());
     const metadata = await pdf.getMetadata().catch(() => ({}));
     const labels = await pdf.getPageLabels();
-    return { title: metadata.info?.Title || '', kind: 'pdf', sections, toc, pageLabels: labels, warnings: sections.every(s => !s.text) ? ['Scanned PDF: original pages are readable, but there is no searchable text layer. OCR is not included in this release.'] : [] };
+    return { title: metadata.info?.Title || '', kind: 'pdf', sections, toc, pageLabels: labels, ...(deferText ? { textDeferred: true } : {}), warnings: !deferText && sections.every(s => !s.text) ? ['Scanned PDF: original pages are readable, but there is no searchable text layer. OCR is not included in this release.'] : [] };
   } catch (e) {
     if (e.name === 'PasswordException') fail('PASSWORD_REQUIRED', 'PDF needs a valid password. Supply password for this request; it is not saved.');
     throw e;
@@ -136,6 +147,7 @@ async function parseMobi(bytes, format, resourceDir) {
     // head link is a Kindle resource. Real books can also contain web stylesheet links.
     const replace = book.replace.bind(book);
     book.replace = source => {
+      const { JSDOM } = require('jsdom');
       const dom = new JSDOM(source);
       try {
         for (const link of dom.window.document.head.querySelectorAll('link')) {
@@ -165,13 +177,13 @@ async function parseMobi(bytes, format, resourceDir) {
     return { kind: 'flow', title: String(meta.title || ''), sections, toc: toc.length ? toc : tocFromHeadings(sections), warnings: sections.flatMap(s => s.warnings) };
   } finally { book.destroy(); }
 }
-async function parseDocument({ bytes, filename, workspace, resourceDir, password }) {
+async function parseDocument({ bytes, filename, workspace, resourceDir, password, fullText }) {
   bytes = Buffer.from(bytes);
   const format = path.extname(filename).slice(1).toLowerCase();
   assert(FORMATS.includes(format), 'UNSUPPORTED_FORMAT', `Unsupported document extension: .${format || '(none)'}`);
   let result;
   if(require('./av-document.cjs').FORMATS.includes(format))result=await require('./av-document.cjs').probe(bytes,filename,resourceDir);
-  else if (format === 'pdf') result = await parsePdf(bytes, password);
+  else if (format === 'pdf') result = await parsePdf(bytes, password, Boolean(fullText));
   else if (format === 'epub') result = await parseEpub(bytes);
   else if (['mobi','azw','azw3','kf8'].includes(format)) result = await parseMobi(bytes, format, resourceDir);
   else {

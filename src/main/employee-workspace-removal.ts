@@ -5,7 +5,7 @@ import {APP_HOME} from '../shared/protocol'
 import {applicationRoot} from './resources'
 import {employeeSettings,type TeamSettings} from '../shared/types'
 import {readStore} from './store'
-import {centralizedWorkspacesRoot,cloudRelative,inside} from './workspaces'
+import {centralizedWorkspacesRoot,cloudRelative,inside,invalidateWorkspacePathCache} from './workspaces'
 import {remoteFiles,hostConnectionId} from './tunnel'
 import {cloudNativeTarget} from './cloud-native'
 import {listCloudHosts} from './cloud-hosts'
@@ -37,7 +37,7 @@ export async function removeEmployeeWorkspace(id:string,preview=false,removing={
   if(fs.existsSync(card.cwd)){
     const stat=fs.lstatSync(card.cwd)
     if(stat.isSymbolicLink()||!stat.isDirectory())throw Error('工作目录不是普通文件夹，请选择 only employee')
-    if(!preview)fs.rmSync(directory,{recursive:true,force:true})
+    if(!preview){fs.rmSync(directory,{recursive:true,force:true});invalidateWorkspacePathCache(directory);invalidateWorkspacePathCache(card.cwd)}
   }
   return {removed:!preview,path:directory,key:JSON.stringify(['local',directory])}
 }

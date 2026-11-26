@@ -10,7 +10,10 @@ import {atomicJson,readJson} from '../atomic-file'
 import {nativeWorkerEnv} from '../native-worker-env'
 import {protocolLines,protocolJson} from '../protocol-lines'
 import {terminateTree} from '../platform'
-import {getChatGptAuth,getGrokAuth,getGrokComputerKeys,decodeJwt} from './credentials'
+import * as creds from './credentials'
+const resolveChatGptAuth=async()=>creds.getChatGptAuthAsync?await creds.getChatGptAuthAsync():creds.getChatGptAuth()
+const resolveGrokAuth=async()=>creds.getGrokAuthAsync?await creds.getGrokAuthAsync():creds.getGrokAuth()
+const resolveGrokComputerKeys=async()=>creds.getGrokComputerKeysAsync?await creds.getGrokComputerKeysAsync():creds.getGrokComputerKeys()
 import {httpJson,resolveProxy} from './http'
 import * as dots from './dots'
 import * as grok from './grok'
@@ -48,7 +51,7 @@ function application(name:string){const dir=[path.join('/Applications',name+'.ap
 function alive(pid:unknown){if(!Number.isInteger(pid)||Number(pid)<=0)return false;try{process.kill(Number(pid),0);return true}catch{return false}}
 async function nativePeer(binary:string,environmentId:string){const {stdout}=await promisify(execFile)('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:3000,maxBuffer:4*1024*1024});for(const line of stdout.split('\n')){const match=/^\s*(\d+)\s+(.+)$/.exec(line);if(match&&match[2].startsWith(binary+' ')&&match[2].includes(' exec-server ')&&match[2].includes('--environment-id '+environmentId))return Number(match[1])}}
 function unseal(file:string,key:string){const value=readJson<any>(file,()=>undefined);if(!value||value.sandSealedFile!==1)return value;const raw=Buffer.from(value.data,'base64'),decipher=createDecipheriv('aes-256-gcm',Buffer.from(key,'base64'),raw.subarray(0,12));decipher.setAuthTag(raw.subarray(12,28));return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)),decipher.final()]).toString('utf8'))}
-function seal(file:string,value:unknown,key:string){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(key,'base64'),iv),body=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);atomicJson(file,{sandSealedFile:1,data:Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64')},true)}
+function seal(file:string,value:unknown,key:string){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(key,'base64'),iv),body=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);atomicJson(file,{sandSealedFile:1,data:Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64')},true);creds.clearCredentialCache?.()}
 
 function nativeProcess(name:BotProvider,command:string,args:string[],env:NodeJS.ProcessEnv,signal:AbortSignal,update:Update,onLine:(line:string)=>void,onSpawn?:(child:ChildProcess)=>void,cleanup=()=>{},keep=()=>false):Runtime{
  signal.throwIfAborted()
@@ -90,7 +93,7 @@ async function startDot(signal:AbortSignal,update:Update):Promise<Runtime>{
   const original=[path.join(home,'Library/Application Support/Codex/.codex-tpp-local-executor-installation-id'),path.join(home,'Library/Application Support/ChatGPT/.codex-tpp-local-executor-installation-id')].find(file=>fs.existsSync(file)),id=original?fs.readFileSync(original,'utf8').trim():randomUUID()
   return {id}
  });if(!fs.existsSync(file))atomicJson(file,saved,true)
- const auth=getChatGptAuth(),installed=await dotPlugins(binary,{...nativeWorkerEnv(),CODEX_HOME:path.dirname(auth.source)},signal)
+ const auth=await resolveChatGptAuth(),installed=await dotPlugins(binary,{...nativeWorkerEnv(),CODEX_HOME:path.dirname(auth.source)},signal)
  const roots=[{id:'codex-home-skills',path:path.join(home,'.codex/skills')},...(installed.marketplaces??[]).flatMap((marketplace:any)=>(marketplace.plugins??[]).filter((plugin:any)=>plugin.installed&&plugin.enabled).flatMap((plugin:any)=>{
   const cached=plugin.localVersion?path.join(home,'.codex/plugins/cache',marketplace.name,plugin.name,plugin.localVersion):undefined,root=cached&&fs.existsSync(cached)?cached:plugin.source?.type==='local'?plugin.source.path:undefined
   return root?[{id:plugin.id,path:root}]:[]
@@ -115,9 +118,9 @@ async function startGrok(signal:AbortSignal,update:Update):Promise<Runtime>{
  const existing=readJson<any>(discovery,()=>undefined)
  if(existing&&alive(existing.pid)){update('external');return {running:()=>alive(existing.pid),close:async()=>{}}}
  if(fs.existsSync(path.join(nativeHome,'local-exec-account-retire.json')))throw Error('Grok computer access was retired. Reconnect this Mac in the native account settings.')
- const keys=getGrokComputerKeys(),credentialFile=path.join(nativeHome,'local-exec-daemon-credential.json')
+ const keys=await resolveGrokComputerKeys(),credentialFile=path.join(nativeHome,'local-exec-daemon-credential.json')
  const refresh=async()=>{
-  const auth=getGrokAuth(),scope=createHash('sha256').update(decodeJwt(auth.accessToken)?.sub??auth.accessToken).digest('hex'),saved=unseal(credentialFile,keys.fileKey)??{backendUrl:'https://api2.cursor.sh/'},computers=saved.userComputers??(saved.userComputer?[saved.userComputer]:[]),current=computers.find((value:any)=>value.accountScope===scope&&value.machineId===keys.machineId)
+  const auth=await resolveGrokAuth(),scope=createHash('sha256').update(creds.decodeJwt(auth.accessToken)?.sub??auth.accessToken).digest('hex'),saved=unseal(credentialFile,keys.fileKey)??{backendUrl:'https://api2.cursor.sh/'},computers=saved.userComputers??(saved.userComputer?[saved.userComputer]:[]),current=computers.find((value:any)=>value.accountScope===scope&&value.machineId===keys.machineId)
   if(current?.expiresAtMs>Date.now()+5*60000)return
   if(saved.userComputerRemoved?.accountScope===scope)throw Error('This Grok account removed the Mac connection. Reconnect it in native account settings.')
   const result=await grok.rpc('IssueGrokBotUserComputerCredential',{machineId:keys.machineId},{auth,signal})
@@ -148,6 +151,6 @@ export async function startNativeBotHost(provider:BotProvider,signal:AbortSignal
  return provider==='dots'?startDot(signal,update):startGrok(signal,update)
 }
 export const localBotHosts=createBotLocalHosts(async(provider,signal,update)=>{
- if(process.env.AGENTS_COMPANY_TEST_BOTS_URL||APP_HOME!==path.join(home,'AgentsCompany')&&process.env.AGENTS_COMPANY_TEST_BOT_LOCAL_HOSTS!=='1'){update('stopped');return {running:()=>true,close:async()=>{}}}
+ if(process.env.AEXUS_BOT_TEST_BOTS_URL||APP_HOME!==path.join(home,'.aexus-bot')&&process.env.AEXUS_BOT_TEST_BOT_LOCAL_HOSTS!=='1'){update('stopped');return {running:()=>true,close:async()=>{}}}
  return startNativeBotHost(provider,signal,update)
 })

@@ -20,11 +20,11 @@ const model=http.createServer(async(req,res)=>{
  const find=needle=>tools.find(t=>t.function?.name.includes(needle))?.function?.name
  let tool,args
  if(scenario==='BOOTSTRAP'){
-  tool=find('agents_company_documentation')
+  tool=find('aexus_bot_documentation')
   const operations=called.filter(t=>t.function.name===tool).map(t=>JSON.parse(t.function.arguments).operation)
   args={operation:!operations.includes('identity')?'identity':!operations.includes('index')?'index':null};if(!args.operation)tool=undefined
- }else if(scenario==='CASE_API'&&!called.some(t=>t.function.name.includes('agents_company_api'))){tool=find('agents_company_api');args={command:'plan.query',args:{}}}
- else if(['CASE_DIRECT','CASE_DIRECT_PLAN'].includes(scenario)&&!called.some(t=>t.function.name.includes('agents_company_api'))){tool=find('agents_company_api');args={command:'direct.post',args:{text:'EXPLICIT_'+scenario,clientMessageId:scenario}}}
+ }else if(scenario==='CASE_API'&&!called.some(t=>t.function.name.includes('aexus_bot_api'))){tool=find('aexus_bot_api');args={command:'plan.query',args:{}}}
+ else if(['CASE_DIRECT','CASE_DIRECT_PLAN'].includes(scenario)&&!called.some(t=>t.function.name.includes('aexus_bot_api'))){tool=find('aexus_bot_api');args={command:'direct.post',args:{text:'EXPLICIT_'+scenario,clientMessageId:scenario}}}
  else if(['CASE_WRITE_ALLOW','CASE_WRITE_DENY','CASE_PLAN_WRITE'].includes(scenario)&&!called.length){tool=tools.find(t=>t.function?.name==='write')?.function.name;args={filePath:path.join(f.currentCwd,scenario+'.txt'),content:scenario}}
  else if(scenario==='CASE_CANCEL'&&!called.length){tool=tools.find(t=>t.function?.name==='bash')?.function.name;args={command:'sleep 2; printf unexpected > cancelled.txt',description:'Disposable cancellation fixture'}}
  res.writeHead(200,{'content-type':'text/event-stream'})
@@ -54,7 +54,7 @@ try{
   await send(card,'CASE_TEXT');let status=await f.status(card.id);assert.equal(status.engine,engine)
   const account=await rpc('engine.inspect',{id:status.sessionId,section:'account'});assert.equal(account.provider,'native');const capabilities=await rpc('engine.inspect',{id:status.sessionId,section:'capabilities'});assert.ok(capabilities.operations.includes('config.effort'));await assert.rejects(()=>rpc('card.clone',{id:card.id,title:'Unsupported clone'}),/does not support native session cloning/)
   const image=(await (await import('sharp')).default({create:{width:4,height:4,channels:3,background:'#4285f4'}}).png().toBuffer()).toString('base64');await rpc('workspace.write',{employee:card.id,path:'fixture.png',contentBase64:image,create:true});await send(card,'CASE_IMAGE',['fixture.png']);assert.ok(requests.some(r=>r.scenario==='CASE_IMAGE'&&r.hasImage));
-  await send(card,'CASE_API');assert.ok(requests.some(r=>r.scenario==='CASE_API'&&r.tools.some(t=>t.includes('agents_company_api'))))
+  await send(card,'CASE_API');assert.ok(requests.some(r=>r.scenario==='CASE_API'&&r.tools.some(t=>t.includes('aexus_bot_api'))))
   await send(card,'CASE_DIRECT');assert.equal((await rpc('direct.history',{employee:card.id})).items.length,1)
   for(const decision of ['deny','allow']){
    const scenario='CASE_WRITE_'+decision.toUpperCase();await rpc('session.send',{employee:card.id,text:scenario})

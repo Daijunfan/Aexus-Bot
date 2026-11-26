@@ -1,6 +1,6 @@
 .character-overlay{position:fixed;inset:0;z-index:17000;display:grid;place-items:center;padding:20px}
 .character-dialog>header,.character-dialog>footer{flex:none}.character-picker .character-grid{min-height:0}
-.character-backdrop{position:absolute;inset:0;background:#19233366;backdrop-filter:blur(7px)}
+.character-backdrop{position:absolute;inset:0;background:#19233366;backdrop-filter:none}
 .character-dialog{position:relative;width:min(940px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:20px;box-shadow:0 24px 70px #13213130}
 .character-dialog>header{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:22px 24px 18px;border-bottom:1px solid var(--border-soft)}
 .character-dialog h2{font-size:21px;line-height:1.25;margin:0 0 6px}.character-dialog header p{font-size:12px;color:var(--fg-dim);line-height:1.4;margin:0}

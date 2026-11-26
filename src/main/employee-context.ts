@@ -1,9 +1,11 @@
 import type {Live} from './sessions'
 import type {StoredSession} from '../shared/types'
 import {AGENT_CONTEXT_REVISION} from '../shared/message-source'
+import {APP_HOME} from '../shared/core-paths'
 import {ROUTER_PROMPT} from './plugins/documents'
 import {readStore,patchSession} from './store'
 import {createHash} from 'node:crypto'
+import path from 'node:path'
 import {roleDescription} from '../shared/roles'
 
 export type PendingInstructions={revision:string;identity:string;taskId?:string}
@@ -25,8 +27,27 @@ export function employeeContextPrompt(state:Live,text:string,taskId?:string){
  const blocks:string[]=[]
  // Codex developer instructions and Claude's native system append already carry this router.
  if(!['codex','claude'].includes(state.engine)&&native?.revision!==pending.revision)blocks.push(ROUTER_PROMPT,...(state.engine==='cline'&&state.remoteLaunch?[state.remoteLaunch.instructions]:[]))
- if(!state.privateInitialization)blocks.push('[Aexus context update]\n'+JSON.stringify({revision:pending.revision,employeeId:card.id,managementRole:card.managementRole??'employee'})+'\n身份或规则已更新；用文档工具刷新 identity，索引按需刷新。')
+ if(state.privateInitialization)return {text:[...blocks,text].join('\n\n')}
+ blocks.push(
+  '[Aexus context update]\n'+
+  JSON.stringify({
+   revision:pending.revision,
+   employeeId:card.id,
+   title:card.title,
+   managementRole:card.managementRole??'employee',
+   roleSummary:roleDescription(card.managementRole),
+   workspace:card.cwd,
+   apiDocsRoot:path.join(APP_HOME,'api-docs'),
+  })+
+  '\n以上为当前员工身份与工作区上下文；普通对话可直接回复，需要调用应用能力时再按需通过 aexus_bot_documentation（或 agents api docs）查询具体接口。',
+ )
  return {text:[...blocks,text].join('\n\n'),pending}
+}
+
+/** Mark the current native thread as having verified identity/index context (e.g. after a verified probe). */
+export function markEmployeeContextVerified(state:Live){
+ const card=readStore().sessions.find(card=>card.id===state.cardId&&!card.deleting),id=card&&nativeId(state,card)
+ if(card&&id)try{patchSession(card.id,{instructionContext:{nativeId:id,revision,identity:identity(card)}})}catch(error){console.error('[Agent context delivery cache]',(error as Error).message)}
 }
 
 /** Persist only after the engine acknowledges input or completes a successful turn. */

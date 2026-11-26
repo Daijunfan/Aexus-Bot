@@ -6,7 +6,7 @@
 
 Follow the world's information. Let your AI team read, discuss, check the evidence, and keep delivering the results you care about.
 
-Aexus Bot brings information channels, a unified document Library, multiple Agents, and persistent Missions into one workspace. Use **Library** for visual storage management, super search, Study Reader mindmaps, and Cloud Hosts; **Message** to gather information and coordinate members; and **Mission** to manage Notion-style workflows and ongoing deliveries.
+Aexus Bot brings information channels, a unified document Library, multiple Agents, and persistent Missions into one workspace. Use **Library** for visual storage management, super search, **Aexus Study** mindmaps, and Cloud Hosts; **Bots** to gather information and coordinate members; and **Mission** to manage block-based notebook workflows and ongoing deliveries.
 
 [Get started](#getting-started) · [Deployment](docs/DEPLOYMENT.md) · [CLI / API](API.md)
 
@@ -38,24 +38,24 @@ You arrange the sources, documents, workspaces, and responsibilities. Informatio
 
 ## Three primary views connect knowledge, collaboration, and delivery
 
-### Library · Storage, Study Reader, and Cloud Hosts
+### Library · Storage, Aexus Study, and Cloud Hosts
 
 Manage every local and remote file, search across your whole setup, read documents with mindmaps, and configure SSH servers in one dedicated view:
 
-- **Storage Overview & All Files:** inspect disk usage across 7 domains (centralized employee workspaces, decoupled Mac-local Private Chat storage, groups & channels, Study Reader library, Mission Notebook, Shared workspace, and Cloud Hosts), browse thumbnails, and edit files inline.
-- **Super Search:** press `⌘K` to search filenames, line-numbered text snippets, private chat attachments, Mission Notebook pages, Study Reader documents/study sets, and Cloud Hosts simultaneously.
-- **Built-in Study Reader:** read PDF, EPUB, DOCX, MOBI, HTML, and Markdown, take ink/excerpt annotations, build XMind mindmaps, and review FSRS flashcards (`reader.*`), with per-resource employee access grants.
+- **Storage Overview & All Files:** inspect disk usage across 7 domains (centralized employee workspaces, decoupled Mac-local Private Chat storage, groups & channels, Aexus Study library, Mission Notebook, Shared workspace, and Cloud Hosts), browse thumbnails, and edit files inline.
+- **Global Omni-Search & Command Palette (`⌘K`):** press `⌘K` from any view to search Library files, line-numbered full-text snippets, Aexus Study documents/sets/cards, private/group/channel chat history, Cloud Hosts, Mission pages & scheduled tasks, and quick commands simultaneously.
+- **Built-in Aexus Study (Study Studio):** read PDF, EPUB, DOCX, MOBI, HTML, and Markdown, take ink/excerpt annotations, build multi-layout mindmaps with Pitch Mode, and review FSRS flashcards (`reader.*`), with per-resource employee access grants.
 - **Built-in Cloud Hosts:** configure SSH/VM hosts, encrypted credentials, host fingerprints, remote SFTP files (`host.files`), interactive `@xterm/xterm` SSH terminals (`host.terminal-*`), and per-host employee access.
 
-### Message · Information, members, and discussion
+### Bots · Information, members, and discussion
 
 Keep information channels, private conversations, groups, employee creation, and native Agent workbenches together. When something deserves attention, continue with a question, a discussion, or a delegated task.
 
 - **Information channels:** gather content from Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit; filter by source, keywords, and time. Members can read and search through the same APIs.
 - **Rich conversations:** use illustrated messages, quotes, threads, polls, and collaborative checklists to discuss, add context, and bring findings together.
-- **Shared material:** preview images and documents, open group PDFs directly in Library Study Reader, edit and manage files, and return to the related conversation.
+- **Shared material:** preview images and documents, open group PDFs directly in Library Aexus Study, edit and manage files, and return to the related conversation.
 
-External Workers such as Dot and Grok plus **Codex, Claude Agent, Cline, Pi, OpenCode, Kilo Code, DeepSeek Harness, and Google Antigravity** can be created right inside Message (under `~/Aexus-bot-workspaces/<employee>` or a registered Cloud Host directory). Desktop, browser, and CLI share the same Core operations. [Native Bot integration](docs/BOT_WORKERS.md) · [The Message workspace](docs/MESSAGE_EXPERIENCE.md) · [Explore engine capabilities](ENGINE_CAPABILITIES.md).
+External Workers such as Dot and Grok plus **Codex, Claude Agent, Cline, Pi, OpenCode, Kilo Code, DeepSeek Harness, and Google Antigravity** can be created right inside Bots (under `~/Aexus-bot-workspaces/<employee>` or a registered Cloud Host directory). Desktop, browser, and CLI share the same Core operations. [Native Bot integration](docs/BOT_WORKERS.md) · [The Bots workspace](docs/MESSAGE_EXPERIENCE.md) · [Explore engine capabilities](ENGINE_CAPABILITIES.md).
 
 ### Mission · Keep important work moving
 
@@ -73,8 +73,8 @@ Bind workspaces to local directories or registered cloud hosts. Members use thei
 
 | Built-in Surface / Interface | What it brings |
 | --- | --- |
-| **Library** (built-in) | Unified 7-domain storage analytics, file explorer, cross-domain Super Search, Study Reader mindmaps/FSRS, and Cloud Hosts SFTP/SSH. |
-| **Mission Workflow Notebook** (built-in) | Notion-grade pages, 10-layout databases, `/workflow` automation blocks, and Agent/Schedule orchestration. |
+| **Library** (built-in) | Unified 7-domain storage analytics, file explorer, cross-domain Super Search, Aexus Study mindmaps/FSRS, and Cloud Hosts SFTP/SSH. |
+| **Mission Workflow Notebook** (built-in) | Multi-column block pages, 10-layout structured databases, `/workflow` automation blocks, and Agent/Schedule orchestration. |
 | **External Plugins (`plugin.*`)** | Optional third-party CLI-first packages via `examples/plugin-starter`. |
 
 Grant members read, modify, or create access to specific content. Desktop, browser, CLI / API, and native member tools share one Core, so the same work can continue through different interfaces.
@@ -85,9 +85,9 @@ Information collection and server storage are maintained in the separate [xhs_pu
 
 1. Start the desktop application or connect to your Core Web backend.
 2. Choose an engine in Settings, then configure and authenticate your models.
-3. Create members in **Message** and optionally register remote SSH hosts in **Library -> Cloud Hosts**.
-4. Connect information sources, import documents into Study Reader, or ask a specific question.
-5. Organize files in **Library**, collaborate in **Message**, and arrange ongoing deliveries through **Mission**.
+3. Create members in **Bots** and optionally register remote SSH hosts in **Library -> Cloud Hosts**.
+4. Connect information sources, import documents into Aexus Study, or ask a specific question.
+5. Organize files in **Library**, collaborate in **Bots**, and arrange ongoing deliveries through **Mission**.
 
 [Explore deployment options](docs/DEPLOYMENT.md): macOS / Windows desktop, or Linux Core / Web with a browser.
 

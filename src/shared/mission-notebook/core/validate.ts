@@ -16,6 +16,8 @@ import { validateOverviewConfig } from './overview.ts';
 import { validateAppearance, validatePageColor } from './appearance.ts';
 import { validateIcon, validateCustomEmojis } from './icons.ts';
 
+const domainValidatedPages = new WeakSet<Page>();
+
 export function validateDomain(workspace: Workspace, previous?: Workspace | null) {
   const previousPages = new Map(previous?.pages.map(page => [page.id, page]));
   const pageIndex = new Map(workspace.pages.map(page => [page.id, page]));
@@ -31,7 +33,7 @@ export function validateDomain(workspace: Workspace, previous?: Workspace | null
     typeof workspace.settings.desktopNotifications !== 'boolean'
   )
     throw new CommandError('INVALID_SETTINGS', 'desktopNotifications 需要布尔值');
-  validateRelationships(workspace);
+  validateRelationships(workspace, previous);
   validateSyncedSources(workspace);
   if (workspace.scheduler) {
     const state = workspace.scheduler;
@@ -68,13 +70,33 @@ export function validateDomain(workspace: Workspace, previous?: Workspace | null
     throw new CommandError('INVALID_THEME', '主题无效');
   const scheduleIds = new Set<string>();
   for (const page of workspace.pages) {
+    const prevPage = previousPages.get(page.id);
+    const parent = pageIndex.get(page.parentId || '');
+    const prevParent = prevPage ? previousPages.get(prevPage.parentId || '') : undefined;
+    if (page === prevPage && domainValidatedPages.has(page)) {
+      if (page.repeat) {
+        if (scheduleIds.has(page.repeat.id)) throw new CommandError('DUPLICATE_SCHEDULE_ID', '循环和提醒的 ID 不得重复');
+        scheduleIds.add(page.repeat.id);
+      }
+      if (page.reminders) {
+        for (const reminder of page.reminders) {
+          if (scheduleIds.has(reminder.id)) throw new CommandError('DUPLICATE_SCHEDULE_ID', '循环和提醒的 ID 不得重复');
+          scheduleIds.add(reminder.id);
+        }
+      }
+      if (parent?.database?.columns !== prevParent?.database?.columns) {
+        for (const column of parent?.database?.columns || [])
+          if (column.type === 'date') validateDateValue(page.values[column.id]);
+      }
+      continue;
+    }
     validateIcon(page.icon);
     validatePageColor(page.color);
     validatePageColor(page.textColor, 'textColor');
     validateAppearance(page.appearance, 'page');
     // Unchanged immutable block trees were validated on the preceding commit.
     // Metadata edits must not walk every paragraph in a large notebook.
-    if (page.blocks !== previousPages.get(page.id)?.blocks) {
+    if (page.blocks !== prevPage?.blocks) {
     const blocks = flattenBlocks(page.blocks);
     for (const { block } of blocks) {
       if (block.type === 'callout' && block.props?.emoji !== undefined) validateIcon(block.props.emoji);
@@ -99,7 +121,6 @@ export function validateDomain(workspace: Workspace, previous?: Workspace | null
       if (scheduleIds.has(id)) throw new CommandError('DUPLICATE_SCHEDULE_ID', '循环和提醒的 ID 不得重复');
       scheduleIds.add(id);
     }
-    const parent = pageIndex.get(page.parentId || '');
     for (const column of parent?.database?.columns || [])
       if (column.type === 'date') validateDateValue(page.values[column.id]);
     if (
@@ -119,16 +140,18 @@ export function validateDomain(workspace: Workspace, previous?: Workspace | null
     )
       throw new CommandError('INVALID_COMMENTS', '评论数据无效');
     validateSpaceFields(page);
-    if (!page.database) continue;
-    const columns = page.database.columns;
-    if (!Array.isArray(columns) || new Set(columns.map((column) => column.id)).size !== columns.length)
-      throw new CommandError('INVALID_PROPERTIES', '属性定义需要数组且 ID 不得重复');
-    for (const rule of page.database.automations || []) validateAutomation(rule);
-    for (const column of columns) {
-      if (column.button) validateActions(column.button.actions);
-      validateProperty(column);
+    if (page.database) {
+      const columns = page.database.columns;
+      if (!Array.isArray(columns) || new Set(columns.map((column) => column.id)).size !== columns.length)
+        throw new CommandError('INVALID_PROPERTIES', '属性定义需要数组且 ID 不得重复');
+      for (const rule of page.database.automations || []) validateAutomation(rule);
+      for (const column of columns) {
+        if (column.button) validateActions(column.button.actions);
+        validateProperty(column);
+      }
+      for (const view of page.database.views || []) validateView(view);
     }
-    for (const view of page.database.views || []) validateView(view);
+    domainValidatedPages.add(page);
   }
   const roots = new Set(workspace.pages.filter((page) => page.space).map((page) => page.id));
   const sessions = new Map<string, string>();

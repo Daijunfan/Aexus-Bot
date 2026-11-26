@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { interfaceLanguage, useI18n } from '../../i18n';
 import { File, Link2, Upload, ArrowUp, ArrowDown, Download, Trash2, Pencil } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { Popover, IconButton } from '../ui';
 import { saveAsset } from '../../../../shared/mission-notebook/content/assets';
 import type { FileValue } from '../../../../shared/mission-notebook/types';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+
 export function FilesPicker({
   value,
   onChange,
@@ -17,6 +21,7 @@ export function FilesPicker({
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  useI18n();
   const { notify } = useWorkspace();
   const files = Array.isArray(value) ? (value as FileValue[]) : [];
   const latest = useRef(files);
@@ -49,7 +54,7 @@ export function FilesPicker({
         });
       if (mounted.current) onChange([...latest.current, ...added]);
     } catch (error) {
-      notify(`附件添加失败：${String(error)}`);
+      notify(mt(`Failed to add attachment: ${String(error)}`, `附件添加失败：${String(error)}`));
     } finally {
       setBusy(false);
       onBusyChange?.(false);
@@ -97,7 +102,7 @@ export function FilesPicker({
             </span>
           ))
         ) : (
-          <span className="property-empty">{busy ? '正在保存…' : '添加文件或图片…'}</span>
+          <span className="property-empty">{busy ? mt('Saving…', '正在保存…') : mt('Add files or images…', '添加文件或图片…')}</span>
         )}
       </button>
       <input
@@ -105,7 +110,7 @@ export function FilesPicker({
         hidden
         type="file"
         multiple
-        aria-label={`${label}上传文件`}
+        aria-label={mt(`Upload files for ${label}`, `${label}上传文件`)}
         onChange={(event) => {
           if (event.target.files) void upload(event.target.files);
           event.target.value = '';
@@ -115,10 +120,10 @@ export function FilesPicker({
         <Popover {...picker} width={420} className="files-picker" onClose={() => setPicker(null)}>
           <div className="files-toolbar">
             <button type="button" disabled={busy} onClick={() => input.current?.click()}>
-              <Upload size={14} /> 上传文件
+              <Upload size={14} /> {mt('Upload file', '上传文件')}
             </button>
             <button type="button" onClick={() => setLink(!link)}>
-              <Link2 size={14} /> 添加链接
+              <Link2 size={14} /> {mt('Add link', '添加链接')}
             </button>
           </div>
           {link && (
@@ -127,11 +132,18 @@ export function FilesPicker({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!/^https?:\/\//i.test(url)) return;
+                let name = url;
+                try {
+                  const parsed = new URL(url);
+                  name = decodeURIComponent(parsed.pathname.split('/').pop() || parsed.hostname);
+                } catch {
+                  // Keep the raw URL as the label when it cannot be parsed.
+                }
                 onChange([
                   ...files,
                   {
                     id: crypto.randomUUID(),
-                    name: decodeURIComponent(new URL(url).pathname.split('/').pop() || new URL(url).hostname),
+                    name,
                     url,
                   },
                 ]);
@@ -140,13 +152,13 @@ export function FilesPicker({
               }}
             >
               <input
-                aria-label="附件链接"
+                aria-label={mt('Attachment link', '附件链接')}
                 type="url"
                 placeholder="https://…"
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
               />
-              <button type="submit">添加</button>
+              <button type="submit">{mt('Add', '添加')}</button>
             </form>
           )}
           {files.map((file, index) => (
@@ -169,7 +181,7 @@ export function FilesPicker({
                 onChange(next);
               }}
             >
-              <button type="button" className="file-preview" title="打开文件" onClick={() => open(file)}>
+              <button type="button" className="file-preview" title={mt('Open file', '打开文件')} onClick={() => open(file)}>
                 {file.mimeType?.startsWith('image/') ? (
                   <img src={file.url} alt={file.name} />
                 ) : (
@@ -177,7 +189,7 @@ export function FilesPicker({
                 )}
               </button>
               <input
-                aria-label={`文件名称 ${index + 1}`}
+                aria-label={mt(`File name ${index + 1}`, `文件名称 ${index + 1}`)}
                 value={file.name}
                 onChange={(event) =>
                   onChange(
@@ -185,18 +197,18 @@ export function FilesPicker({
                   )
                 }
               />
-              <IconButton label="上移文件" disabled={!index} onClick={() => move(file.id, -1)}>
+              <IconButton label={mt('Move file up', '上移文件')} disabled={!index} onClick={() => move(file.id, -1)}>
                 <ArrowUp size={13} />
               </IconButton>
               <IconButton
-                label="下移文件"
+                label={mt('Move file down', '下移文件')}
                 disabled={index === files.length - 1}
                 onClick={() => move(file.id, 1)}
               >
                 <ArrowDown size={13} />
               </IconButton>
               <IconButton
-                label="下载文件"
+                label={mt('Download file', '下载文件')}
                 onClick={() => {
                   if (window.native && file.url.startsWith('asset:'))
                     void window.native
@@ -208,7 +220,7 @@ export function FilesPicker({
                 <Download size={13} />
               </IconButton>
               <IconButton
-                label="移除文件"
+                label={mt('Remove file', '移除文件')}
                 onClick={() => onChange(files.filter((item) => item.id !== file.id))}
               >
                 <Trash2 size={13} />
@@ -224,7 +236,7 @@ export function FilesPicker({
                 void upload(event.dataTransfer.files);
               }}
             >
-              拖入文件，或点击上方上传
+              {mt('Drop files here, or use Upload above', '拖入文件，或点击上方上传')}
             </div>
           )}
         </Popover>

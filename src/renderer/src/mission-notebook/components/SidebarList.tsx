@@ -15,37 +15,57 @@ export function SidebarList({
   children: (index: number) => ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const rowHeightRef = useRef(31);
+  const frame = useRef<number | null>(null);
   const [rowHeight, setRowHeight] = useState(31);
   const [range, setRange] = useState({ start: 0, end: 40 });
-  const virtual = count > 250;
-  const measure = () => {
+  const virtual = count > 100;
+  // Scrolling reuses the cached row height; CSS is only read on mount and resize.
+  const applyRange = (height: number) => {
     const element = list.current;
     const scroll = element?.closest<HTMLElement>('.sidebar-scroll');
     if (!element || !scroll) return;
-    const height = Number.parseFloat(getComputedStyle(scroll).getPropertyValue('--sidebar-row-height')) || 31;
-    if (height !== rowHeight) setRowHeight(height);
     const top = scroll.getBoundingClientRect().top - element.getBoundingClientRect().top;
     const start = Math.max(0, Math.min(count, Math.floor(top / height) - overscan));
     const end = Math.max(start, Math.min(count, Math.ceil((top + scroll.clientHeight) / height) + overscan));
     setRange((previous) => (previous.start === start && previous.end === end ? previous : { start, end }));
   };
+  const readRowHeight = (scroll: HTMLElement) => {
+    const height = Number.parseFloat(getComputedStyle(scroll).getPropertyValue('--sidebar-row-height')) || 31;
+    if (height !== rowHeightRef.current) {
+      rowHeightRef.current = height;
+      setRowHeight(height);
+    }
+    return height;
+  };
   useLayoutEffect(() => {
     if (!virtual) return;
-    const scroll = list.current!.closest<HTMLElement>('.sidebar-scroll')!;
-    measure();
-    scroll.addEventListener('scroll', measure, { passive: true });
-    const observer = new ResizeObserver(measure);
-    observer.observe(scroll);
-    observer.observe(list.current!);
-    return () => {
-      scroll.removeEventListener('scroll', measure);
-      observer.disconnect();
+    const element = list.current;
+    const scroll = element?.closest<HTMLElement>('.sidebar-scroll');
+    if (!element || !scroll) return;
+    applyRange(readRowHeight(scroll));
+    const onScroll = () => {
+      if (frame.current !== null) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        applyRange(rowHeightRef.current);
+      });
     };
-  }, [count, virtual, rowHeight]);
-  // A sibling section can collapse without resizing either observed element.
-  useLayoutEffect(() => {
-    if (virtual) measure();
-  });
+    const observer = new ResizeObserver(() => {
+      applyRange(readRowHeight(scroll));
+    });
+    scroll.addEventListener('scroll', onScroll, { passive: true });
+    observer.observe(scroll);
+    observer.observe(element);
+    return () => {
+      scroll.removeEventListener('scroll', onScroll);
+      observer.disconnect();
+      if (frame.current !== null) {
+        cancelAnimationFrame(frame.current);
+        frame.current = null;
+      }
+    };
+  }, [count, virtual]);
   const start = virtual ? Math.min(range.start, count) : 0;
   const end = virtual ? Math.min(range.end, count) : count;
   return (
@@ -89,7 +109,7 @@ export function SidebarList({
           if (top < scroll.scrollTop) scroll.scrollTop = top;
           else if (top + rowHeight > scroll.scrollTop + scroll.clientHeight)
             scroll.scrollTop = top + rowHeight - scroll.clientHeight;
-          measure();
+          applyRange(rowHeightRef.current);
           requestAnimationFrame(focus);
         } else focus();
       }}

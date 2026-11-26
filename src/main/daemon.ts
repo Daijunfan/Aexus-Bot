@@ -11,9 +11,9 @@ async function shutdown(){
 async function main(){
   stopRuntime=startRuntime()
   console.log(`Aexus Bot CLI service: ${SOCKET_PATH}`)
-  if(process.env.AGENTS_COMPANY_WEB==='1'){
+  if(process.env.AEXUS_BOT_WEB==='1'){
     const {startWebServer}=await import('./web/server')
-    web=await startWebServer({host:process.env.AGENTS_COMPANY_WEB_HOST,port:process.env.AGENTS_COMPANY_WEB_PORT===undefined?undefined:Number(process.env.AGENTS_COMPANY_WEB_PORT),publicUrl:process.env.AGENTS_COMPANY_WEB_PUBLIC_URL,allowInsecure:process.env.AGENTS_COMPANY_WEB_ALLOW_INSECURE==='1'})
+    web=await startWebServer({host:process.env.AEXUS_BOT_WEB_HOST,port:process.env.AEXUS_BOT_WEB_PORT===undefined?undefined:Number(process.env.AEXUS_BOT_WEB_PORT),publicUrl:process.env.AEXUS_BOT_WEB_PUBLIC_URL,allowInsecure:process.env.AEXUS_BOT_WEB_ALLOW_INSECURE==='1'})
     console.log(`Aexus Bot Web: ${web.url}\nAccess token: run \`agents web token\` locally on the Core host.`)
   }
 }
@@ -21,5 +21,5 @@ const requestShutdown=()=>{void shutdown().then(()=>process.exit(0),error=>{cons
 for(const signal of ['SIGINT','SIGTERM'] as const)process.once(signal,requestShutdown)
 // Node's kill(SIGTERM) is a hard termination on Windows. A supervising parent
 // can request the same orderly cleanup over its private inherited IPC channel.
-if(process.send)process.on('message',message=>{if(message&&typeof message==='object'&&(message as {type?:string}).type==='agents-company:shutdown')requestShutdown()})
+if(process.send)process.on('message',message=>{if(message&&typeof message==='object'&&(message as {type?:string}).type==='aexus-bot:shutdown')requestShutdown()})
 void main().catch(async error=>{console.error((error as Error).message);await shutdown();process.exitCode=1})

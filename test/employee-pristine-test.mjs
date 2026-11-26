@@ -13,7 +13,7 @@ try{
  await seedLegacyWorkTeam(f,'Work','mininotion')
  const worker=await create('Clean Worker','Work'),buildWorker=await create('Build Worker','Build')
  let commonInstructions
- for(const [employee,profile] of [[worker,'agents-company-work'],[buildWorker,'agents-company-readonly']]){
+ for(const [employee,profile] of [[worker,'aexus-bot-work'],[buildWorker,'aexus-bot-readonly']]){
   assert.equal((await f.status(employee.id)).initialization.status,'ready')
   assert.equal(employee.permissionMode,'default')
   assert.ok(fs.existsSync(path.join(control,employee.id+'-initializing.json')))
@@ -28,7 +28,7 @@ try{
   const work=read(employee,'work'),launch=read(employee,'thread-start')
   assert.equal(work.thread,initial.thread,'work resumes the initialized native identity')
   assert.equal(launch.permissions,profile);assert.equal(launch.sandbox,null)
-  assert.match(launch.developerInstructions,/agents_company_documentation/)
+  assert.match(launch.developerInstructions,/aexus_bot_documentation/)
   if(commonInstructions===undefined)commonInstructions=launch.developerInstructions
   else assert.equal(launch.developerInstructions,commonInstructions,'Build and Work share the same router prompt')
   assert.ok(work.text.startsWith('[Aexus message source]\n'));assert.ok(!work.text.includes('[Aexus context update]'));assert.ok(work.text.includes('"view":"Team"'));assert.ok(work.text.endsWith('Read the current directory.'));assert.ok(!work.text.includes('[Aexus initialization]'))
@@ -41,7 +41,7 @@ try{
  assert.equal(read(manager,'thread-start').developerInstructions,commonInstructions)
  assert.deepEqual((await cli('session','transcript','--employee',manager.id)).items,[])
  await f.stop()
- const stateFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),legacy=JSON.parse(fs.readFileSync(stateFile,'utf8'))
+ const stateFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),legacy=JSON.parse(fs.readFileSync(stateFile,'utf8'))
  legacy.fullAccessDefaultApplied=false;legacy.sessions.find(card=>card.id===worker.id).permissionMode='acceptEdits'
  fs.writeFileSync(stateFile,JSON.stringify(legacy));await f.start()
  assert.equal((await cli('session','list')).sessions.find(card=>card.id===worker.id).permissionMode,'acceptEdits')

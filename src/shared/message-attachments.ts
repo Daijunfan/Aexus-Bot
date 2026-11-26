@@ -1,3 +1,4 @@
+import {formatAttachmentBytes} from './format/bytes'
 export type MessageAttachment={path:string;name:string;bytes:number;mimeType:string;kind:'image'|'file'}
 export function attachmentPaths(value:unknown):string[]{
   if(value===undefined)return []
@@ -13,4 +14,4 @@ export function attachmentInfo(path:string,info:{exists?:boolean;directory?:bool
   const name=path.split(/[\\/]/).at(-1)!
   return {path,name,bytes:info.bytes!,kind,mimeType:mimeType??fileMime(name)}
 }
-export function attachmentSize(bytes:number){if(bytes<1024)return bytes+' B';if(bytes<1024*1024)return (bytes/1024).toFixed(bytes<10240?1:0)+' KB';if(bytes<1024*1024*1024)return (bytes/1024/1024).toFixed(1)+' MB';return (bytes/1024/1024/1024).toFixed(2)+' GB'}
+export const attachmentSize=formatAttachmentBytes

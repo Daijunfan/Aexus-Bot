@@ -6,7 +6,7 @@ import { APP_HOME } from '../../shared/protocol'
 import type { PluginDescriptor, PluginManifest } from '../../shared/plugins'
 
 const descriptorCache=new Map<string,{manifestVersion:string;entries:{relative:string;canonical:string;version:string}[];plugin:PluginDescriptor}>()
-export const PLUGIN_MANIFEST='agents-company.plugin.json'
+export const PLUGIN_MANIFEST='aexus-bot.plugin.json'
 export function pluginFile(directory:string,relative:string):string {
   if(!relative||path.isAbsolute(relative))throw new Error('Plugin paths must be relative')
   const root=fs.realpathSync(directory),file=fs.realpathSync(path.resolve(root,relative))
@@ -27,7 +27,7 @@ export function readPlugin(directory:string):PluginDescriptor {
   const schema=JSON.parse(readSourceText(pluginFile(directory,manifest.schema)))
   if(schema.schemaVersion!==1||schema.pluginId!==manifest.id||schema.version!==manifest.version||!Array.isArray(schema.commands)||!schema.commands.length||schema.commands.some((c:any)=>(c.agentAccess!==undefined&&!['workspace','operator'].includes(c.agentAccess))||typeof c.method!=='string'||!c.method.trim()||typeof c.description!=='string'||!c.description.trim())||new Set(schema.commands.map((c:any)=>c.method)).size!==schema.commands.length)throw new Error('Invalid plugin command schema: every plugin must declare its CLI API')
   const docs=readSourceText(pluginFile(directory,manifest.documentation))
-  if(!docs.startsWith('---\n')||!/^schema: agents-company\.cli\/v1$/m.test(docs)||!docs.includes(`plugin: ${manifest.id}\n`))throw new Error('Plugin documentation must declare agents-company.cli/v1 and its plugin ID')
+  if(!docs.startsWith('---\n')||!/^schema: aexus-bot\.cli\/v1$/m.test(docs)||!docs.includes(`plugin: ${manifest.id}\n`))throw new Error('Plugin documentation must declare aexus-bot.cli/v1 and its plugin ID')
   for(const heading of ['## Purpose','## Workspace','## Quick start','## Commands','## Files','## Errors','## Compatibility'])if(!docs.split('\n').includes(heading))throw new Error(`Plugin documentation missing ${heading}`)
   const plugin={...manifest,directory},entries=(['runtime','renderer','cli','documentation','schema'] as const).map(key=>{const relative=manifest[key],canonical=pluginFile(directory,relative);return {relative,canonical,version:fileVersion(canonical)}})
   descriptorCache.delete(directory);descriptorCache.set(directory,{manifestVersion,entries,plugin})
@@ -36,8 +36,8 @@ export function readPlugin(directory:string):PluginDescriptor {
 }
 export function pluginDirectories():string[] {
   const resources=process.resourcesPath
-  const builtin=process.env.AGENTS_COMPANY_BUILTIN_PLUGINS || (resources&&fs.existsSync(path.join(resources,'plugins'))?path.join(resources,'plugins'):path.join(applicationRoot(),'build/plugins'))
-  return [builtin,path.join(APP_HOME,'plugins'),...(process.env.AGENTS_COMPANY_PLUGIN_DIRS||'').split(path.delimiter).filter(Boolean)]
+  const builtin=process.env.AEXUS_BOT_BUILTIN_PLUGINS || (resources&&fs.existsSync(path.join(resources,'plugins'))?path.join(resources,'plugins'):path.join(applicationRoot(),'build/plugins'))
+  return [builtin,path.join(APP_HOME,'plugins'),...(process.env.AEXUS_BOT_PLUGIN_DIRS||'').split(path.delimiter).filter(Boolean)]
 }
 export function listPlugins():PluginDescriptor[] {
   const found=new Map<string,PluginDescriptor>()

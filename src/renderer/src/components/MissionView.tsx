@@ -1,241 +1,162 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import '../mission-notebook/mission-native.css';
 import type { Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
-import { api } from '../api';
-import { onPluginFlush } from '../plugins';
-
-const ALLOWED_HOST_COMMANDS = new Set([
-  'notebook.resources',
-  'notebook.access',
-  'notebook.status',
-  'session.list',
-  'session.status',
-  'engine.models',
-  'system.info',
-  'settings.get',
-  'view.open',
-  'view.select',
-  'schedule.list',
-  'schedule.get',
-  'schedule.create',
-  'schedule.update',
-  'schedule.pause',
-  'schedule.resume',
-  'schedule.run',
-  'schedule.cancel',
-  'schedule.trigger',
-  'schedule.delete',
-  'schedule.history',
-  'schedule.preview',
-  'mission.list',
-  'mission.get',
-  'mission.create',
-  'mission.update',
-  'mission.complete',
-  'mission.fail',
-  'mission.reopen',
-  'mission.remind',
-  'mission.archive',
-  'mission.delete',
-  'mission.summary',
-  'plan.query',
-  'channel.list',
-  'chat.list',
-  'monitor.list',
-]);
+import MissionNotebookApp, { ErrorBoundary } from '../mission-notebook/App';
+import { contentColorStyle } from '../mission-notebook/appearance';
+import { preloadNativePage } from '../mission-notebook/components/loadContent';
+import { ensureNativeMissionAdapter } from '../mission-notebook/hostAdapter';
+import { WorkspaceProvider } from '../mission-notebook/store';
+import { MISSION_TARGET_BLOCK_KEY, MISSION_TARGET_JUMP_EVENT, MISSION_TARGET_JUMP_KEY } from '../chat/MessageVisualCard';
+import { useI18n } from '../i18n';
 
 const DARK_THEMES = new Set(['black', 'space', 'midnight', 'sage']);
-const FORWARDED_HOST_EVENTS = new Set([
-  'schedule:changed',
-  'schedule:run',
-  'mission:changed',
-  'store:changed',
-  'access:changed',
-  'channel:changed',
-  'chat:changed',
-  'monitor:changed',
-  'client:connected',
-]);
 
-export function MissionView({
-  store,
-  view: _view,
-  act: _act,
-}: {
+type MissionViewProps = {
   store: Store;
   view: ViewState;
   act: (command: string, args?: Record<string, unknown>) => Promise<any>;
-}) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
-  const readyRef = useRef(false);
-  const flushWaiters = useRef(new Map<string, (err?: string) => void>());
+  active?: boolean;
+};
+
+const MissionViewInner = memo(function MissionViewInner({
+  store,
+  view,
+  act: _act,
+  active = true,
+  language,
+}: MissionViewProps & { language: string }) {
+  const adapter = useMemo(() => ensureNativeMissionAdapter(), []);
 
   const planAppearance = store.preferences?.viewAppearance?.plan;
-  const planThemeName = planAppearance?.theme ?? 'white';
+  const planThemeName = planAppearance?.theme ?? store.preferences?.theme ?? 'black';
   const isDark = DARK_THEMES.has(planThemeName);
+  const contentColors = useMemo(() => contentColorStyle(isDark ? 'dark' : 'light'), [isDark]);
 
-  const syncHostTheme = (themeName: string) => {
-    const target = frameRef.current?.contentWindow;
-    if (!target || !readyRef.current) return;
-    target.postMessage(
-      {
-        source: 'aexus-mission-host',
-        type: 'host-theme',
-        theme: DARK_THEMES.has(themeName) ? 'dark' : 'light',
-        hostTheme: themeName,
-      },
-      '*',
-    );
-  };
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const lastDispatchedJumpRef = useRef<{ cmd: string; at: number } | null>(null);
 
   useEffect(() => {
-    syncHostTheme(planThemeName);
-  }, [planThemeName, isDark]);
+    if (active) preloadNativePage();
+  }, [active]);
 
   useEffect(() => {
-    const postToFrame = (message: unknown) => {
-      const target = frameRef.current?.contentWindow;
-      if (target) target.postMessage(message, '*');
+    const dispatchPageJumpOnce = (pageId: string, blockId?: string | null) => {
+      const cleanBlock = typeof blockId === 'string' && blockId.trim() ? blockId.trim() : '';
+      const cmd = cleanBlock ? `open-page:${pageId}#${cleanBlock}` : `open-page:${pageId}`;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (
+        lastDispatchedJumpRef.current &&
+        lastDispatchedJumpRef.current.cmd === cmd &&
+        now - lastDispatchedJumpRef.current.at < 80
+      ) {
+        return;
+      }
+      lastDispatchedJumpRef.current = { cmd, at: now };
+      adapter.dispatchCommand(cmd);
     };
 
-    const onMessage = async (event: MessageEvent) => {
-      const frameWin = frameRef.current?.contentWindow;
-      if (!frameWin || event.source !== frameWin) return;
-      const data = event.data;
-      if (!data || data.source !== 'aexus-mission-notebook') return;
+    const flushPendingNavigation = () => {
+      if (!activeRef.current || !adapter.isReady()) return;
+      try {
+        const pendingPageId = sessionStorage.getItem(MISSION_TARGET_JUMP_KEY);
+        const pendingBlockId = sessionStorage.getItem(MISSION_TARGET_BLOCK_KEY);
+        if (pendingPageId) {
+          sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
+          sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+          dispatchPageJumpOnce(pendingPageId, pendingBlockId);
+        }
+        const pendingScheduleId = sessionStorage.getItem('aexus.missionTargetScheduleId');
+        if (pendingScheduleId) {
+          sessionStorage.removeItem('aexus.missionTargetScheduleId');
+          adapter.dispatchCommand(`open-schedule:${pendingScheduleId}`);
+        }
+        const pendingMissionId = sessionStorage.getItem('aexus.missionTargetMissionId');
+        if (pendingMissionId) {
+          sessionStorage.removeItem('aexus.missionTargetMissionId');
+          adapter.dispatchCommand(`open-mission:${pendingMissionId}`);
+        }
+      } catch {
+        /* Ignore storage errors. */
+      }
+    };
 
-      if (data.type === 'ready') {
-        readyRef.current = true;
-        postToFrame({
-          source: 'aexus-mission-host',
-          type: 'host-theme',
-          theme: DARK_THEMES.has(planThemeName) ? 'dark' : 'light',
-          hostTheme: planThemeName,
-        });
+    const onJumpEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ pageId?: string; blockId?: string }>).detail;
+      const pageId = typeof detail?.pageId === 'string' ? detail.pageId.trim() : '';
+      if (!pageId) return;
+      const blockId = typeof detail?.blockId === 'string' && detail.blockId.trim() ? detail.blockId.trim() : '';
+      if (!activeRef.current || !adapter.isReady()) {
         try {
-          const pendingPageId = sessionStorage.getItem('aexus.missionTargetPageId');
-          if (pendingPageId) {
-            sessionStorage.removeItem('aexus.missionTargetPageId');
-            postToFrame({ source: 'aexus-mission-host', type: 'navigate-page', pageId: pendingPageId });
+          sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, pageId);
+          if (blockId) {
+            sessionStorage.setItem(MISSION_TARGET_BLOCK_KEY, blockId);
+          } else {
+            sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
           }
         } catch {
           /* Ignore storage errors. */
         }
         return;
       }
-      if (data.type === 'external' && typeof data.url === 'string') {
-        void api.call('external.open', { url: data.url }).catch(() => {});
-        return;
+      try {
+        sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
+        sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+      } catch {
+        /* Ignore storage errors. */
       }
-      if (data.type === 'flushed' && typeof data.id === 'string') {
-        const done = flushWaiters.current.get(data.id);
-        if (done) {
-          flushWaiters.current.delete(data.id);
-          done(data.error ? String(data.error) : undefined);
-        }
-        return;
-      }
-      if (data.type === 'rpc' && typeof data.id === 'string' && typeof data.method === 'string') {
-        try {
-          const response = await api.call('notebook.call', {
-            method: data.method,
-            params: data.params ?? {},
-            stateMode: data.stateMode ?? 'delta',
-            includeEnvelope: true,
-          });
-          postToFrame({ source: 'aexus-mission-host', type: 'rpc-reply', id: data.id, response });
-        } catch (error) {
-          postToFrame({
-            source: 'aexus-mission-host',
-            type: 'rpc-reply',
-            id: data.id,
-            code: (error as { code?: string })?.code,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return;
-      }
-      if (data.type === 'host' && typeof data.id === 'string' && typeof data.command === 'string') {
-        if (!ALLOWED_HOST_COMMANDS.has(data.command)) {
-          postToFrame({
-            source: 'aexus-mission-host',
-            type: 'host-reply',
-            id: data.id,
-            error: `Blocked host command: ${data.command}`,
-          });
-          return;
-        }
-        try {
-          const result = await api.call(data.command, data.args ?? {});
-          postToFrame({ source: 'aexus-mission-host', type: 'host-reply', id: data.id, result });
-        } catch (error) {
-          postToFrame({
-            source: 'aexus-mission-host',
-            type: 'host-reply',
-            id: data.id,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
+      dispatchPageJumpOnce(pageId, blockId || undefined);
     };
 
-    window.addEventListener('message', onMessage);
-    const offEvents = api.onEvent((event) => {
-      if (!readyRef.current) return;
-      if (event.channel === 'notebook:changed') {
-        postToFrame({ source: 'aexus-mission-host', type: 'event', payload: event.payload });
-      } else if (FORWARDED_HOST_EVENTS.has(event.channel)) {
-        postToFrame({
-          source: 'aexus-mission-host',
-          type: 'host-event',
-          channel: event.channel,
-          payload: event.payload,
-        });
-      }
-    });
-    const offFlush = onPluginFlush(async () => {
-      if (!readyRef.current || !frameRef.current?.contentWindow) return;
-      const id = crypto.randomUUID();
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          flushWaiters.current.delete(id);
-          resolve();
-        }, 4000);
-        flushWaiters.current.set(id, (error) => {
-          window.clearTimeout(timer);
-          if (error) reject(new Error(error));
-          else resolve();
-        });
-        postToFrame({ source: 'aexus-mission-host', type: 'flush', id });
-      });
-    });
-
+    const offReady = adapter.onReady(flushPendingNavigation);
+    window.addEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
+    if (active && adapter.isReady()) {
+      flushPendingNavigation();
+    }
     return () => {
-      const wasReady = readyRef.current;
-      window.removeEventListener('message', onMessage);
-      offEvents();
-      offFlush();
-      for (const resolve of flushWaiters.current.values()) resolve();
-      flushWaiters.current.clear();
-      readyRef.current = false;
-      if (wasReady) {
-        void api
-          .call('notebook.call', {
-            method: 'ui.register',
-            params: { ready: false },
-            includeEnvelope: true,
-          })
-          .catch(() => {});
-      }
+      offReady();
+      window.removeEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
     };
-  }, [planThemeName]);
+  }, [active, adapter, view.revision]);
 
-  const src = `./mission-notebook.html?mode=${api.mode === 'web' ? 'web' : 'desktop'}`;
   return (
-    <section className="mission-workspace mission-notebook-mode" aria-label="Mission Notebook">
-      <div className="mission-notebook-host">
-        <iframe ref={frameRef} className="mission-notebook-frame" title="Mission Notebook" src={src} />
-      </div>
+    <section
+      className="mission-workspace mission-notebook-mode"
+      data-tone={isDark ? 'dark' : 'light'}
+      data-view-frozen={!active ? 'true' : undefined}
+      /* Keep-alive compositor freeze (avoids contentVisibility: 'hidden' DisplayLock layout teardown on switch) */
+      style={!active ? { ...contentColors, contain: 'layout style paint' } : contentColors}
+      aria-label={language === 'zh-CN' ? 'Mission 笔记本' : 'Mission Notebook'}
+      hidden={!active}
+      inert={!active}
+    >
+      <ErrorBoundary>
+        <WorkspaceProvider>
+          <MissionNotebookApp embeddedHost active={active} hostTone={isDark ? 'dark' : 'light'} />
+        </WorkspaceProvider>
+      </ErrorBoundary>
+      <div id="aexus-mission-portal" />
     </section>
   );
-}
+}, (prev, next) => {
+  if (!prev.active && !next.active) return true;
+  return (
+    prev.active === next.active &&
+    prev.language === next.language &&
+    prev.view === next.view &&
+    prev.act === next.act &&
+    prev.store.preferences?.language === next.store.preferences?.language &&
+    prev.store.preferences?.theme === next.store.preferences?.theme &&
+    prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
+    prev.store.preferences?.viewAppearance?.plan?.theme ===
+      next.store.preferences?.viewAppearance?.plan?.theme &&
+    prev.store.preferences?.viewAppearance?.plan?.themeColor ===
+      next.store.preferences?.viewAppearance?.plan?.themeColor
+  );
+});
+
+export const MissionView = memo(function MissionView(props: MissionViewProps) {
+  const { language } = useI18n();
+  return <MissionViewInner {...props} language={language} />;
+});

@@ -6,16 +6,16 @@ import crypto from 'node:crypto'
 import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
-if(process.env.AGENTS_COMPANY_LIVE_TRANSFER!=='1')throw Error('Set AGENTS_COMPANY_LIVE_TRANSFER=1 to run authorized live SSH tests')
+if(process.env.AEXUS_BOT_LIVE_TRANSFER!=='1')throw Error('Set AEXUS_BOT_LIVE_TRANSFER=1 to run authorized live SSH tests')
 const run=promisify(execFile),root=path.resolve(import.meta.dirname,'..'),id=crypto.randomUUID(),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-transfer-live-')))
-const linuxDir='/home/djf/.ac-transfer-'+id,windowsDir=String.raw`C:\Users\lab\AgentsCompany\.ac-transfer-${id}`
-const hosts=JSON.parse(fs.readFileSync(path.join(os.homedir(),'AgentsCompany/cloud-hosts/hosts.json'),'utf8')),win=hosts.find(x=>x.name==='Windows-target2')
+const linuxDir='/home/djf/.ac-transfer-'+id,windowsDir=String.raw`C:\Users\lab\AexusBot\.ac-transfer-${id}`
+const hosts=JSON.parse(fs.readFileSync(path.join(os.homedir(),'AexusBot/cloud-hosts/hosts.json'),'utf8')),win=hosts.find(x=>x.name==='Windows-target2')
 assert.ok(win?.identityFile&&win.knownHosts)
 const linuxSSH=['-o','BatchMode=yes','-o','ConnectTimeout=10',process.env.AGENTS_LIVE_LINUX_HOST]
 const windowsSSH=['-o','BatchMode=yes','-o','ConnectTimeout=10','-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','UserKnownHostsFile='+win.knownHosts,'-i',win.identityFile,'-J',win.jump,'-p',String(win.port),win.host]
 const q=s=>"'"+s.replaceAll("'","'\\''")+"'"
 const shell=async(args,command)=>run('ssh',[...args,command],{timeout:60000,maxBuffer:1024*1024})
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_SHARED_DIR:path.join(temp,'shared'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_SHARED_DIR:path.join(temp,'shared'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
 let proc,ended
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:60000})).stdout);assert.ok(r.ok,r.error);return r.data}
 const until=async f=>{for(let n=0;n<600;n++){const x=await f();if(x)return x;await new Promise(r=>setTimeout(r,100))}throw Error('Timed out')}

@@ -6,9 +6,8 @@ import {groupContentAnnotations,validateGroupDraftScope} from './group-collabora
 import {requireConversation} from './conversation-policy'
 import {botGroup} from './bot-workers'
 import {isAppAdministrator} from './application-authority'
-import {all as channelRows,canonicalChannelId} from './channel-store'
+import {all as channelRows,canonicalChannelId,revision as channelRevision} from './channel-store'
 import {saveChannelContent,saveChannelMessageContent,ensureChannelContent,loadChannelPost,loadChannelMessage} from './channel-content'
-import {requireSavedChannelEntry} from './channel-content-policy'
 import {socialElements,socialIdentity,categoryRule} from './message-categories'
 import {conversationCategories,inCategory,matchesConversationType,matchesConversationQuery,uniqueConversations,CONVERSATION_TYPES,type CategoryEntry,type ConversationType} from '../shared/message-categories'
 import {resolveAvatar} from '../shared/avatars'
@@ -26,7 +25,7 @@ import {EMPTY_MESSENGER,MESSAGE_REACTIONS,conversationKey,workDraftKey,groupDraf
 import {messageTime} from '../shared/messages'
 import {mergeOrder,sameOrder,orderScope,validOrder,pinnedFirst} from '../shared/messenger-order'
 import {messageSourceView} from '../shared/message-source'
-import {atomicJson,readJson} from './atomic-file'
+import {atomicJson,readJson,readJsonImmutable} from './atomic-file'
 import {authorize,requestContext,visibleEmployees,requireAppAdministrator} from './authorization'
 import {readChatMessages,chatMessagesVersion,listChatGroups,getChatGroup} from './chat-groups'
 import {directItems,directVersion,directReply} from './direct-messages'
@@ -38,31 +37,56 @@ export function setMessengerEmitter(handler:typeof emit){emit=handler}
 
 const file=join(APP_HOME,'messenger.json')
 const profileImageFile=join(APP_HOME,'messenger-profile-image.json')
-function readDisk(){return readJson<MessengerState>(file,()=>({...EMPTY_MESSENGER,conversations:{},messages:{},drafts:{}}),value=>!!value&&typeof value==='object'&&(value as MessengerState).version===1&&Number.isSafeInteger((value as MessengerState).revision)&&['conversations','messages','drafts'].every(key=>!!(value as any)[key]&&typeof (value as any)[key]==='object'&&!Array.isArray((value as any)[key]))&&((value as MessengerState).orders===undefined||!!(value as MessengerState).orders&&typeof (value as MessengerState).orders==='object'&&!Array.isArray((value as MessengerState).orders)&&Object.entries((value as MessengerState).orders!).every(([scope,order])=>orderScope(scope)&&validOrder(order))))}
-function normalizeChannelReferences(state:MessengerState){
- const aliases=channelRows('SELECT alias,channel_id FROM channel_aliases');if(!aliases.length)return state
+const emptyMessengerState=():MessengerState=>({...EMPTY_MESSENGER,conversations:{},messages:{},drafts:{}})
+const isMessengerState=(value:unknown):boolean=>!!value&&typeof value==='object'&&(value as MessengerState).version===1&&Number.isSafeInteger((value as MessengerState).revision)&&['conversations','messages','drafts'].every(key=>!!(value as any)[key]&&typeof (value as any)[key]==='object'&&!Array.isArray((value as any)[key]))&&((value as MessengerState).orders===undefined||!!(value as MessengerState).orders&&typeof (value as MessengerState).orders==='object'&&!Array.isArray((value as MessengerState).orders)&&Object.entries((value as MessengerState).orders!).every(([scope,order])=>orderScope(scope)&&validOrder(order)))
+function readDisk(immutable=false){return immutable?readJsonImmutable<MessengerState>(file,emptyMessengerState,isMessengerState):readJson<MessengerState>(file,emptyMessengerState,isMessengerState)}
+type ChannelRefCache={revision:number;hasAliases:boolean;aliasGroups:Array<{targetKey:string;refs:string[]}>;sources:Map<string,string>}
+let refCache:ChannelRefCache|undefined
+function getChannelRefCache():ChannelRefCache{
+ const rev=channelRevision('config_revision')
+ if(refCache&&refCache.revision===rev)return refCache
+ const aliases=channelRows('SELECT alias,channel_id FROM channel_aliases')
+ if(!aliases.length){refCache={revision:rev,hasAliases:false,aliasGroups:[],sources:new Map()};return refCache}
  const sources=new Map(channelRows("SELECT id,channel_id FROM sources WHERE plugin IN ('telegram','x','youtube','zhihu','linkedin','reddit')").map(row=>['source:'+row.id,'channel:'+canonicalChannelId(row.channel_id)]))
- const reference=(key:string)=>sources.get(key)??(key.startsWith('channel:')?'channel:'+canonicalChannelId(key.slice(8)):key)
+ const byTarget=new Map<string,string[]>()
+ for(const row of aliases){
+  const list=byTarget.get(row.channel_id)
+  if(list)list.push('channel:'+row.alias)
+  else byTarget.set(row.channel_id,['channel:'+row.channel_id,'channel:'+row.alias])
+ }
+ const aliasGroups=[...byTarget.entries()].map(([target,refs])=>({targetKey:'channel:'+target,refs}))
+ refCache={revision:rev,hasAliases:true,aliasGroups,sources}
+ return refCache
+}
+function normalizeChannelReferences(state:MessengerState){
+ const cached=getChannelRefCache()
+ if(!cached.hasAliases)return state
+ const reference=(key:string)=>cached.sources.get(key)??(key.startsWith('channel:')?'channel:'+canonicalChannelId(key.slice(8)):key)
  const conversations:MessengerState['conversations']={}
  for(const [key,value] of Object.entries(state.conversations)){const target=reference(key);if(target===key&&!conversations[target]){conversations[target]={...value};continue}conversations[target]={...conversations[target],...value,pinned:!!conversations[target]?.pinned||!!value.pinned,favorite:!!conversations[target]?.favorite||!!value.favorite,unread:!!conversations[target]?.unread||!!value.unread}}
- for(const target of new Set(aliases.map(row=>row.channel_id))){const refs=['channel:'+target,...aliases.filter(row=>row.channel_id===target).map(row=>'channel:'+row.alias)];if(refs.some(key=>state.conversations[key]))conversations['channel:'+target]={...conversations['channel:'+target],archived:refs.every(key=>!!state.conversations[key]?.archived)}}
+ for(const group of cached.aliasGroups){if(group.refs.some(key=>state.conversations[key]))conversations[group.targetKey]={...conversations[group.targetKey],archived:group.refs.every(key=>!!state.conversations[key]?.archived)}}
  return {...state,conversations,folders:state.folders?.map(folder=>({...folder,conversations:[...new Set(folder.conversations.map(reference))],...(folder.excluded?{excluded:[...new Set(folder.excluded.map(reference))]}:{})})),orders:state.orders?Object.fromEntries(Object.entries(state.orders).map(([key,values])=>[key,[...new Set(values.map(reference))]])):undefined}
 }
 let channelDrafts:MessengerState['drafts']={},draftsInitialized=false
-function read(){
- const state=normalizeChannelReferences(readDisk())
- if(state.draftScopes!==1){
-  for(const [key,draft] of Object.entries(state.drafts))if(key.startsWith('employee:')&&(draft.sourceView as string)==='company'&&!state.drafts['work:'+key]){state.drafts['work:'+key]=draft;delete state.drafts[key]}
-  state.draftScopes=1;state.revision++;atomicJson(file,state,true)
- }
- if(!draftsInitialized){
-  draftsInitialized=true;channelDrafts=Object.fromEntries(Object.entries(state.drafts).filter(([key])=>key.startsWith('channel:')))
-  if(Object.keys(channelDrafts).length)atomicJson(file,{...state,drafts:Object.fromEntries(Object.entries(state.drafts).filter(([key])=>!key.startsWith('channel:')))})
-  const previous=readJson<MessengerState|undefined>(file+'.previous',()=>undefined);if(previous&&Object.keys(previous.drafts??{}).some(key=>key.startsWith('channel:')))atomicJson(file+'.previous',{...previous,drafts:Object.fromEntries(Object.entries(previous.drafts??{}).filter(([key])=>!key.startsWith('channel:')))})
+function read(immutable=false){
+ const canImmutable=immutable&&draftsInitialized
+ const state=normalizeChannelReferences(readDisk(canImmutable))
+ if(state.draftScopes!==1||!draftsInitialized){
+  const mutable=canImmutable?normalizeChannelReferences(readDisk(false)):state
+  if(mutable.draftScopes!==1){
+   for(const [key,draft] of Object.entries(mutable.drafts))if(key.startsWith('employee:')&&(draft.sourceView as string)==='company'&&!mutable.drafts['work:'+key]){mutable.drafts['work:'+key]=draft;delete mutable.drafts[key]}
+   mutable.draftScopes=1;mutable.revision++;atomicJson(file,mutable,true)
+  }
+  if(!draftsInitialized){
+   draftsInitialized=true;channelDrafts=Object.fromEntries(Object.entries(mutable.drafts).filter(([key])=>key.startsWith('channel:')))
+   if(Object.keys(channelDrafts).length)atomicJson(file,{...mutable,drafts:Object.fromEntries(Object.entries(mutable.drafts).filter(([key])=>!key.startsWith('channel:')))})
+   const previous=readJson<MessengerState|undefined>(file+'.previous',()=>undefined);if(previous&&Object.keys(previous.drafts??{}).some(key=>key.startsWith('channel:')))atomicJson(file+'.previous',{...previous,drafts:Object.fromEntries(Object.entries(previous.drafts??{}).filter(([key])=>!key.startsWith('channel:')))})
+  }
+  return {...mutable,categories:conversationCategories(mutable.folders),drafts:{...mutable.drafts,...channelDrafts}}
  }
  return {...state,categories:conversationCategories(state.folders),drafts:{...state.drafts,...channelDrafts}}
 }
-function write(state:MessengerState,conversation?:string){state.revision++;channelDrafts=Object.fromEntries(Object.entries(state.drafts).filter(([key])=>key.startsWith('channel:')));const {categories,...persisted}=state;atomicJson(file,{...persisted,drafts:Object.fromEntries(Object.entries(state.drafts).filter(([key])=>!key.startsWith('channel:')))},true);emit({revision:state.revision,conversation});return {...state,categories:conversationCategories(state.folders)}}
+function write(state:MessengerState,conversation?:string,sync:boolean|'background'=true){state.revision++;channelDrafts=Object.fromEntries(Object.entries(state.drafts).filter(([key])=>key.startsWith('channel:')));const {categories,...persisted}=state;atomicJson(file,{...persisted,drafts:Object.fromEntries(Object.entries(state.drafts).filter(([key])=>!key.startsWith('channel:')))},true,sync);emit({revision:state.revision,conversation});return {...state,categories:conversationCategories(state.folders)}}
 function resolve(input:unknown){
  if(typeof input!=='string'||!/^(employee|group|channel):[a-zA-Z0-9_-]+$/.test(input))throw Error('Choose a valid conversation')
  let value=input
@@ -103,15 +127,14 @@ function publicMessages(value:string,state:MessengerState,ids?:string[]):Messeng
  const ref=resolve(value),selected=ids&&new Set(ids),rows=messageSource(ref).read()
  return presentMessages(selected?rows.filter(row=>selected.has(row.id)):rows,state)
 }
-export function readMessengerMessages(conversation:string,ids?:string[]){authorize('messenger.search');const ref=resolve(conversation);if(ref.kind==='channel'&&ids){const state=read();return ids.map(id=>channelMessage(ref.id,id,state))};return publicMessages(conversation,read(),ids)}
+export function readMessengerMessages(conversation:string,ids?:string[]){authorize('messenger.search');const ref=resolve(conversation);if(ref.kind==='channel'&&ids){const state=read(true);return ids.map(id=>channelMessage(ref.id,id,state))};return publicMessages(conversation,read(true),ids)}
 /** A user-approved excerpt can be shared; it never grants access to its source. */
 export function resolveConversationReply(conversation:unknown,id:unknown,quote?:MessageQuote,textOnly?:boolean):MessageReply{
  if(typeof conversation==='string')requireGroupExport(conversation)
  authorize('messenger.reference');if(!isAppAdministrator())throw Error('Only the user or Secretary may quote another conversation')
  if(typeof id!=='string'||!id)throw Error('Choose a source message')
  if(textOnly!==undefined&&typeof textOnly!=='boolean')throw Error('textOnly must be boolean')
- const ref=resolve(conversation),state=read(),source=ref.kind==='channel'?channelMessage(ref.id,id,state):publicMessages(ref.key,state).find(message=>message.id===id)
- if(ref.kind==='channel')requireSavedChannelEntry(ref.id,id)
+ const ref=resolve(conversation),state=read(true),source=ref.kind==='channel'?channelMessage(ref.id,id,state):publicMessages(ref.key,state).find(message=>message.id===id)
  if(!source||source.preferences.hidden)throw Error('Source message is unavailable or hidden')
  if((source.images.length||source.files?.length)&&!quote&&!textOnly)throw Error('Choose a text-only quote or forward the attachments explicitly')
  const selected=ref.kind!=='employee'&&quote!==undefined?validateQuote(source.text,quote):undefined
@@ -120,10 +143,11 @@ export function resolveConversationReply(conversation:unknown,id:unknown,quote?:
  return {...excerpt,conversation:ref.key,conversationTitle:ref.title,authorName:source.author,...(source.images.length?{omittedImages:source.images.length}:{}),...(source.files?.length?{omittedFiles:source.files.length}:{})}
 }
 const patchFields=(patch:unknown,allowed:string[])=>{if(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.keys(patch).length)throw Error('Provide a nonempty patch');for(const [key,value] of Object.entries(patch)){if(!allowed.includes(key))throw Error('Unknown preference: '+key);if(key==='notifications'){if(!['all','direct','off'].includes(String(value)))throw Error('Choose all, direct or off notifications')}else if(key==='reaction'){if(value!==''&&!MESSAGE_REACTIONS.includes(value as any))throw Error('Choose a supported reaction')}else if(typeof value!=='boolean')throw Error(key+' must be boolean')}return patch}
+const READ_ONLY_MESSENGER_COMMANDS=new Set(['messenger.profile-image','messenger.gallery','messenger.reference','messenger.social','messenger.directory','messenger.state','messenger.search'])
 export async function messengerRequest(command:string,args:Record<string,any>={}){
  if(typeof args.conversation==='string'&&args.conversation.startsWith('channel:')){await ensureChannelContent();for(const id of args.ids??(args.id?[args.id]:[]))if(typeof id==='string'){if(id.startsWith('np_'))await loadChannelPost(id);else if(id.startsWith('cm_'))await loadChannelMessage(args.conversation.slice(8),id)}}
  authorize(command,args);requireAppAdministrator()
- const state=read()
+ const state=read(READ_ONLY_MESSENGER_COMMANDS.has(command))
  switch(command){
   case 'messenger.profile':{
    if(!isAppAdministrator())throw Error('Only the user or Secretary may change their message avatar')
@@ -165,7 +189,7 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    if(args.expectedOrder!==undefined&&!sameOrder(current,args.expectedOrder))throw Error('Order changed in another window. Try dragging again.')
    if(next.length)(state.orders??={})[scope]=next
    else if(state.orders){delete state.orders[scope];if(!Object.keys(state.orders).length)delete state.orders}
-   return write(state)
+   return write(state,undefined,'background')
   }
   case 'messenger.forward-draft':{
    if(!isAppAdministrator())throw Error('Only the user or Secretary may manage forwarding attempts')
@@ -176,7 +200,6 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['clientMessageId','messages','to','comment','textOnly','preview','attempted'].includes(key)))throw Error('Invalid forwarding setup')
    if(typeof value.clientMessageId!=='string'||!value.clientMessageId||value.clientMessageId.length>160)throw Error('Invalid forwarding request ID')
    if(!Array.isArray(value.messages)||!value.messages.length||value.messages.length>50||value.messages.some((ref:any)=>!ref||typeof ref.conversation!=='string'||!/^(employee|group|channel):[a-zA-Z0-9_-]+$/.test(ref.conversation)||typeof ref.id!=='string'||!ref.id))throw Error('Choose 1–50 source messages')
-   for(const ref of value.messages)if(ref.conversation.startsWith('channel:'))requireSavedChannelEntry(ref.conversation.slice(8),ref.id)
    if(value.to!==undefined&&(typeof value.to!=='string'||!/^(employee|group):[a-zA-Z0-9_-]+$/.test(value.to)))throw Error('Choose a destination conversation')
    if(typeof value.comment!=='string'||value.comment.length>16000||typeof value.textOnly!=='boolean'||typeof value.attempted!=='boolean'||value.attempted&&!value.to)throw Error('Invalid forwarding setup')
    if(!value.preview||typeof value.preview.text!=='string'||Array.from(value.preview.text).length>1200||!Number.isSafeInteger(value.preview.images)||value.preview.images<0)throw Error('Invalid forwarding preview')
@@ -214,21 +237,22 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    const keys=[...new Set(args.conversations.map((value:unknown)=>listIdentity(value).key))],patch=patchFields(args.patch,['pinned','favorite','archived','unread','notifications']) as ConversationPreferences
    if(patch.notifications!==undefined&&keys.some(key=>!key.startsWith('group:')||getChatGroup(key.slice(6)).bot))throw Error('Choose local employee groups for notification preferences')
    for(const key of keys)state.conversations[key]={...state.conversations[key],...patch}
-   return write(state)
+   return write(state,undefined,'background')
   }
   case 'messenger.message':{
    const ref=resolve(args.conversation),patch=patchFields(args.patch,['saved','pinned','hidden','reaction']) as MessagePreferences
    if(args.id!==undefined&&args.ids!==undefined)throw Error('Choose id or ids, not both')
    const ids=args.ids??[args.id];if(!Array.isArray(ids)||!ids.length||ids.length>200||ids.some((id:unknown)=>typeof id!=='string'))throw Error('Choose 1–200 message IDs')
+   const syncMode=patch.saved!==undefined?true:'background'
    if(ref.kind==='channel'){
     const selected=[...new Set<string>(ids)].map(id=>channelMessage(ref.id,id,state))
     if(selected.some(message=>message.news)&&Object.keys(patch).some(key=>!['saved','reaction'].includes(key)))throw Error('Use news actions to manage a channel post')
     for(const message of selected){if(message.news){if(patch.saved!==undefined){channelRequest('channel.save',{id:message.id,saved:patch.saved});await saveChannelContent(message.id)}if(patch.reaction!==undefined){const key=messageKey(ref.key,message.id);state.messages[key]={...state.messages[key],reaction:patch.reaction}}}else {const key=messageKey(ref.key,message.id);state.messages[key]={...state.messages[key],...patch}}}
-    const result=write(state,ref.key);if(patch.saved!==undefined)for(const message of selected)if(!message.news)await saveChannelMessageContent(message.id,patch.saved);return result
+    const result=write(state,ref.key,syncMode);if(patch.saved!==undefined)for(const message of selected)if(!message.news)await saveChannelMessageContent(message.id,patch.saved);return result
    }
    const known=new Set(publicMessages(ref.key,state).map(message=>message.id));if(ids.some((id:string)=>!known.has(id)))throw Error('Unknown public message')
    for(const id of new Set<string>(ids)){const key=messageKey(ref.key,id);state.messages[key]={...state.messages[key],...patch}}
-   return write(state,ref.key)
+   return write(state,ref.key,syncMode)
   }
   case 'messenger.draft':{
    for(const key of Object.keys(args))if(args[key]!==undefined&&!['conversation','scope','topicId','threadId','formId','text','images','files','mentions','replyTo','replyQuote','replyConversation','replyTextOnly','clientMessageId','viewId','sourceView','expectedClientMessageId'].includes(key))throw Error('Unknown draft field: '+key)
@@ -255,7 +279,7 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    if(args.expectedClientMessageId!==undefined&&state.drafts[key]?.clientMessageId!==args.expectedClientMessageId)return state
    if(!hasDraftContent(draft))delete state.drafts[key]
    else state.drafts[key]=draft
-   return write(state,ref.key)
+   return write(state,ref.key,'background')
   }
   case 'messenger.search':return searchMessages(args,state)
   default:throw Error('Unknown messenger command')
@@ -286,7 +310,7 @@ async function indexedQuery<K extends IndexKind>(kind:K,sources:MessageSource[],
  for(let attempt=0;attempt<2;attempt++){
   const result=await queryMessageIndex(kind,sources,state.messages,options)
   authorize('messenger.'+kind);requireAppAdministrator()
-  const current=read()
+  const current=read(true)
   if(JSON.stringify(current.messages)===JSON.stringify(state.messages))return {result,state:current}
   state=current
  }

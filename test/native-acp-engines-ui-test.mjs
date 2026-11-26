@@ -7,7 +7,7 @@ import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-native-acp-ui-')),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/additional-engines/ui'))
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-native-acp-ui-')),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/additional-engines/ui'))
 fs.mkdirSync(out,{recursive:true})
 const xdg=path.join(temp,'config'),home=path.join(temp,'home'),keys={opencode:'PRIVATE_OPENCODE_TEST_KEY',kilo:'PRIVATE_KILO_TEST_KEY'},binaries={opencode:process.env.AGENTS_TEST_OPENCODE_BIN,kilo:process.env.AGENTS_TEST_KILO_BIN},checks=[]
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600})}
@@ -17,7 +17,7 @@ let f,app
 try{
  f=await fixtureCore({HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:xdg,XDG_DATA_HOME:path.join(temp,'data'),XDG_STATE_HOME:path.join(temp,'state'),XDG_CACHE_HOME:path.join(temp,'cache'),...(binaries.opencode?{OPENCODE_BIN:binaries.opencode}:{}),...(binaries.kilo?{KILO_BIN:binaries.kilo}:{})})
  await f.stop()
- const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
+ const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env})
  const page=await app.firstWindow(),errors=[];page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message))
  const call=(cmd,args={})=>page.evaluate(async({cmd,args})=>{try{return await window.agents.call(cmd,args)}catch(error){throw Error(error?.message??JSON.stringify(error))}},{cmd,args})

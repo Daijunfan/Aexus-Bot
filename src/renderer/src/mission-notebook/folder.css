@@ -1,4 +1,4 @@
-.folder-document{padding:32px 44px;overflow:auto;min-height:0;flex:1;color:var(--text-color,#37352f)}
+.folder-document{padding:32px 44px;overflow:auto;min-height:0;flex:1;color:var(--text, var(--fg))}
 .folder-document>header{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:28px}
 .folder-document small{font-size:9px;letter-spacing:1.7px;opacity:.45}.folder-document h1{font-size:30px;margin:10px 0}.folder-document code{font-size:11px;opacity:.6;overflow-wrap:anywhere}
 .folder-source-editor{display:block;width:100%;min-height:350px;resize:vertical;border:1px solid #9995;background:transparent;color:inherit;padding:15px;font:13px/1.8 ui-monospace,monospace;margin-bottom:15px;border-radius:6px}

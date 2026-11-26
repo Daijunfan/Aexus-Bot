@@ -5,11 +5,11 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=process.cwd(),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-file-move-')),entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs'),checks=[]
+const root=process.cwd(),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-file-move-')),entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs'),checks=[]
 let f
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  f=await fixtureCore({},entry)
  const rpc=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data},deny=async(cmd,args,token=null)=>{const r=await f.request(token,cmd,args);assert.equal(r.ok,false,cmd+' must reject');return r.error},pass=text=>{checks.push(text);console.log('PASS '+text)}
  const bin=path.join(f.temp,'bin');fs.mkdirSync(bin);fs.writeFileSync(path.join(bin,'ssh'),"#!/usr/bin/env python3\nimport os,sys\nos.execv('/bin/sh',['sh','-c',sys.argv[-1]])\n",{mode:0o755});await f.stop();f.env.PATH=bin+path.delimiter+f.env.PATH;await f.start()
@@ -42,9 +42,9 @@ try{
   pass((remote?'Cloud':'Local')+' renames preserve all live/recoverable references, IDs, text and receipts; collisions, traversal, stale versions and outside callers are rejected; concurrent publication keeps valid links')
  }
  const group=(await rpc('chat.list')).find(group=>group.name==='Local files'),conversation='group:'+group.id,workspace=await rpc('conversation.workspace',{conversation});await f.until(async()=>(await rpc('chat.history',{id:group.id})).messages.every(message=>message.deliveries.every(d=>['completed','failed','interrupted'].includes(d.status))),'settled before fault')
- const previous=path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json.previous'),backup=previous+'.fixture-saved';if(fs.existsSync(previous))fs.renameSync(previous,backup);fs.mkdirSync(previous)
+ const previous=path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json.previous'),backup=previous+'.fixture-saved';if(fs.existsSync(previous))fs.renameSync(previous,backup);fs.mkdirSync(previous)
  try{await deny('conversation.file',{conversation,operation:'move',path:'archive/final.txt',to:'archive/rollback.txt'});assert.ok(fs.existsSync(path.join(workspace.root,'archive/final.txt')));assert.ok(!fs.existsSync(path.join(workspace.root,'archive/rollback.txt')))}finally{fs.rmdirSync(previous);if(fs.existsSync(backup))fs.renameSync(backup,previous)}
  pass('A failed reference metadata write rolls back the physical move and retains the original file')
  await f.stop();await f.start();const history=(await rpc('chat.history',{id:group.id})).messages;assert.ok(history.every(message=>(message.attachments??[]).every(file=>fs.existsSync(path.join(workspace.root,file.path.slice(11))))));pass('References remain valid after Core restart without allocating employee group workspaces')
- const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/message-workspaces/file-rename-core');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,realHosts:false,paidModelCalls:0,productionStateUsed:false},null,2)+'\n')
+ const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/message-workspaces/file-rename-core');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:true,checks,realHosts:false,paidModelCalls:0,productionStateUsed:false},null,2)+'\n')
 }finally{await f?.close();fs.rmSync(temp,{recursive:true,force:true})}

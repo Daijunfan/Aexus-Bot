@@ -7,7 +7,7 @@ import {localAssetHost,assetHost,coreMachineName} from './asset-hosts'
 import {channelEngine} from './channel-engines'
 import {liveChannelPost,projectChannelDocuments} from './channel-store'
 import {getCloudHost} from './cloud-hosts'
-import {remoteFiles} from './tunnel'
+import {remoteFiles,closeRemote} from './tunnel'
 import {workspaceFiles,workspacePath} from './files'
 import type {FileEndpoint} from './transfers'
 import type {FileLocation} from '../shared/transfers'
@@ -35,5 +35,5 @@ export async function assetInfo(id:string,call:(command:string,args:Record<strin
   return withCaller(context,()=>{const current=resolve(assetLocation(ref.asset,ref.path),false);if(current.root!==end.root||JSON.stringify(current.remote)!==JSON.stringify(end.remote))throw Error('Storage changed while loading information; refresh the item')
    return {...projected,verified:end.remote?'remote':'local',exists:stat.exists,modifiedAt:stat.modifiedAt,...(!node.directory?{bytes:stat.bytes}:{}),...(!end.remote&&stat.exists?{createdAt:fs.statSync(physicalPath).birthtimeMs}:{})}
   })
- }catch(error){return {...projected,verified:'metadata',note:(error as Error).message}}
+ }catch(error){return {...projected,verified:'metadata',note:(error as Error).message}}finally{if(end.remote)closeRemote('asset-info-'+id)}
 }

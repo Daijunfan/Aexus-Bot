@@ -8,9 +8,9 @@ import {randomUUID} from 'node:crypto'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 const shellHome=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-transport-home-'))
-const f=await fixtureCore({HOME:shellHome,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AC_NATIVE_WORKER_FIXTURE:'1',AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),url='http://127.0.0.1:'+port
+const f=await fixtureCore({HOME:shellHome,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AC_NATIVE_WORKER_FIXTURE:'1',AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),url='http://127.0.0.1:'+port
 await f.stop();await f.start()
-const token=fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim()
+const token=fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim()
 const request=async(cmd,args={},id=randomUUID())=>{const response=await fetch(url+'/api/rpc',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','x-request-id':id},body:JSON.stringify({cmd,args})});return {status:response.status,...await response.json()}}
 const call=async(cmd,args={},id)=>{const result=await request(cmd,args,id);assert.equal(result.status,200,JSON.stringify(result));assert.ok(result.ok,result.error);return result.data}
 try{

@@ -1,5 +1,4 @@
 'use strict';
-const {JSDOM}=require('jsdom');
 const M=require('./study-model.cjs');
 const {assert}=require('./safety.cjs');
 const UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -40,6 +39,7 @@ function resolveWiki(state,key){
 function textOf(card){return [card.title,card.editedText??card.text,card.note,...(card.comments||[]).filter(c=>!c.deletedAt).map(c=>c.text||'')].join('\n');}
 function dictionary(state,set,card){return require('./study-dictionary.cjs').rows(state,set,card);}
 function linkContext(state,set,card){
+  const {JSDOM}=require('jsdom');
   const dom=new JSDOM('<!doctype html><html><body></body></html>'),cache=new Map();
   return {state,set,card,dom,document:dom.window.document,links:[],choices:[],rendered:0,truncated:false,
     matcher:require('./literal-links.cjs').createMatcher(dictionary(state,set,card),set.linkSettings||{}),

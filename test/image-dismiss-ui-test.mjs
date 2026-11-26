@@ -8,11 +8,11 @@ import sharp from 'sharp'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
-const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/image-dismiss/'+(native?'desktop':'web')),checks=[],errors=[]
+const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/image-dismiss/'+(native?'desktop':'web')),checks=[],errors=[]
 fs.mkdirSync(out,{recursive:true});const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,browser,context,app,page
 try{
- f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+ f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
  const core=async(cmd,args={})=>{const value=await f.request(null,cmd,args);assert.ok(value.ok,value.error);return value.data}
  await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}});await core('group.add',{name:'Gallery review'});const person=await f.create('Reader','Gallery review'),group=await core('chat.create',{name:'Image review',members:[person.id]})
  const paths=[]
@@ -22,8 +22,8 @@ try{
  }
  await core('chat.post',{id:group.id,text:'A portrait and a landscape.',images:paths,clientMessageId:'dismiss-gallery'})
  await core('direct.send',{employee:person.id,text:'A portrait for review.',images:['portrait.png'],clientMessageId:'dismiss-private'});await f.until(async()=>!(await f.status(person.id)).busy,'private fixture')
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1040'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:desktopExecutable(process.env.AGENTS_COMPANY_TEST_APP)||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,channel:'chrome'});context=await browser.newContext({viewport:{width:1440,height:1040},hasTouch:true,acceptDownloads:true});page=await context.newPage();await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1040'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:desktopExecutable(process.env.AEXUS_BOT_TEST_APP)||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,channel:'chrome'});context=await browser.newContext({viewport:{width:1440,height:1040},hasTouch:true,acceptDownloads:true});page=await context.newPage();await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor()
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),dialog=page.getByRole('dialog',{name:'Image preview',exact:true}),photo=dialog.locator('.message-image-viewport>img:not([data-gallery-exit])'),area=dialog.locator('.message-image-viewport'),groupPhoto=index=>page.locator('.group-conversation .group-message .message-photo').nth(index)
  const waitPhoto=async()=>{await expect(photo).toBeVisible();await expect.poll(()=>photo.evaluate(el=>el.complete&&el.naturalWidth>0&&el.getAnimations().every(animation=>animation.playState!=='running'))).toBe(true)}

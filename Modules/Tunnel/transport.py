@@ -31,7 +31,7 @@ def ssh_args(config):
 def ssh_env(config):
     env = os.environ.copy()
     if config.get("askpass"):
-        env.update(SSH_ASKPASS=config["askpass"], SSH_ASKPASS_REQUIRE="force", DISPLAY="agents-company")
+        env.update(SSH_ASKPASS=config["askpass"], SSH_ASKPASS_REQUIRE="force", DISPLAY="aexus-bot")
     return env
 
 
@@ -100,8 +100,8 @@ def doctor(config, details=False):
 
 
 def ping(config):
-    result = subprocess.run(ssh_args(config) + ["echo __AGENTS_COMPANY_ALIVE__"],
+    result = subprocess.run(ssh_args(config) + ["echo __AEXUS_BOT_ALIVE__"],
                             capture_output=True, text=True, timeout=20, env=ssh_env(config))
-    if result.returncode or "__AGENTS_COMPANY_ALIVE__" not in result.stdout.splitlines():
+    if result.returncode or "__AEXUS_BOT_ALIVE__" not in result.stdout.splitlines():
         raise RuntimeError(result.stderr.strip() or "SSH connection failed")
     return {"connected": True}

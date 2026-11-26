@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MathValue } from './MathValue';
 export { MathValue } from './MathValue';
 import { createReactBlockSpec, createReactInlineContentSpec } from '@blocknote/react';
 import { defaultProps } from '@blocknote/core';
 import { Sigma } from 'lucide-react';
 import { Popover } from '../ui';
+import { mt, useI18n } from '../i18nCatalog';
 
 
 function MathInput({
@@ -18,8 +19,13 @@ function MathInput({
   onChange: (expression: string) => void;
   readOnly: boolean;
 }) {
+  useI18n();
   const [popup, setPopup] = useState<{ x: number; y: number } | null>(null);
   const [draft, setDraft] = useState(value);
+  const formulaInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (popup) formulaInput.current?.focus({ preventScroll: true });
+  }, [popup]);
   const apply = () => {
     onChange(draft);
     setPopup(null);
@@ -33,7 +39,7 @@ function MathInput({
         }}
         className="equation-value"
         disabled={readOnly}
-        aria-label={display ? '编辑块公式' : '编辑行内公式'}
+        aria-label={display ? mt('Edit block equation', '编辑块公式') : mt('Edit inline equation', '编辑行内公式')}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
           setDraft(value);
@@ -45,7 +51,7 @@ function MathInput({
         ) : (
           <span className="equation-placeholder">
             <Sigma size={18} />
-            添加公式
+            {mt('Add formula', '添加公式')}
           </span>
         )}
       </button>
@@ -54,14 +60,15 @@ function MathInput({
           {...popup}
           width={400}
           role="dialog"
-          label="编辑数学公式"
+          label={mt('Edit math equation', '编辑数学公式')}
           className="equation-popover"
           onClose={() => setPopup(null)}
         >
-          <div className="picker-heading">数学公式</div>
+          <div className="picker-heading">{mt('Math equation', '数学公式')}</div>
           <textarea
+            ref={formulaInput}
             autoFocus
-            aria-label="LaTeX 公式"
+            aria-label={mt('LaTeX formula', 'LaTeX 公式')}
             value={draft}
             placeholder={'E = mc^2'}
             onChange={(event) => setDraft(event.target.value)}
@@ -76,9 +83,9 @@ function MathInput({
             <MathValue expression={draft} display={display} />
           </div>
           <footer>
-            <span>LaTeX · Shift + Enter 换行</span>
+            <span>{mt('LaTeX · Shift + Enter for a new line', 'LaTeX · Shift + Enter 换行')}</span>
             <button className="primary-button" onClick={apply}>
-              完成
+              {mt('Done', '完成')}
             </button>
           </footer>
         </Popover>

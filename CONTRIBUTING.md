@@ -31,7 +31,7 @@ The test groups are separate:
 - `test:release-engines`: actual installed engine processes against a local deterministic model fixture. Codex can be selected with `AGENTS_TEST_CODEX_BIN`.
 - Tests named `*-live*`: opt-in only. For an authorized real-model smoke test, prefer the configured Cline/Pi gateway; use other engines when their specific behavior needs validation. Never silently fall back to another paid provider. Read each test's required authorization, execution host, model and cleanup before running. Never let an ordinary CI run use paid models or real user workspaces.
 
-Use a fresh `AGENTS_COMPANY_HOME` and temporary workspace roots for tests. Do not launch, stop, install over, or manipulate another developer's running desktop or scheduler automatically. Do not run a model or create native child agents unless the task explicitly requires and authorizes it.
+Use a fresh `AEXUS_BOT_HOME` and temporary workspace roots for tests. Do not launch, stop, install over, or manipulate another developer's running desktop or scheduler automatically. Do not run a model or create native child agents unless the task explicitly requires and authorizes it.
 
 ## Pull requests
 

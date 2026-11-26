@@ -1,5 +1,7 @@
 import { booleanSchema, nonemptySchema, objectSchema, textSchema } from './api-schema.ts';
 import type { CliSpec } from './cli-contract';
+import { LIBRARY_AGENT_COMMANDS } from './library-agent.ts';
+export * from './library-agent.ts';
 
 export type LibrarySection = 'overview' | 'files' | 'search' | 'reader' | 'hosts';
 export type LibraryDomainId =
@@ -91,6 +93,7 @@ export type LibrarySearchItem = {
   pageId?: string;
   documentId?: string;
   studySetId?: string;
+  cardId?: string;
   hostId?: string;
   employeeId?: string;
   storage?: 'local' | 'remote' | 'cloud';
@@ -122,28 +125,63 @@ const READER_READ_ONLY_METHODS = new Set([
   'system.fonts',
   'settings.get',
   'appearance.get',
+  'appearance.theme.inspect',
+  'import.status',
   'document.list',
   'document.get',
   'document.content',
   'document.preview',
+  'document.search',
   'document.av.info',
+  'document.pages.query',
+  'document.virtual.source',
   'toc.get',
+  'toc.list',
   'bookmark.list',
   'reader.position.get',
   'reader.ink.get',
   'reader.annotation.list',
   'reader.reading.get',
   'reader.outline.get',
+  'reader.notebook.source',
   'study.list',
   'study.get',
   'study.library.get',
+  'study.search',
+  'study.catalog',
+  'study.cards.query',
+  'study.card.render',
+  'study.card.image',
+  'study.card.backlinks',
+  'study.excerpt.image',
+  'study.board.query',
+  'study.workspace.query',
+  'study.map.geometry',
+  'study.package.inspect',
+  'study.dictionary.lookup',
+  'study.dictionary.match',
+  'study.review.queue',
+  'study.review.stats',
+  'study.review.preview',
+  'study.review.render',
+  'study.review.log',
+  'study.mindmap.catalog',
+  'study.mindmap.query',
+  'study.mindmap.tasks.plan',
   'study.mindmap.pitch.plan',
+  'study.mindmap.equation.preview',
+  'study.mindmap.xmind.inspect',
   'link.list',
+  'link.create',
+  'link.resolve',
   'fs.list',
   'fs.tree',
   'fs.read',
   'library.search',
+  'library.backup.plan',
+  'library.backup.inspect',
   'speech.voices',
+  'speech.render',
   'dictionary.lookup',
 ]);
 
@@ -362,4 +400,5 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
       ['id', 'operation'],
     ),
   },
+  ...LIBRARY_AGENT_COMMANDS,
 ];

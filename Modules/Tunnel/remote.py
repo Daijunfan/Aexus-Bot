@@ -171,7 +171,7 @@ def serve(config):
     root = Path(config["directory"]).expanduser().resolve()
     if not root.is_dir():
         raise ValueError("Target working directory does not exist: " + str(root))
-    with tempfile.TemporaryDirectory(prefix=".agents-company-tmp-", dir=root) as state:
+    with tempfile.TemporaryDirectory(prefix=".aexus-bot-tmp-", dir=root) as state:
         workspace = Workspace(config, state)
         requests = queue.Queue()
         def receive():

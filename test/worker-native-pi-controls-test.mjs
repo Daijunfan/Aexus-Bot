@@ -5,7 +5,7 @@ import http from 'node:http'
 import assert from 'node:assert/strict'
 import {workerWorkbenchFixture} from './fixtures/worker-workbench.mjs'
 const binary=process.env.AGENTS_TEST_PI_BIN;if(!binary)throw Error('Set AGENTS_TEST_PI_BIN to the installed Pi executable')
-const out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/worker-parity/native-pi');fs.mkdirSync(out,{recursive:true});const calls=[]
+const out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/worker-parity/native-pi');fs.mkdirSync(out,{recursive:true});const calls=[]
 const server=http.createServer(async(req,res)=>{let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);calls.push(body);assert.ok(req.url.endsWith('/chat/completions'));const base={id:'native-pi-'+calls.length,object:'chat.completion.chunk',created:Math.floor(Date.now()/1000),model:'worker-native'};res.writeHead(200,{'content-type':'text/event-stream'});res.write('data: '+JSON.stringify({...base,choices:[{index:0,delta:{role:'assistant',content:'PI_NATIVE_OK'},finish_reason:null}]})+'\n\n');res.write('data: '+JSON.stringify({...base,choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:3,total_tokens:13}})+'\n\n');res.end('data: [DONE]\n\n')});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 let f
 try{

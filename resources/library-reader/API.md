@@ -1,5 +1,5 @@
 ---
-schema: agents-company.cli/v1
+schema: aexus-bot.cli/v1
 plugin: margin-reader
 version: '0.11.1'
 workspace: required
@@ -22,7 +22,7 @@ v0.7.0 提供图层/压感/套索、脑图手写、文档对照、笔记本/页�
 
 独立运行时必须提供已有目录：`node cli.cjs --workspace /absolute/library ...`，也可使用 AGENTS_WORKSPACE。所有 API 路径均相对此目录，使用 / 分隔。根目录用 . 表示。
 宿主 workspace 是文库边界，员工还必须获得具体文档或学习集的阅读、修改、新增权限。用户或 Secretary 在插件“授权人员”管理；Secretary 默认全权。普通员工使用 agents plugin resources --id margin-reader 发现内容，再通过 agents plugin call margin-reader METHOD --params JSON 调用。无需插件团队，不回退到用户凭据或其他工作区。
-阅读不能修改；文档新增允许添加书签和目录，学习集新增允许添加卡片；顶层新增允许上传新文档或创建学习集，不开放已有未授权原件。新资源自动向创建者授权。全库设置、备份、历史和全局删除等仍由用户或 Secretary 操作。旧 Work 目录与 mailbox 保持原位兼容。路径穿越、软链接、硬链接及 .git、.agents-company、.margin-reader 等私有元数据访问继续拒绝。
+阅读不能修改；文档新增允许添加书签和目录，学习集新增允许添加卡片；顶层新增允许上传新文档或创建学习集，不开放已有未授权原件。新资源自动向创建者授权。全库设置、备份、历史和全局删除等仍由用户或 Secretary 操作。旧 Work 目录与 mailbox 保持原位兼容。路径穿越、软链接、硬链接及 .git、.aexus-bot、.margin-reader 等私有元数据访问继续拒绝。
 `import FILE --to relative/path` 在调用者已经有权限的 CLI 进程内读取 FILE，随后使用 import.begin/chunk/finish API 上传；运行时没有任意外部文件读取 API。原始来源文件不会移动或删除。
 
 ## Quick start
@@ -1481,6 +1481,7 @@ Create an independent text card without requiring a source document or image.
 | expectedRevision | number | 是 | Current study-set revision; stale writes fail with CONFLICT. |
 | title | string | 是 | Card title. |
 | text | string | 否 | Note body, at most 20000 characters. |
+| note | string | 否 | Optional supplementary card note/commentary, at most 20000 characters. |
 | color | string | 否 | Highlight color. |
 | tags | array | 否 | At most 30 unique text tags, each 1–60 characters. |
 | submap | boolean | 否 | Create an empty submap root. |
@@ -1488,6 +1489,19 @@ Create an independent text card without requiring a source document or image.
 | y | number | 否 | Optional floating world y; requires x and no parent. |
 | parentId | string | 否 | Optional parent card UUID. |
 | zoneId | string | 否 | Optional existing zone UUID for a new floating topic. |
+| trace | object / null | 否 | Optional 16-field cross-modal provenance anchor (documentId, page, section, quote, quoteOffset, channelId, channelPostId, channelName, author, url, conversation, conversationTitle, messageId, missionPageId, missionBlockId, missionPageTitle). |
+
+### study.notes.batchCreate
+
+Atomically create 1–500 independent MindMap note cards or subtrees in a single transaction, resolving intra-batch parentClientId references.
+
+性质：写入；员工访问：workspace。
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| setId | string | 是 | Study set UUID. |
+| expectedRevision | number | 是 | Current study-set revision; stale writes fail with CONFLICT. |
+| items | array | 是 | 1–500 ordered MindMap note definitions ({clientId?, parentClientId?, parentId?, title, text?, note?, color?, tags?, trace?}). |
 
 ### study.cards.query
 
@@ -1777,6 +1791,7 @@ Edit card title, note, tags, highlight color or collapsed state.
 | tags | array | 否 | At most 30 unique text tags, each 1–60 characters. |
 | color | string | 否 | Highlight color. |
 | collapsed | boolean | 否 | Collapse or expand child cards. |
+| trace | object / null | 否 | Optional cross-modal source provenance anchor object to set/replace, or null to clear. |
 
 ### study.card.move
 
@@ -4035,7 +4050,7 @@ ready 后调用 library.backup.job.publish 发布为标准 margin-reader.backup/
 
 #### 当前宿主的员工文档与通信目录
 
-新宿主使用共享只读 API 目录，员工先通过文档工具 identity/index 获取身份和方法索引，再按需读取 `plugin/margin-reader/command/METHOD`。CLI 的 `margin-reader` 由宿主加入当前员工 PATH；当前宿主的实际文件位于 `$AGENTS_COMPANY_HOME/agent-access/<employeeId>/bin/`，通信目录位于同一员工运行目录的 `ipc/margin-reader`。旧宿主工作区内的 `.agents-company` 启动器和通道仍兼容。不要自行给员工复制一份旧手册或重建另一个文库。
+新宿主使用共享只读 API 目录，员工先通过文档工具 identity/index 获取身份和方法索引，再按需读取 `plugin/margin-reader/command/METHOD`。CLI 的 `margin-reader` 由宿主加入当前员工 PATH；当前宿主的实际文件位于 `$AEXUS_BOT_HOME/agent-access/<employeeId>/bin/`，通信目录位于同一员工运行目录的 `ipc/margin-reader`。旧宿主工作区内的 `.aexus-bot` 启动器和通道仍兼容。不要自行给员工复制一份旧手册或重建另一个文库。
 
 插件仅接受显式传入的当前员工 ID、宿主 home、该员工 token 文件和完全匹配的通信路径。通道和凭据禁止符号／硬链接别名，不接受另一员工或控制令牌替换；host.json 的实际 workspace 与存活 PID 仍独立检查，Core 对每个请求检查权限和撤销状态。插件不会遍历凭据注册表，也不会回退到用户身份。新旧宿主的正式启动器、文档完整性及撤销拒绝分别验收。
 

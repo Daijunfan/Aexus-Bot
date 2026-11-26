@@ -26,7 +26,7 @@ publishes a direct message. For a tagged Message private reply, do not call
 `session.send/enqueue` on yourself or rely on ordinary output to publish that reply.
 `session.send/enqueue` assign native work whose ordinary output remains in Team.
 
-Only an explicit authenticated `chat.post` or `agents_company_discussion_post`
+Only an explicit authenticated `chat.post` or `aexus_bot_discussion_post`
 call publishes a group reply. `direct.post` addresses only the caller's own user
 conversation; it never assigns work to another Agent, posts to a group, or fans out
 to group members. When the user asks in a group for a private answer, call
@@ -246,7 +246,7 @@ Joining a group creates no employee subfolder or alternate workspace. Group shar
 
 Conversation offices add no separate file privilege. Group root and existing shared subdirectories have equal member access; new groups allocate no private member folders. Removing membership revokes future group file access while preserving existing files. Channel readers do not acquire legacy channel member folders or feed editing authority.
 
-`conversation.file` supplies `list`, `read`, `image`, `info`, `chunk`, `write`, `mkdir`, `move`, `trash` and `restore` for authorized shared content. Paths are relative to the shared root. Host-managed `.agents-company` / `.margin-reader` metadata, parent traversal and escaped symlinks are rejected; text writes are limited to 4 MiB. Group root trash returns `root:TRASH_ID`; restore rechecks current membership and the original file scope. Historical channel folders retain their existing access checks and are not new employee workspaces.
+`conversation.file` supplies `list`, `read`, `image`, `info`, `chunk`, `write`, `mkdir`, `move`, `trash` and `restore` for authorized shared content. Paths are relative to the shared root. Host-managed `.aexus-bot` / `.margin-reader` metadata, parent traversal and escaped symlinks are rejected; text writes are limited to 4 MiB. Group root trash returns `root:TRASH_ID`; restore rechecks current membership and the original file scope. Historical channel folders retain their existing access checks and are not new employee workspaces.
 
 `conversation.copy` explicitly copies an existing file into a writable group destination or an own Team workspace; `conversation.transfer` reads/cancels its transfer. `conversation.upload` copies an own Team file into group shared content, with a 2 GiB file limit and a 10 MiB limit for images included in messages. These operations neither change cwd nor publish a message. They do not grant access to another employee's private Team workspace or change native engine/OS permissions.
 
@@ -348,6 +348,6 @@ These reads use the existing historical scope: user/Secretary administration or 
 
 `node test/message-collaboration-core-test.mjs` exercises authenticated Core/CLI with disposable native/filesystem fixtures: group offices and shared file rights, centralized/cloud employee workspaces, complete published entries, exact PDF/image transfers, idempotency, collision/hash rejection, reading-grant revocation and Mission isolation.
 
-`node test/message-collaboration-ui-test.mjs` uses disposable state with the real browser and hidden Electron UI. It verifies group member/role/Owner/mute operations, static announcements and draft protection; channel access grant/revocation with Secretary always authorized; exact remote PDF copies into the employee workspace and explicit user channel download; rejected retired writes with unchanged histories/no dispatch; Chinese dark compact layout and empty Mission records. It reuses the local tunnel protocol fixture with the current host OS. `AGENTS_COMPANY_PROFILE_APPLICATION` can select existing build output without rebuilding it. Fixtures call no paid providers or production hosts; source validation is separate from installed-app validation.
+`node test/message-collaboration-ui-test.mjs` uses disposable state with the real browser and hidden Electron UI. It verifies group member/role/Owner/mute operations, static announcements and draft protection; channel access grant/revocation with Secretary always authorized; exact remote PDF copies into the employee workspace and explicit user channel download; rejected retired writes with unchanged histories/no dispatch; Chinese dark compact layout and empty Mission records. It reuses the local tunnel protocol fixture with the current host OS. `AEXUS_BOT_PROFILE_APPLICATION` can select existing build output without rebuilding it. Fixtures call no paid providers or production hosts; source validation is separate from installed-app validation.
 
 Magazine PDF reading, original-page PNG export and ordered text/images use the same identities and workspace boundary. See [MAGAZINE_READING.md](MAGAZINE_READING.md).

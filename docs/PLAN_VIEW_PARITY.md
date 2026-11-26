@@ -1,4 +1,4 @@
-Mission directly displays this database and its ten layouts. There is no parent Plan, Engineering or Research selector and no Mission disclosure. Existing `plan.*` APIs and saved view IDs retain their names and identities.
+Mission directly displays this database and its ten layouts without nested sub-tabs or Mission disclosure. Existing `plan.*` APIs and saved view IDs retain their names and identities.
 
 # Plan database layouts: parity, API design and interactive review
 

@@ -27,7 +27,7 @@ try{
   assert.equal((await f.cli('engine','inspect',opened.sessionId,'capabilities')).engine,engine)
   await f.cli('config','permission',opened.sessionId,'bypassPermissions')
   assert.ok((await send(card,'WRITE_FIXTURE')).includes('denied'),'local write is rejected even in Full access')
-  const localLaunch=path.join(f.env.AGENTS_COMPANY_HOME,'tunnel',card.id);assert.ok(!fs.existsSync(path.join(localLaunch,'approval.txt')));assert.ok(!fs.existsSync(path.join(card.cwd,'approval.txt')))
+  const localLaunch=path.join(f.env.AEXUS_BOT_HOME,'tunnel',card.id);assert.ok(!fs.existsSync(path.join(localLaunch,'approval.txt')));assert.ok(!fs.existsSync(path.join(card.cwd,'approval.txt')))
   const invalid=await f.request(null,'card.create',{title:'Invalid '+engine,group:'Cloud',engine,kind:'cloud-native-worker'});assert.equal(invalid.ok,false);assert.ok(!fs.existsSync(path.join(remote,'Invalid '+engine)))
   assert.equal((await f.request(token,'card.create',{title:'Forbidden Manager',group:'Cloud',engine,managementRole:'manager',workEnvironment:'local'})).ok,false)
   if(engine==='pi'){

@@ -1,5 +1,5 @@
 {
-  "name": "agents-company",
+  "name": "aexus-bot",
   "productName": "Aexus Bot",
   "version": "0.58.1",
   "description": "A private AI intelligence team for information gathering, document reading, collaborative analysis and ongoing tasks.",
@@ -20,7 +20,7 @@
     "test:cli": "node test/cli-test.mjs",
     "test:coverage": "node test/coverage-test.mjs",
     "test": "npm run typecheck && npm run build && npm run test:coverage && npm run test:release-core",
-    "dev:headless": "AGENTS_COMPANY_HEADLESS=1 electron-vite dev",
+    "dev:headless": "AEXUS_BOT_HEADLESS=1 electron-vite dev",
     "test:headless": "node test/run-headless.mjs",
     "serve": "node bin/agents serve",
     "test:core": "node test/core-test.mjs",
@@ -29,7 +29,7 @@
     "test:workspaces": "node test/workspace-test.mjs",
     "build:plugins": "node scripts/build-plugins.mjs",
     "test:plugins": "node test/plugin-test.mjs && node test/plugin-workspace-location-test.mjs",
-    "test:mission-notebook": "node test/mission-notebook-core-test.mjs && node test/mission-notebook-ui-test.mjs && node test/mission-notebook-ui-test.mjs --web",
+    "test:mission-notebook": "node test/mission-notebook-core-test.mjs && node test/mission-notebook-ui-test.mjs && node test/mission-notebook-ui-test.mjs --web && node test/mission-task-lifecycle-test.mjs && node test/mission-task-lifecycle-test.mjs --web",
     "test:plugin-ui": "node test/plugin-ui-test.mjs",
     "test:plugin-live": "node test/plugin-live-test.mjs",
     "test:plugin-sandbox": "node test/plugin-sandbox-test.cjs",
@@ -130,6 +130,7 @@
     "test:slimming": "node scripts/sync-manager-docs.mjs --check && node test/cli-contract-test.mjs && node test/architecture-boundaries-test.mjs && node test/slimming-domains-test.mjs && node test/message-index-test.mjs && node test/message-index-worker-test.mjs && node test/slimming-read-model-test.mjs && node test/api-documents-test.mjs && node test/slimming-performance-test.mjs",
     "test:native-workers": "node test/worker-conversation-core-test.mjs && node test/worker-removal-core-test.mjs && node test/worker-protocols-core-test.mjs && node test/worker-conversation-ui-test.mjs && node test/worker-conversation-ui-test.mjs --web",
     "test:channel-feeds": "node test/channel-fetch-api-test.mjs && node test/channel-fetch-native-test.mjs && node test/platform-channel-ui-test.mjs",
+    "test:channel-downloads": "node test/channel-download-library-test.mjs --desktop && node test/channel-download-library-test.mjs",
     "test:team-board": "node test/team-board-core-test.mjs && node test/team-board-ui-test.mjs && node test/team-board-ui-test.mjs --web",
     "test:deepseek-harness": "node test/deepseek-harness-core-test.mjs && node test/deepseek-harness-native-test.mjs && node test/deepseek-harness-ui-test.mjs && node test/deepseek-harness-ui-test.mjs --web",
     "test:characters-fit": "node test/characters-fit-ui-test.mjs && node test/characters-fit-ui-test.mjs --web",
@@ -159,14 +160,13 @@
     "test:application-launcher": "node test/application-launcher-ui-test.mjs && node test/application-launcher-ui-test.mjs --web",
     "test:group-storage": "node test/group-storage-naming-core-test.mjs && node test/group-storage-core-test.mjs && node test/group-storage-ui-test.mjs && node test/group-storage-ui-test.mjs --web",
     "test:concurrency": "node test/snapshot-wire-test.mjs && node test/snapshot-transport-core-test.mjs && node test/atomic-json-cache-test.mjs && node test/store-read-performance-test.mjs && node test/concurrent-streaming-performance-test.mjs",
-    "test:engineering": "node test/engineering-format-test.mjs && node test/engineering-core-test.mjs && node test/engineering-mutations-core-test.mjs && node test/engineering-recovery-core-test.mjs && node test/engineering-activity-performance-test.mjs && node test/engineering-ui-test.mjs && node test/engineering-ui-test.mjs --web",
     "test:bot-local-hosts": "node test/bot-local-hosts-core-test.mjs && node test/bot-local-hosts-native-test.mjs",
     "test:message-workspaces": "node test/group-file-rename-core-test.mjs && node test/message-workspaces-ui-test.mjs && node test/message-workspaces-ui-test.mjs --web",
     "test:bot-management": "node test/bot-management-wire-test.mjs && node test/bot-management-core-test.mjs && node test/bot-management-ui-test.mjs && node test/bot-management-ui-test.mjs --web",
     "test:agent-context": "node test/agent-context-runtime-test.mjs && node test/agent-context-process-test.mjs && node test/api-documents-test.mjs"
   },
   "build": {
-    "appId": "com.agentscompany.app",
+    "appId": "com.aexusbot.app",
     "productName": "Aexus Bot",
     "directories": {
       "output": "release"
@@ -215,12 +215,12 @@
       "docs/AGENT_CONTEXT.md",
       "docs/AVATARS.md",
       "docs/BOT_WORKERS.md",
+      "docs/VISUAL_AND_STORAGE_API.md",
       "docs/EVENT_TASKS.md",
       "docs/FILES_WORKBENCH.md",
       "docs/releases/0.57.0.zh-CN.md",
       "docs/releases/0.58.0.zh-CN.md",
-      "docs/GROUP_COLLABORATION.md",
-      "docs/ENGINEERING.md"
+      "docs/GROUP_COLLABORATION.md"
     ],
     "mac": {
       "target": [

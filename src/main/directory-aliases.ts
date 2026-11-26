@@ -4,11 +4,11 @@ import {readSourceText} from './read-cache'
 
 export type DirectoryAlias={from:string;to:string}
 export function directoryAliases(root:string):DirectoryAlias[]{
- const file=path.join(root,'.agents-company/directory-renames.json')
+ const file=path.join(root,'.aexus-bot/directory-renames.json')
  if(!fs.existsSync(file))return []
  const data=JSON.parse(readSourceText(file))
  if(data.version!==1||!Array.isArray(data.aliases))throw Error('Invalid directory migration metadata')
- for(const item of data.aliases)for(const value of [item.from,item.to])if(typeof value!=='string'||path.isAbsolute(value)||value.split('/').some(part=>part==='..'||part==='.agents-company'))throw Error('Directory migration path is outside its workspace')
+ for(const item of data.aliases)for(const value of [item.from,item.to])if(typeof value!=='string'||path.isAbsolute(value)||value.split('/').some(part=>part==='..'||part==='.aexus-bot'))throw Error('Directory migration path is outside its workspace')
  return data.aliases
 }
 export function directoryPath(root:string,value:string){

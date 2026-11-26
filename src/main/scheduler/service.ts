@@ -1,41 +1,162 @@
 import {catalog as chatCatalog} from '../chat-group-store'
 import {validateScheduleChannels} from './channel-policy'
 import {validateEventAccess} from './event-access'
+import {canReadChannel} from '../channel-access'
+import {grantEphemeralChannelEntryAccess} from '../channel-content-policy'
+import {canonicalChannelId,liveChannelPost,projectChannelPost} from '../channel-store'
 import {reserveEmployee,getLive} from '../sessions'
 import {scheduleAccess} from './access'
 import {beginManagementInteraction} from '../management-activity'
-import {assertEmployeeReady} from '../initialization-state'
+import {assertEmployeeReady,EmployeeInitializationError} from '../initialization-state'
 import {authorize,requestContext,delegationFor,validateDelegation} from '../authorization'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFile, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { randomUUID,createHash } from 'node:crypto'
+import { atomicJson } from '../atomic-file'
 import {SCHEDULE_SPEC_SCHEMA} from '../../shared/schedule-schema'
 import {PLAN_PRIORITIES} from '../../shared/plan'
 import { APP_HOME } from '../../shared/protocol'
 import type { ScheduleSpec, ScheduledJob, ScheduleRun, ScheduledAction,ScheduleEvent } from '../../shared/scheduler'
-import {scheduleEventPrompt} from '../../shared/scheduler'
-import { readStore } from '../store'
+import {DEFAULT_CALENDAR_GRACE_SECONDS,DEFAULT_TIMER_GRACE_SECONDS,defaultGraceSeconds,isCalendarScheduleRule,scheduleEventPrompt} from '../../shared/scheduler'
+import {filterNewBucketsAgainstPending,isNewsEventRule,matchNewsRule,prunePendingEventsFairly,ruleHasBatchingOrFilters,selectReadyNewsBatch,type NewsArrivalFact} from '../../shared/news-events'
+import { readStoreReadOnly } from '../store'
 import { executeTask } from './execute'
 import { instant, validateRule, validateWindow, nextOccurrence, preview, forecastSchedule, inWindow, windowEnd } from './time'
 
 const file = join(APP_HOME, 'schedules.json')
+const runsFile = join(APP_HOME, 'schedule-runs.jsonl')
+const RUN_HISTORY_LIMIT = 1000
+const RUN_COMPACT_THRESHOLD = 1500
 type State = { version: 1; jobs: ScheduledJob[]; runs: ScheduleRun[] }
 let state: State = { version: 1, jobs: [], runs: [] }
 const deletingJobs=new Set<string>()
+const deferredBusyReason=new Map<string,string>()
 let timer: NodeJS.Timeout | undefined, ready = false, loadError: string | undefined
-const active = new Map<string, { controller: AbortController; done: Promise<void> }>()
+const active = new Map<string, { controller: AbortController; done: Promise<void>; timeout: ReturnType<typeof setTimeout> }>()
 let emit: (channel: string, payload: unknown) => void = () => {}
+let pendingRunLines: string[] = []
+let runLinesOnDisk = 0
+let runFlushTimer: ReturnType<typeof setTimeout> | undefined
+let runWriteChain: Promise<void> = Promise.resolve()
 const stamp = () => new Date().toISOString()
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 function requireReady() { if (!ready || loadError) throw new Error(loadError || 'Scheduler is not running') }
-function save() {
-  // Bounded local audit, with all active runs retained. Transcripts stay with the employee.
-  const recent = new Set(state.runs.filter(run => run.status !== 'running').slice(-1000).map(run => run.id))
+function pruneRunsInMemory() {
+  const recent = new Set(state.runs.filter(run => run.status !== 'running').slice(-RUN_HISTORY_LIMIT).map(run => run.id))
   state.runs = state.runs.filter(run => run.status === 'running' || recent.has(run.id))
-  mkdirSync(APP_HOME, { recursive: true })
-  writeFileSync(file + '.tmp', JSON.stringify(state, null, 2), { mode: 0o600 })
-  renameSync(file + '.tmp', file)
+}
+async function ensureNotSymlinkAsync(target: string) {
+  try {
+    const stat = await lstat(target)
+    if (stat.isSymbolicLink()) throw new Error('Refusing a state-file symlink')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+function ensureNotSymlinkSync(target: string) {
+  if (existsSync(target) && lstatSync(target).isSymbolicLink()) throw new Error('Refusing a state-file symlink')
+}
+function loadRunsFromLog(): { runs: ScheduleRun[]; lineCount: number } {
+  if (!existsSync(runsFile)) return { runs: [], lineCount: 0 }
+  ensureNotSymlinkSync(runsFile)
+  const raw = readFileSync(runsFile, 'utf8')
+  const byId = new Map<string, ScheduleRun>()
+  const order: string[] = []
+  let lineCount = 0
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    lineCount++
+    try {
+      const parsed = JSON.parse(trimmed) as ScheduleRun
+      if (!parsed || typeof parsed.id !== 'string') continue
+      if (!byId.has(parsed.id)) order.push(parsed.id)
+      byId.set(parsed.id, parsed)
+    } catch {
+      /* Ignore a torn trailing line from an unclean shutdown. */
+    }
+  }
+  return { runs: order.map(id => byId.get(id)!), lineCount }
+}
+async function compactRunsAsync() {
+  pruneRunsInMemory()
+  const snapshot = state.runs.map(run => JSON.stringify(run)).join('\n')
+  const payload = snapshot ? snapshot + '\n' : ''
+  const temp = `${runsFile}.${randomUUID()}.tmp`
+  await mkdir(dirname(runsFile), { recursive: true, mode: 0o700 })
+  await ensureNotSymlinkAsync(runsFile)
+  try {
+    await writeFile(temp, payload, { encoding: 'utf8', mode: 0o600 })
+    await rename(temp, runsFile)
+    runLinesOnDisk = state.runs.length
+  } finally {
+    await rm(temp, { force: true }).catch(() => {})
+  }
+}
+function flushRunsSync() {
+  if (runFlushTimer) { clearTimeout(runFlushTimer); runFlushTimer = undefined }
+  if (!pendingRunLines.length) return
+  const batch = pendingRunLines.splice(0, pendingRunLines.length)
+  mkdirSync(dirname(runsFile), { recursive: true, mode: 0o700 })
+  ensureNotSymlinkSync(runsFile)
+  appendFileSync(runsFile, batch.join(''), { encoding: 'utf8', mode: 0o600 })
+  runLinesOnDisk += batch.length
+}
+function rewriteRunsSync() {
+  if (runFlushTimer) { clearTimeout(runFlushTimer); runFlushTimer = undefined }
+  pendingRunLines = []
+  pruneRunsInMemory()
+  const snapshot = state.runs.map(run => JSON.stringify(run)).join('\n')
+  const payload = snapshot ? snapshot + '\n' : ''
+  mkdirSync(dirname(runsFile), { recursive: true, mode: 0o700 })
+  ensureNotSymlinkSync(runsFile)
+  const temp = `${runsFile}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temp, payload, { encoding: 'utf8', mode: 0o600 })
+    renameSync(temp, runsFile)
+    runLinesOnDisk = state.runs.length
+  } finally {
+    rmSync(temp, { force: true })
+  }
+}
+function scheduleRunFlush() {
+  if (runFlushTimer) return
+  runFlushTimer = setTimeout(() => {
+    runFlushTimer = undefined
+    if (!pendingRunLines.length) return
+    const batch = pendingRunLines.splice(0, pendingRunLines.length)
+    runWriteChain = runWriteChain.then(async () => {
+      await mkdir(dirname(runsFile), { recursive: true, mode: 0o700 })
+      await ensureNotSymlinkAsync(runsFile)
+      await appendFile(runsFile, batch.join(''), { encoding: 'utf8', mode: 0o600 })
+      runLinesOnDisk += batch.length
+      if (runLinesOnDisk >= RUN_COMPACT_THRESHOLD) await compactRunsAsync()
+    }).catch(error => {
+      console.error('[Scheduler run log]', errorText(error))
+    })
+  }, 20)
+  runFlushTimer.unref?.()
+}
+/** Persist only lean job specs to schedules.json; run history lives in append-only schedule-runs.jsonl. */
+function saveJobs() {
+  pruneRunsInMemory()
+  atomicJson(file, { version: 1, jobs: state.jobs, runs: [] }, false, 'background')
   emit('schedule:changed', {})
+}
+/** Append a single run state record asynchronously without rewriting schedules.json. */
+function saveRun(run: ScheduleRun) {
+  pruneRunsInMemory()
+  pendingRunLines.push(JSON.stringify(run) + '\n')
+  scheduleRunFlush()
+  emit('schedule:changed', {})
+}
+function save(run?: ScheduleRun) {
+  saveJobs()
+  if (run) {
+    pendingRunLines.push(JSON.stringify(run) + '\n')
+    scheduleRunFlush()
+  }
 }
 function job(id: string) {
   const found = state.jobs.find(job => job.id === id)
@@ -44,7 +165,7 @@ function job(id: string) {
 }
 function validate(input: ScheduleSpec,orphan=false): ScheduleSpec {
   if (!input || typeof input.name !== 'string' || !input.name.trim()||input.name.length>160) throw new Error('Schedule name must contain 1–160 characters')
-  const a = input.action, card = readStore().sessions.find(card => card.id === a?.employeeId)
+  const a = input.action, card = readStoreReadOnly().sessions.find(card => card.id === a?.employeeId)
   if (!card&&!orphan) throw new Error('Unknown employee; choose a current target from plan.schema before running or reassigning this schedule')
   if (a.type !== 'agent') throw new Error('action.type must be agent; prompt contains the instruction or CLI command for the employee')
   if (card&&a.engine && a.engine !== card.engine) throw new Error('Schedule engine must match the employee')
@@ -56,10 +177,15 @@ function validate(input: ScheduleSpec,orphan=false): ScheduleSpec {
   const channelId=a.channelId??(input.source?.startsWith('channel:')?input.source.slice(8):undefined)
   if(channelId!==undefined&&(typeof channelId!=='string'||!channelId.trim()))throw Error('Use a valid publishing channel ID')
   const rule=validateRule(input.rule)
+  if(rule.kind==='event'){
+    if(rule.channelId)rule.channelId=canonicalChannelId(rule.channelId)
+    if(rule.channelIds?.length)rule.channelIds=[...new Set(rule.channelIds.map(id=>canonicalChannelId(id)))]
+    if(rule.branches?.length)rule.branches=rule.branches.map(branch=>branch.channelIds?.length?{...branch,channelIds:[...new Set(branch.channelIds.map(id=>canonicalChannelId(id)))]}:branch)
+  }
   if(rule.kind==='event'&&rule.event==='message.received'&&rule.conversation?.startsWith('employee:')&&chatCatalog().groups.some(g=>g.id===rule.conversation!.slice(9)&&g.bot))rule.conversation='group:'+rule.conversation.slice(9)
   if(card){validateScheduleChannels(card.id,scheduleScope({channelId},rule),requestContext().principal);validateEventAccess(card.id,rule,requestContext().principal)}
   const action: ScheduledAction = { ...(channelId?{channelId}:{}),type: 'agent', employeeId: card?.id??a.employeeId, engine: card?.engine??a.engine, prompt: a.prompt, model: a.model, effort: a.effort, thinking: a.thinking }
-  const timeoutSeconds = input.timeoutSeconds ?? 1800, graceSeconds = input.graceSeconds ?? 60
+  const timeoutSeconds = input.timeoutSeconds ?? 1800, graceSeconds = input.graceSeconds ?? defaultGraceSeconds(rule)
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) throw new Error('timeoutSeconds must be 1..86400')
   if (!Number.isInteger(graceSeconds) || graceSeconds < 1 || graceSeconds > 86400) throw new Error('graceSeconds must be 1..86400')
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new Error('enabled must be boolean')
@@ -125,26 +251,61 @@ function future(spec: ScheduleSpec) {
 }
 export function startScheduler(broadcast: typeof emit) {
   emit = broadcast; loadError = undefined
+  if (timer) { clearInterval(timer); timer = undefined }
+  if (runFlushTimer) { clearTimeout(runFlushTimer); runFlushTimer = undefined }
+  pendingRunLines = []
+  runLinesOnDisk = 0
+  deferredBusyReason.clear()
+  state = { version: 1, jobs: [], runs: [] }
   try {
+    let jobsChanged = false
+    let runsChanged = false
+    const legacyRuns: ScheduleRun[] = []
     if (existsSync(file)) {
       const data = JSON.parse(readFileSync(file, 'utf8'))
       if (data.version !== 1 || !Array.isArray(data.jobs) || !Array.isArray(data.runs)) throw new Error('Unsupported schedule store')
-      state = data
-      let changed = false
-      for (const run of state.runs) if (run.status === 'running') {
-        Object.assign(run, { status: 'interrupted', finishedAt: stamp(), message: 'Service stopped before completion; this occurrence will not be replayed' }); changed = true
+      state.jobs = data.jobs
+      if (data.runs.length) {
+        legacyRuns.push(...data.runs)
+        jobsChanged = true
+        runsChanged = true
       }
-      if (changed) save()
+      for (const item of state.jobs) {
+        if (item.eventClaims && item.eventClaims.length > MAX_EVENT_CLAIMS) {
+          item.eventClaims = pruneEventClaims(item.eventClaims)
+          jobsChanged = true
+        }
+        if (!item.graceExplicit && item.graceSeconds === DEFAULT_TIMER_GRACE_SECONDS && isCalendarScheduleRule(item.rule)) {
+          item.graceSeconds = DEFAULT_CALENDAR_GRACE_SECONDS
+          jobsChanged = true
+        }
+      }
     }
+    const logged = loadRunsFromLog()
+    runLinesOnDisk = logged.lineCount
+    const mergedById = new Map<string, ScheduleRun>()
+    const mergedOrder: string[] = []
+    for (const run of [...legacyRuns, ...logged.runs]) {
+      if (!mergedById.has(run.id)) mergedOrder.push(run.id)
+      mergedById.set(run.id, run)
+    }
+    state.runs = mergedOrder.map(id => mergedById.get(id)!)
+    for (const run of state.runs) if (run.status === 'running') {
+      Object.assign(run, { status: 'interrupted', finishedAt: stamp(), message: 'Service stopped before completion; this occurrence will not be replayed' }); runsChanged = true
+    }
+    pruneRunsInMemory()
+    if (runsChanged || runLinesOnDisk >= RUN_COMPACT_THRESHOLD) rewriteRunsSync()
+    if (jobsChanged) saveJobs()
     ready = true
     reconcileSchedules()
     timer = setInterval(tick, 250)
+    timer.unref?.()
     tick()
   } catch (error) { loadError = `Cannot load schedules: ${errorText(error)}`; console.error(loadError) }
 }
 export function reconcileSchedules(validateRunning=true) {
   if (!ready || loadError) return
-  const employees = new Set(readStore().sessions.filter(card=>!card.deleting).map(card => card.id))
+  const employees = new Set(readStoreReadOnly().sessions.filter(card=>!card.deleting).map(card => card.id))
   let changed = false
   for (const item of state.jobs) if (!employees.has(item.action.employeeId) && item.disabledReason !== 'employee_removed') {
     Object.assign(item, { enabled: false, nextAt: null, disabledReason: 'employee_removed' }); bump(item);changed = true
@@ -168,7 +329,7 @@ function record(item: ScheduledJob, trigger: ScheduleRun['trigger'], scheduledAt
 }
 function finish(run: ScheduleRun, status: ScheduleRun['status'], message?: string) {
   Object.assign(run, { status, message, finishedAt: stamp() })
-  save(); emit('schedule:run', { ...run })
+  saveRun(run); emit('schedule:run', { ...run })
 }
 function launch(item: ScheduledJob, run: ScheduleRun) {
   const controller = new AbortController()
@@ -178,44 +339,87 @@ function launch(item: ScheduledJob, run: ScheduleRun) {
     run.trigger !== 'manual' && item.window ? windowEnd(item.window, now) : Infinity,
     run.trigger !== 'manual' && item.until ? Date.parse(item.until) : Infinity)
   const timeout = setTimeout(() => { timedOut = true; controller.abort(new Error('Task reached its timeout or permitted time window ended')) }, Math.max(1, deadline - now))
+  timeout.unref?.()
   const done = Promise.resolve().then(async () => {
     try {
       validateDelegation(run.delegation,run.action.employeeId)
-      await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; save() },run.delegation)
+      await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; saveRun(run) },run.delegation)
       finish(run, controller.signal.aborted ? timedOut ? 'timed_out' : 'cancelled' : 'succeeded', controller.signal.aborted ? errorText(controller.signal.reason) : undefined)
     } catch (error) {
       finish(run, controller.signal.aborted ? timedOut ? 'timed_out' : 'cancelled' : /Employee is (busy|reserved)/.test(errorText(error)) ? 'skipped' : 'failed', errorText(controller.signal.aborted ? controller.signal.reason : error))
-    } finally { clearTimeout(timeout); active.delete(run.id) }
-  })
-  active.set(run.id, { controller, done })
+    } finally { clearTimeout(timeout); active.delete(run.id); if (ready && !loadError) queueMicrotask(tick) }
+  }).catch(error => { console.error('[Scheduler]', errorText(error)) })
+  active.set(run.id, { controller, done, timeout })
   emit('schedule:run', { ...run })
+}
+function transientDeferReason(employeeId: string, jobId: string): string | undefined {
+  if (state.runs.some(other => other.status === 'running' && other.action.employeeId === employeeId)) {
+    return 'employee already has a scheduled task'
+  }
+  try {
+    const release = reserveEmployee(employeeId, 'schedule-preflight:' + jobId)
+    release()
+    return undefined
+  } catch (error) {
+    if (error instanceof EmployeeInitializationError && error.code === 'EMPLOYEE_INITIALIZING') {
+      return error.message
+    }
+    const message = errorText(error)
+    if (/Employee is (busy|reserved)/.test(message)) return message
+    return undefined
+  }
+}
+export function wakeScheduler() {
+  if (!ready || loadError) return
+  tick()
 }
 function tick() {
   if (!ready || loadError) return
   try {
     const now = Date.now()
-    for (const item of state.jobs) {
-      if(item.rule.kind==='event'){drainEvent(item);continue}
-      if (!item.enabled || !item.nextAt || Date.parse(item.nextAt) > now) continue
+    const dueJobs = state.jobs
+      .filter(item => item.rule.kind !== 'event' && item.enabled && item.nextAt && Date.parse(item.nextAt) <= now)
+      .sort((a, b) => Date.parse(b.nextAt!) - Date.parse(a.nextAt!))
+    for (const item of dueJobs) {
+      if (!item.enabled || !item.nextAt) continue
       const due = item.nextAt
-      // Advance and persist the claim BEFORE executing any external command.
-      item.occurrences=(item.occurrences??0)+1
-      item.nextAt = item.maxOccurrences&&item.occurrences>=item.maxOccurrences?null:nextOccurrence(item, now)
-      bump(item)
-      const run = record(item, 'scheduled', due)
-      const skip = now - Date.parse(due) > item.graceSeconds * 1000 ? 'missed: occurrence outside graceSeconds'
+      const dueMs = Date.parse(due)
+      if (dueMs > now) continue
+      const priorDefer = deferredBusyReason.get(item.id)
+      const hardSkip = now - dueMs > item.graceSeconds * 1000
+        ? (priorDefer ? `${priorDefer}; missed: occurrence outside graceSeconds` : 'missed: occurrence outside graceSeconds')
         : item.until && now >= Date.parse(item.until) ? 'schedule ended'
         : !inWindow(item.window, now) ? 'outside permitted window'
-        : state.runs.some(other => other !== run && other.status === 'running' && other.action.employeeId === item.action.employeeId) ? 'employee already has a scheduled task' : undefined
-      if (skip) finish(run, 'skipped', skip)
-      else { save(); launch(item, run) }
+        : undefined
+      if (!hardSkip) {
+        const busyReason = transientDeferReason(item.action.employeeId, item.id)
+        if (busyReason) {
+          deferredBusyReason.set(item.id, busyReason)
+          continue
+        }
+      }
+      deferredBusyReason.delete(item.id)
+      // Advance and persist the claim BEFORE executing any external command.
+      item.occurrences = (item.occurrences ?? 0) + 1
+      item.nextAt = item.maxOccurrences && item.occurrences >= item.maxOccurrences ? null : nextOccurrence(item, now)
+      bump(item)
+      const run = record(item, 'scheduled', due)
+      if (hardSkip) { saveJobs(); finish(run, 'skipped', hardSkip) }
+      else { save(run); launch(item, run) }
+    }
+    for (const item of state.jobs) {
+      if (item.rule.kind === 'event') drainEvent(item)
     }
   } catch (error) { loadError = `Scheduler stopped: ${errorText(error)}`; console.error(loadError) }
 }
+const MAX_EVENT_CLAIMS = 500
+const MAX_PENDING_EVENTS = 1000
+const pruneEventClaims = (claims: Array<{ id: string; at: string }> | undefined) =>
+  !claims?.length ? claims : claims.length > MAX_EVENT_CLAIMS ? claims.slice(-MAX_EVENT_CLAIMS) : claims
 const eventKey=(event:ScheduleEvent)=>JSON.stringify([event.type,event.channelId??event.conversation??event.employeeId??event.monitorId??null,event.id])
 const ownPrivateReply=(item:ScheduledJob,event:ScheduleEvent)=>event.type==='message.received'&&event.conversation==='employee:'+item.action.employeeId
-/** Persist arrivals before dispatch; busy employees and cooldowns defer, never discard replies. */
-function claimEvent(item:ScheduledJob,event:ScheduleEvent,delegation=item.delegation){
+/** Persist arrivals before dispatch; busy employees, batch thresholds and cooldowns defer, never discard arrivals. */
+function claimEvent(item:ScheduledJob,event:ScheduleEvent,delegation=item.delegation,options:{deferIfNotReady?:boolean}={}){
   requireReady()
   if(item.rule.kind!=='event')throw Error('Schedule does not have an event rule')
   validateDelegation(delegation,item.action.employeeId)
@@ -224,10 +428,53 @@ function claimEvent(item:ScheduledJob,event:ScheduleEvent,delegation=item.delega
   if(previous||claims.some(claim=>claim.id===key)||(item.pendingEvents??[]).some(e=>eventKey(e)===key))return {jobId:item.id,status:'duplicate',runId:previous?.id}
   const ignored=!item.enabled?'paused':item.until&&now>=Date.parse(item.until)?'ended':item.maxOccurrences&&(item.occurrences??0)>=item.maxOccurrences?'limit reached':undefined
   if(ignored)return {jobId:item.id,status:'ignored',reason:ignored}
-  assertEmployeeReady(item.action.employeeId)
-  item.pendingEvents=[...(item.pendingEvents??[]),event];save()
+  if(!options.deferIfNotReady)assertEmployeeReady(item.action.employeeId)
+  let queuedEvent:ScheduleEvent=event
+  if(isNewsEventRule(item.rule)&&event.matchedBuckets?.length){
+    const filteredBuckets=filterNewBucketsAgainstPending(item.pendingEvents??[],event.matchedBuckets,item.rule)
+    if(!filteredBuckets.length)return {jobId:item.id,status:'duplicate'}
+    queuedEvent={...event,matchedBuckets:filteredBuckets,receivedAt:event.receivedAt??now}
+  }
+  item.pendingEvents=isNewsEventRule(item.rule)
+    ?prunePendingEventsFairly([...(item.pendingEvents??[]),queuedEvent],MAX_PENDING_EVENTS,item.rule)
+    :[...(item.pendingEvents??[]),queuedEvent].slice(-MAX_PENDING_EVENTS)
   const run=drainEvent(item,delegation)
+  if(!run)save()
   return {jobId:item.id,status:run?'started':'queued',runId:run?.id,pending:item.pendingEvents.length}
+}
+function sanitizeEventForPrincipal(ev:ScheduleEvent,principal:import('../../shared/management').PrincipalRef):ScheduleEvent{
+  if(!ev.channelId||canReadChannel(ev.channelId,principal))return ev
+  const {data:_,authorName:__,...rest}=ev
+  return rest
+}
+function projectJobForCaller(item:ScheduledJob,principal:import('../../shared/management').PrincipalRef):ScheduledJob{
+  if(!item.pendingEvents?.length||principal.kind==='operator')return item
+  const changedAny=item.pendingEvents.some(ev=>ev.channelId&&!canReadChannel(ev.channelId,principal))
+  if(!changedAny)return item
+  return {...item,pendingEvents:item.pendingEvents.map(ev=>sanitizeEventForPrincipal(ev,principal))}
+}
+function projectRunForCaller(run:ScheduleRun,principal:import('../../shared/management').PrincipalRef):ScheduleRun{
+  if(principal.kind==='operator')return run
+  const events=run.events??(run.event?[run.event]:[])
+  const hasHidden=events.some(ev=>ev.channelId&&!canReadChannel(ev.channelId,principal))
+  if(!hasHidden)return run
+  const sanitizedEvents=run.events?.map(ev=>sanitizeEventForPrincipal(ev,principal))
+  const sanitizedEvent=run.event?sanitizeEventForPrincipal(run.event,principal):undefined
+  const {triggerSummary:_,...rest}=run
+  return {...rest,...(sanitizedEvent?{event:sanitizedEvent}:{}),...(sanitizedEvents?{events:sanitizedEvents}:{})}
+}
+function grantEphemeralAccessForDrainedNews(employeeId:string,events:ScheduleEvent[],planner:import('../../shared/management').PrincipalRef){
+  const target={kind:'agent' as const,employeeId}
+  for(const ev of events){
+    if(!ev.channelId||!ev.id?.startsWith('np_'))continue
+    if(!canReadChannel(ev.channelId,target)||!canReadChannel(ev.channelId,planner))continue
+    try{
+      const row=liveChannelPost(ev.id)
+      if(canonicalChannelId(String(row.channel_id))!==canonicalChannelId(ev.channelId))continue
+      const snapshot=projectChannelPost(row)
+      grantEphemeralChannelEntryAccess({channelId:ev.channelId,entryId:ev.id,grantees:[employeeId],snapshot})
+    }catch{/* Post may have expired/deleted while waiting in buffer; skip ephemeral grant cleanly. */}
+  }
 }
 function drainEvent(item:ScheduledJob,delegation=item.delegation){
  if(item.rule.kind!=='event'||!item.enabled||!item.pendingEvents?.length)return
@@ -235,15 +482,45 @@ function drainEvent(item:ScheduledJob,delegation=item.delegation){
  const arrivals=item.pendingEvents.filter(event=>!ownPrivateReply(item,event))
  if(arrivals.length!==item.pendingEvents.length){item.pendingEvents=arrivals;save();if(!arrivals.length)return}
  const now=Date.now(),last=item.eventClaims?.at(-1)
- if(item.until&&now>=Date.parse(item.until)||item.maxOccurrences&&(item.occurrences??0)>=item.maxOccurrences||!inWindow(item.window,now)||last&&now-Date.parse(last.at)<item.rule.cooldownSeconds*1000)return
+ if((item.until&&now>=Date.parse(item.until))||(item.maxOccurrences&&(item.occurrences??0)>=item.maxOccurrences)){
+  item.pendingEvents=[];bump(item);saveJobs();return
+ }
+ if(!inWindow(item.window,now)||last&&now-Date.parse(last.at)<item.rule.cooldownSeconds*1000)return
  if(state.runs.some(r=>r.status==='running'&&r.action.employeeId===item.action.employeeId))return
- try{validateDelegation(delegation,item.action.employeeId);const release=reserveEmployee(item.action.employeeId,'event-preflight:'+item.id);release()}
- catch(error){if(/Employee is (busy|reserved)|initializ/i.test(errorText(error)))return;Object.assign(item,{enabled:false,disabledReason:'authorization_revoked'});bump(item);save();return}
- const events=item.pendingEvents.splice(0,100),at=stamp()
- item.eventClaims=[...(item.eventClaims??[]),...events.map(e=>({id:eventKey(e),at}))];item.occurrences=(item.occurrences??0)+1;bump(item)
+ const planner=delegation?.requestedBy??{kind:'operator' as const}
+ let events:ScheduleEvent[]
+ let remaining:ScheduleEvent[]
+ let triggerSummary:string|undefined
+ if(isNewsEventRule(item.rule)){
+  // Cheap pre-check before SQLite delegation validation so 250ms tick stays near-zero cost while buffering.
+  if(!selectReadyNewsBatch(item,now,100))return
+  try{validateDelegation(delegation,item.action.employeeId)}
+  catch(error){Object.assign(item,{enabled:false,nextAt:null,disabledReason:'authorization_revoked'});bump(item);save();console.error('[Plan event authorization revoked]',errorText(error));return}
+  // Re-verify per-post channel read authorization before selecting the final batch.
+  const target={kind:'agent' as const,employeeId:item.action.employeeId}
+  const authorized=item.pendingEvents.filter(ev=>!ev.channelId||(canReadChannel(ev.channelId,target)&&canReadChannel(ev.channelId,planner)))
+  if(authorized.length!==item.pendingEvents.length){item.pendingEvents=authorized;save();if(!authorized.length)return}
+  const batch=selectReadyNewsBatch(item,now,100)
+  if(!batch)return
+  events=batch.events
+  remaining=batch.remaining
+  if(item.rule.event==='news.arrived'||ruleHasBatchingOrFilters(item.rule))triggerSummary=batch.summary
+ }else{
+  try{validateDelegation(delegation,item.action.employeeId)}
+  catch(error){Object.assign(item,{enabled:false,nextAt:null,disabledReason:'authorization_revoked'});bump(item);save();console.error('[Plan event authorization revoked]',errorText(error));return}
+  events=item.pendingEvents.slice(0,100)
+  remaining=item.pendingEvents.slice(events.length)
+ }
+ try{assertEmployeeReady(item.action.employeeId);const release=reserveEmployee(item.action.employeeId,'event-preflight:'+item.id);release()}
+ catch{return}
+ item.pendingEvents=remaining
+ const at=stamp()
+ item.eventClaims=pruneEventClaims([...(item.eventClaims??[]),...events.map(e=>({id:eventKey(e),at}))]);item.occurrences=(item.occurrences??0)+1;bump(item)
  const run=record({...item,delegation},'event',at);run.event=events[0];run.events=events
- run.action.prompt+='\n\n'+scheduleEventPrompt(events)
- save();launch(item,run);return run
+ if(triggerSummary)run.triggerSummary=triggerSummary
+ if(isNewsEventRule(item.rule))grantEphemeralAccessForDrainedNews(item.action.employeeId,events,planner)
+ run.action.prompt+='\n\n'+scheduleEventPrompt(events,triggerSummary)
+ save(run);launch(item,run);return run
 }
 /** Called only by Core publications/monitors. Public clients cannot forge native events. */
 export function notifyScheduleEvent(event:ScheduleEvent,authorId?:string){
@@ -252,8 +529,54 @@ export function notifyScheduleEvent(event:ScheduleEvent,authorId?:string){
     const rule=item.rule
     if(!item.enabled||rule.kind!=='event'||rule.event!==event.type||item.action.employeeId===authorId||ownPrivateReply(item,event))continue
     if(rule.channelId&&rule.channelId!==event.channelId||rule.conversation&&rule.conversation!==event.conversation||rule.employeeId&&rule.employeeId!==event.employeeId||rule.monitorId&&rule.monitorId!==event.monitorId)continue
-    try{claimEvent(item,event)}
-    catch(error){Object.assign(item,{enabled:false,nextAt:null,disabledReason:'authorization_revoked'});bump(item);save();console.error('[Plan event]',errorText(error))}
+    try{validateDelegation(item.delegation,item.action.employeeId)}
+    catch(error){Object.assign(item,{enabled:false,nextAt:null,disabledReason:'authorization_revoked'});bump(item);save();console.error('[Plan event authorization revoked]',errorText(error));continue}
+    try{claimEvent(item,event,item.delegation,{deferIfNotReady:true})}
+    catch(error){console.error('[Plan event transient]',errorText(error))}
+  }
+}
+/** Called by Core channel ingestion on every genuinely new post (never on edits/duplicates). Evaluates both news.arrived and channel.posted rules in real time. */
+export function notifyNewsArrived(fact:NewsArrivalFact,authorId?:string){
+  if(!ready||loadError)return
+  const canonicalFactChannel=canonicalChannelId(fact.channelId)
+  const normalizedFact:NewsArrivalFact={...fact,channelId:canonicalFactChannel}
+  const previewData={
+    ...(normalizedFact.channelName?{channelName:normalizedFact.channelName}:{}),
+    platform:normalizedFact.plugin,
+    sourceId:normalizedFact.sourceId,
+    sourceName:normalizedFact.sourceName,
+    ...(normalizedFact.authorName?{authorName:normalizedFact.authorName}:{}),
+    ...(normalizedFact.title?{title:normalizedFact.title.slice(0,220)}:{}),
+    ...(normalizedFact.url?{url:normalizedFact.url}:{}),
+    publishedAt:normalizedFact.publishedAt,
+    ...(normalizedFact.hasMedia?{hasMedia:true}:{}),
+    ...(normalizedFact.hasLinks?{hasLinks:true}:{}),
+  }
+  for(const item of state.jobs){
+    const rule=item.rule
+    if(!item.enabled||rule.kind!=='event'||(rule.event!=='news.arrived'&&rule.event!=='channel.posted')||item.action.employeeId===authorId)continue
+    if(item.action.channelId&&canonicalChannelId(item.action.channelId)===canonicalFactChannel)continue
+    if(rule.event==='channel.posted'&&canonicalChannelId(rule.channelId??'')!==canonicalFactChannel)continue
+    try{validateDelegation(item.delegation,item.action.employeeId)}
+    catch(error){Object.assign(item,{enabled:false,nextAt:null,disabledReason:'authorization_revoked'});bump(item);save();console.error('[Plan event authorization revoked]',errorText(error));continue}
+    const planner=item.delegation?.requestedBy??{kind:'operator' as const}
+    const target={kind:'agent' as const,employeeId:item.action.employeeId}
+    if(!canReadChannel(canonicalFactChannel,target)||!canReadChannel(canonicalFactChannel,planner))continue
+    const matchedBuckets=matchNewsRule(rule,normalizedFact,canonicalChannelId)
+    if(!matchedBuckets.length)continue
+    const event:ScheduleEvent={
+      type:rule.event,
+      channelId:canonicalFactChannel,
+      id:normalizedFact.id,
+      sourceId:normalizedFact.sourceId,
+      platform:normalizedFact.plugin,
+      ...(normalizedFact.authorName?{authorName:normalizedFact.authorName}:{}),
+      receivedAt:normalizedFact.receivedAt,
+      matchedBuckets,
+      data:previewData,
+    }
+    try{claimEvent(item,event,item.delegation,{deferIfNotReady:true})}
+    catch(error){console.error('[Plan news event transient]',errorText(error))}
   }
 }
 export const notifyChannelSchedule=(channelId:string,id:string,authorId?:string)=>notifyScheduleEvent({type:'channel.posted',channelId,id},authorId)
@@ -263,18 +586,26 @@ export function notifySessionSchedule(employeeId:string,messageId:string,session
 }
 
 export async function stopScheduler() {
-  ready = false; clearInterval(timer); timer = undefined
-  for (const item of active.values()) item.controller.abort(new Error('Service is stopping'))
+  ready = false; if (timer) { clearInterval(timer); timer = undefined }
+  deferredBusyReason.clear()
+  for (const item of active.values()) { clearTimeout(item.timeout); item.controller.abort(new Error('Service is stopping')) }
   await Promise.all([...active.values()].map(item => item.done))
+  if (runFlushTimer) { clearTimeout(runFlushTimer); runFlushTimer = undefined }
+  let settledChain: Promise<void> | undefined
+  while (settledChain !== runWriteChain) {
+    settledChain = runWriteChain
+    await settledChain.catch(() => {})
+  }
+  try { flushRunsSync() } catch (error) { console.error('[Scheduler run flush]', errorText(error)) }
 }
 
 export async function scheduleRequest(method: string, args: Record<string, any>) {
   if (method === 'schema') return {
     version: 1, inputSchema:SCHEDULE_SPEC_SCHEMA,hostTimezone:Intl.DateTimeFormat().resolvedOptions().timeZone,now:stamp(),selfScheduling:'Every role manages its assigned tasks regardless of creator. Manager manages Employees; Governor manages Employees and Managers. Secretary manages all legal targets, including peer Secretaries. Other peers/superiors remain forbidden.',relativeTime:'afterSeconds is resolved by Core once; use clientRequestId for retry-safe creation',maxOccurrences:'Optional limit on scheduled occurrences including skips; manual runs do not consume it',action: { type: 'agent', employeeId: 'required saved employee ID', engine: 'inferred on create, pinned afterwards', prompt: 'required instruction; shell/CLI commands are performed by this employee', model: 'optional engine model ID', effort: ['none','low','medium','high','xhigh','max'], thinking: 'optional boolean, Claude only' },
-    rule: { once: {at:'ISO timestamp with offset'}, interval:{everySeconds:'integer 1..31536000',anchor:'ISO timestamp with offset'}, weekly:{time:'HH:mm',days:'1=Monday..7=Sunday; all days means daily',timezone:'IANA zone'},monthly:{time:'HH:mm',day:'1..31 or last; missing dates skip that month',timezone:'IANA zone'},event:{event:'signal, channel.posted, message.received, session.completed, monitor.output or monitor.exited',conversation:'required for message.received',employeeId:'required for session.completed',monitorId:'required for monitor.*',channelId:'required only for channel.posted',cooldownSeconds:'0..86400; default 60; nextAt is null while waiting; use schedule.trigger only for signal'} },
+    rule: { once: {at:'ISO timestamp with offset'}, interval:{everySeconds:'integer 1..31536000',anchor:'ISO timestamp with offset'}, weekly:{time:'HH:mm',days:'1=Monday..7=Sunday; all days means daily',timezone:'IANA zone'},monthly:{time:'HH:mm',day:'1..31 or last; missing dates skip that month',timezone:'IANA zone'},event:{event:'signal, channel.posted, news.arrived, message.received, session.completed, monitor.output or monitor.exited',conversation:'required for message.received',employeeId:'required for session.completed',monitorId:'required for monitor.*',channelId:'required only for channel.posted',newsArrived:'supports global/multi-channel/platform/source/author/keyword/media/link filters, minCount (1..500), countBy (total|channel|platform|source), maxWaitSeconds, dedupeBy (post|title), and composable branches with matchMode (any|all)',cooldownSeconds:'0..86400; default 60; nextAt is null while waiting; use schedule.trigger only for signal'} },
     window: {start:'HH:mm inclusive',end:'HH:mm exclusive; may cross midnight',days:'optional weekdays of window start',timezone:'IANA zone'},
-    defaults:{timeoutSeconds:1800,graceSeconds:60,enabled:true}, source:'optional plugin/caller namespace', until:'optional exclusive ISO end time',
-    policies:{busy:'skip, never interrupt manual work',late:'skip outside grace; never replay a backlog',restart:'interrupted runs are not replayed',manual:'run ignores calendar/window, keeps timeout',window:'scheduled turns stop when their window or until ends',permission:'inherits employee permissionMode; never escalated',overrides:'temporary model/effort/thinking, original preferences restored'},
+    defaults:{timeoutSeconds:1800,graceSeconds:60,calendarGraceSeconds:43200,enabled:true}, source:'optional plugin/caller namespace', until:'optional exclusive ISO end time',
+    policies:{busy:'defer within graceSeconds, skip if still busy past grace; never interrupt manual work',late:'skip outside grace; never replay a backlog',restart:'interrupted runs are not replayed',manual:'run ignores calendar/window, keeps timeout',window:'scheduled turns stop when their window or until ends',permission:'inherits employee permissionMode; never escalated',overrides:'temporary model/effort/thinking, original preferences restored'},
     commands:['status','list','get','create','update','pause','resume','delete','preview','run','history','cancel','trigger'], documentation:'SCHEDULER.md'
   }
   if(method==='preview'&&args.id!==undefined&&args.spec!==undefined)throw Error('Choose a saved schedule ID or a spec, not both')
@@ -307,8 +638,8 @@ export async function scheduleRequest(method: string, args: Record<string, any>)
   if (method === 'status') return { running: ready && !loadError, error: loadError, jobs: state.jobs.length, enabled: state.jobs.filter(j => j.enabled && (j.nextAt || j.rule.kind==='event'&&(!j.until||Date.parse(j.until)>Date.now())&&(!j.maxOccurrences||(j.occurrences??0)<j.maxOccurrences))).length, active: [...active.keys()], file }
   requireReady()
   switch (method) {
-    case 'list': return state.jobs.filter(visible).filter(j => (!args.employee || j.action.employeeId === args.employee) && (!args.source || j.source === args.source))
-    case 'get': return job(args.id)
+    case 'list': return state.jobs.filter(visible).filter(j => (!args.employee || j.action.employeeId === args.employee) && (!args.source || j.source === args.source)).map(item => projectJobForCaller(item, context.principal))
+    case 'get': return projectJobForCaller(job(args.id), context.principal)
     case 'create': {
       if(!args.spec||typeof args.spec!=='object'||Array.isArray(args.spec))throw Error('schedule.create requires args.spec: {name, action:{type:"agent", employeeId, prompt}, rule or afterSeconds}. clientRequestId belongs beside spec. Read api.describe schedule.create.')
       assertEmployeeReady(args.spec?.action?.employeeId)
@@ -319,28 +650,45 @@ export async function scheduleRequest(method: string, args: Record<string, any>)
         const previous=state.jobs.find(item=>item.clientRequestId===key&&JSON.stringify(item.createdBy??item.delegation?.requestedBy??{kind:'operator'})===JSON.stringify(context.principal))
         if(previous){if(!visible(previous))throw Error('Creation key belongs to a schedule outside your current scope');if(previous.requestFingerprint!==fingerprint)throw Error('clientRequestId already used with different content');return previous}
       }
+      const graceExplicit = args.spec.graceSeconds !== undefined
       const spec = validate(args.spec), nextAt = future(spec), now = stamp()
-      const item: ScheduledJob = { ...spec, delegation:scheduleDelegation(spec.action,spec.rule),id: `job_${randomUUID()}`,createdAt:now,updatedAt:now,nextAt,revision:1,occurrences:0,createdBy:context.principal,...(key?{clientRequestId:key,requestFingerprint:fingerprint}:{}) }
+      const item: ScheduledJob = { ...spec, ...(graceExplicit?{graceExplicit:true}:{}), delegation:scheduleDelegation(spec.action,spec.rule),id: `job_${randomUUID()}`,createdAt:now,updatedAt:now,nextAt,revision:1,occurrences:0,createdBy:context.principal,...(key?{clientRequestId:key,requestFingerprint:fingerprint}:{}) }
       state.jobs.push(item); save(); return item
     }
     case 'update': {
       const item = job(args.id)
       if (state.runs.some(r => r.jobId === item.id && r.status === 'running')) throw new Error('Cancel the active run before updating its schedule')
       const orphan=!scheduleAccess(item).exists&&args.patch.action===undefined&&!(args.patch.enabled??item.enabled)
-      const spec = validate({ ...item, ...args.patch },orphan)
-      if(JSON.stringify(spec.rule)!==JSON.stringify(item.rule))item.pendingEvents=[]
+      const nextGraceExplicit = args.patch.graceSeconds !== undefined ? true : Boolean(item.graceExplicit)
+      const mergedInput = {
+        ...item,
+        ...args.patch,
+        graceSeconds: args.patch.graceSeconds !== undefined
+          ? args.patch.graceSeconds
+          : item.graceExplicit
+            ? item.graceSeconds
+            : undefined as unknown as number,
+      }
+      const spec = validate(mergedInput,orphan)
+      if(spec.action.employeeId!==item.action.employeeId||JSON.stringify(stable(spec.rule))!==JSON.stringify(stable(item.rule)))item.pendingEvents=[]
       const timing = (value: ScheduleSpec) => JSON.stringify(stable([value.rule,value.window??null,value.until??null,value.maxOccurrences??null,value.enabled]))
       const rescheduled = timing(spec) !== timing(item)
       const nextAt = rescheduled ? future(spec) : item.nextAt
       if(rescheduled&&spec.maxOccurrences&&(item.occurrences??0)>=spec.maxOccurrences&&spec.enabled)throw Error('Occurrence limit reached; increase or clear maxOccurrences to resume')
-      Object.assign(item, spec, { delegation:orphan?item.delegation:scheduleDelegation(spec.action,spec.rule),nextAt, disabledReason:orphan?'employee_removed':undefined }); bump(item);save(); return item
+      deferredBusyReason.delete(item.id)
+      Object.assign(item, spec, { graceExplicit: nextGraceExplicit || undefined, delegation:orphan?item.delegation:scheduleDelegation(spec.action,spec.rule),nextAt, disabledReason:orphan?'employee_removed':undefined }); bump(item);save(); return item
     }
-    case 'pause': { const item = job(args.id); item.enabled = false; bump(item);save(); return item }
+    case 'pause': { const item = job(args.id); deferredBusyReason.delete(item.id); item.enabled = false; bump(item);save(); return item }
     case 'resume': {
       const item = job(args.id), spec = validate({ ...item, enabled: true }), nextAt = future(spec)
       const delegation=scheduleDelegation(spec.action,spec.rule);validateDelegation(delegation,spec.action.employeeId)
       if(item.maxOccurrences&&(item.occurrences??0)>=item.maxOccurrences)throw Error('Occurrence limit reached; increase or clear maxOccurrences first')
-      Object.assign(item, spec, { delegation,nextAt, disabledReason: undefined });bump(item); save(); return item
+      if(isNewsEventRule(spec.rule)&&item.pendingEvents?.length){
+        const nowMs=Date.now(),target={kind:'agent' as const,employeeId:spec.action.employeeId}
+        item.pendingEvents=item.pendingEvents.filter(ev=>!ev.channelId||(canReadChannel(ev.channelId,target)&&canReadChannel(ev.channelId,delegation.requestedBy))).map(ev=>({...ev,receivedAt:nowMs}))
+      }
+      deferredBusyReason.delete(item.id)
+      Object.assign(item, spec, { delegation,nextAt, disabledReason: undefined });bump(item); save(); return projectJobForCaller(item, context.principal)
     }
     case 'delete': {
       const continuingRunIds=await deleteJobs([job(args.id)]);return {deleted:true,...(continuingRunIds.length?{continuingRunIds}:{})}
@@ -371,9 +719,9 @@ export async function scheduleRequest(method: string, args: Record<string, any>)
       assertEmployeeReady(item.action.employeeId)
       validate(item);const delegation=scheduleDelegation(item.action,item.rule);validateDelegation(delegation,item.action.employeeId)
       if (state.runs.some(r => r.status === 'running' && r.action.employeeId === item.action.employeeId)) throw new Error('Employee already has a scheduled task')
-      const run = record({...item,delegation}, 'manual', stamp()); save(); launch(item, run); return { ...run }
+      const run = record({...item,delegation}, 'manual', stamp()); saveRun(run); launch(item, run); return { ...run }
     }
-    case 'history': return state.runs.filter(visible).filter(r => (!args.id || r.jobId === args.id) && (!args.employee || r.action.employeeId === args.employee)).slice(-(Math.max(1, Math.min(1000, Number(args.limit) || 50)))).reverse()
+    case 'history': return state.runs.filter(visible).filter(r => (!args.id || r.jobId === args.id) && (!args.employee || r.action.employeeId === args.employee)).slice(-(Math.max(1, Math.min(1000, Number(args.limit) || 50)))).reverse().map(run => projectRunForCaller(run, context.principal))
     case 'cancel': return cancel(args.id)
     default: throw new Error('Unknown scheduler method')
   }
@@ -402,14 +750,108 @@ export function scheduleCapabilities(item:ScheduledJob){
  }
  return {allowedActions,blockedActions}
 }
+let externalDeleteListener: ((ids: string[]) => void) | undefined
+let inNotebookScheduleCascade = false
+export function registerExternalScheduleDeleteListener(fn: (ids: string[]) => void) {
+  externalDeleteListener = fn
+}
+function persistedScheduleExists(id: string): boolean {
+  if (!existsSync(file)) return false
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    return Array.isArray(data?.jobs) && data.jobs.some((j: any) => j?.id === id)
+  } catch {
+    return true
+  }
+}
+export function canCascadeDeleteScheduleForNotebook(id: string): boolean {
+  if (loadError) return false
+  if (!ready) return !persistedScheduleExists(id)
+  const item = state.jobs.find(j => j.id === id)
+  if (!item) return true
+  try {
+    assertScheduleAction('delete', item)
+    return true
+  } catch {
+    return false
+  }
+}
+export async function cascadeDeleteScheduleForNotebook(id: string): Promise<ScheduledJob | null> {
+  if (loadError) throw new Error(loadError)
+  if (!ready) {
+    if (persistedScheduleExists(id)) throw new Error('Scheduler is not running')
+    return null
+  }
+  const item = state.jobs.find(j => j.id === id)
+  if (!item || deletingJobs.has(id)) return null
+  assertScheduleAction('delete', item)
+  const snapshot = structuredClone(item)
+  inNotebookScheduleCascade = true
+  try {
+    await deleteJobs([item])
+  } finally {
+    inNotebookScheduleCascade = false
+  }
+  return snapshot
+}
+export function restoreScheduleFromNotebookSnapshot(snapshot: ScheduledJob): ScheduledJob | null {
+  if (loadError || !ready) return null
+  const existing = state.jobs.find(j => j.id === snapshot.id)
+  if (existing) return existing
+  if (!scheduleAccess(snapshot).maintain) throw Error('Forbidden schedule')
+  const restored = structuredClone(snapshot)
+  const employeeExists = readStoreReadOnly().sessions.some(card => card.id === restored.action.employeeId && !card.deleting)
+  if (!employeeExists) {
+    restored.enabled = false
+    restored.nextAt = null
+    restored.disabledReason = 'employee_removed'
+  } else {
+    try {
+      const delegation = scheduleDelegation(restored.action, restored.rule)
+      validateDelegation(delegation, restored.action.employeeId)
+      restored.delegation = delegation
+      restored.disabledReason = undefined
+      if (restored.enabled) {
+        if (restored.rule.kind === 'event') {
+          const ended = Boolean(
+            (restored.until && Date.parse(restored.until) <= Date.now()) ||
+            (restored.maxOccurrences && (restored.occurrences ?? 0) >= restored.maxOccurrences),
+          )
+          if (ended) restored.enabled = false
+          restored.nextAt = null
+        } else {
+          const next = nextOccurrence(restored, Date.now())
+          if (!next || (restored.maxOccurrences && (restored.occurrences ?? 0) >= restored.maxOccurrences)) {
+            restored.enabled = false
+            restored.nextAt = null
+          } else {
+            restored.nextAt = next
+          }
+        }
+      } else {
+        restored.nextAt = null
+      }
+    } catch {
+      restored.enabled = false
+      restored.nextAt = null
+      restored.disabledReason = 'authorization_revoked'
+    }
+  }
+  bump(restored)
+  state.jobs.push(restored)
+  save()
+  return restored
+}
 async function deleteJobs(items:ScheduledJob[]){
  const ids=new Set(items.map(item=>item.id)),principal=requestContext().principal
  const continuing=new Set(state.runs.filter(run=>principal.kind==='agent'&&ids.has(run.jobId)&&run.status==='running'&&run.action.employeeId===principal.employeeId&&run.sessionId&&getLive(run.sessionId)?.currentTask?.runId===run.id).map(run=>run.id))
- for(const item of items){deletingJobs.add(item.id);item.enabled=false;item.nextAt=null;bump(item)}
+ for(const item of items){deletingJobs.add(item.id);deferredBusyReason.delete(item.id);item.enabled=false;item.nextAt=null;bump(item)}
  try{
   save() // Persist before awaiting cancellation; concurrent edits cannot re-enable a deleting record.
   await Promise.all(state.runs.filter(run=>ids.has(run.jobId)&&run.status==='running'&&!continuing.has(run.id)).map(run=>cancel(run.id)))
-  state.jobs=state.jobs.filter(item=>!ids.has(item.id));save();return [...continuing]
+  state.jobs=state.jobs.filter(item=>!ids.has(item.id));save()
+  if(!inNotebookScheduleCascade&&externalDeleteListener){try{externalDeleteListener([...ids])}catch{}}
+  return [...continuing]
  }finally{for(const id of ids)deletingJobs.delete(id)}
 }
 async function cancel(id: string) {

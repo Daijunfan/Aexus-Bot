@@ -37,7 +37,7 @@ export async function withCodexSessionApi<T>(action:(call:Call)=>Promise<T>,opti
     pending.set(id,{resolve,reject,timer});child.stdin!.write(protocolJson({id,method,params})+'\n')
   })
   try{
-    await call('initialize',{clientInfo:{name:'agents_company_sessions',version:'1'},capabilities:{experimentalApi:true}})
+    await call('initialize',{clientInfo:{name:'aexus_bot_sessions',version:'1'},capabilities:{experimentalApi:true}})
     child.stdin!.write(protocolJson({method:'initialized'})+'\n')
     releaseStartup()
     return await action(call)
@@ -57,7 +57,7 @@ export async function forkEmployeeContext(source:StoredSession,cwd:string,title:
   if(source.engine==='codex'&&source.threadId){
     const result=await withCodexSessionApi(async call=>{
       const controlCwd=source.kind==='cloud-native-worker'?cwd:codexControlCwd(cwd,source.remote)
-      const fork=await call('thread/fork',{threadId:source.threadId,cwd:controlCwd,runtimeWorkspaceRoots:[controlCwd],model:source.model,deferGoalContinuation:true,...(workRoot?{permissions:'agents-company-work'}:{})})
+      const fork=await call('thread/fork',{threadId:source.threadId,cwd:controlCwd,runtimeWorkspaceRoots:[controlCwd],model:source.model,deferGoalContinuation:true,...(workRoot?{permissions:'aexus-bot-work'}:{})})
       try{await call('thread/name/set',{threadId:fork.thread.id,name:title})}
       catch(error){await call('thread/delete',{threadId:fork.thread.id});throw error}
       return fork
@@ -74,7 +74,7 @@ function rewrite(file:string,transform:(content:string)=>string) {
   if(next===content)return
   const current=fs.statSync(file)
   if(current.size!==before.size||current.mtimeMs!==before.mtimeMs)throw new Error('原生会话索引正在更新，请重试移除员工')
-  const temporary=`${file}.agents-company-${process.pid}.tmp`
+  const temporary=`${file}.aexus-bot-${process.pid}.tmp`
   try{fs.writeFileSync(temporary,next,{mode:before.mode&0o777});const latest=fs.statSync(file);if(latest.size!==before.size||latest.mtimeMs!==before.mtimeMs)throw new Error('原生会话索引正在更新，请重试移除员工');fs.renameSync(temporary,file)}finally{fs.rmSync(temporary,{force:true})}
 }
 function removeLines(file:string,ids:Set<string>,key:string) {

@@ -41,7 +41,7 @@ try{
  for(const [engine,binary] of engines){
   await rpc('engine.configure',{engine,patch:{apiKey:'fixture-key-not-real'}})
   for(const group of engine==='cline'?['Local','Cloud']:['Cloud']){
-   const card=await f.cli('card','create','--title',engine+'-'+group,'--group',group,'--engine',engine),profile=path.join(f.env.AGENTS_COMPANY_HOME,'agent-access',card.id,engine)
+   const card=await f.cli('card','create','--title',engine+'-'+group,'--group',group,'--engine',engine),profile=path.join(f.env.AEXUS_BOT_HOME,'agent-access',card.id,engine)
    fs.mkdirSync(profile,{recursive:true})
    if(engine==='cline'){
     await run(binary,['auth','deepseek','--apikey','fixture-key-not-real','--modelid','deepseek-flash','--config',profile,'--data-dir',path.join(profile,'data')],{env:{...f.env,HOME:profile,USERPROFILE:profile},timeout:20000})
@@ -53,7 +53,7 @@ try{
     await send(card,'CLINE_IMAGE_NATIVE',{images:['image.png']});await idle(card)
     assert.ok(!await error(card),await error(card));const wire=requests.filter(r=>r.scenario===scenario.name);assert.ok(wire.length,'native model request was captured')
     assert.ok(hasImage(wire),'image bytes must reach the actual native provider request')
-    assert.ok(!JSON.stringify(wire).includes('agents-company-image:'),'private attachment marker is removed before model submission')
+    assert.ok(!JSON.stringify(wire).includes('aexus-bot-image:'),'private attachment marker is removed before model submission')
     await f.cli('session','close',opened.sessionId);await send(card,'CLINE_IMAGE_RESUME_NATIVE');await idle(card)
     assert.ok(!await error(card),await error(card));assert.ok(hasImage(requests.filter(r=>r.scenario===scenario.name)),'resumed native context retains images')
     console.log('PASS installed Cline: actual image request and native resume, loopback model only')

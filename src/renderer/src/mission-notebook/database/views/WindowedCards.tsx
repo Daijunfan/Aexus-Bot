@@ -37,13 +37,21 @@ export function WindowedCards({ rows, enabled, gallery = false, className, layou
   const rowEstimate = estimatedHeight ?? (gallery ? 260 : 140);
   const itemCount = rows.length + (footer == null ? 0 : 1);
   const rowCount = Math.ceil(itemCount / columns);
-  const keys = useMemo(() => Array.from({ length: rowCount }, (_, index) =>
-    rows.slice(index * columns, (index + 1) * columns).map(row => row.id).join('/') || '__new'), [rows, rowCount, columns]);
+  const rowIds = useMemo(() => Array.from({ length: rowCount }, (_, index) =>
+    rows.slice(index * columns, (index + 1) * columns).map(row => row.id)), [rows, rowCount, columns]);
+  const keys = useMemo(() => rowIds.map(ids => ids.join('/') || '__new'), [rowIds]);
   const offsets = useMemo(() => {
     const result = [0];
-    for (const key of keys) result.push(result.at(-1)! + (heights.get(key) || rowEstimate) + (gallery ? 12 : 0));
+    keys.forEach((key, index) => {
+      const ids = rowIds[index];
+      // Measure per record so inserting or dragging a card never invalidates other cards' heights.
+      const measured = ids.length
+        ? Math.max(...ids.map(id => heights.get(id) || rowEstimate))
+        : heights.get(key) || rowEstimate;
+      result.push(result.at(-1)! + measured + (gallery ? 12 : 0));
+    });
     return result;
-  }, [keys, heights, measurement, gallery, rowEstimate]);
+  }, [keys, rowIds, heights, measurement, gallery, rowEstimate]);
   const start = Math.min(range.start, rowCount), end = Math.min(range.end, rowCount);
   const indices = Array.from({ length: Math.max(0, end - start) }, (_, index) => start + index);
   const pinned = interacting ? rows.findIndex(row => row.id === interacting) : -1;
@@ -87,8 +95,22 @@ export function WindowedCards({ rows, enabled, gallery = false, className, layou
       setColumns(nextColumns);
       let changed = false;
       for (const row of element.querySelectorAll<HTMLElement>(':scope > [data-card-window-row]')) {
+        if (gallery) {
+          const cards = row.querySelectorAll<HTMLElement>(':scope > [data-record-id]');
+          for (const card of cards) {
+            const height = card.getBoundingClientRect().height;
+            const key = card.dataset.recordId!;
+            if (height && Math.abs(height - (heights.get(key) || rowEstimate)) > 0.5) {
+              heights.set(key, height);
+              changed = true;
+            }
+          }
+          if (cards.length) continue;
+        }
+        // Single-column rows include card margins and row padding; store them under the record id.
         const height = row.getBoundingClientRect().height;
-        const key = row.dataset.cardWindowRow!;
+        const key = row.querySelector<HTMLElement>(':scope > [data-record-id]')?.dataset.recordId
+          || row.dataset.cardWindowRow!;
         if (height && Math.abs(height - (heights.get(key) || rowEstimate)) > 0.5) {
           heights.set(key, height);
           changed = true;
@@ -103,13 +125,19 @@ export function WindowedCards({ rows, enabled, gallery = false, className, layou
     if (scroll) observer.observe(scroll);
     observedRows.current = new Set(element.querySelectorAll(':scope > [data-card-window-row]'));
     for (const row of observedRows.current) observer.observe(row);
+    let scrollRaf = 0;
     const onScroll = () => {
-      if (scroll) atBottom.current = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
-      measureWindowRef.current();
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        if (scroll) atBottom.current = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
+        measureWindowRef.current();
+      });
     };
     document.addEventListener('scroll', onScroll, true);
     measure();
     return () => {
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       observerRef.current = null;
       observedRows.current.clear();
       observer.disconnect();

@@ -1,14 +1,16 @@
+import {APP_HOME} from '../shared/protocol'
 import {botGroup,botFileEndpoint} from './bot-workers'
 import {isAppAdministrator} from './application-authority'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {requireConversation} from './conversation-policy'
-import {channelReaderIds} from './channel-access'
+import {canReadChannel,channelReaderIds,requireChannelReader} from './channel-access'
+import {ephemeralChannelPostSnapshot,hasEphemeralChannelEntryAccess} from './channel-content-policy'
 import {readChatMessages,groupMediaRoot} from './chat-groups'
 import {getChannelMessage} from './channel-discussion'
 import {channelFileEndpoint,getChannel} from './channels'
-import {one,run,liveChannelPost,projectChannelPost,projectChannelDocuments} from './channel-store'
+import {canonicalChannelId,one,run,liveChannelPost,projectChannelPost,projectChannelDocuments} from './channel-store'
 import {cloudDocumentSource,prepareChannelDocument} from './channel-files'
 import {conversationFileEndpoint,sharedFileIO} from './conversation-workspaces'
 import {workspaceCatalog} from './workspace-catalog'
@@ -24,21 +26,40 @@ import {saveDownload} from './uploads'
 type Attachment={deferred?:boolean;id:string;name:string;kind:'image'|'document';bytes:number;mimeType?:string;sha256?:string;version?:string;path?:string;mediaId?:string;fileId?:string;read?:{command:string;args:Record<string,unknown>}}
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
 const actor=(principal:PrincipalRef)=>principal.kind==='operator'?'operator':principal.employeeId
-const relative=(value:unknown='.')=>{if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||path.isAbsolute(value)||value.split('/').some(p=>p==='..'||p==='.agents-company'||p.startsWith('.agents-transfer-')))throw Error('Use a relative path inside your own workspace');return path.posix.normalize(value)}
-const filename=(value:unknown)=>{if(typeof value!=='string'||!value.trim()||value.length>240||/[\\/\x00-\x1f]/.test(value)||['.','..','.agents-company'].includes(value)||value.startsWith('.agents-transfer-'))throw Error('Choose a regular attachment filename');return value}
-function publishedScope(conversation:string){
+const relative=(value:unknown='.')=>{if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||path.isAbsolute(value)||value.split('/').some(p=>p==='..'||p==='.aexus-bot'||p.startsWith('.agents-transfer-')))throw Error('Use a relative path inside your own workspace');return path.posix.normalize(value)}
+const filename=(value:unknown)=>{if(typeof value!=='string'||!value.trim()||value.length>240||/[\\/\x00-\x1f]/.test(value)||['.','..','.aexus-bot'].includes(value)||value.startsWith('.agents-transfer-'))throw Error('Choose a regular attachment filename');return value}
+function publishedScope(conversation:string,entryId?:string){
  if(typeof conversation==='string'&&/^employee:[a-zA-Z0-9_-]+$/.test(conversation)){const id=conversation.slice(9);directHistory({employee:id,limit:1});return {conversation,kind:'employee' as const,id,members:[id]}}
- if(typeof conversation==='string'&&/^channel:[a-zA-Z0-9_-]+$/.test(conversation)){const channel=getChannel(conversation.slice(8));return {conversation:'channel:'+channel.id,kind:'channel' as const,id:channel.id,members:channelReaderIds(channel.id)}}
+ if(typeof conversation==='string'&&/^channel:[a-zA-Z0-9_-]+$/.test(conversation)){
+  const rawId=canonicalChannelId(conversation.slice(8))
+  if(entryId&&!canReadChannel(rawId)&&hasEphemeralChannelEntryAccess(rawId,entryId)){
+   if(!one('SELECT 1 FROM channels WHERE id=?',rawId))throw Error('Unknown news channel')
+   const principal=requestContext().principal
+   const readers=channelReaderIds(rawId)
+   return {conversation:'channel:'+rawId,kind:'channel' as const,id:rawId,members:principal.kind==='agent'?[...new Set([...readers,principal.employeeId])]:readers}
+  }
+  const channel=getChannel(rawId)
+  return {conversation:'channel:'+channel.id,kind:'channel' as const,id:channel.id,members:channelReaderIds(channel.id)}
+ }
  return requireConversation(conversation)
 }
 
 /** Full public data, never a private transcript or a guessed latest-N summary. */
 export async function conversationEntry(args:Record<string,any>){
- const scope=publishedScope(args.conversation);if(typeof args.id!=='string'||!args.id)throw Error('Choose a published entry ID')
+ if(typeof args.id!=='string'||!args.id)throw Error('Choose a published entry ID')
+ const scope=publishedScope(args.conversation,args.id)
  let entry:any,kind:'news'|'message'='message';let attachments:Attachment[]=[]
  if(scope.kind==='channel'&&args.id.startsWith('np_')){
-  const row=liveChannelPost(args.id);if(row.channel_id!==scope.id)throw Error('Entry belongs to another conversation')
-  const {saved:_,savedAt:__,...post}=projectChannelPost(row);entry=post;kind='news'
+  let post:import('../shared/channels').ChannelPost
+  try{
+   const row=liveChannelPost(args.id);if(row.channel_id!==scope.id)throw Error('Entry belongs to another conversation')
+   post=projectChannelPost(row)
+  }catch(error){
+   const snapshot=ephemeralChannelPostSnapshot(args.id)
+   if(snapshot&&snapshot.channelId===scope.id&&(canReadChannel(scope.id)||hasEphemeralChannelEntryAccess(scope.id,args.id)))post=snapshot
+   else throw error
+  }
+  const {saved:_,savedAt:__,...publicPost}=post;entry=publicPost;kind='news'
   attachments=[...post.media.map(file=>({id:'image:'+file.id,name:file.name,kind:'image' as const,bytes:file.bytes,mimeType:file.mimeType,sha256:file.sha256,mediaId:file.id,read:{command:'channel.image',args:{channelId:scope.id,postId:post.id,mediaId:file.id}}})),...(post.files??[]).map(({savedPath:_,...file})=>({...file,id:'document:'+file.id,fileId:file.id,kind:'document' as const}))]
  }else{
   entry=scope.kind==='employee'?directPublishedEntry(scope.id,args.id):scope.kind==='group'?readChatMessages(scope.id).find(message=>message.id===args.id):getChannelMessage(scope.id,args.id)
@@ -53,10 +74,19 @@ export async function conversationEntry(args:Record<string,any>){
  return {conversation:scope.conversation,kind,entry,links,attachments:attachments.map(file=>({...file,download:{command:'conversation.download',args:{conversation:scope.conversation,entryId:args.id,attachmentId:file.id}}}))}
 }
 async function attachmentSource(conversation:string,entryId:string,file:Attachment):Promise<FileEndpoint>{
- const scope=publishedScope(conversation),context=requestContext();let endpoint:FileEndpoint
+ const scope=publishedScope(conversation,entryId),context=requestContext();let endpoint:FileEndpoint
  if(file.fileId){const row=liveChannelPost(entryId),original=projectChannelDocuments(row).find(value=>value.id===file.fileId)!
   const cached=one('SELECT path FROM channel_file_imports WHERE post_id=? AND file_id=? AND sha256=?',entryId,file.fileId,file.sha256!)
-  endpoint=cached&&fs.existsSync(cached.path)?{root:path.dirname(cached.path),path:path.basename(cached.path)}:cloudDocumentSource(row,original)
+  let cachedPath:string|undefined=cached?.path
+  if(cachedPath&&!fs.existsSync(cachedPath)){
+   const marker='/conversation-workspaces/'
+   const idx=String(cachedPath).replaceAll('\\','/').indexOf(marker)
+   if(idx>=0){
+    const rebased=path.join(APP_HOME,'conversation-workspaces',String(cachedPath).replaceAll('\\','/').slice(idx+marker.length))
+    if(fs.existsSync(rebased))cachedPath=rebased
+   }
+  }
+  endpoint=cachedPath&&fs.existsSync(cachedPath)?{root:path.dirname(cachedPath),path:path.basename(cachedPath)}:cloudDocumentSource(row,original)
  }else if(file.mediaId)endpoint=channelFileEndpoint({channelId:scope.id,postId:entryId,mediaId:file.mediaId})
  else if(scope.kind==='employee'&&file.path)endpoint=directFileEndpoint(scope.id,file.path)
  else if(scope.kind==='group'&&botGroup(scope.id)&&file.path?.startsWith('@bot/'))endpoint=await botFileEndpoint(scope.id,file.path)
@@ -64,7 +94,7 @@ async function attachmentSource(conversation:string,entryId:string,file:Attachme
  else{if(scope.kind!=='group'||!file.path)throw Error('Attachment source is unavailable');endpoint={root:groupMediaRoot(scope.id),path:file.path}}
  const validate=endpoint.validate
  return {...endpoint,name:file.name,validate:async(operation,args)=>withCaller(context,async()=>{
-  authorize('conversation.entry');publishedScope(conversation)
+  authorize('conversation.entry');publishedScope(conversation,entryId)
   if(scope.kind==='channel'&&entryId.startsWith('np_')){const post=liveChannelPost(entryId);if(post.channel_id!==scope.id)throw Error('Post moved to another channel')}
   if(operation==='copy-info'){
    const current=(await conversationEntry({conversation,id:entryId})).attachments.find(value=>value.id===file.id)
@@ -94,10 +124,10 @@ export function downloadStatus(args:Record<string,any>){
  return publicDownload(refresh(job))
 }
 export async function downloadAttachment(args:Record<string,any>,resolve:(ref:FileLocation,destination:boolean)=>FileEndpoint){
- const scope=publishedScope(args.conversation),principal=requestContext().principal,employee=args.employee??(principal.kind==='agent'?principal.employeeId:scope.kind==='employee'?scope.id:undefined),context=requestContext()
+ const scope=publishedScope(args.conversation,typeof args.entryId==='string'?args.entryId:undefined),principal=requestContext().principal,employee=args.employee??(principal.kind==='agent'?principal.employeeId:scope.kind==='employee'?scope.id:undefined),context=requestContext()
  const workspaceId=args.workspace??'workspace:'+employee,workspace=workspaceCatalog({employee}).workspaces.find(w=>w.id===workspaceId)
  if(!workspace)throw Error('Choose one of your workspace.catalog IDs')
- const validate=()=>{if(downloadsClosing)throw Error('Core is stopping; this copy will not be replayed');authorize('conversation.download');const currentScope=publishedScope(scope.conversation);if(currentScope.kind!=='employee'&&!isAppAdministrator()&&!currentScope.members.includes(employee))throw Error('The selected employee must belong to the source conversation');const current=workspaceCatalog({employee}).workspaces.find(w=>w.id===workspaceId);if(!current||current.path!==workspace.path)throw Error('Destination workspace changed or membership was removed')}
+ const validate=()=>{if(downloadsClosing)throw Error('Core is stopping; this copy will not be replayed');authorize('conversation.download');const currentScope=publishedScope(scope.conversation,typeof args.entryId==='string'?args.entryId:undefined);if(currentScope.kind!=='employee'&&!isAppAdministrator()&&!currentScope.members.includes(employee)&&!(currentScope.kind==='channel'&&typeof args.entryId==='string'&&hasEphemeralChannelEntryAccess(currentScope.id,args.entryId,{kind:'agent',employeeId:employee})))throw Error('The selected employee must belong to the source conversation');const current=workspaceCatalog({employee}).workspaces.find(w=>w.id===workspaceId);if(!current||current.path!==workspace.path)throw Error('Destination workspace changed or membership was removed')}
  validate()
  if(typeof args.clientRequestId!=='string'||!args.clientRequestId.trim()||args.clientRequestId.length>160)throw Error('Provide a stable clientRequestId')
  let file=(await conversationEntry({conversation:scope.conversation,id:args.entryId})).attachments.find(file=>file.id===args.attachmentId)
@@ -131,7 +161,7 @@ export async function downloadAttachment(args:Record<string,any>,resolve:(ref:Fi
 }
 export async function downloadAttachmentLocal(args:Record<string,any>){
  if(!isAppAdministrator())throw Error('Only the user or Secretary may save files to a chosen Mac/Core-host path')
- const scope=publishedScope(args.conversation),file=(await conversationEntry({conversation:scope.conversation,id:args.entryId})).attachments.find(f=>f.id===args.attachmentId)
+ const scope=publishedScope(args.conversation,typeof args.entryId==='string'?args.entryId:undefined),file=(await conversationEntry({conversation:scope.conversation,id:args.entryId})).attachments.find(f=>f.id===args.attachmentId)
  if(!file)throw Error('Choose an attachment returned by conversation.entry')
  if(typeof args.path!=='string'||!path.isAbsolute(args.path))throw Error('Choose an absolute local destination file path')
  return saveDownload(await attachmentSource(scope.conversation,args.entryId,file),args.path,args.overwrite===true)

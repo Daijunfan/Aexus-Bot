@@ -70,7 +70,7 @@ export async function restoreConversationFiles(args:Record<string,any>){
 }
 export async function sharedFileForReading(args:Record<string,any>){
  authorize('conversation.file-open',args);validateApiArguments('conversation.file-open',args);const source=(await catalog(args.conversation)).byPath.get(args.path)
- if(!source||source.external||!source.end)throw Error('Choose an available shared PDF');if(path.posix.extname(source.end.path).toLowerCase()!=='.pdf')throw Error('Choose a PDF to open in Margin Reader')
+ if(!source||source.external||!source.end)throw Error('Choose an available shared PDF');if(path.posix.extname(source.end.path).toLowerCase()!=='.pdf')throw Error('Choose a PDF to open in Aexus Study')
  const validate=async()=>{const stat=await sharedFileIO(source.end!,'copy-info',{path:source.end!.path});if(!stat.exists||!stat.regular||stat.symlink||stat.version!==args.version)throw Error('File changed or is unavailable; refresh before opening')};await validate()
  return {root:source.end.root,path:source.end.path,version:args.version,end:source.end,validate}
 }

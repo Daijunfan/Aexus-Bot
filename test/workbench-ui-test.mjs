@@ -13,8 +13,8 @@ fs.writeFileSync(path.join(bin,'ssh'),`#!/usr/bin/env python3
 import os,sys
 os.execv('/bin/sh',['sh','-c',sys.argv[-1]])
 `,{mode:0o755})
-const env={...process.env,PATH:bin+':'+process.env.PATH,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AGENTS_COMPANY_HOME:home,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_TUNNEL_DIR:process.env.AGENTS_COMPANY_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel'),AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1360',AGENTS_COMPANY_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(15000)
+const env={...process.env,PATH:bin+':'+process.env.PATH,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AEXUS_BOT_HOME:home,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_TUNNEL_DIR:process.env.AEXUS_BOT_TEST_TUNNEL_DIR||path.join(project,'Modules/Tunnel'),AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1360',AEXUS_BOT_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[project],env}),page=await app.firstWindow();page.setDefaultTimeout(15000)
 const errors=[];page.on('pageerror',e=>errors.push(e.message))
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[path.join(project,'bin/agents'),...args,'--json'],{env,timeout:30000})).stdout);assert.ok(r.ok,r.error);return r.data}
 let failed=false,n=0;const ok=(value,label)=>{assert.ok(value,label);n++;console.log('PASS '+label)}

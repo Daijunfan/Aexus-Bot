@@ -6,6 +6,7 @@ import { normalizeBlocks } from './core/blocks.ts';
 import type { Page, Workspace, JsonBlock, Property } from './types.ts';
 import { sourceClosure } from './content/references.ts';
 import { normalizePageColors } from './core/appearance.ts';
+import { extractPageTaskRefs, stripPageTaskRefs } from './taskRefs.ts';
 
 export function makePage(overrides: Partial<Page> = {}): Page {
   const now = Date.now();
@@ -80,8 +81,12 @@ export function ancestors(pages: Page[], id: string): Page[] {
   return result.reverse();
 }
 
-/** Fast internal-page index for render projections over large workspaces. */
+const indexedInternalPages = new WeakMap<Page[], Set<string>>();
+
+/** Fast WeakMap-cached internal-page index for render projections over large workspaces. */
 export function internalPageIds(pages: Page[]): Set<string> {
+  const cached = indexedInternalPages.get(pages);
+  if (cached) return cached;
   const children = new Map<string, string[]>();
   const internal = new Set<string>();
   const stack: string[] = [];
@@ -101,6 +106,7 @@ export function internalPageIds(pages: Page[]): Set<string> {
     visited.add(id); internal.add(id);
     stack.push(...(children.get(id) || []));
   }
+  indexedInternalPages.set(pages, internal);
   return internal;
 }
 
@@ -136,6 +142,79 @@ export function isInternalPage(page: Page, pages: Page[]): boolean {
   return !!page.syncedSource || isTemplatePage(page, pages);
 }
 
+const indexedNonHierarchyPages = new WeakMap<Page[], Set<string>>();
+
+/**
+ * Pages that belong INSIDE another page or database rather than appearing as
+ * standalone pages / subpages in the Notion page hierarchy:
+ * - internal synced-block sources & database template subtrees
+ * - inline / child database backing objects (`Boolean(page.database && page.parentId)`)
+ * - database record rows (and any sub-items nested under a database record)
+ */
+export function nonHierarchyPageIds(pages: Page[]): Set<string> {
+  const cached = indexedNonHierarchyPages.get(pages);
+  if (cached) return cached;
+  const nonHierarchy = new Set<string>(internalPageIds(pages));
+  const index = pageIndex(pages);
+  const children = new Map<string, Page[]>();
+  for (const page of pages) {
+    const parent = page.subItemOf || page.parentId;
+    if (parent) {
+      const list = children.get(parent) || [];
+      list.push(page);
+      children.set(parent, list);
+    }
+  }
+  const stack: string[] = [];
+  for (const page of pages) {
+    if (page.database) {
+      // A database under a page is an inline database element of that page, never a subpage.
+      if (page.parentId) nonHierarchy.add(page.id);
+      // Rows of ANY database (inline or top-level) are database records, never subpages in the page tree.
+      for (const child of children.get(page.id) || []) {
+        stack.push(child.id);
+      }
+    } else if (page.parentId && index.get(page.parentId)?.database) {
+      stack.push(page.id);
+    }
+  }
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (nonHierarchy.has(id)) continue;
+    nonHierarchy.add(id);
+    for (const child of children.get(id) || []) {
+      stack.push(child.id);
+    }
+  }
+  indexedNonHierarchyPages.set(pages, nonHierarchy);
+  return nonHierarchy;
+}
+
+export function isHierarchyPage(page: Page, pages: Page[]): boolean {
+  return !nonHierarchyPageIds(pages).has(page.id);
+}
+
+/**
+ * Walk up past inline database backing objects and database record rows to find
+ * the enclosing user-visible document Page (or `id` itself if top-level).
+ */
+export function resolveHostPageId(pages: Page[], id: string): string {
+  const index = pageIndex(pages);
+  const nonHierarchy = nonHierarchyPageIds(pages);
+  const seen = new Set<string>();
+  let current = index.get(id);
+  while (current && nonHierarchy.has(current.id)) {
+    if (seen.has(current.id)) break;
+    seen.add(current.id);
+    const nextId = current.subItemOf || current.parentId;
+    if (!nextId) break;
+    const parent = index.get(nextId);
+    if (!parent) break;
+    current = parent;
+  }
+  return current?.id || id;
+}
+
 export function movePage(
   workspace: Workspace,
   id: string,
@@ -146,7 +225,12 @@ export function movePage(
   if (parentId && !workspace.pages.some((p) => p.id === parentId && !p.trashedAt)) return workspace;
   const page = workspace.pages.find((p) => p.id === id);
   if (!page || beforeId === id) return workspace;
-  const targetIsDatabase = !!workspace.pages.find((value) => value.id === parentId)?.database;
+  const targetParent = parentId ? workspace.pages.find((value) => value.id === parentId) : undefined;
+  const targetIsDatabase = !!targetParent?.database;
+  const sourceParent = page.parentId ? workspace.pages.find((value) => value.id === page.parentId) : undefined;
+  const sourceIsDatabaseRecord = !!sourceParent?.database;
+  // A regular page's parent can only be another regular page (subpage) or workspace root, never a database.
+  if (targetIsDatabase && !sourceIsDatabaseRecord) return workspace;
   const subtree = descendants(workspace.pages, id);
   const movedRecords = new Set([
     id,
@@ -227,11 +311,19 @@ export function duplicatePage(
   if (options.syncedSources)
     for (const page of workspace.pages.filter((page) => ids.has(page.id)))
       for (const source of sourceClosure(workspace.pages, page.blocks)) ids.add(source);
-  const originals = workspace.pages.filter((p) => ids.has(p.id) && !p.trashedAt);
+  const originals = workspace.pages.filter(
+    (p) =>
+      ids.has(p.id) &&
+      !p.trashedAt &&
+      !(p.id !== id && extractPageTaskRefs(p).length > 0),
+  );
   const mapping = new Map(originals.map((p) => [p.id, p.id === id && rootId ? rootId : crypto.randomUUID()]));
   const copies = originals.map((page) => {
     const copy = structuredClone(page);
     copy.id = mapping.get(page.id)!;
+    if (extractPageTaskRefs(copy).length > 0) {
+      copy.values = stripPageTaskRefs(copy.values);
+    }
     if (copy.repeat) copy.repeat = { ...copy.repeat, id: crypto.randomUUID(), enabled: false };
     if (copy.reminders)
       copy.reminders = copy.reminders.map((reminder) => ({ ...reminder, id: crypto.randomUUID() }));

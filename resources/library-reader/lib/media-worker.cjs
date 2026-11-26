@@ -49,7 +49,7 @@ async function combine(args){
   const canvas=createCanvas(Math.max(1,Math.round((width+24)*scale)),Math.max(1,Math.round(initialHeight*scale))),ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.scale(scale,scale);
   let top=8;const placements=[];
   for(let i=0;i<parts.length;i++){const p=parts[i],image=await loadImage(p.bytes),w=Math.min(width,p.width),h=p.height*w/p.width;
-    ctx.fillStyle='#526073';ctx.font='14px sans-serif';ctx.fillText(p.label,12,top+15,width);ctx.drawImage(image,12,top+24,w,h);placements.push({x:12*scale/canvas.width,y:(top+24)*scale/canvas.height,width:w*scale/canvas.width,height:h*scale/canvas.height});top+=heights[i];
+    ctx.fillStyle='#526073';ctx.font='14px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Hiragino Sans GB", "PingFang SC", "Heiti SC", "STHeiti", "Songti SC", "Microsoft YaHei", "Noto Sans CJK SC", "Arial Unicode MS", sans-serif';ctx.fillText(String(p.label||'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]+/g,' '),12,top+15,width);ctx.drawImage(image,12,top+24,w,h);placements.push({x:12*scale/canvas.width,y:(top+24)*scale/canvas.height,width:w*scale/canvas.width,height:h*scale/canvas.height});top+=heights[i];
   }
   return {...await encode(canvas,'composite'),placements};
 }

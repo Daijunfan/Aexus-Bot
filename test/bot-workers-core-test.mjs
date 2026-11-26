@@ -25,12 +25,12 @@ const server=http.createServer(async(req,res)=>{try{let bytes='';for await(const
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let f
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
  const codex=path.join(temp,'guarded-codex.cjs'),fixture=fs.readFileSync(path.join(root,'test/fixtures/initialization-codex.cjs'),'utf8'),workMarker='async function readWorkDocument(text){'
  assert.ok(fixture.includes(workMarker))
- fs.writeFileSync(codex,fixture.replace(workMarker,workMarker+`if(text.includes('self-delete-probe')){const ask=async(command,args)=>{const r=await nativeTool('agents_company_api',{command,args});return r.result};const listed=await ask('schedule.list',{employee}),job=JSON.parse(listed.content[0].text).data.find(j=>j.name==='Self-delete guard');const deletion=await ask('schedule.delete',{id:job.id});note('guard-deletion',deletion);await ask('direct.post',{text:'SELF_DELETE_GUARD_COMPLETED',clientMessageId:'guard-completed'});return}\n`),{mode:0o755})
- f=await fixtureCore({CODEX_BIN:codex,AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port},entry)
+ fs.writeFileSync(codex,fixture.replace(workMarker,workMarker+`if(text.includes('self-delete-probe')){const ask=async(command,args)=>{const r=await nativeTool('aexus_bot_api',{command,args});return r.result};const listed=await ask('schedule.list',{employee}),job=JSON.parse(listed.content[0].text).data.find(j=>j.name==='Self-delete guard');const deletion=await ask('schedule.delete',{id:job.id});note('guard-deletion',deletion);await ask('direct.post',{text:'SELF_DELETE_GUARD_COMPLETED',clientMessageId:'guard-completed'});return}\n`),{mode:0o755})
+ f=await fixtureCore({CODEX_BIN:codex,AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port},entry)
  const rpc=async(command,args={},token=null)=>{const r=await f.request(token,command,args);assert.ok(r.ok,r.error);return r.data},deny=async(command,args,token)=>{const r=await f.request(token,command,args);assert.equal(r.ok,false,command+' should fail');return r.error},pass=s=>{checks.push(s);console.log('PASS '+s)},finish=async(id,token)=>f.until(async()=>{const d=await rpc('conversation.download-status',{id},token);if(d.state==='failed')throw Error(d.error);return d.state==='completed'&&d},'attachment download')
  await rpc('group.add',{name:'A'});const a=await f.create('Alice'),b=await f.create('Blake'),secretary=await f.create('Secretary','A','secretary'),ta=await f.token(a.id),tb=await f.token(b.id),ts=await f.token(secretary.id)
  let synced=await rpc('bot.sync');assert.ok(synced.providers.every(p=>p.connected));let bots=await rpc('bot.list'),dot=bots.find(g=>g.bot.provider==='dots'),grok=bots.find(g=>g.bot.provider==='grok')
@@ -104,7 +104,7 @@ try{
  assert.ok((await rpc('direct.history',{employee:dot.id},ts)).items.length>0)
  pass('Spaced Dot replies persist during busy turns and restart, coalesce without loss, wake again later, deduplicate, and revoke one watch without stopping the scheduler')
  // Core-owned program supervision, no Core identity in the child, own-owner boundaries.
- const monitorProgram=path.join(a.cwd,'watch.cjs');fs.writeFileSync(monitorProgram,`console.log(JSON.stringify({id:'one',type:'channel.posted',data:{coreIdentity:!!process.env.AGENTS_COMPANY_TOKEN||!!process.env.AGENTS_COMPANY_SOCKET}}));console.log(JSON.stringify({id:'one',data:{duplicate:true}}));setTimeout(()=>console.log(JSON.stringify({id:'two',data:{value:2}})),1200);setTimeout(()=>process.exit(0),1800)`)
+ const monitorProgram=path.join(a.cwd,'watch.cjs');fs.writeFileSync(monitorProgram,`console.log(JSON.stringify({id:'one',type:'channel.posted',data:{coreIdentity:!!process.env.AEXUS_BOT_TOKEN||!!process.env.AEXUS_BOT_SOCKET}}));console.log(JSON.stringify({id:'one',data:{duplicate:true}}));setTimeout(()=>console.log(JSON.stringify({id:'two',data:{value:2}})),1200);setTimeout(()=>process.exit(0),1800)`)
  const monitor=await rpc('monitor.create',{name:'Synthetic source monitor',program:[process.execPath,'watch.cjs'],restartOnLaunch:true},ta)
  await deny('monitor.start',{id:monitor.id},tb)
  const manager=await f.create('Monitor manager','A','manager'),tm=await f.token(manager.id);assert.ok((await rpc('monitor.list',{employee:a.id},tm)).some(m=>m.id===monitor.id));await rpc('monitor.read',{id:monitor.id},tm);await deny('monitor.start',{id:monitor.id},tm)

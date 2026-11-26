@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/product-polish-v2/reconnect');fs.mkdirSync(out,{recursive:true})
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/product-polish-v2/reconnect');fs.mkdirSync(out,{recursive:true})
 let browser,page;const checks=[],errors=[],dispatches=[];const pass=value=>{checks.push(value);console.log('PASS '+value)}
 const core=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,r.error);return r.data}
 try{
@@ -14,7 +14,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});const context=await browser.newContext({viewport:{width:1440,height:1000}})
  await context.addInitScript(()=>{const Native=window.WebSocket;window.fixtureSockets=[];window.WebSocket=class extends Native{constructor(...args){super(...args);window.fixtureSockets.push(this)}}})
  page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(request.url().endsWith('/api/rpc')){const value=request.postDataJSON();if(['session.send','session.enqueue','direct.send','chat.send','worker.start','worker.send','worker.input','worker.command'].includes(value.cmd))dispatches.push(value.cmd)}})
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  const disconnect=async()=>{await context.setOffline(true);await page.evaluate(()=>{for(const socket of window.fixtureSockets)socket.close(4008,'isolated reconnect fixture')});await expect(page.locator('.web-connection')).toContainText('Reconnecting')}
  const reconnect=async()=>{await context.setOffline(false);await expect(page.locator('.web-connection')).toContainText('Connected to Core',{timeout:15000})}

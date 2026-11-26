@@ -8,24 +8,24 @@ import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-hidden-init-'))),run=promisify(execFile),control=path.join(temp,'fixture')
 fs.mkdirSync(control)
-const env={...process.env,AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_WORKSPACES:path.join(temp,'work'),AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
-for(const key of Object.keys(env))if(key.startsWith('AGENTS_COMPANY_TOKEN')||key==='AGENTS_COMPANY_EMPLOYEE')delete env[key]
+const env={...process.env,AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_WORKSPACES:path.join(temp,'work'),AEXUS_BOT_BUILTIN_PLUGINS:path.join(root,'build/plugins'),CODEX_BIN:path.join(root,'test/fixtures/initialization-codex.cjs'),CODEX_HOME:path.join(temp,'codex'),AC_INIT_FIXTURE:control}
+for(const key of Object.keys(env))if(key.startsWith('AEXUS_BOT_TOKEN')||key==='AEXUS_BOT_EMPLOYEE')delete env[key]
 const entry=path.join(temp,'daemon.cjs');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
 let service,ended,log=''
-const call=async(token,...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env:{...env,...(token?{AGENTS_COMPANY_TOKEN:token}:{})},timeout:15000,maxBuffer:2e6})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}return JSON.parse(stdout)}
+const call=async(token,...args)=>{let stdout;try{stdout=(await run(process.execPath,[root+'/bin/agents',...args,'--json'],{env:{...env,...(token?{AEXUS_BOT_TOKEN:token}:{})},timeout:15000,maxBuffer:2e6})).stdout}catch(error){stdout=error.stdout;if(!stdout)throw error}return JSON.parse(stdout)}
 const cli=async(...args)=>{const result=await call(null,...args);assert.ok(result.ok,result.error);return result.data}
 const until=async(check,label)=>{const deadline=Date.now()+15000;while(Date.now()<deadline){const result=await check();if(result)return result;await new Promise(resolve=>setTimeout(resolve,50))}throw Error('Timed out: '+label+'\n'+log)}
 const state=async id=>(await cli('session','status','--employee',id))[0]
 const release=id=>fs.writeFileSync(path.join(control,id+'.release'),'')
 const ready=id=>until(async()=>{const status=await state(id);if(status.initialization.status==='failed')throw Error(status.initialization.error);return status.initialization.status==='ready'&&status},'ready '+id)
 const create=(title,extra=[])=>cli('card','create','--title',title,'--group','Team','--engine','codex','--model','gpt-6-luna','--effort','low',...extra)
-const start=async()=>{service=spawn(process.execPath,[process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??entry],{env,stdio:['ignore','ignore','pipe']});ended=new Promise(resolve=>service.once('exit',resolve));service.stderr.on('data',data=>log=(log+data).slice(-8000));await until(()=>cli('status').catch(()=>false),'service')}
+const start=async()=>{service=spawn(process.execPath,[process.env.AEXUS_BOT_TEST_CORE_ENTRY??entry],{env,stdio:['ignore','ignore','pipe']});ended=new Promise(resolve=>service.once('exit',resolve));service.stderr.on('data',data=>log=(log+data).slice(-8000));await until(()=>cli('status').catch(()=>false),'service')}
 const stop=async()=>{service.kill('SIGTERM');await ended}
 try{
  await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'});await start();await cli('group','add','Team');await cli('group','add','Work','--mode','work','--plugin','mininotion')
  const before=Date.now(),manager=await create('Manager',['--management-role','manager']);assert.ok(Date.now()-before<3000);assert.equal(manager.initialization.status,'pending')
  assert.ok(!fs.existsSync(path.join(manager.cwd,'AGENTS.md')));assert.ok(!fs.existsSync(path.join(manager.cwd,'CLAUDE.md')))
- assert.ok(!fs.existsSync(path.join(manager.cwd,'.agents-company/employees',manager.id,'API.md')),'no duplicated employee handbook')
+ assert.ok(!fs.existsSync(path.join(manager.cwd,'.aexus-bot/employees',manager.id,'API.md')),'no duplicated employee handbook')
  await until(()=>fs.existsSync(path.join(control,manager.id+'-initializing.json')),'engine private turn')
  const blocked=[['session','open',manager.id],['session','send','--employee',manager.id,'--text','MUST_NOT_RUN'],['session','enqueue','--employee',manager.id,'--text','MUST_NOT_QUEUE'],['session','steer','--employee',manager.id,'--text','MUST_NOT_STEER'],['session','transcript',manager.id],['session','follow',manager.id,'--raw'],['view','open','conversation','--employee',manager.id]]
  for(const args of blocked){const result=await call(null,...args);assert.equal(result.ok,false,args.join(' '));assert.equal(result.code,'EMPLOYEE_INITIALIZING',args.join(' ')+' '+JSON.stringify(result));assert.equal(result.error,'该人物正在初始化中，请稍等片刻。')}
@@ -36,7 +36,7 @@ try{
  const opened=await cli('session','open',manager.id);await cli('session','send',opened.sessionId,'HELLO')
  await until(async()=>!(await state(manager.id)).busy,'user turn')
  const transcript=await cli('session','transcript',manager.id);assert.match(transcript.text,/HELLO/);assert.match(transcript.text,/VISIBLE_REPLY/);assert.doesNotMatch(transcript.text,/private initialization|PRIVATE_INIT|OK/)
- const read=JSON.parse(fs.readFileSync(path.join(control,manager.id+'-read.json')));assert.deepEqual(read.operations,['identity','index']);assert.equal(read.identity.principal.employeeId,manager.id);assert.equal(read.identity.managementRole,'manager');assert.equal(read.index.document,'index');assert.equal(read.index.catalogRoot,path.join(env.AGENTS_COMPANY_HOME,'api-docs'));assert.ok(read.bytes.every(value=>value>0));assert.ok(read.index.markdown.length<16000,'initialization reads a short index, not the full API');
+ const read=JSON.parse(fs.readFileSync(path.join(control,manager.id+'-read.json')));assert.deepEqual(read.operations,['identity','index']);assert.equal(read.identity.principal.employeeId,manager.id);assert.equal(read.identity.managementRole,'manager');assert.equal(read.index.document,'index');assert.equal(read.index.catalogRoot,path.join(env.AEXUS_BOT_HOME,'api-docs'));assert.ok(read.bytes.every(value=>value>0));assert.ok(read.index.markdown.length<16000,'initialization reads a short index, not the full API');
  const initial=JSON.parse(fs.readFileSync(path.join(control,manager.id+'-initializing.json'))),user=JSON.parse(fs.readFileSync(path.join(control,manager.id+'-user.json')));assert.equal(initial.thread,user.thread);assert.deepEqual(initial.environments,[]);assert.equal(initial.documentationTools,true);assert.equal(initial.readingTools,false)
  console.log('PASS create-time real private documentation tool calls, shared catalog, blocked UI/API/follow, native context preserved and empty public initialization history')
  const result=await call(token,'card','create','--title','Child','--engine','codex','--model','gpt-6-luna','--effort','low');assert.ok(result.ok,result.error);const child=result.data

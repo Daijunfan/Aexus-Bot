@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 
 export type MentionRange={start:number;end:number;query:string}
 type MentionMember={id:string;title:string}
@@ -26,9 +26,9 @@ export function mentionAt(value:string,start:number,end=start):MentionRange|null
 /** Mentions are inserted at the caret; routing keeps its separate stable employee IDs. */
 export function useMentionPicker(input:RefObject<HTMLTextAreaElement|null>,value:string,completedLabels:readonly string[]=[]){
  const [range,setRange]=useState<MentionRange|null>(null),[manual,setManual]=useState(false),[index,setIndex]=useState(0)
- const observed=useRef(''),composing=useRef(false),restore=useRef<number|null>(null),completed=useRef(completedLabels);completed.current=completedLabels
+ const observed=useRef(''),composing=useRef(false),restore=useRef<number|null>(null),completed=useRef(completedLabels),openStateRef=useRef(false);completed.current=completedLabels;openStateRef.current=!!range||manual
  const signature=(el:HTMLTextAreaElement)=>JSON.stringify([el.value,el.selectionStart,el.selectionEnd])
- const close=()=>{if(input.current)observed.current=signature(input.current);setRange(null);setManual(false);setIndex(0)}
+ const close=useCallback(()=>{if(input.current)observed.current=signature(input.current);setRange(null);setManual(false);setIndex(0)},[input])
  const sync=(el:HTMLTextAreaElement)=>{
   if(composing.current)return
   const next=signature(el);if(observed.current===next)return
@@ -53,12 +53,21 @@ export function useMentionPicker(input:RefObject<HTMLTextAreaElement|null>,value
   const caret=restore.current;restore.current=null;input.current.focus();input.current.setSelectionRange(caret,caret)
   observed.current=signature(input.current)
  },[value,range,manual])
- const toggle=()=>{
-  if(range||manual){close();return}
-  input.current?.focus();setIndex(0);setRange(null);setManual(true)
-  if(input.current)observed.current=signature(input.current)
- }
- return {open:!!range||manual,active:!!range,query:range?.query.toLocaleLowerCase()??'',index,setIndex,close,sync,consume,toggle,
+ const openMenu=useCallback(()=>{
+  const el=input.current
+  if(el&&!el.closest('[hidden], [inert], [data-view-frozen="true"]'))el.focus({preventScroll:true})
+  if(openStateRef.current){
+   if(el)observed.current=signature(el)
+   return
+  }
+  setIndex(0);setRange(null);setManual(true)
+  if(el)observed.current=signature(el)
+ },[input])
+ const toggle=useCallback(()=>{
+  if(openStateRef.current){close();return}
+  openMenu()
+ },[close,openMenu])
+ return {open:!!range||manual,active:!!range,query:range?.query.toLocaleLowerCase()??'',index,setIndex,close,openMenu,sync,consume,toggle,
   inputProps:{
    onSelect:(event:{currentTarget:HTMLTextAreaElement})=>sync(event.currentTarget),
    onCompositionStart:()=>{composing.current=true;close()},

@@ -28,12 +28,12 @@ class DisconnectTests(unittest.TestCase):
                 while not (Path(directory)/'started').exists() and time.monotonic() < end:
                     time.sleep(.02)
                 self.assertTrue((Path(directory)/'started').exists())
-                self.assertEqual(len(list(Path(directory).glob('.agents-company-tmp-*'))), 1)
+                self.assertEqual(len(list(Path(directory).glob('.aexus-bot-tmp-*'))), 1)
                 process.stdin.close()
                 process.wait(timeout=10)
                 time.sleep(3.2)
                 self.assertFalse((Path(directory)/'leaked').exists())
-                self.assertEqual(list(Path(directory).glob('.agents-company-tmp-*')), [])
+                self.assertEqual(list(Path(directory).glob('.aexus-bot-tmp-*')), [])
             finally:
                 if process.poll() is None:
                     process.kill(); process.wait()

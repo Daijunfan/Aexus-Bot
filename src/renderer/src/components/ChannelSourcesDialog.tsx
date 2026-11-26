@@ -1,12 +1,16 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ChannelSource,ChannelView,ChannelPlugin,ChannelSubscriptionStatus} from '../../../shared/channels'
 import {api} from '../api'
+import {isOsWindowHidden} from '../chat/surfaceMotion'
+import {isSurfaceNodeActive} from '../chat/useMessageSurfaceVisible'
 import {translate as uiText,useI18n} from '../i18n'
 import {ChannelAvatar,ChannelImage,channelPlatform} from './ChannelNewsCard'
 import {Icon} from './Icon'
 import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
 import {AppSelect} from './AppSelect'
 import {ChannelEngineEditor} from './ChannelEngineEditor'
+import '../styles/channels.css'
+import '../styles/creation-forms.css'
 
 const channelChoice=(label:string,channel?:ChannelView,fallback:ChannelView['kind']='custom')=><span className="channel-source-choice"><ChannelAvatar kind={channel?.kind??fallback} avatar={channel?.avatar} name={channel?.name??label}/><span>{label}</span></span>
 
@@ -18,7 +22,7 @@ export function ChannelSourcesDialog({sourceId,channelId,onClose}:{sourceId?:str
  const [platformFilter,setPlatformFilter]=useState<'all'|'x'|'youtube'|'telegram'|'zhihu'|'linkedin'|'reddit'>('all'),[following,setFollowing]=useState('following'),[sync,setSync]=useState<ChannelSubscriptionStatus|null>(null),[syncError,setSyncError]=useState('')
  const refreshSync=async()=>{try{const value=await api.call<ChannelSubscriptionStatus>('channel.subscription-status',channelId?{channelId}:{});if(alive.current){setSync(value);setSyncError('')}}catch(cause){if(alive.current)setSyncError((cause as Error).message)}}
  const refresh=async()=>{const [nextSources,nextChannels]=await Promise.all([api.call<ChannelSource[]>('channel.sources',{includeDisabled:true}),api.call<ChannelView[]>('channel.list')]);if(alive.current){setSources(nextSources);setChannels(nextChannels)}return {nextSources,nextChannels}}
- useEffect(()=>{alive.current=true;void refresh().then(({nextSources,nextChannels})=>{if(!alive.current)return;const chosen=nextSources.find(value=>value.id===sourceId),kind=chosen?.plugin??nextChannels.find(value=>value.id===channelId)?.kind;if(kind==='youtube'||kind==='x'||kind==='telegram'||kind==='zhihu'||kind==='linkedin'||kind==='reddit')setPlatformFilter(kind);if(chosen&&!chosen.enabled)setFollowing('unfollowed')}).catch(cause=>{if(alive.current)setError(cause.message)}).finally(()=>{if(alive.current)setLoading(false)});void refreshSync();let timer:ReturnType<typeof setTimeout>|undefined;const off=api.onEvent(event=>{if(event.channel==='channel:changed'&&['sources','channels','avatars'].includes(event.payload.kind)&&!timer)timer=setTimeout(()=>{timer=undefined;void refresh().catch(cause=>alive.current&&setError(cause.message));void refreshSync()},100)}),poll=setInterval(()=>void refreshSync(),2000);return()=>{alive.current=false;off();clearInterval(poll);clearTimeout(timer)}},[])
+ useEffect(()=>{alive.current=true;void refresh().then(({nextSources,nextChannels})=>{if(!alive.current)return;const chosen=nextSources.find(value=>value.id===sourceId),kind=chosen?.plugin??nextChannels.find(value=>value.id===channelId)?.kind;if(kind==='youtube'||kind==='x'||kind==='telegram'||kind==='zhihu'||kind==='linkedin'||kind==='reddit')setPlatformFilter(kind);if(chosen&&!chosen.enabled)setFollowing('unfollowed')}).catch(cause=>{if(alive.current)setError(cause.message)}).finally(()=>{if(alive.current)setLoading(false)});void refreshSync();let timer:ReturnType<typeof setTimeout>|undefined;const off=api.onEvent(event=>{if(event.channel==='channel:changed'&&['sources','channels','avatars'].includes(event.payload.kind)&&!timer)timer=setTimeout(()=>{timer=undefined;void refresh().catch(cause=>alive.current&&setError(cause.message));void refreshSync()},100)}),canPoll=()=>!document.hidden&&document.documentElement.dataset.windowHidden!=='true'&&!isOsWindowHidden()&&(!body.current||isSurfaceNodeActive(body.current)),tick=()=>{if(canPoll())void refreshSync()},poll=setInterval(tick,4000);document.addEventListener('visibilitychange',tick);return()=>{alive.current=false;off();clearInterval(poll);document.removeEventListener('visibilitychange',tick);clearTimeout(timer)}},[])
  useEffect(()=>{positioned.current=undefined;setSelected(sourceId);setQuery('');if(sourceId)setAdding(false)},[sourceId])
  useLayoutEffect(()=>{if(!selected){positioned.current=undefined;return}if(loading||positioned.current===selected)return;const row=list.current?.querySelector<HTMLElement>(`[data-source-id="${CSS.escape(selected)}"]`);if(row){row.scrollIntoView({block:'nearest',inline:'nearest'});row.querySelector<HTMLButtonElement>('.channel-source-identity')?.focus({preventScroll:true});positioned.current=selected}},[loading,selected,sources])
  const run=async(work:()=>Promise<void>)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await work();await refresh();await refreshSync()}catch(cause){if(alive.current)setError((cause as Error).message)}finally{lock.current=false;if(alive.current)setBusy(false)}}

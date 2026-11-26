@@ -275,7 +275,7 @@ export function planProjection(page: Page, view: DatabaseView, rows: Page[], tod
     for (const day of days) {
       if (start <= day.date && end >= day.date) day.records.push(row.id);
     }
-    if (end < period.from && end < currentDay && !isDone(row)) overdue.push(row.id);
+    if (end < currentDay && !isDone(row)) overdue.push(row.id);
   }
   return {
     ...period,

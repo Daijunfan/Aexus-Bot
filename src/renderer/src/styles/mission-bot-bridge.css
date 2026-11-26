@@ -1,0 +1,902 @@
+/* Mission <-> Bots Decoupled Bridge Styles (scoped under .mission-workspace to win over Mission base button resets) */
+
+@keyframes mbb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mbb-pop-in {
+  from {
+    opacity: 0.85;
+    transform: translateY(3px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mbb-pulse-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(99, 102, 241, 0);
+  }
+}
+
+.mission-workspace .mbb-spin {
+  animation: mbb-spin 0.85s linear infinite;
+}
+
+.mission-workspace button.mbb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim, #64748b);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.mission-workspace button.mbb-icon-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--fg, #0f172a);
+}
+
+/* Bot Avatar Wrapper */
+.mission-workspace .mbb-bot-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.mission-workspace .mbb-bot-avatar.is-sm {
+  width: 18px;
+  height: 18px;
+}
+
+.mission-workspace .mbb-bot-avatar > * {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.mission-workspace .mbb-busy-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 1.5px solid var(--bg-elev, #ffffff);
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.3);
+}
+
+.mission-workspace .mbb-sec-crown {
+  color: #f59e0b;
+  flex: none;
+}
+
+.mission-workspace .mbb-acl-dot {
+  color: #10b981;
+  flex: none;
+}
+
+/* Composer Backdrop & Floating Popover */
+.mission-workspace .mbb-composer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1650;
+  background: rgba(15, 23, 42, 0.12);
+}
+
+.mission-workspace .mbb-composer-backdrop.is-centered {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.mission-workspace .mbb-composer {
+  width: min(468px, calc(100vw - 24px));
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px;
+  border-radius: 14px;
+  background: var(--bg-elev, #ffffff);
+  color: var(--fg, #0f172a);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 22px 48px rgba(15, 23, 42, 0.18),
+    0 4px 14px rgba(15, 23, 42, 0.08);
+  animation: mbb-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-composer,
+.mission-workspace[data-tone="dark"] .mbb-dock-panel {
+  background: #171a21;
+  color: #eef2ff;
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow:
+    0 24px 54px rgba(0, 0, 0, 0.52),
+    0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+.mission-workspace .mbb-composer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mission-workspace .mbb-composer-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.mission-workspace .mbb-spark-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+  color: #ffffff;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.32);
+}
+
+.mission-workspace .mbb-composer-title-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mission-workspace .mbb-composer-title-text strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-workspace .mbb-composer-title-text span {
+  font-size: 11.5px;
+  color: var(--fg-dim, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-workspace .mbb-context-quote {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-dim, #475569);
+  background: rgba(99, 102, 241, 0.06);
+  border-left: 2.5px solid #6366f1;
+  border-radius: 0 8px 8px 0;
+  padding: 6px 10px;
+  max-height: 76px;
+  overflow-y: auto;
+  word-break: break-word;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-context-quote {
+  background: rgba(99, 102, 241, 0.14);
+  color: #cbd5e1;
+}
+
+.mission-workspace .mbb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mission-workspace .mbb-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-dim, #64748b);
+  letter-spacing: 0.02em;
+}
+
+.mission-workspace .mbb-mode-tabs {
+  display: inline-flex;
+  gap: 2px;
+  background: rgba(148, 163, 184, 0.14);
+  padding: 2px;
+  border-radius: 7px;
+}
+
+.mission-workspace .mbb-mode-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-dim, #64748b);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mission-workspace .mbb-mode-tabs button.is-active {
+  background: var(--bg-elev, #ffffff);
+  color: var(--fg, #0f172a);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-mode-tabs button.is-active {
+  background: #272c38;
+  color: #f8fafc;
+}
+
+.mission-workspace .mbb-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 122px;
+  overflow-y: auto;
+}
+
+.mission-workspace button.mbb-bot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 10px 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  background: rgba(15, 23, 42, 0.02);
+  color: var(--fg, #0f172a);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.mission-workspace button.mbb-bot-chip:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.07);
+}
+
+.mission-workspace button.mbb-bot-chip.is-selected {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.13);
+  color: #4f46e5;
+  font-weight: 600;
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-bot-chip {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-bot-chip.is-selected {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.26);
+  border-color: #818cf8;
+}
+
+.mission-workspace button.mbb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  background: rgba(15, 23, 42, 0.02);
+  color: var(--fg, #334155);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.mission-workspace button.mbb-pill:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.07);
+}
+
+.mission-workspace button.mbb-pill.is-selected {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.13);
+  color: #4f46e5;
+  font-weight: 600;
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-pill {
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-pill.is-selected {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.26);
+  border-color: #818cf8;
+}
+
+.mission-workspace .mbb-prompt-input {
+  width: 100%;
+  min-height: 62px;
+  max-height: 150px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: var(--bg-alt, rgba(15, 23, 42, 0.02));
+  color: var(--fg, #0f172a);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+
+.mission-workspace .mbb-prompt-input:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-prompt-input {
+  background: rgba(255, 255, 255, 0.04);
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.mission-workspace .mbb-writeback-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mission-workspace .mbb-acl-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.09);
+  border-radius: 7px;
+  padding: 6px 9px;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-acl-note {
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+
+.mission-workspace .mbb-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-composer-foot {
+  border-top-color: rgba(148, 163, 184, 0.16);
+}
+
+.mission-workspace button.mbb-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-dim, #475569);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mission-workspace button.mbb-link-btn:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--fg, #0f172a);
+}
+
+.mission-workspace button.mbb-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.32);
+  transition: filter 0.14s ease, opacity 0.14s ease;
+}
+
+.mission-workspace button.mbb-submit-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.mission-workspace button.mbb-submit-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.mission-workspace .mbb-error {
+  font-size: 11.5px;
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.09);
+  padding: 6px 9px;
+  border-radius: 7px;
+}
+
+/* Mission Topbar Activity Dock */
+.mission-workspace .mbb-dock-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mission-workspace button.mbb-dock-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  background: rgba(99, 102, 241, 0.09);
+  color: #4f46e5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.mission-workspace button.mbb-dock-trigger:hover {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(99, 102, 241, 0.5);
+}
+
+.mission-workspace button.mbb-dock-trigger.has-running {
+  animation: mbb-pulse-ring 2s infinite;
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-dock-trigger {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(129, 140, 248, 0.38);
+}
+
+.mission-workspace .mbb-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #6366f1;
+  color: #ffffff;
+}
+
+.mission-workspace .mbb-dock-badge.is-warn {
+  background: #f59e0b;
+}
+
+.mission-workspace .mbb-dock-panel {
+  position: fixed;
+  z-index: 1640;
+  width: min(396px, calc(100vw - 24px));
+  max-height: min(520px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 13px;
+  background: var(--bg-elev, #ffffff);
+  color: var(--fg, #0f172a);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 20px 44px rgba(15, 23, 42, 0.18),
+    0 4px 14px rgba(15, 23, 42, 0.08);
+  animation: mbb-pop-in 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
+  overflow: hidden;
+}
+
+.mission-workspace .mbb-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-dock-head {
+  border-bottom-color: rgba(148, 163, 184, 0.16);
+}
+
+.mission-workspace .mbb-dock-head-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.mission-workspace .mbb-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.mission-workspace .mbb-dock-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--fg-dim, #64748b);
+  font-size: 12px;
+}
+
+.mission-workspace .mbb-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: var(--bg-alt, rgba(15, 23, 42, 0.02));
+}
+
+.mission-workspace[data-tone="dark"] .mbb-task-card {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.mission-workspace .mbb-task-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mission-workspace .mbb-task-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mission-workspace .mbb-task-who span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-workspace .mbb-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.mission-workspace .mbb-status-pill.is-running,
+.mission-workspace .mbb-status-pill.is-queued {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.mission-workspace .mbb-status-pill.is-awaiting_apply {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
+
+.mission-workspace .mbb-status-pill.is-completed {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+}
+
+.mission-workspace .mbb-status-pill.is-failed {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+}
+
+.mission-workspace .mbb-status-pill.is-cancelled {
+  background: rgba(148, 163, 184, 0.18);
+  color: #64748b;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-status-pill.is-running,
+.mission-workspace[data-tone="dark"] .mbb-status-pill.is-queued {
+  color: #c7d2fe;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-status-pill.is-completed {
+  color: #6ee7b7;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-status-pill.is-awaiting_apply {
+  color: #fcd34d;
+}
+
+.mission-workspace .mbb-task-meta {
+  font-size: 11.5px;
+  color: var(--fg-dim, #64748b);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mission-workspace .mbb-task-preview {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(99, 102, 241, 0.06);
+  color: var(--fg, #334155);
+  max-height: 68px;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-task-preview {
+  background: rgba(99, 102, 241, 0.14);
+  color: #e2e8f0;
+}
+
+.mission-workspace .mbb-task-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.mission-workspace button.mbb-task-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  background: var(--bg-elev, #ffffff);
+  color: var(--fg, #334155);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mission-workspace button.mbb-task-btn:hover {
+  border-color: rgba(99, 102, 241, 0.4);
+  background: rgba(99, 102, 241, 0.07);
+  color: #4f46e5;
+}
+
+.mission-workspace button.mbb-task-btn.is-primary {
+  border-color: #6366f1;
+  background: #6366f1;
+  color: #ffffff;
+}
+
+.mission-workspace button.mbb-task-btn.is-primary:hover {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-task-btn {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+/* Inline Mission Surface Triggers */
+.mission-workspace button.mbb-inline-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  background: rgba(99, 102, 241, 0.09);
+  color: #4f46e5;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.mission-workspace button.mbb-inline-ai-btn:hover {
+  background: rgba(99, 102, 241, 0.17);
+  border-color: rgba(99, 102, 241, 0.55);
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-inline-ai-btn {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.4);
+}
+
+.mission-workspace .mbb-home-bot-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 4px 2px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.1);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mission-workspace[data-tone="dark"] .mbb-home-bot-bar {
+  border-top-color: rgba(148, 163, 184, 0.2);
+}
+
+.mission-workspace .mbb-home-bot-bar-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-dim, #64748b);
+  margin-right: 2px;
+}
+
+.mission-workspace button.mbb-todo-bot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  background: rgba(99, 102, 241, 0.09);
+  color: #4f46e5;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.14s ease;
+}
+
+.mission-workspace button.mbb-todo-bot-btn:hover {
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-todo-bot-btn {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.22);
+}
+
+/* Home Agent Radar Horizontal Live Bot Row */
+.mission-workspace .mbb-radar-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: var(--bg-alt, rgba(15, 23, 42, 0.02));
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.mission-workspace .mbb-radar-row:hover {
+  border-color: rgba(99, 102, 241, 0.32);
+  background: rgba(99, 102, 241, 0.04);
+}
+
+.mission-workspace[data-tone="dark"] .mbb-radar-row {
+  border-color: rgba(148, 163, 184, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.mission-workspace button.mbb-radar-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mission-workspace button.mbb-radar-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-workspace button.mbb-radar-copy small {
+  font-size: 11px;
+  color: var(--fg-dim, #64748b);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-workspace button.mbb-radar-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  background: var(--bg-elev, #ffffff);
+  color: var(--fg-dim, #475569);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+}
+
+.mission-workspace button.mbb-radar-chat-btn:hover {
+  border-color: #6366f1;
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.mission-workspace[data-tone="dark"] button.mbb-radar-chat-btn {
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.24);
+}

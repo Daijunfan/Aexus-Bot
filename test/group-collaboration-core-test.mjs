@@ -130,7 +130,7 @@ try{
  assert.ok(!(await rpc('messenger.search',{conversation:'group:'+group.id,filter:'pinned'})).messages.some(message=>message.id===rootMessage.id))
  const retentionInfo=await rpc('chat.details',{id:group.id});await rpc('chat.details-update',{id:group.id,patch:{autoDeleteSeconds:60},expectedRevision:retentionInfo.details.revision})
  const timed=await rpc('chat.post',{id:group.id,text:'expires by configured retention',clientMessageId:'retention-message'},ta);assert.ok(timed.expiresAt>=timed.createdAt+59000)
- await f.stop();const historyFile=path.join(f.env.AGENTS_COMPANY_HOME,'chats',group.id+'.json'),stored=JSON.parse(fs.readFileSync(historyFile,'utf8'));stored.find(message=>message.id===timed.id).expiresAt=Date.now()-1;fs.writeFileSync(historyFile,JSON.stringify(stored));await f.start()
+ await f.stop();const historyFile=path.join(f.env.AEXUS_BOT_HOME,'chats',group.id+'.json'),stored=JSON.parse(fs.readFileSync(historyFile,'utf8'));stored.find(message=>message.id===timed.id).expiresAt=Date.now()-1;fs.writeFileSync(historyFile,JSON.stringify(stored));await f.start()
  await f.until(async()=>(await rpc('chat.history',{id:group.id,around:timed.id,limit:1})).messages[0].deletedAt,'expired message retention')
  const expired=(await rpc('chat.trash',{id:group.id})).rows.find(row=>row.id===timed.id);assert.equal(expired.reason,'retention');await rpc('chat.message-restore',{id:group.id,messages:[{id:timed.id,expectedRevision:expired.revision}]});assert.ok((await rpc('chat.history',{id:group.id,around:timed.id,limit:1})).messages[0].expiresAt>Date.now())
  pass('Shared reactions count real actors once, group pins enter search, and configured retention removes expired content and restores it safely')

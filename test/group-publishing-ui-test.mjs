@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r))
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(f.root,'artifacts/group-conversation-fix'));let browser,page
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(f.root,'artifacts/group-conversation-fix'));let browser,page
 const checks=[],errors=[];const rpc=async(cmd,args={},token=null)=>{const reply=await f.request(token,cmd,args);assert.ok(reply.ok,reply.error);return reply.data}
 try{
  await rpc('settings.set',{language:'en',theme:'violet'});await f.cli('group','add','Studio');await f.cli('group','add','Engineering')
@@ -17,7 +17,7 @@ try{
  const privateLedgers=new Map(await Promise.all(people.map(async p=>[p.id,await rpc('direct.history',{employee:p.id})])))
  for(const [i,p] of people.entries()){fs.writeFileSync(path.join(f.control,p.id+'.ack-output.txt'),['null','{"text":null}','No public reply needed.'][i]);fs.writeFileSync(path.join(f.control,p.id+'.work-post.json'),JSON.stringify({text:'Good morning from '+p.title+'.'}));fs.writeFileSync(path.join(f.control,p.id+'.reply.txt'),'Private details for '+p.title+' stay in the employee workspace.')}
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.agent-board')).toBeVisible()
  await page.getByRole('button',{name:'Message',exact:true}).click();await page.getByRole('button',{name:'Conversation list options',exact:true}).click();await page.getByRole('menuitem',{name:'New group',exact:true}).click()
  const dialog=page.getByRole('dialog',{name:'New group',exact:true});await dialog.getByRole('button',{name:'Add a Team',exact:true}).click();await page.getByRole('option',{name:'Studio',exact:true}).click();await dialog.locator('.group-member-options label').filter({hasText:'Mira'}).getByRole('checkbox').check();await dialog.locator('[name=chat-name]').fill('Good morning room');await dialog.getByRole('button',{name:'Create group',exact:true}).click()
  const group=(await rpc('chat.list')).find(g=>g.name==='Good morning room'),history=async()=>(await rpc('chat.history',{id:group.id,limit:100})).messages

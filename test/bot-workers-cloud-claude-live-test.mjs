@@ -26,8 +26,8 @@ try{
  // A test-only transport copy chooses a disposable native profile. Product transport stays unchanged.
  const file=path.join(tunnel,'agent_process.py');let source=fs.readFileSync(file,'utf8');const marker='    script = setup + f"cd '
  assert.ok(source.includes(marker));source=source.replace(marker,'    setup += '+JSON.stringify('export CLAUDE_CONFIG_DIR='+quote(remoteRoot+'/profile')+';')+'\n'+marker);fs.writeFileSync(file,source)
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs');if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
- f=await fixtureCore({CLAUDE_CONFIG_DIR:profile,AGENTS_COMPANY_TUNNEL_DIR:tunnel,NO_PROXY:'127.0.0.1,localhost'},entry)
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs');if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ f=await fixtureCore({CLAUDE_CONFIG_DIR:profile,AEXUS_BOT_TUNNEL_DIR:tunnel,NO_PROXY:'127.0.0.1,localhost'},entry)
  const rpc=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,sanitize(r.error));return r.data},until=async(check,label)=>{const start=Date.now();while(Date.now()-start<240000){const result=await check();if(result)return result;await new Promise(r=>setTimeout(r,250))}throw Error('Timeout '+label)},idle=id=>until(async()=>{const s=(await rpc('session.status',{employee:id}))[0];if(s.initialization?.status==='failed')throw Error(s.initialization.error);return s.initialization?.status==='ready'&&!s.busy&&!s.acknowledging},'native idle')
  const localEngines=await productionCall('engine.list'),config=localEngines.find(e=>e.engine==='claude').configuration,sdkPath=config.sdkPath&&fs.existsSync(config.sdkPath)?config.sdkPath:require.resolve('@anthropic-ai/claude-agent-sdk')
  await rpc('engine.configure',{engine:'claude',patch:{sdkPath}})
@@ -46,7 +46,7 @@ try{
  await idle(cloud.id)
  const edited=await rpc('conversation.file',{conversation:ref,operation:'read',path:'shared.txt'});assert.ok(edited.content.includes('SYNTHETIC_LINUX_SHARED_'+nonce));assert.ok(edited.content.includes('LINUX_VERIFIED'))
  assert.equal((await rpc('plugin.call',{id:'mininotion',method:'page.get',params:{pageId:page.id}})).title,'Linux 协作已验证')
- const native=await rpc('session.transcript',{employee:cloud.id,thinking:true}),tools=native.items.flatMap(i=>i.role==='assistant'?i.blocks.filter(b=>b.kind==='tool'):[]),commands=tools.filter(t=>/agents_company_api/.test(t.name)).map(t=>t.input)
+ const native=await rpc('session.transcript',{employee:cloud.id,thinking:true}),tools=native.items.flatMap(i=>i.role==='assistant'?i.blocks.filter(b=>b.kind==='tool'):[]),commands=tools.filter(t=>/aexus_bot_api/.test(t.name)).map(t=>t.input)
  for(const name of ['conversation.entry','conversation.download','conversation.upload','plugin.call','chat.post','direct.post'])assert.ok(commands.some(c=>c.command===name),name+' must be independently chosen by the real native agent')
  const privateHistory=await rpc('direct.history',{employee:cloud.id});assert.ok(privateHistory.items.some(i=>i.role==='assistant'&&JSON.stringify(i.blocks).includes(cloud.cwd)));assert.ok(!privateHistory.items.some(i=>i.role==='user'&&i.text===prompt))
  const onLinux=await python("import pathlib,sys,json;p=pathlib.Path(sys.argv[1])".replace('sys.argv[1]',JSON.stringify(cloud.cwd))+";print(json.dumps({'exists':p.is_dir(),'copies':[x.name for x in p.glob('*') if x.is_file() and 'LINUX_VERIFIED' in x.read_text(errors='ignore')]}))")

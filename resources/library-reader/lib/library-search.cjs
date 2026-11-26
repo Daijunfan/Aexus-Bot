@@ -31,7 +31,7 @@ async function search(store,p){
      let start=0;for(const term of query.terms.filter(t=>!t.negated&&(!t.field||t.field==='text'))){const hit=firstLiteral(section.text,term.value,p.caseSensitive);if(hit){start=hit.start;break;}}
      let locator=doc.kind==='pdf'?{page:i+1}:{section:i};
      if(doc.kind==='flow'){
-      const dom=new(require('jsdom').JSDOM)(section.html);try{const body=dom.window.document.body.textContent;for(const term of query.terms.filter(t=>!t.negated&&(!t.field||t.field==='text'))){const hit=firstLiteral(body,term.value,p.caseSensitive);if(hit){locator.textOffset=hit.start;break;}}}finally{dom.window.close();}
+      const body=D.plainSection(parsed,i).text;for(const term of query.terms.filter(t=>!t.negated&&(!t.field||t.field==='text'))){const hit=firstLiteral(body,term.value,p.caseSensitive);if(hit){locator.textOffset=hit.start;break;}}
      }
      push({kind:'document',documentId:doc.id,title:doc.title,subtitle:doc.path,locator,snippet:section.text.slice(Math.max(0,start-60),start+240),uri:`margin-reader://document/${doc.id}?${new URLSearchParams(locator)}`});
     }

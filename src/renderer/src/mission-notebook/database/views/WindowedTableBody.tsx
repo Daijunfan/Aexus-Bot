@@ -33,7 +33,7 @@ export function WindowedTableBody({ rows, columnCount, layoutKey, children }: {
   // Keep an editor or its portal picker alive even if the user scrolls away.
   const [interacting, setInteracting] = useState<string>();
   const [pendingFocus, setPendingFocus] = useState<{ id: string; backward: boolean }>();
-  const virtual = rows.length > 200 && !window.native?.printMode;
+  const virtual = rows.length > 40 && !window.native?.printMode;
   const offsets = useMemo(() => {
     const result = [0];
     for (const row of rows) result.push(result.at(-1)! + (heights.get(row.page.id) || estimatedHeight));
@@ -91,13 +91,19 @@ export function WindowedTableBody({ rows, columnCount, layoutKey, children }: {
     observedRows.current = new Set(body.current!.querySelectorAll(':scope > tr[data-row-id]'));
     for (const row of observedRows.current) observer.observe(row);
     if (scroll) observer.observe(scroll);
+    let scrollRaf = 0;
     const onScroll = () => {
-      if (scroll) atBottom.current = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
-      measureWindowRef.current();
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        if (scroll) atBottom.current = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
+        measureWindowRef.current();
+      });
     };
     // Capture also covers an inline database inside a nested scrolling panel.
     document.addEventListener('scroll', onScroll, true);
     return () => {
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       observerRef.current = null;
       observedRows.current.clear();
       observer.disconnect();
@@ -106,6 +112,7 @@ export function WindowedTableBody({ rows, columnCount, layoutKey, children }: {
   }, [virtual, heights]);
   // Newly mounted virtual rows need measurement; the scroll observer stays attached.
   useLayoutEffect(() => {
+    if (!virtual) return;
     const observer = observerRef.current;
     if (observer && body.current) {
       const mounted = new Set(body.current.querySelectorAll(':scope > tr[data-row-id]'));
@@ -114,8 +121,8 @@ export function WindowedTableBody({ rows, columnCount, layoutKey, children }: {
       observedRows.current = mounted;
     }
     // Group collapse or preceding content can move the table without resizing it.
-    measureWindow();
-  });
+    measureWindowRef.current();
+  }, [virtual, rows, layoutKey, offsets]);
   useLayoutEffect(() => {
     if (!pendingFocus) return;
     const row = Array.from(body.current!.querySelectorAll<HTMLElement>('tr[data-row-id]'))

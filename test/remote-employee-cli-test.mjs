@@ -17,7 +17,7 @@ try{
  const host=await f.cli('host','create','--data',JSON.stringify({name:'Remote',host:'fixture',os:'linux',defaultDirectory:remote}))
  await f.cli('group','add','Cloud','--mode','cloud','--host-id',host.id,'--remote-dir',remote);await f.cli('group','add','Local')
  const remoteManager=await f.create('Cloud Manager','Cloud','manager');assert.equal(remoteManager.managementRole,'manager');assert.ok(remoteManager.cwd.startsWith(remote))
- const employee=await f.create('Cloud Employee','Cloud'),folder=path.join(employee.cwd,'.agents-company/employees',employee.id),launcher=path.join(folder,'bin/agents')
+ const employee=await f.create('Cloud Employee','Cloud'),folder=path.join(employee.cwd,'.aexus-bot/employees',employee.id),launcher=path.join(folder,'bin/agents')
  await f.cli('session','open',employee.id) // Ordinary Employees provision the remote CLI when opened, without an initialization turn.
  const invoke=async args=>{let output;try{output=(await run('/bin/bash',['-lc',quote(launcher)+' '+args.map(quote).join(' ')+' --json'],{env:{PATH:'/usr/bin:/bin',HOME:os.homedir()},timeout:15000})).stdout}catch(error){output=error.stdout;if(!output)throw error}return JSON.parse(output)}
  const who=await invoke(['auth','whoami']);assert.ok(who.ok,who.error);assert.equal(who.data.principal.employeeId,employee.id);assert.equal(who.data.managementRole,'employee')
@@ -40,7 +40,7 @@ try{
  const manager=await f.create('Local Manager','Local','manager');await assert.rejects(()=>f.cli('card','move',manager.id,'Cloud'),/不能更换 Team/)
  await assert.rejects(()=>f.cli('card','update',manager.id,'--group','Cloud'),/不能更换 Team/)
  await f.cli('auth','revoke',employee.id);assert.equal((await invoke(['auth','whoami'])).ok,false)
- const thread=(await f.cli('session','list')).sessions.find(c=>c.id===employee.id).threadId;await f.stop();const statePath=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(statePath));state.sessions.find(c=>c.id===employee.id).managementRole='manager';state.access.globalManagerIds.push(employee.id);fs.writeFileSync(statePath,JSON.stringify(state));await f.start()
+ const thread=(await f.cli('session','list')).sessions.find(c=>c.id===employee.id).threadId;await f.stop();const statePath=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),state=JSON.parse(fs.readFileSync(statePath));state.sessions.find(c=>c.id===employee.id).managementRole='manager';state.access.globalManagerIds.push(employee.id);fs.writeFileSync(statePath,JSON.stringify(state));await f.start()
  const migrated=(await f.cli('session','list')).sessions.find(c=>c.id===employee.id);assert.equal(migrated.managementRole,'manager');assert.equal(migrated.threadId,thread)
  console.log('PASS remote Employee opens without hidden inference, login-shell CLI works without Node, same parser and remote file inputs, no local file read or service-start bypass, ordinary employee cannot hire, cloud promotion succeeds, credentials revoke immediately, cloud Manager role survives restart without native-history changes')
 }finally{await f.close();fs.rmSync(bin,{recursive:true,force:true})}

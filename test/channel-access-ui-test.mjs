@@ -7,11 +7,11 @@ import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
-const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore(),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||path.join(root,'artifacts/secretary-channel-access/ui'));fs.mkdirSync(out,{recursive:true});let app
+const root=path.resolve(import.meta.dirname,'..'),f=await fixtureCore(),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||path.join(root,'artifacts/secretary-channel-access/ui'));fs.mkdirSync(out,{recursive:true});let app
 try{
  await f.cli('group','add','News desk');const lancer=await f.create('lancer','News desk'),other=await f.create('reader two','News desk'),secretary=await f.create('Secretary','News desk','secretary'),token=await f.token(lancer.id),secretaryToken=await f.token(secretary.id),sources=[]
  for(const plugin of ['telegram','x','youtube'])sources.push(await f.cli('channel','source-add','--data',JSON.stringify({plugin,locator:'@accessui'+plugin,name:plugin})))
- await f.stop();const application=process.env.AGENTS_COMPANY_TEST_APP,env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1420',AGENTS_COMPANY_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE
+ await f.stop();const application=process.env.AEXUS_BOT_TEST_APP,env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1420',AEXUS_BOT_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE
  app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});const page=await app.firstWindow();page.setDefaultTimeout(20000)
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args}),agent=async(cmd,args,auth)=>{const r=await f.request(auth,cmd,args);assert.ok(r.ok,r.error);return r.data}
  await page.locator('.infinite-canvas').waitFor();await call('settings.set',{language:'en',theme:'white'});await call('view.open',{kind:'messages',channelId:sources[1].channelId})

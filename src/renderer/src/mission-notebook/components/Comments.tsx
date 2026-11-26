@@ -1,14 +1,27 @@
 import {AppSelect} from './AppSelect';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, MessageSquare, Pencil, RotateCcw, Send, Smile, Trash2, X } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { flattenBlocks } from '../../../../shared/mission-notebook/core/blocks';
 import { IconButton, PageIcon, relativeDate } from '../ui';
-import { EmojiPicker } from './Pickers';
+import { hasVisibleOverlay, isMissionSurfaceActive } from '../presentation';
+import { EmojiPicker } from './LazyPickers';
 import type { CommentMessage, CommentThread } from '../../../../shared/mission-notebook/types';
+import { interfaceLanguage, useI18n } from '../../i18n';
+import { missionLocale } from '../i18nCatalog';
+import { useSurfaceMotion } from '../../chat/surfaceMotion';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
+const growTextarea = (element: HTMLTextAreaElement) => {
+  element.style.height = 'auto';
+  element.style.height = `${Math.min(180, element.scrollHeight)}px`;
+};
 
 export function Comments() {
-  const { workspace, commentPanel: panel, setCommentPanel, command, notify } = useWorkspace();
+  useI18n();
+  const panelRef = useSurfaceMotion<HTMLElement>('panel');
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const { workspace, commentPanel: panel, setCommentPanel, runCommand, notify } = useWorkspace();
   const page = workspace!.pages.find((page) => page.id === panel?.pageId);
   const [status, setStatus] = useState('open');
   const [draft, setDraft] = useState('');
@@ -18,11 +31,47 @@ export function Comments() {
   useEffect(() => {
     setDraft('');
     setStatus('open');
-  }, [panel?.pageId, panel?.blockId]);
+    if (panel?.blockId || panel?.quote) {
+      requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+    }
+    if (panel?.threadId) {
+      requestAnimationFrame(() => {
+        panelRef.current
+          ?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(panel.threadId!)}"]`)
+          ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    }
+  }, [panel?.pageId, panel?.blockId, panel?.quote, panel?.threadId]);
+  useEffect(() => {
+    if (!panel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isMissionSurfaceActive(panelRef.current)) return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      if (hasVisibleOverlay('.popover-layer:not([data-message-exit]), .app-select-menu:not([data-message-exit]), .modal-overlay:not([data-message-exit])')) return;
+      if (reaction) {
+        event.stopPropagation();
+        setReaction(null);
+        return;
+      }
+      if (editing) {
+        event.stopPropagation();
+        setEditing(null);
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      if (active && panelRef.current?.contains(active) && active.matches('textarea, input')) {
+        active.blur();
+        return;
+      }
+      setCommentPanel(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panel, reaction, editing, setCommentPanel]);
   if (!page || !panel) return null;
-  const execute = (method: string, params: Record<string, any>) => {
+  const execute = async (method: string, params: Record<string, any>) => {
     try {
-      return command(method, { pageId: page.id, ...params });
+      return await runCommand(method, { pageId: page.id, ...params });
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
       return null;
@@ -38,16 +87,18 @@ export function Comments() {
     const editor = document.querySelector(`[data-editor-page="${CSS.escape(page.id)}"]`);
     const block = editor?.querySelector<HTMLElement>(`[data-id="${CSS.escape(thread.blockId || '')}"]`);
     if (!block) {
-      notify('原内容目前未显示，讨论中的摘录仍然保留');
+      notify(mt('The original content is not shown right now; the excerpt in this discussion is kept.', '原内容目前未显示，讨论中的摘录仍然保留'));
       return;
     }
     block.scrollIntoView({ block: 'center', behavior: 'smooth' });
     block.classList.add('comment-highlight');
     setTimeout(() => block.classList.remove('comment-highlight'), 2200);
   };
-  const remove = (thread: CommentThread, message?: CommentMessage) => {
-    if (execute('comment.delete', { threadId: thread.id, commentId: message?.id }))
-      notify('评论已删除', () => execute('comment.restore', { threadId: thread.id, commentId: message?.id }));
+  const remove = async (thread: CommentThread, message?: CommentMessage) => {
+    if (await execute('comment.delete', { threadId: thread.id, commentId: message?.id }))
+      notify(mt('Comment deleted', '评论已删除'), () => {
+        void execute('comment.restore', { threadId: thread.id, commentId: message?.id });
+      });
   };
   const content = (text: string) =>
     text.split(/(https?:\/\/[^\s]+)/g).map((part, index) =>
@@ -68,29 +119,30 @@ export function Comments() {
         part
       ),
     );
+  const displayAuthor = (author?: string) => (!author || author === '我' || author === 'Me' ? mt('Me', '我') : author);
   return (
-    <aside className="comments-panel" aria-label="页面评论">
+    <aside ref={panelRef} className="comments-panel" aria-label={mt('Page comments', '页面评论')}>
       <header>
         <MessageSquare size={17} />
-        <strong>评论</strong>
-        <IconButton label="关闭评论" onClick={() => setCommentPanel(null)}>
+        <strong>{mt('Comments', '评论')}</strong>
+        <IconButton label={mt('Close comments', '关闭评论')} onClick={() => setCommentPanel(null)}>
           <X size={17} />
         </IconButton>
       </header>
       <div className="comments-scope">
-        <span>{page.title || '无标题'}</span>
-        <AppSelect aria-label="评论状态" value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="open">待处理</option>
-          <option value="resolved">已解决</option>
-          <option value="all">全部</option>
-          <option value="deleted">已删除</option>
+        <span>{page.title || mt('Untitled', '无标题')}</span>
+        <AppSelect aria-label={mt('Comment status', '评论状态')} value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="open">{mt('Open', '待处理')}</option>
+          <option value="resolved">{mt('Resolved', '已解决')}</option>
+          <option value="all">{mt('All', '全部')}</option>
+          <option value="deleted">{mt('Deleted', '已删除')}</option>
         </AppSelect>
       </div>
       <div className="comment-thread-list">
         {!threads.length && (
           <div className="comments-empty">
             <MessageSquare size={27} />
-            <p>{status === 'open' ? '在这里记录问题、想法与反馈' : '没有此类评论'}</p>
+            <p>{status === 'open' ? mt('Capture questions, ideas and feedback here', '在这里记录问题、想法与反馈') : mt('No comments of this kind', '没有此类评论')}</p>
           </div>
         )}
         {threads.map((thread) => (
@@ -104,35 +156,35 @@ export function Comments() {
                 {thread.quote}
                 {thread.blockId &&
                   !flattenBlocks(page.blocks).some((item) => item.block.id === thread.blockId) && (
-                    <small>原内容已移除</small>
+                    <small>{mt('Original content removed', '原内容已移除')}</small>
                   )}
               </button>
             )}
             <div className="thread-actions">
               <small>
-                {thread.blockId ? '内容评论' : '页面讨论'}
-                {thread.resolvedAt ? ' · 已解决' : ''}
+                {thread.blockId ? mt('Content comment', '内容评论') : mt('Page discussion', '页面讨论')}
+                {thread.resolvedAt ? mt(' · Resolved', ' · 已解决') : ''}
               </small>
               {thread.deletedAt ? (
                 <IconButton
-                  label="恢复讨论"
-                  onClick={() => execute('comment.restore', { threadId: thread.id })}
+                  label={mt('Restore discussion', '恢复讨论')}
+                  onClick={() => void execute('comment.restore', { threadId: thread.id })}
                 >
                   <RotateCcw size={14} />
                 </IconButton>
               ) : (
                 <>
                   <IconButton
-                    label={thread.resolvedAt ? '重新打开讨论' : '解决讨论'}
+                    label={thread.resolvedAt ? mt('Reopen discussion', '重新打开讨论') : mt('Resolve discussion', '解决讨论')}
                     onClick={() =>
-                      execute(thread.resolvedAt ? 'comment.reopen' : 'comment.resolve', {
+                      void execute(thread.resolvedAt ? 'comment.reopen' : 'comment.resolve', {
                         threadId: thread.id,
                       })
                     }
                   >
                     {thread.resolvedAt ? <RotateCcw size={14} /> : <Check size={14} />}
                   </IconButton>
-                  <IconButton label="删除讨论" onClick={() => remove(thread)}>
+                  <IconButton label={mt('Delete discussion', '删除讨论')} onClick={() => void remove(thread)}>
                     <Trash2 size={13} />
                   </IconButton>
                 </>
@@ -147,19 +199,19 @@ export function Comments() {
                   data-comment-id={message.id}
                 >
                   <div className="comment-author">
-                    <span>{Array.from(message.author)[0] || '我'}</span>
-                    <strong>{message.author}</strong>
-                    <time title={new Date(message.createdAt).toLocaleString()}>
+                    <span>{Array.from(displayAuthor(message.author))[0] || mt('M', '我')}</span>
+                    <strong>{displayAuthor(message.author)}</strong>
+                    <time title={new Date(message.createdAt).toLocaleString(missionLocale())}>
                       {relativeDate(message.createdAt)}
                     </time>
-                    {message.updatedAt > message.createdAt && <small>已编辑</small>}
+                    {message.updatedAt > message.createdAt && <small>{mt('Edited', '已编辑')}</small>}
                   </div>
                   {editing?.id === message.id ? (
                     <form
-                      onSubmit={(event) => {
+                      onSubmit={async (event) => {
                         event.preventDefault();
                         if (
-                          execute('comment.update', {
+                          await execute('comment.update', {
                             threadId: thread.id,
                             commentId: message.id,
                             text: editing.text,
@@ -169,16 +221,17 @@ export function Comments() {
                       }}
                     >
                       <textarea
-                        aria-label="编辑评论内容"
+                        autoFocus
+                        aria-label={mt('Edit comment text', '编辑评论内容')}
                         value={editing.text}
                         onChange={(event) => setEditing({ ...editing, text: event.target.value })}
                       />
                       <div className="comment-compose-actions">
                         <button type="button" className="text-button" onClick={() => setEditing(null)}>
-                          取消
+                          {mt('Cancel', '取消')}
                         </button>
                         <button className="primary-button" disabled={!editing.text.trim()}>
-                          保存
+                          {mt('Save', '保存')}
                         </button>
                       </div>
                     </form>
@@ -190,29 +243,29 @@ export function Comments() {
                       <button
                         className="text-button"
                         onClick={() =>
-                          execute('comment.restore', { threadId: thread.id, commentId: message.id })
+                          void execute('comment.restore', { threadId: thread.id, commentId: message.id })
                         }
                       >
-                        恢复评论
+                        {mt('Restore comment', '恢复评论')}
                       </button>
                     ) : (
                       <>
                         <IconButton
-                          label="添加表情反馈"
+                          label={mt('Add an emoji reaction', '添加表情反馈')}
                           onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect();
                             setReaction(reaction?.id === message.id ? null : { id: message.id, x: rect.left, y: rect.bottom }); }}
                         >
                           <Smile size={13} />
                         </IconButton>
                         <IconButton
-                          label="编辑评论"
+                          label={mt('Edit comment', '编辑评论')}
                           onClick={() =>
                             setEditing({ thread: thread.id, id: message.id, text: message.text })
                           }
                         >
                           <Pencil size={13} />
                         </IconButton>
-                        <IconButton label="删除这条评论" onClick={() => remove(thread, message)}>
+                        <IconButton label={mt('Delete this comment', '删除这条评论')} onClick={() => void remove(thread, message)}>
                           <Trash2 size={13} />
                         </IconButton>
                         {Object.entries(message.reactions || {})
@@ -223,7 +276,7 @@ export function Comments() {
                               key={emoji}
                               aria-label={`${workspace!.settings.customEmojis?.find((item) => item.url === emoji)?.name || emoji} 1`}
                               onClick={() =>
-                                execute('comment.react', {
+                                void execute('comment.react', {
                                   threadId: thread.id,
                                   commentId: message.id,
                                   emoji,
@@ -238,13 +291,13 @@ export function Comments() {
                   </div>
                   {!thread.deletedAt && reaction?.id === message.id && (
                     reaction.full ? <EmojiPicker {...reaction} emojiOnly value="" onClose={() => setReaction(null)}
-                      onChange={(emoji) => execute('comment.react', { threadId: thread.id, commentId: message.id, emoji })} /> :
+                      onChange={(emoji) => void execute('comment.react', { threadId: thread.id, commentId: message.id, emoji })} /> :
                     <div className="comment-reactions">
                       {['👍', '❤️', '✅', '👀', '💡', '🎉'].map((emoji) => <button key={emoji} aria-label={emoji}
-                        onClick={() => { execute('comment.react', { threadId: thread.id, commentId: message.id, emoji }); setReaction(null); }}>
+                        onClick={() => { void execute('comment.react', { threadId: thread.id, commentId: message.id, emoji }); setReaction(null); }}>
                         <PageIcon icon={emoji} size={18} />
                       </button>)}
-                      <button aria-label="更多表情" title="更多表情" onClick={() => setReaction({ ...reaction, full: true })}><Smile size={18} /></button>
+                      <button aria-label={mt('More emoji', '更多表情')} title={mt('More emoji', '更多表情')} onClick={() => setReaction({ ...reaction, full: true })}><Smile size={18} /></button>
                     </div>
                   )}
                 </div>
@@ -252,21 +305,34 @@ export function Comments() {
             {!thread.deletedAt && (
               <form
                 className="comment-reply"
-                onSubmit={(event) => {
+                onSubmit={async (event) => {
                   event.preventDefault();
-                  if (execute('comment.reply', { threadId: thread.id, text: replies[thread.id] }))
-                    setReplies({ ...replies, [thread.id]: '' });
+                  const form = event.currentTarget;
+                  if (await execute('comment.reply', { threadId: thread.id, text: replies[thread.id] })) {
+                    setReplies((prev) => ({ ...prev, [thread.id]: '' }));
+                    const textarea = form.querySelector('textarea');
+                    if (textarea) textarea.style.height = '';
+                  }
                 }}
               >
                 <textarea
-                  aria-label={`回复 ${thread.messages[0]?.author || '讨论'}`}
-                  placeholder="回复…"
+                  aria-label={mt(`Reply to ${thread.messages[0]?.author || 'discussion'}`, `回复 ${thread.messages[0]?.author || '讨论'}`)}
+                  placeholder={mt('Reply…', '回复…')}
                   rows={1}
                   value={replies[thread.id] || ''}
-                  onChange={(event) => setReplies({ ...replies, [thread.id]: event.target.value })}
+                  onChange={(event) => {
+                    setReplies({ ...replies, [thread.id]: event.target.value });
+                    growTextarea(event.currentTarget);
+                  }}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
                 />
                 <button className="text-button" disabled={!replies[thread.id]?.trim()}>
-                  {thread.resolvedAt ? '回复并重新打开' : '回复'}
+                  {thread.resolvedAt ? mt('Reply and reopen', '回复并重新打开') : mt('Reply', '回复')}
                 </button>
               </form>
             )}
@@ -275,9 +341,9 @@ export function Comments() {
       </div>
       <form
         className="new-comment"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
-          const thread = execute('comment.add', { text: draft, blockId: panel.blockId, quote: panel.quote });
+          const thread = await execute('comment.add', { text: draft, blockId: panel.blockId, quote: panel.quote });
           if (thread) {
             setDraft('');
             setStatus('open');
@@ -288,14 +354,15 @@ export function Comments() {
         {panel.quote && (
           <div className="comment-new-quote">
             {panel.quote}
-            <IconButton label="取消引用" onClick={() => setCommentPanel({ pageId: page.id })}>
+            <IconButton label={mt('Remove quote', '取消引用')} onClick={() => setCommentPanel({ pageId: page.id })}>
               <X size={12} />
             </IconButton>
           </div>
         )}
         <textarea
-          aria-label="新评论"
-          placeholder={panel.blockId ? '评论选中的内容…' : '添加页面评论…'}
+          ref={composerRef}
+          aria-label={mt('New comment', '新评论')}
+          placeholder={panel.blockId ? mt('Comment on the selected content…', '评论选中的内容…') : mt('Add a page comment…', '添加页面评论…')}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -306,10 +373,10 @@ export function Comments() {
           }}
         />
         <div className="comment-compose-actions">
-          <span>{workspace!.settings.authorName || '我'} · 仅本机</span>
+          <span>{workspace!.settings.authorName || mt('Me', '我')} · {mt('Local only', '仅本机')}</span>
           <button className="primary-button" disabled={!draft.trim()}>
             <Send size={13} />
-            评论
+            {mt('Comment', '评论')}
           </button>
         </div>
       </form>

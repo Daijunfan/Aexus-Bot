@@ -5,7 +5,7 @@ const {createPlugin}=require('./runtime.cjs');
 const args=process.argv.slice(2),flag=name=>args[args.indexOf(name)+1];
 (async()=>{
   if(!args.includes('--workspace'))throw new Error('--workspace is required');
-  const workspace=process.env.AGENTS_COMPANY_PLUGIN_RPC?path.resolve(flag('--workspace')):fs.realpathSync(flag('--workspace')),method=flag('api');
+  const workspace=process.env.AEXUS_BOT_PLUGIN_RPC?path.resolve(flag('--workspace')):fs.realpathSync(flag('--workspace')),method=flag('api');
   const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'schema.json'),'utf8'));
   if(!schema.commands.some(command=>command.method===method))throw new Error('Method is not declared in the CLI schema: '+method);
   const value=args.includes('--data')?flag('--data'):'{}';

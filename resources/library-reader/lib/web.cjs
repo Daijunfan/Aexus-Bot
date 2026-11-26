@@ -1,12 +1,12 @@
 'use strict';
-const { JSDOM } = require('jsdom');
-const { Readability } = require('@mozilla/readability');
 const path = require('node:path');
 const { download } = require('./network.cjs');
 const { assert, cleanName, escapeHtml, LIMITS } = require('./safety.cjs');
 const { normalizeSection, standaloneHtml, dataImage, IMAGE } = require('./html.cjs');
 const MIME_EXT = { 'application/pdf': '.pdf', 'application/epub+zip': '.epub', 'application/msword': '.doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/x-mobipocket-ebook': '.mobi', 'application/vnd.amazon.ebook': '.azw' };
 async function importURL(url, { name } = {}) {
+  const { JSDOM } = require('jsdom');
+  const { Readability } = require('@mozilla/readability');
   const page = await download(url);
   const mime = page.contentType.split(';')[0];
   const extension = MIME_EXT[mime] || (page.bytes.subarray(0, 5).toString() === '%PDF-' ? '.pdf' : null);

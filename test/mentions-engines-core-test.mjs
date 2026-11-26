@@ -9,7 +9,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {build} from 'esbuild'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Agents-company1.md','share_chat/Agents-company1-channel-views.md']
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Aexus-Bot1.md','share_chat/Aexus-Bot1-channel-views.md']
 if(process.getuid?.()===0){const{uid,gid}=fs.statSync(root);for(const file of [...logs,'test/mentions-engines-core-test.mjs'])fs.chownSync(path.join(root,file),uid,gid);process.setgroups([gid]);process.setgid(gid);process.setuid(uid);const user=os.userInfo();Object.assign(process.env,{HOME:user.homedir,USER:user.username,LOGNAME:user.username,TMPDIR:'/tmp'})}
 const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-mentions-engines-'))),out=path.join(root,'artifacts/mentions-engines-cloud'),checks=[],report={passed:false,platform:process.platform,checks},run=promisify(execFile)
 fs.mkdirSync(out,{recursive:true});fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
@@ -47,7 +47,7 @@ try{
  for(const kind of ['worker','cloud-native-worker'])for(const role of ['manager','governor']){
   const card=await rpc('card.create',{title:kind+' '+role,group:'Cloud',kind,engine:'codex',managementRole:role,model:'gpt-6-luna',effort:'low'});await f.ready(card.id);cards.push(card)
   assert.ok(card.cwd.startsWith(cloud));const token=await f.token(card.id),identity=await rpc('auth.whoami',{},token);assert.equal(identity.managementRole,role);assert.equal(identity.globalManager,role==='governor')
-  const launcher=path.join(card.cwd,'.agents-company/employees',card.id,'bin/agents')
+  const launcher=path.join(card.cwd,'.aexus-bot/employees',card.id,'bin/agents')
   const invoke=async(...args)=>JSON.parse((await run(launcher,[...args,'--json'],{env:{PATH:'/usr/bin:/bin',HOME:temp},timeout:15000})).stdout)
   assert.equal((await invoke('auth','whoami')).data.principal.employeeId,card.id)
   const hired=await invoke('card','create','--title','child '+card.id,'--group','Cloud','--engine','pi');assert.ok(hired.ok,hired.error);await f.ready(hired.data.id)
@@ -68,7 +68,7 @@ try{
  note('PASS 云端角色：本地引擎云工作区/云端原生 Manager 与 Governor 均可创建、初始化、经身份绑定远端 CLI 招聘及排期；启动不降级，跨 Team/向上/同级 Plan 与 Secretary 边界保留。')
  await f.close();f=undefined
  // Validate actual child environments and upstream HTTP authentication with distinct dummy credentials.
- process.env.AGENTS_COMPANY_HOME=path.join(temp,'credential-state');process.env.CLAUDE_CONFIG_DIR=path.join(temp,'claude');process.env.CLINE_BIN=adapter;process.env.PI_BIN=adapter
+ process.env.AEXUS_BOT_HOME=path.join(temp,'credential-state');process.env.CLAUDE_CONFIG_DIR=path.join(temp,'claude');process.env.CLINE_BIN=adapter;process.env.PI_BIN=adapter
  const bundle=path.join(temp,'providers.cjs')
  await build({stdin:{contents:`export * from ${JSON.stringify(path.join(root,'src/main/engines/configuration.ts'))};export * from ${JSON.stringify(path.join(root,'src/main/engines/cline-compat.ts'))};export * from ${JSON.stringify(path.join(root,'src/main/engines/cline-client.ts'))};export * from ${JSON.stringify(path.join(root,'src/main/engines/pi-client.ts'))};`,resolveDir:root,loader:'ts'},outfile:bundle,bundle:true,platform:'node',format:'cjs',packages:'external',logLevel:'silent'})
  const core=require(bundle),seen=[]
@@ -82,7 +82,7 @@ try{
  relay=await core.prepareClineCompatibility(path.join(temp,'cline-relay'),undefined,undefined,undefined,'school-cline-fixture')
  const settings=JSON.parse(fs.readFileSync(path.join(temp,'cline-relay/data/settings/providers.json'),'utf8')),endpoint=settings.providers['openai-compatible'].settings.baseUrl
  const response=await fetch(endpoint+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer wrong-personal-key','x-api-key':'wrong-personal-key'},body:JSON.stringify({messages:[]})});assert.equal(response.status,200);assert.deepEqual(seen,[{authorization:'Bearer school-cline-fixture',xApiKey:undefined,path:'/v1/chat/completions'}])
- assert.ok(!JSON.stringify(core.publicEngineConfiguration('cline')).includes('school-cline-fixture'));assert.ok(!fs.readFileSync(path.join(process.env.AGENTS_COMPANY_HOME,'engines/settings.json'),'utf8').includes('school-cline-fixture'))
+ assert.ok(!JSON.stringify(core.publicEngineConfiguration('cline')).includes('school-cline-fixture'));assert.ok(!fs.readFileSync(path.join(process.env.AEXUS_BOT_HOME,'engines/settings.json'),'utf8').includes('school-cline-fixture'))
  note('PASS 凭据隔离：独立加密读写、清除/配置不串用、缺失 Key 不读环境兜底；实际 Cline 中继请求强制学校 Key，错误个人 Key 和 x-api-key 未抵达上游。')
  const capture=path.join(temp,'capture.cjs'),keys=['CLINE_API_KEY','DEEPSEEK_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','OPENAI_API_KEY','OPENAI_BASE_URL']
  fs.writeFileSync(capture,`#!${process.execPath}\nconst fs=require('node:fs');const engine=process.argv.includes('--acp')?'cline':'pi';fs.writeFileSync(${JSON.stringify(temp)}+'/'+engine+'-env.json',JSON.stringify(Object.fromEntries(${JSON.stringify(keys)}.map(key=>[key,process.env[key]??null]))));require(${JSON.stringify(adapter)});\n`,{mode:0o755})

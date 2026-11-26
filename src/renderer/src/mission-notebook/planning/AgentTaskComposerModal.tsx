@@ -16,16 +16,31 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { ChannelRecord } from '../../../../shared/channels';
+import type { ChannelRecord, ChannelSource } from '../../../../shared/channels';
 import type { ChatGroupView } from '../../../../shared/chat-groups';
 import type { Mission, MissionSpec } from '../../../../shared/missions';
-import type { ScheduledJob, ScheduleEvent, ScheduleRun } from '../../../../shared/scheduler';
+import {
+  DEFAULT_CALENDAR_GRACE_SECONDS,
+  DEFAULT_TIMER_GRACE_SECONDS,
+  defaultGraceSeconds,
+  type ScheduledJob,
+  type ScheduleEvent,
+  type ScheduleRun,
+} from '../../../../shared/scheduler';
 import type { ScriptMonitor } from '../../../../shared/script-monitors';
 import type { ModelInfo } from '../../../../shared/types';
-import { internalPageIds, trashPage } from '../../../../shared/mission-notebook/model';
+import {
+  NewsEventRuleBuilder,
+  buildNewsEventRulePayload,
+  pruneNewsDraftAccess,
+  ruleToNewsDraft,
+  type NewsEventRuleDraft,
+} from '../../components/NewsEventRuleBuilder';
+import { nonHierarchyPageIds, resolveHostPageId, trashPage } from '../../../../shared/mission-notebook/model';
+import { extractPageTaskRefs } from '../../../../shared/mission-notebook/taskRefs';
 import { AppSelect } from '../components/AppSelect';
 import { useWorkspace } from '../store';
-import { Modal } from '../ui';
+import { Modal, PageIcon } from '../ui';
 import {
   buildPageContextPrompt,
   extractBoundPageId,
@@ -44,15 +59,18 @@ import {
   upsertTaskRecordInWorkspace,
   type TaskPagePreset,
 } from './taskDatabase';
+import { interfaceLanguage, useI18n } from '../../i18n';
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
 const WEEKDAYS = [
-  { day: 1, label: '周一' },
-  { day: 2, label: '周二' },
-  { day: 3, label: '周三' },
-  { day: 4, label: '周四' },
-  { day: 5, label: '周五' },
-  { day: 6, label: '周六' },
-  { day: 7, label: '周日' },
+  { day: 1, en: 'Mon', zh: '周一' },
+  { day: 2, en: 'Tue', zh: '周二' },
+  { day: 3, en: 'Wed', zh: '周三' },
+  { day: 4, en: 'Thu', zh: '周四' },
+  { day: 5, en: 'Fri', zh: '周五' },
+  { day: 6, en: 'Sat', zh: '周六' },
+  { day: 7, en: 'Sun', zh: '周日' },
 ];
 
 type PlannerTab = 'once' | 'repeat' | 'event' | 'mission';
@@ -91,32 +109,22 @@ export function AgentTaskComposerModal({
   initialEnabled?: boolean;
   onClose: () => void;
 }) {
+  useI18n();
   const { workspace, update, navigate, notify, setModal } = useWorkspace();
 
-  // Selectable host pages: exclude trashed, internal/record rows, and inline-child DBs already embedded in a doc
+  // Selectable host pages: strictly hierarchy pages (exclude trashed, internal, database rows, and inline child DBs)
   const selectablePages = useMemo(() => {
     if (!workspace) return [];
-    const internal = internalPageIds(workspace.pages);
-    const active = workspace.pages.filter(
-      (p) => !p.trashedAt && !internal.has(p.id) && (!p.sourceFile || p.sourceFile.kind === 'directory'),
+    const nonHierarchy = nonHierarchyPageIds(workspace.pages);
+    return workspace.pages.filter(
+      (p) => !p.trashedAt && !nonHierarchy.has(p.id) && (!p.sourceFile || p.sourceFile.kind === 'directory'),
     );
-    return active.filter((p) => {
-      if (!p.database || !p.parentId) return true;
-      const parent = active.find((cand) => cand.id === p.parentId);
-      return !parent || Boolean(parent.database);
-    });
   }, [workspace]);
 
   const initialHostId = useMemo(() => {
-    if (pageId) {
-      const p = workspace?.pages.find((item) => item.id === pageId && !item.trashedAt);
-      if (p) {
-        if (p.database && p.parentId) {
-          const parentDoc = selectablePages.find((cand) => cand.id === p.parentId);
-          if (parentDoc) return parentDoc.id;
-        }
-        if (selectablePages.some((cand) => cand.id === p.id)) return p.id;
-      }
+    if (pageId && workspace) {
+      const resolvedId = resolveHostPageId(workspace.pages, pageId);
+      if (selectablePages.some((cand) => cand.id === resolvedId)) return resolvedId;
     }
     return selectablePages[0]?.id || '';
   }, [pageId, workspace, selectablePages]);
@@ -134,15 +142,15 @@ export function AgentTaskComposerModal({
   const [history, setHistory] = useState<ScheduleRun[]>([]);
   const [nativeEfforts, setNativeEfforts] = useState<string[]>([]);
 
-  // Destination in Notion Page & Database View
+  // Destination in Mission Page & Database View
   const [destMode, setDestMode] = useState<'existing-page' | 'new-page'>(() =>
     initialHostId ? 'existing-page' : 'new-page',
   );
   const [targetPageId, setTargetPageId] = useState(initialHostId);
   const [targetDbId, setTargetDbId] = useState<string>(databaseId || '__new_inline_db__');
   const [newPageTitle, setNewPageTitle] = useState('');
-  const [newDbTitle, setNewDbTitle] = useState('');
-  const [viewPreset, setViewPreset] = useState<TaskPagePreset>('multi');
+  const [newDbTitle] = useState('');
+  const [viewPreset, setViewPreset] = useState<TaskPagePreset>('table');
 
   const pageDatabases = useMemo(
     () => findPageTaskDatabases(workspace, targetPageId),
@@ -206,6 +214,8 @@ export function AgentTaskComposerModal({
   const [eventEmployee, setEventEmployee] = useState('');
   const [eventMonitor, setEventMonitor] = useState('');
   const [cooldown, setCooldown] = useState('60');
+  const [newsDraft, setNewsDraft] = useState<NewsEventRuleDraft>(() => ruleToNewsDraft(null));
+  const [channelSources, setChannelSources] = useState<ChannelSource[]>([]);
 
   // Schedule options & limits
   const [enabled, setEnabled] = useState(() =>
@@ -215,10 +225,20 @@ export function AgentTaskComposerModal({
   const [windowStart, setWindowStart] = useState('');
   const [windowEnd, setWindowEnd] = useState('');
   const [windowDays, setWindowDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 7]);
+  const composerDefaultGrace = (
+    nextTab: PlannerTab,
+    nextRepeatKind: 'daily' | 'weekly' | 'monthly' | 'interval',
+  ) =>
+    nextTab === 'repeat' && nextRepeatKind !== 'interval'
+      ? String(DEFAULT_CALENDAR_GRACE_SECONDS)
+      : String(DEFAULT_TIMER_GRACE_SECONDS);
+
   const [until, setUntil] = useState('');
   const [maxOccurrences, setMaxOccurrences] = useState('');
   const [timeoutSeconds, setTimeoutSeconds] = useState('1800');
-  const [graceSeconds, setGraceSeconds] = useState('60');
+  const [graceSeconds, setGraceSeconds] = useState(() =>
+    composerDefaultGrace(initialTab || 'once', 'daily'),
+  );
   const [effort, setEffort] = useState('');
   const [thinking, setThinking] = useState<'inherit' | 'on' | 'off'>('inherit');
 
@@ -247,15 +267,16 @@ export function AgentTaskComposerModal({
     const loadInitial = async () => {
       const hostCall = window.native?.hostCall;
       if (!hostCall) {
-        setError('当前环境不支持 Core Agent 调度');
+        setError(mt('Core Agent scheduling is not supported in this environment', '当前环境不支持 Core Agent 调度'));
         setLoading(false);
         return;
       }
       try {
-        const [sessionRes, sysRes, chRes, chatRes, monRes] = await Promise.all([
+        const [sessionRes, sysRes, chRes, srcRes, chatRes, monRes] = await Promise.all([
           hostCall('session.list').catch(() => ({ sessions: [] })),
           hostCall('system.info').catch(() => ({})),
           hostCall('channel.list').catch(() => []),
+          hostCall('channel.sources', { includeDisabled: true }).catch(() => []),
           hostCall('chat.list').catch(() => []),
           hostCall('monitor.list').catch(() => []),
         ]);
@@ -271,6 +292,7 @@ export function AgentTaskComposerModal({
           : [];
         setEmployees(activeEmployees);
         setChannels(Array.isArray(chRes) ? chRes : []);
+        setChannelSources(Array.isArray(srcRes) ? srcRes : []);
         setGroups(Array.isArray(chatRes) ? chatRes : []);
         setMonitors(Array.isArray(monRes) ? monRes : []);
 
@@ -327,7 +349,7 @@ export function AgentTaskComposerModal({
           setTags(userVisibleTags(job.plan?.tags).join(', '));
           setNotes(job.plan?.notes || '');
           setTimeoutSeconds(String(job.timeoutSeconds ?? 1800));
-          setGraceSeconds(String(job.graceSeconds ?? 60));
+          setGraceSeconds(String(job.graceSeconds ?? defaultGraceSeconds(job.rule)));
           setMaxOccurrences(job.maxOccurrences ? String(job.maxOccurrences) : '');
           setEffort(job.action.effort || '');
           setThinking(
@@ -349,6 +371,7 @@ export function AgentTaskComposerModal({
             setEventEmployee(r.employeeId || '');
             setEventMonitor(r.monitorId || '');
             setCooldown(String(r.cooldownSeconds ?? 60));
+            setNewsDraft(ruleToNewsDraft(r));
           } else if (r.kind === 'interval') {
             setTab('repeat');
             setRepeatKind('interval');
@@ -464,7 +487,7 @@ export function AgentTaskComposerModal({
   const buildScheduleSpec = (resolvedPageId: string, resolvedPageTitle: string) => {
     const cleanPrompt =
       includePageContext && resolvedPageId
-        ? buildPageContextPrompt(prompt, resolvedPageId, resolvedPageTitle || '无标题')
+        ? buildPageContextPrompt(prompt, resolvedPageId, resolvedPageTitle || mt('Untitled', '无标题'))
         : prompt.trim();
     const effectiveTags = mergeTagsWithPageBinding(tags, resolvedPageId || null);
 
@@ -472,10 +495,10 @@ export function AgentTaskComposerModal({
     if (tab === 'once') {
       if (onceMode === 'after') {
         const secs = Math.round(Number(afterAmount) * Number(afterUnit));
-        if (!Number.isFinite(secs) || secs < 1) throw new Error('延时时间必须大于等于 1 秒');
+        if (!Number.isFinite(secs) || secs < 1) throw new Error(mt('Delay must be at least 1 second', '延时时间必须大于等于 1 秒'));
         timing = { afterSeconds: secs };
       } else {
-        if (!onceAt) throw new Error('请选择执行日期与时间');
+        if (!onceAt) throw new Error(mt('Please choose an execution date and time', '请选择执行日期与时间'));
         const atIso =
           editingJob?.rule.kind === 'once' && onceAt === toLocalInput(editingJob.rule.at, timezone)
             ? editingJob.rule.at
@@ -485,7 +508,7 @@ export function AgentTaskComposerModal({
     } else if (tab === 'repeat') {
       if (repeatKind === 'interval') {
         const secs = Math.round(Number(intervalAmount) * Number(intervalUnit));
-        if (!Number.isFinite(secs) || secs < 1) throw new Error('重复间隔必须大于等于 1 秒');
+        if (!Number.isFinite(secs) || secs < 1) throw new Error(mt('Repeat interval must be at least 1 second', '重复间隔必须大于等于 1 秒'));
         timing = {
           rule: {
             kind: 'interval',
@@ -504,7 +527,7 @@ export function AgentTaskComposerModal({
         };
       } else {
         const days = repeatKind === 'daily' ? [1, 2, 3, 4, 5, 6, 7] : [...weekdays].sort();
-        if (!days.length) throw new Error('请至少选择一天每周执行时间');
+        if (!days.length) throw new Error(mt('Select at least one weekday', '请至少选择一天每周执行时间'));
         timing = {
           rule: {
             kind: 'weekly',
@@ -515,26 +538,31 @@ export function AgentTaskComposerModal({
         };
       }
     } else {
-      const cd = Number(cooldown);
+      const cd = cooldown.trim() === '' ? NaN : Number(cooldown);
       if (!Number.isInteger(cd) || cd < 0 || cd > 86400) {
-        throw new Error('事件冷却时间需在 0–86400 秒之间');
+        throw new Error(mt('Event cooldown must be between 0 and 86400 seconds', '事件冷却时间需在 0–86400 秒之间'));
       }
-      if (eventType === 'channel.posted' && !eventChannel) throw new Error('请选择监听的频道');
-      if (eventType === 'message.received' && !eventConversation) throw new Error('请选择监听的会话');
-      if (eventType === 'session.completed' && !eventEmployee) throw new Error('请选择监听的员工');
-      if (eventType.startsWith('monitor.') && !eventMonitor) throw new Error('请选择脚本监控');
+      if (eventType === 'channel.posted' && !eventChannel) throw new Error(mt('Choose a channel to watch', '请选择监听的频道'));
+      if (eventType === 'message.received' && !eventConversation) throw new Error(mt('Choose a conversation to watch', '请选择监听的会话'));
+      if (eventType === 'session.completed' && !eventEmployee) throw new Error(mt('Choose an employee to watch', '请选择监听的员工'));
+      if (eventType.startsWith('monitor.') && !eventMonitor) throw new Error(mt('Choose a script monitor', '请选择脚本监控'));
 
-      timing = {
-        rule: {
-          kind: 'event',
-          event: eventType,
-          ...(eventType === 'channel.posted' ? { channelId: eventChannel } : {}),
-          ...(eventType === 'message.received' ? { conversation: eventConversation } : {}),
-          ...(eventType === 'session.completed' ? { employeeId: eventEmployee } : {}),
-          ...(eventType.startsWith('monitor.') ? { monitorId: eventMonitor } : {}),
-          cooldownSeconds: cd,
-        },
-      };
+      if (eventType === 'news.arrived' || eventType === 'channel.posted') {
+        timing = {
+          rule: buildNewsEventRulePayload(eventType, newsDraft, cd, eventChannel),
+        };
+      } else {
+        timing = {
+          rule: {
+            kind: 'event',
+            event: eventType,
+            ...(eventType === 'message.received' ? { conversation: eventConversation } : {}),
+            ...(eventType === 'session.completed' ? { employeeId: eventEmployee } : {}),
+            ...(eventType.startsWith('monitor.') ? { monitorId: eventMonitor } : {}),
+            cooldownSeconds: cd,
+          },
+        };
+      }
     }
 
     return {
@@ -551,7 +579,10 @@ export function AgentTaskComposerModal({
       ...timing,
       enabled,
       timeoutSeconds: Math.max(1, Number(timeoutSeconds) || 1800),
-      graceSeconds: Math.max(1, Number(graceSeconds) || 60),
+      graceSeconds: Math.max(
+        1,
+        Number(graceSeconds) || Number(composerDefaultGrace(tab, repeatKind)),
+      ),
       maxOccurrences: maxOccurrences ? Number(maxOccurrences) : null,
       until: until ? toIsoInstant(until, timezone) : null,
       window:
@@ -576,13 +607,13 @@ export function AgentTaskComposerModal({
   const buildMissionSpec = (resolvedPageId: string, resolvedPageTitle: string) => {
     const sec = Math.round(Number(reminderAmount) * Number(reminderUnit));
     if (!Number.isSafeInteger(sec) || sec < 10 || sec > 31536000) {
-      throw new Error('督办提醒间隔需在 10 秒到 365 天之间');
+      throw new Error(mt('Follow-up reminder interval must be between 10 seconds and 365 days', '督办提醒间隔需在 10 秒到 365 天之间'));
     }
-    if (!missionEmployees.length) throw new Error('请至少指定一位执行员工');
-    if (missionType === 'supervised' && !secretaryId) throw new Error('请选择督办秘书');
+    if (!missionEmployees.length) throw new Error(mt('Assign at least one employee', '请至少指定一位执行员工'));
+    if (missionType === 'supervised' && !secretaryId) throw new Error(mt('Choose a follow-up secretary', '请选择督办秘书'));
     const cleanPrompt =
       includePageContext && resolvedPageId
-        ? buildPageContextPrompt(prompt, resolvedPageId, resolvedPageTitle || '无标题')
+        ? buildPageContextPrompt(prompt, resolvedPageId, resolvedPageTitle || mt('Untitled', '无标题'))
         : prompt.trim();
     const effectiveTags = mergeTagsWithPageBinding(tags, resolvedPageId || null);
 
@@ -608,7 +639,7 @@ export function AgentTaskComposerModal({
     try {
       const spec = buildScheduleSpec(
         destMode === 'existing-page' ? targetPageId : '',
-        boundPage?.title || newPageTitle || '任务规划',
+        boundPage?.title || newPageTitle || mt('Task plan', '任务规划'),
       );
       const res = await window.native.hostCall('schedule.preview', {
         ...(editingJob ? { id: editingJob.id, patch: spec } : { spec }),
@@ -626,15 +657,15 @@ export function AgentTaskComposerModal({
     if (!window.native?.hostCall || busy) return;
     setError('');
     if (!name.trim()) {
-      setError('请填写任务标题');
+      setError(mt('Please enter a task title', '请填写任务标题'));
       return;
     }
     if (!prompt.trim()) {
-      setError('请填写执行指令');
+      setError(mt('Please enter an execution prompt', '请填写执行指令'));
       return;
     }
     if (destMode === 'existing-page' && !targetPageId) {
-      setError('请选择要保存任务的现有页面，或切换为“新建页面保存”');
+      setError(mt('Choose an existing page to save the task, or switch to "Save to new page"', '请选择要保存任务的现有页面，或切换为“新建页面保存”'));
       return;
     }
 
@@ -652,11 +683,11 @@ export function AgentTaskComposerModal({
       // Determine pre-existing or new page title for context prompt
       const targetTitle =
         destMode === 'new-page'
-          ? newPageTitle.trim() || `🗓️ ${name.trim()}`
-          : boundPage?.title || '无标题';
+          ? newPageTitle.trim() || name.trim()
+          : boundPage?.title || mt('Untitled', '无标题');
 
       // Create the new page + database view first if destMode === 'new-page', or upsert after Core call:
-      // Actually creating/updating in Core first ensures we never create orphan Notion rows if Core validation rejects!
+      // Actually creating/updating in Core first ensures we never create orphan task records if Core validation rejects!
       if (tab === 'mission') {
         const spec = buildMissionSpec(finalHostPageId, targetTitle);
         const sig = JSON.stringify(['mission', spec]);
@@ -678,7 +709,7 @@ export function AgentTaskComposerModal({
         }
         affectedEmployees = spec.employeeIds;
       } else {
-        if (!employeeId) throw new Error('请选择执行 AI 员工');
+        if (!employeeId) throw new Error(mt('Choose an execution AI employee', '请选择执行 AI 员工'));
         const spec = buildScheduleSpec(finalHostPageId, targetTitle);
         const sig = JSON.stringify(['schedule', spec]);
         if (sig !== lastSigRef.current) {
@@ -689,7 +720,7 @@ export function AgentTaskComposerModal({
           savedJob = (await hostCall('schedule.update', {
             id: editingJob.id,
             patch: spec,
-            expectedRevision: editingJob.revision ?? 1,
+            expectedRevision: editingJob.revision ?? 0,
           })) as ScheduledJob;
         } else {
           savedJob = (await hostCall('schedule.create', {
@@ -700,7 +731,7 @@ export function AgentTaskComposerModal({
         affectedEmployees = [employeeId];
       }
 
-      // Step 2: Save/Upsert the structured Task Record into the Notion Page's Database View
+      // Step 2: Save/Upsert the structured Task Record into the Mission Page's Database View
       if (workspace) {
         const recordPayload = savedMission
           ? missionToTaskRecordData(savedMission, employees, hostTimezone)
@@ -712,7 +743,7 @@ export function AgentTaskComposerModal({
             destMode === 'new-page'
               ? {
                   mode: 'new-page',
-                  newPageTitle: newPageTitle.trim() || `${name.trim()} · 任务规划`,
+                  newPageTitle: newPageTitle.trim() || `${name.trim()} · ${mt('Task plan', '任务规划')}`,
                   preset: viewPreset,
                   parentId: null,
                 }
@@ -784,10 +815,10 @@ export function AgentTaskComposerModal({
       notify(
         accessNote ||
           (isEditing
-            ? '任务配置与数据库视图记录已同步保存'
+            ? mt('Task settings and database view record saved', '任务配置与数据库视图记录已同步保存')
             : destMode === 'new-page'
-              ? '已新建任务页面并存入多数据库视图'
-              : '已将任务存入当前页面的数据库视图'),
+              ? mt('Created a new task page and saved it to multi-database views', '已新建任务页面并存入多数据库视图')
+              : mt("Saved the task to this page's database view", '已将任务存入当前页面的数据库视图')),
       );
       onClose();
     } catch (e) {
@@ -810,7 +841,7 @@ export function AgentTaskComposerModal({
       if (trashRef) {
         update((state) => {
           const matchingIds = state.pages
-            .filter((p) => !p.trashedAt && p.values?.[TASK_COL.ref] === trashRef)
+            .filter((p) => !p.trashedAt && extractPageTaskRefs(p).some((r) => r.ref === trashRef))
             .map((p) => p.id);
           return matchingIds.reduce((acc, id) => trashPage(acc, id), state);
         });
@@ -825,24 +856,24 @@ export function AgentTaskComposerModal({
   };
 
   const tabs: Array<{ id: PlannerTab; label: string; icon: typeof Clock }> = [
-    { id: 'once', label: '定时单次', icon: Clock },
-    { id: 'repeat', label: '重复周期', icon: Repeat },
-    { id: 'event', label: '事件驱动', icon: Zap },
-    { id: 'mission', label: '持续督办', icon: BellRing },
+    { id: 'once', label: mt('One-time', '定时单次'), icon: Clock },
+    { id: 'repeat', label: mt('Recurring', '重复周期'), icon: Repeat },
+    { id: 'event', label: mt('Event-driven', '事件驱动'), icon: Zap },
+    { id: 'mission', label: mt('Follow-up', '持续督办'), icon: BellRing },
   ];
 
   const modalTitle = editingJob
-    ? `编辑任务 · ${editingJob.name}`
+    ? `${mt('Edit task', '编辑任务')} · ${editingJob.name}`
     : editingMission
-      ? `编辑督办 · ${editingMission.name}`
+      ? `${mt('Edit follow-up', '编辑督办')} · ${editingMission.name}`
       : boundPage && destMode === 'existing-page'
-        ? `布置任务到数据库视图 · ${boundPage.title || '无标题'}`
-        : '新建页面与数据库任务';
+        ? `${mt('Assign task to database view', '布置任务到数据库视图')} · ${boundPage.title || mt('Untitled', '无标题')}`
+        : mt('New page and database task', '新建页面与数据库任务');
 
   return (
     <Modal title={modalTitle} onClose={onClose} wide className="agent-task-composer-modal">
       {loading ? (
-        <div className="planner-loading">正在加载 Agent 与数据库视图配置…</div>
+        <div className="planner-loading">{mt('Loading Agent and database view configuration…', '正在加载 Agent 与数据库视图配置…')}</div>
       ) : (
         <form
           className="planner-composer-form"
@@ -852,7 +883,7 @@ export function AgentTaskComposerModal({
           }}
         >
           {!editingJob && !editingMission && (
-            <div className="planner-mode-tabs" role="tablist" aria-label="任务触发类型">
+            <div className="planner-mode-tabs" role="tablist" aria-label={mt('Task trigger type', '任务触发类型')}>
               {tabs.map((item) => {
                 const IconComp = item.icon;
                 const active = tab === item.id;
@@ -865,6 +896,9 @@ export function AgentTaskComposerModal({
                     aria-selected={active}
                     className={active ? 'active' : ''}
                     onClick={() => {
+                      if (!editingJob && graceSeconds === composerDefaultGrace(tab, repeatKind)) {
+                        setGraceSeconds(composerDefaultGrace(item.id, repeatKind));
+                      }
                       setTab(item.id);
                       setPreviewTimes(null);
                     }}
@@ -878,11 +912,11 @@ export function AgentTaskComposerModal({
           )}
 
           {/* Save Destination: Existing Page DB View vs New Page Multi-DB Views */}
-          <section className="planner-destination-box" aria-label="数据库视图保存位置">
+          <section className="planner-destination-box" aria-label={mt('Database view save location', '数据库视图保存位置')}>
             <div className="planner-destination-head">
               <span className="planner-destination-label">
                 <DatabaseIcon size={14} />
-                <span>保存位置（页面与数据库视图）</span>
+                <span>{mt('Save location (page and database view)', '保存位置（页面与数据库视图）')}</span>
               </span>
               <div className="planner-segmented">
                 <button
@@ -899,7 +933,7 @@ export function AgentTaskComposerModal({
                   }}
                 >
                   <LayoutGrid size={13} />
-                  <span>存入现有页面的数据库视图</span>
+                  <span>{mt("Save to an existing page's database view", '存入现有页面的数据库视图')}</span>
                 </button>
                 <button
                   type="button"
@@ -909,7 +943,7 @@ export function AgentTaskComposerModal({
                   onClick={() => setDestMode('new-page')}
                 >
                   <FilePlus2 size={13} />
-                  <span>新开页面并存入数据库视图</span>
+                  <span>{mt('Create a new page with a database view', '新开页面并存入数据库视图')}</span>
                 </button>
               </div>
             </div>
@@ -917,93 +951,96 @@ export function AgentTaskComposerModal({
             {destMode === 'existing-page' ? (
               <div className="planner-form-grid">
                 <label className="planner-field">
-                  <span>选择现有页面 *</span>
+                  <span>{mt('Choose an existing page *', '选择现有页面 *')}</span>
                   <AppSelect
-                    aria-label="选择目标页面"
+                    aria-label={mt('Choose target page', '选择目标页面')}
                     value={targetPageId}
                     onChange={(e) => {
                       setTargetPageId(e.target.value);
                       if (e.target.value && grantRight === 'none') setGrantRight('write');
                     }}
                   >
-                    {selectablePages.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.icon ? `${p.icon} ` : ''}
-                        {p.title || '无标题页面'}
-                      </option>
-                    ))}
+                    {selectablePages.map((p) => {
+                      const plainEmoji = p.icon && !/^(icon:|asset:|agents-media:|\.?\/|https?:|data:)/i.test(p.icon) ? `${p.icon} ` : '';
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {plainEmoji}
+                          {p.title || mt('Untitled page', '无标题页面')}
+                        </option>
+                      );
+                    })}
                   </AppSelect>
                 </label>
 
-                <label className="planner-field">
-                  <span>选择或新建该页的数据库视图 *</span>
-                  <AppSelect
-                    aria-label="选择目标数据库视图"
-                    value={targetDbId}
-                    onChange={(e) => setTargetDbId(e.target.value)}
-                  >
-                    {pageDatabases.map((db) => (
-                      <option key={db.databaseId} value={db.databaseId}>
-                        {db.icon} {db.title}（{db.viewCount} 种视图）
-                      </option>
-                    ))}
-                    <option value="__new_inline_db__">
-                      ✨ 在该页面新增一个任务数据库视图块
-                    </option>
-                  </AppSelect>
-                </label>
-
-                {targetDbId === '__new_inline_db__' && (
-                  <>
-                    <label className="planner-field">
-                      <span>新数据库视图组标题（可选）</span>
-                      <input
-                        aria-label="新数据库视图组标题"
-                        placeholder="留空自动命名，同页可嵌入多个数据库视图"
-                        value={newDbTitle}
-                        onChange={(e) => setNewDbTitle(e.target.value)}
-                      />
-                    </label>
-                    <label className="planner-field">
-                      <span>可视化视图组合</span>
+                {pageDatabases.length > 0 ? (
+                  <div className="planner-field">
+                    <span>{mt('Target database view-set on this page', '该页统一任务数据库视图集')}</span>
+                    {pageDatabases.length > 1 ? (
                       <AppSelect
-                        aria-label="可视化视图组合"
-                        value={viewPreset}
-                        onChange={(e) => setViewPreset(e.target.value as TaskPagePreset)}
+                        aria-label={mt('Choose target database view', '选择目标数据库视图')}
+                        value={targetDbId}
+                        onChange={(e) => setTargetDbId(e.target.value)}
                       >
-                        <option value="multi">丰富多视图块（主表 + 排期日历 + 状态看板）</option>
-                        <option value="calendar">日历与执行时间线双视图</option>
-                        <option value="board">状态看板与类型统计双视图</option>
-                        <option value="table">紧凑单数据库（含 6 种可切换视图标签）</option>
+                        {pageDatabases.map((database) => (
+                          <option key={database.databaseId} value={database.databaseId}>
+                            {database.title} ({database.viewCount} {mt('switchable tabs', '种可切换视图标签')})
+                          </option>
+                        ))}
                       </AppSelect>
-                    </label>
-                  </>
+                    ) : (
+                      <div className="planner-emp-chip" aria-readonly="true">
+                        <PageIcon icon={pageDatabases[0].icon} size={14} />
+                        {' '}{pageDatabases[0].title}
+                        <small> · {pageDatabases[0].viewCount} {mt('switchable tabs', '种可切换视图标签')}</small>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="planner-field">
+                    <span>{mt('Target database view-set on this page', '该页统一任务数据库视图集')}</span>
+                    <div className="planner-emp-chip" aria-readonly="true">
+                      {mt('Will create unified task database on this page', '将在此页面创建统一任务数据库')}
+                    </div>
+                  </div>
+                )}
+                {pageDatabases.length === 0 && (
+                  <label className="planner-field">
+                    <span>{mt('Default active view tab', '默认打开视图标签')}</span>
+                    <AppSelect
+                      aria-label={mt('View layout preset', '可视化视图组合')}
+                      value={viewPreset}
+                      onChange={(e) => setViewPreset(e.target.value as TaskPagePreset)}
+                    >
+                      <option value="table">{mt('All Tasks table (with Board / Calendar / Timeline / Plan / Chart tabs)', '全部任务总表（含看板 / 日历 / 时间线 / 日程 / 统计标签）')}</option>
+                      <option value="calendar">{mt('Schedule Calendar tab active first', '默认打开排期日历标签')}</option>
+                      <option value="board">{mt('Status Board tab active first', '默认打开状态看板标签')}</option>
+                    </AppSelect>
+                  </label>
                 )}
               </div>
             ) : (
               <div className="planner-form-grid">
                 <label className="planner-field">
-                  <span>新页面标题</span>
+                  <span>{mt('New page title', '新页面标题')}</span>
                   <input
                     name="plan-new-page-title"
-                    aria-label="新建页面标题"
-                    placeholder="留空将按任务名称自动命名新页面"
+                    aria-label={mt('New page title', '新建页面标题')}
+                    placeholder={mt('Leave blank to name the new page after the task', '留空将按任务名称自动命名新页面')}
                     value={newPageTitle}
                     onChange={(e) => setNewPageTitle(e.target.value)}
                   />
                 </label>
 
                 <label className="planner-field">
-                  <span>页面数据库视图组合</span>
+                  <span>{mt('Default active view tab', '默认打开视图标签')}</span>
                   <AppSelect
-                    aria-label="页面数据库视图组合"
+                    aria-label={mt('Page database view layout', '页面数据库视图组合')}
                     value={viewPreset}
                     onChange={(e) => setViewPreset(e.target.value as TaskPagePreset)}
                   >
-                    <option value="multi">丰富多视图页面（任务总表 + 排期日历 + 状态看板）</option>
-                    <option value="calendar">日历与时间线规划页（排期日历 + 时间线）</option>
-                    <option value="board">看板与图表分析页（状态看板 + 类型分布图）</option>
-                    <option value="table">标准单数据库页（含 6 种切换视图标签）</option>
+                    <option value="table">{mt('All Tasks table (with Board / Calendar / Timeline / Plan / Chart tabs)', '全部任务总表（含看板 / 日历 / 时间线 / 日程 / 统计标签）')}</option>
+                    <option value="calendar">{mt('Schedule Calendar tab active first', '默认打开排期日历标签')}</option>
+                    <option value="board">{mt('Status Board tab active first', '默认打开状态看板标签')}</option>
                   </AppSelect>
                 </label>
               </div>
@@ -1012,11 +1049,11 @@ export function AgentTaskComposerModal({
 
           <div className="planner-form-grid">
             <label className="planner-field planner-wide">
-              <span>任务名称 *</span>
+              <span>{mt('Task name *', '任务名称 *')}</span>
               <input
                 name="plan-name"
-                aria-label="任务名称"
-                placeholder="例如：每日抓取行业动态并汇总写入本页数据库"
+                aria-label={mt('Task name', '任务名称')}
+                placeholder={mt("e.g. Fetch industry news daily and write a summary into this page's database", '例如：每日抓取行业动态并汇总写入本页数据库')}
                 maxLength={160}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -1026,32 +1063,53 @@ export function AgentTaskComposerModal({
             <label className="planner-field">
               <span>
                 <ShieldCheck size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                自动页面授权
+                {mt('Automatic page permissions', '自动页面授权')}
               </span>
               <AppSelect
-                aria-label="自动页面授权"
+                aria-label={mt('Automatic page permissions', '自动页面授权')}
                 value={grantRight}
                 onChange={(e) =>
                   setGrantRight(e.target.value as 'write' | 'read' | 'create' | 'none')
                 }
               >
-                <option value="write">授予读 + 写权限 (推荐，Agent 可更新页面)</option>
-                <option value="read">仅授予阅读权限 (read)</option>
-                <option value="create">授予读 + 写 + 新建子页 (create)</option>
-                <option value="none">不修改现有页面授权</option>
+                <option value="write">{mt('Grant read + write (recommended; Agent can update the page)', '授予读 + 写权限 (推荐，Agent 可更新页面)')}</option>
+                <option value="read">{mt('Grant read only (read)', '仅授予阅读权限 (read)')}</option>
+                <option value="create">{mt('Grant read + write + create subpages (create)', '授予读 + 写 + 新建子页 (create)')}</option>
+                <option value="none">{mt('Leave existing page permissions unchanged', '不修改现有页面授权')}</option>
               </AppSelect>
             </label>
 
             {tab !== 'mission' ? (
               <label className="planner-field">
-                <span>执行 AI 员工 *</span>
+                <span>{mt('Execution AI employee *', '执行 AI 员工 *')}</span>
                 <AppSelect
                   name="plan-employee"
-                  aria-label="执行 AI 员工"
+                  aria-label={mt('Execution AI employee', '执行 AI 员工')}
                   value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
+                  onChange={(e) => {
+                    const nextEmp = e.target.value;
+                    setEmployeeId(nextEmp);
+                    if (channels.length) {
+                      const nextTarget = employees.find((emp) => emp.id === nextEmp);
+                      const allowedCh = new Set(
+                        channels
+                          .filter(
+                            (ch) =>
+                              (!nextEmp ||
+                                nextTarget?.managementRole === 'secretary' ||
+                                (ch.readerIds ?? ch.adminIds).includes(nextEmp)) &&
+                              ch.id !== channelId,
+                          )
+                          .map((ch) => ch.id),
+                      );
+                      const allowedSrc = new Set(
+                        channelSources.filter((src) => allowedCh.has(src.channelId)).map((src) => src.id),
+                      );
+                      setNewsDraft((prev) => pruneNewsDraftAccess(prev, allowedCh, allowedSrc));
+                    }
+                  }}
                 >
-                  <option value="">选择 AI 员工</option>
+                  <option value="">{mt('Choose AI employee', '选择 AI 员工')}</option>
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.title} ({emp.engine})
@@ -1062,26 +1120,26 @@ export function AgentTaskComposerModal({
             ) : (
               <>
                 <label className="planner-field">
-                  <span>督办模式</span>
+                  <span>{mt('Follow-up mode', '督办模式')}</span>
                   <AppSelect
-                    aria-label="督办模式"
+                    aria-label={mt('Follow-up mode', '督办模式')}
                     value={missionType}
                     onChange={(e) => setMissionType(e.target.value as MissionSpec['type'])}
                   >
-                    <option value="supervised">秘书协同督办 (Secretary 持续跟进)</option>
-                    <option value="independent">员工独立完成 (直到我确认成功)</option>
+                    <option value="supervised">{mt('Secretary collaboration (Secretary follows up continuously)', '秘书协同督办 (Secretary 持续跟进)')}</option>
+                    <option value="independent">{mt('Employee works independently (until I confirm success)', '员工独立完成 (直到我确认成功)')}</option>
                   </AppSelect>
                 </label>
 
                 {missionType === 'supervised' && (
                   <label className="planner-field">
-                    <span>督办秘书</span>
+                    <span>{mt('Follow-up Secretary', '督办秘书')}</span>
                     <AppSelect
-                      aria-label="督办秘书"
+                      aria-label={mt('Follow-up Secretary', '督办秘书')}
                       value={secretaryId}
                       onChange={(e) => setSecretaryId(e.target.value)}
                     >
-                      <option value="">选择督办秘书</option>
+                      <option value="">{mt('Choose follow-up Secretary', '选择督办秘书')}</option>
                       {secretaries.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.title}
@@ -1095,13 +1153,13 @@ export function AgentTaskComposerModal({
 
             {tab !== 'mission' && (
               <label className="planner-field">
-                <span>同时发布到频道 (可选)</span>
+                <span>{mt('Also publish to channel (optional)', '同时发布到频道 (可选)')}</span>
                 <AppSelect
-                  aria-label="同时发布到频道"
+                  aria-label={mt('Also publish to channel', '同时发布到频道')}
                   value={channelId}
                   onChange={(e) => setChannelId(e.target.value)}
                 >
-                  <option value="">不自动发帖到频道</option>
+                  <option value="">{mt('Do not auto-post to a channel', '不自动发帖到频道')}</option>
                   {channels.map((ch) => (
                     <option key={ch.id} value={ch.id}>
                       {ch.name}
@@ -1113,7 +1171,7 @@ export function AgentTaskComposerModal({
 
             {tab === 'mission' && (
               <div className="planner-field planner-wide">
-                <span>指定执行员工 *（可多选，已选 {missionEmployees.length} 人）</span>
+                <span>{mt('Assign employees * (multi-select, ', '指定执行员工 *（可多选，已选 ')}{missionEmployees.length}{mt(' selected)', ' 人）')}</span>
                 <div className="planner-employee-chips">
                   {employees.map((emp) => {
                     const checked = missionEmployees.includes(emp.id);
@@ -1142,14 +1200,14 @@ export function AgentTaskComposerModal({
 
             <div className="planner-field planner-wide">
               <label htmlFor="plan-prompt-textarea" style={{ fontWeight: 550 }}>
-                执行指令 / 任务目标 *
+                {mt('Execution prompt / task goal *', '执行指令 / 任务目标 *')}
               </label>
               <textarea
                 id="plan-prompt-textarea"
                 name="plan-prompt"
-                aria-label="执行指令"
+                aria-label={mt('Execution prompt', '执行指令')}
                 rows={4}
-                placeholder="清楚说明 Agent 要做什么、输出到哪里或交付标准…"
+                placeholder={mt('Clearly describe what the Agent should do, where to deliver it, and the acceptance criteria…', '清楚说明 Agent 要做什么、输出到哪里或交付标准…')}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
@@ -1160,7 +1218,7 @@ export function AgentTaskComposerModal({
                     checked={includePageContext}
                     onChange={(e) => setIncludePageContext(e.target.checked)}
                   />
-                  <span>自动附加目标 Notion 页面标识与数据库回写提示</span>
+                  <span>{mt('Automatically append the target Mission page ID and database write-back hints', '自动附加目标 Mission 页面标识与数据库回写提示')}</span>
                 </label>
               )}
             </div>
@@ -1177,7 +1235,7 @@ export function AgentTaskComposerModal({
                     className={onceMode === 'after' ? 'active' : ''}
                     onClick={() => setOnceMode('after')}
                   >
-                    延时启动
+                    {mt('Start after a delay', '延时启动')}
                   </button>
                   <button
                     type="button"
@@ -1185,16 +1243,16 @@ export function AgentTaskComposerModal({
                     className={onceMode === 'at' ? 'active' : ''}
                     onClick={() => setOnceMode('at')}
                   >
-                    指定绝对时刻
+                    {mt('At a specific time', '指定绝对时刻')}
                   </button>
                 </div>
 
                 {onceMode === 'after' ? (
                   <div className="planner-form-grid">
                     <label className="planner-field">
-                      <span>延迟时长</span>
+                      <span>{mt('Delay duration', '延迟时长')}</span>
                       <input
-                        aria-label="延迟时长"
+                        aria-label={mt('Delay duration', '延迟时长')}
                         type="number"
                         min={1}
                         value={afterAmount}
@@ -1202,34 +1260,34 @@ export function AgentTaskComposerModal({
                       />
                     </label>
                     <label className="planner-field">
-                      <span>单位</span>
+                      <span>{mt('Unit', '单位')}</span>
                       <AppSelect
-                        aria-label="延迟单位"
+                        aria-label={mt('Delay unit', '延迟单位')}
                         value={afterUnit}
                         onChange={(e) => setAfterUnit(e.target.value)}
                       >
-                        <option value="1">秒后</option>
-                        <option value="60">分钟后</option>
-                        <option value="3600">小时后</option>
-                        <option value="86400">天后</option>
+                        <option value="1">{mt('seconds later', '秒后')}</option>
+                        <option value="60">{mt('minutes later', '分钟后')}</option>
+                        <option value="3600">{mt('hours later', '小时后')}</option>
+                        <option value="86400">{mt('days later', '天后')}</option>
                       </AppSelect>
                     </label>
                   </div>
                 ) : (
                   <div className="planner-form-grid">
                     <label className="planner-field">
-                      <span>执行时间</span>
+                      <span>{mt('Execution time', '执行时间')}</span>
                       <input
-                        aria-label="执行时间"
+                        aria-label={mt('Execution time', '执行时间')}
                         type="datetime-local"
                         value={onceAt}
                         onChange={(e) => setOnceAt(e.target.value)}
                       />
                     </label>
                     <label className="planner-field">
-                      <span>时区</span>
+                      <span>{mt('Time zone', '时区')}</span>
                       <input
-                        aria-label="时区"
+                        aria-label={mt('Time zone', '时区')}
                         value={timezone}
                         onChange={(e) => setTimezone(e.target.value)}
                       />
@@ -1243,25 +1301,29 @@ export function AgentTaskComposerModal({
               <div className="planner-rule-stack">
                 <div className="planner-form-grid">
                   <label className="planner-field">
-                    <span>重复周期</span>
+                    <span>{mt('Repeat frequency', '重复周期')}</span>
                     <AppSelect
-                      aria-label="重复周期"
+                      aria-label={mt('Repeat frequency', '重复周期')}
                       value={repeatKind}
-                      onChange={(e) =>
-                        setRepeatKind(e.target.value as 'daily' | 'weekly' | 'monthly' | 'interval')
-                      }
+                      onChange={(e) => {
+                        const nextKind = e.target.value as 'daily' | 'weekly' | 'monthly' | 'interval';
+                        if (!editingJob && graceSeconds === composerDefaultGrace(tab, repeatKind)) {
+                          setGraceSeconds(composerDefaultGrace(tab, nextKind));
+                        }
+                        setRepeatKind(nextKind);
+                      }}
                     >
-                      <option value="daily">每天固定时间</option>
-                      <option value="weekly">每周指定星期</option>
-                      <option value="monthly">每月指定日期</option>
-                      <option value="interval">固定间隔循环</option>
+                      <option value="daily">{mt('Daily at a fixed time', '每天固定时间')}</option>
+                      <option value="weekly">{mt('Weekly on selected weekdays', '每周指定星期')}</option>
+                      <option value="monthly">{mt('Monthly on a selected date', '每月指定日期')}</option>
+                      <option value="interval">{mt('Repeating fixed interval', '固定间隔循环')}</option>
                     </AppSelect>
                   </label>
 
                   <label className="planner-field">
-                    <span>时区 (IANA)</span>
+                    <span>{mt('Time zone (IANA)', '时区 (IANA)')}</span>
                     <AppSelect
-                      aria-label="重复时区"
+                      aria-label={mt('Repeat time zone', '重复时区')}
                       value={timezone}
                       onChange={(e) => setTimezone(e.target.value)}
                     >
@@ -1287,9 +1349,9 @@ export function AgentTaskComposerModal({
                 {repeatKind === 'interval' ? (
                   <div className="planner-form-grid">
                     <label className="planner-field">
-                      <span>间隔数值</span>
+                      <span>{mt('Interval amount', '间隔数值')}</span>
                       <input
-                        aria-label="间隔数值"
+                        aria-label={mt('Interval amount', '间隔数值')}
                         type="number"
                         min={1}
                         value={intervalAmount}
@@ -1297,25 +1359,25 @@ export function AgentTaskComposerModal({
                       />
                     </label>
                     <label className="planner-field">
-                      <span>间隔单位</span>
+                      <span>{mt('Interval unit', '间隔单位')}</span>
                       <AppSelect
-                        aria-label="间隔单位"
+                        aria-label={mt('Interval unit', '间隔单位')}
                         value={intervalUnit}
                         onChange={(e) => setIntervalUnit(e.target.value)}
                       >
-                        <option value="60">分钟</option>
-                        <option value="3600">小时</option>
-                        <option value="86400">天</option>
-                        <option value="1">秒</option>
+                        <option value="60">{mt('minutes', '分钟')}</option>
+                        <option value="3600">{mt('hours', '小时')}</option>
+                        <option value="86400">{mt('days', '天')}</option>
+                        <option value="1">{mt('seconds', '秒')}</option>
                       </AppSelect>
                     </label>
                   </div>
                 ) : (
                   <div className="planner-form-grid">
                     <label className="planner-field">
-                      <span>触发时刻 (HH:mm)</span>
+                      <span>{mt('Trigger time (HH:mm)', '触发时刻 (HH:mm)')}</span>
                       <input
-                        aria-label="触发时刻"
+                        aria-label={mt('Trigger time', '触发时刻')}
                         type="time"
                         value={clockTime}
                         onChange={(e) => setClockTime(e.target.value)}
@@ -1324,16 +1386,16 @@ export function AgentTaskComposerModal({
 
                     {repeatKind === 'monthly' && (
                       <label className="planner-field">
-                        <span>每月日期</span>
+                        <span>{mt('Day of month', '每月日期')}</span>
                         <AppSelect
-                          aria-label="每月日期"
+                          aria-label={mt('Day of month', '每月日期')}
                           value={monthDay}
                           onChange={(e) => setMonthDay(e.target.value)}
                         >
-                          <option value="last">每月最后一天</option>
+                          <option value="last">{mt('Last day of the month', '每月最后一天')}</option>
                           {Array.from({ length: 31 }, (_, i) => (
                             <option key={i + 1} value={String(i + 1)}>
-                              每月 {i + 1} 日
+                              {mt('Day', '每月')} {i + 1} {mt('of each month', '日')}
                             </option>
                           ))}
                         </AppSelect>
@@ -1343,7 +1405,7 @@ export function AgentTaskComposerModal({
                 )}
 
                 {repeatKind === 'weekly' && (
-                  <div className="planner-weekdays" role="group" aria-label="重复星期">
+                  <div className="planner-weekdays" role="group" aria-label={mt('Repeat weekdays', '重复星期')}>
                     {WEEKDAYS.map((w) => {
                       const active = weekdays.includes(w.day);
                       return (
@@ -1360,7 +1422,7 @@ export function AgentTaskComposerModal({
                             )
                           }
                         >
-                          {w.label}
+                          {mt(w.en, w.zh)}
                         </button>
                       );
                     })}
@@ -1373,25 +1435,26 @@ export function AgentTaskComposerModal({
               <div className="planner-rule-stack">
                 <div className="planner-form-grid">
                   <label className="planner-field">
-                    <span>事件源</span>
+                    <span>{mt('Event source', '事件源')}</span>
                     <AppSelect
-                      aria-label="事件源"
+                      aria-label={mt('Event source', '事件源')}
                       value={eventType}
                       onChange={(e) => setEventType(e.target.value as ScheduleEvent['type'])}
                     >
-                      <option value="message.received">收到新消息时 (群聊 / 私聊)</option>
-                      <option value="channel.posted">频道发布新帖时</option>
-                      <option value="session.completed">指定员工会话完成时</option>
-                      <option value="monitor.output">脚本监控产生输出时</option>
-                      <option value="monitor.exited">脚本监控退出时</option>
-                      <option value="signal">外部/API 信号触发 (Signal)</option>
+                      <option value="news.arrived">{mt('Real-time news event (count / channel / author / resonance)', '实时新闻事件（按条数 / 频道 / 博主 / 共振唤醒）')}</option>
+                      <option value="message.received">{mt('When a new message arrives (group / direct)', '收到新消息时 (群聊 / 私聊)')}</option>
+                      <option value="channel.posted">{mt('When a new channel post is published', '频道发布新帖时')}</option>
+                      <option value="session.completed">{mt('When a selected employee session completes', '指定员工会话完成时')}</option>
+                      <option value="monitor.output">{mt('When a script monitor produces output', '脚本监控产生输出时')}</option>
+                      <option value="monitor.exited">{mt('When a script monitor exits', '脚本监控退出时')}</option>
+                      <option value="signal">{mt('External/API signal (Signal)', '外部/API 信号触发 (Signal)')}</option>
                     </AppSelect>
                   </label>
 
                   <label className="planner-field">
-                    <span>防抖冷却 (秒)</span>
+                    <span>{mt('Debounce cooldown (seconds)', '防抖冷却 (秒)')}</span>
                     <input
-                      aria-label="事件冷却秒数"
+                      aria-label={mt('Event cooldown in seconds', '事件冷却秒数')}
                       type="number"
                       min={0}
                       max={86400}
@@ -1400,41 +1463,116 @@ export function AgentTaskComposerModal({
                     />
                   </label>
 
+                  {eventType === 'news.arrived' && (
+                    <div className="planner-wide">
+                      <NewsEventRuleBuilder
+                        eventType="news.arrived"
+                        draft={newsDraft}
+                        onChange={setNewsDraft}
+                        onSuggestCooldown={setCooldown}
+                        channels={channels.filter(
+                          (ch) =>
+                            (!employeeId ||
+                              targetEmployee?.managementRole === 'secretary' ||
+                              (ch.readerIds ?? ch.adminIds).includes(employeeId)) &&
+                            ch.id !== channelId,
+                        )}
+                        sources={channelSources.filter(
+                          (src) =>
+                            !employeeId ||
+                            targetEmployee?.managementRole === 'secretary' ||
+                            channels.some(
+                              (ch) =>
+                                ch.id === src.channelId &&
+                                (ch.readerIds ?? ch.adminIds).includes(employeeId),
+                            ),
+                        )}
+                        job={editingJob ?? undefined}
+                      />
+                    </div>
+                  )}
+
                   {eventType === 'channel.posted' && (
-                    <label className="planner-field planner-wide">
-                      <span>监听频道 *</span>
-                      <AppSelect
-                        aria-label="监听频道"
-                        value={eventChannel}
-                        onChange={(e) => setEventChannel(e.target.value)}
-                      >
-                        <option value="">请选择频道</option>
-                        {channels.map((ch) => (
-                          <option key={ch.id} value={ch.id}>
-                            {ch.name}
-                          </option>
-                        ))}
-                      </AppSelect>
-                    </label>
+                    <>
+                      <label className="planner-field planner-wide">
+                        <span>{mt('Watched channel *', '监听频道 *')}</span>
+                        <AppSelect
+                          aria-label={mt('Watched channel', '监听频道')}
+                          value={eventChannel}
+                          onChange={(e) => {
+                            const nextCh = e.target.value;
+                            setEventChannel(nextCh);
+                            if (nextCh) {
+                              const allowedSrc = new Set(
+                                channelSources.filter((src) => src.channelId === nextCh).map((src) => src.id),
+                              );
+                              setNewsDraft((prev) => ({
+                                ...prev,
+                                branches: prev.branches.map((b) => ({
+                                  ...b,
+                                  sourceIds: b.sourceIds.filter((id) => allowedSrc.has(id)),
+                                })),
+                              }));
+                            }
+                          }}
+                        >
+                          <option value="">{mt('Choose a channel', '请选择频道')}</option>
+                          {eventChannel &&
+                            !channels.some(
+                              (ch) =>
+                                ch.id === eventChannel &&
+                                (!employeeId ||
+                                  targetEmployee?.managementRole === 'secretary' ||
+                                  (ch.readerIds ?? ch.adminIds).includes(employeeId)) &&
+                                ch.id !== channelId,
+                            ) && <option value={eventChannel}>{eventChannel}</option>}
+                          {channels
+                            .filter(
+                              (ch) =>
+                                (!employeeId ||
+                                  targetEmployee?.managementRole === 'secretary' ||
+                                  (ch.readerIds ?? ch.adminIds).includes(employeeId)) &&
+                                ch.id !== channelId,
+                            )
+                            .map((ch) => (
+                              <option key={ch.id} value={ch.id}>
+                                {ch.name}
+                              </option>
+                            ))}
+                        </AppSelect>
+                      </label>
+                      <div className="planner-wide">
+                        <NewsEventRuleBuilder
+                          eventType="channel.posted"
+                          draft={newsDraft}
+                          onChange={setNewsDraft}
+                          onSuggestCooldown={setCooldown}
+                          channels={channels}
+                          sources={channelSources}
+                          singleChannelId={eventChannel || undefined}
+                          job={editingJob ?? undefined}
+                        />
+                      </div>
+                    </>
                   )}
 
                   {eventType === 'message.received' && (
                     <label className="planner-field planner-wide">
-                      <span>监听会话 (群聊 / 员工对话) *</span>
+                      <span>{mt('Watched conversation (group / employee chat) *', '监听会话 (群聊 / 员工对话) *')}</span>
                       <AppSelect
-                        aria-label="监听会话"
+                        aria-label={mt('Watched conversation', '监听会话')}
                         value={eventConversation}
                         onChange={(e) => setEventConversation(e.target.value)}
                       >
-                        <option value="">请选择群聊或员工对话</option>
+                        <option value="">{mt('Choose a group or employee conversation', '请选择群聊或员工对话')}</option>
                         {groups.map((g) => (
                           <option key={g.id} value={`group:${g.id}`}>
-                            群聊 · {g.name}
+                            {mt('Group', '群聊')} · {g.name}
                           </option>
                         ))}
                         {employees.map((emp) => (
                           <option key={emp.id} value={`employee:${emp.id}`}>
-                            私聊 · {emp.title}
+                            {mt('Direct', '私聊')} · {emp.title}
                           </option>
                         ))}
                       </AppSelect>
@@ -1443,13 +1581,13 @@ export function AgentTaskComposerModal({
 
                   {eventType === 'session.completed' && (
                     <label className="planner-field planner-wide">
-                      <span>监听上游员工 *</span>
+                      <span>{mt('Watched upstream employee *', '监听上游员工 *')}</span>
                       <AppSelect
-                        aria-label="监听上游员工"
+                        aria-label={mt('Watched upstream employee', '监听上游员工')}
                         value={eventEmployee}
                         onChange={(e) => setEventEmployee(e.target.value)}
                       >
-                        <option value="">请选择员工</option>
+                        <option value="">{mt('Choose an employee', '请选择员工')}</option>
                         {employees.map((emp) => (
                           <option key={emp.id} value={emp.id}>
                             {emp.title}
@@ -1461,14 +1599,14 @@ export function AgentTaskComposerModal({
 
                   {eventType.startsWith('monitor.') && (
                     <label className="planner-field planner-wide">
-                      <span>监听脚本监控 *</span>
+                      <span>{mt('Watched script monitor *', '监听脚本监控 *')}</span>
                       <AppSelect
-                        aria-label="监听脚本监控"
+                        aria-label={mt('Watched script monitor', '监听脚本监控')}
                         value={eventMonitor}
                         onChange={(e) => setEventMonitor(e.target.value)}
                       >
                         <option value="">
-                          {monitors.length ? '请选择监控器' : '暂无脚本监控 (需先通过 CLI 创建)'}
+                          {monitors.length ? mt('Choose a monitor', '请选择监控器') : mt('No script monitors yet (create one via CLI first)', '暂无脚本监控 (需先通过 CLI 创建)')}
                         </option>
                         {monitors.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -1485,9 +1623,9 @@ export function AgentTaskComposerModal({
             {tab === 'mission' && (
               <div className="planner-form-grid">
                 <label className="planner-field">
-                  <span>督办提醒间隔</span>
+                  <span>{mt('Follow-up reminder interval', '督办提醒间隔')}</span>
                   <input
-                    aria-label="督办提醒间隔"
+                    aria-label={mt('Follow-up reminder interval', '督办提醒间隔')}
                     type="number"
                     min={reminderUnit === '1' ? 10 : 1}
                     value={reminderAmount}
@@ -1495,16 +1633,16 @@ export function AgentTaskComposerModal({
                   />
                 </label>
                 <label className="planner-field">
-                  <span>单位</span>
+                  <span>{mt('Unit', '单位')}</span>
                   <AppSelect
-                    aria-label="提醒单位"
+                    aria-label={mt('Reminder unit', '提醒单位')}
                     value={reminderUnit}
                     onChange={(e) => setReminderUnit(e.target.value)}
                   >
-                    <option value="60">分钟</option>
-                    <option value="3600">小时</option>
-                    <option value="86400">天</option>
-                    <option value="1">秒</option>
+                    <option value="60">{mt('minutes', '分钟')}</option>
+                    <option value="3600">{mt('hours', '小时')}</option>
+                    <option value="86400">{mt('days', '天')}</option>
+                    <option value="1">{mt('seconds', '秒')}</option>
                   </AppSelect>
                 </label>
               </div>
@@ -1514,40 +1652,40 @@ export function AgentTaskComposerModal({
           {/* Priority, Tags, Notes */}
           <div className="planner-form-grid">
             <label className="planner-field">
-              <span>优先级</span>
+              <span>{mt('Priority', '优先级')}</span>
               <AppSelect
                 name="plan-priority"
-                aria-label="优先级"
+                aria-label={mt('Priority', '优先级')}
                 value={priority}
                 onChange={(e) =>
                   setPriority(e.target.value as 'low' | 'normal' | 'high' | 'urgent')
                 }
               >
-                <option value="low">低</option>
-                <option value="normal">普通</option>
-                <option value="high">高</option>
-                <option value="urgent">紧急</option>
+                <option value="low">{mt('Low', '低')}</option>
+                <option value="normal">{mt('Normal', '普通')}</option>
+                <option value="high">{mt('High', '高')}</option>
+                <option value="urgent">{mt('Urgent', '紧急')}</option>
               </AppSelect>
             </label>
 
             <label className="planner-field">
-              <span>标签（逗号分隔）</span>
+              <span>{mt('Tags (comma-separated)', '标签（逗号分隔）')}</span>
               <input
                 name="plan-tags"
-                aria-label="标签"
-                placeholder="research, daily"
+                aria-label={mt('Tags', '标签')}
+                placeholder={mt('research, daily', '研究, 日常')}
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
               />
             </label>
 
             <label className="planner-field planner-wide">
-              <span>规划备注</span>
+              <span>{mt('Planning notes', '规划备注')}</span>
               <textarea
                 name="plan-notes"
-                aria-label="规划备注"
+                aria-label={mt('Planning notes', '规划备注')}
                 rows={2}
-                placeholder="补充上下文、验收标准或负责人说明…"
+                placeholder={mt('Add context, acceptance criteria, or owner notes…', '补充上下文、验收标准或负责人说明…')}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -1556,36 +1694,36 @@ export function AgentTaskComposerModal({
 
           {tab !== 'mission' && (
             <details className="planner-advanced">
-              <summary>高级选项（运行窗口、次数上限、超时与模型推理档位）</summary>
+              <summary>{mt('Advanced options (run window, max occurrences, timeout, and model reasoning effort)', '高级选项（运行窗口、次数上限、超时与模型推理档位）')}</summary>
               <div className="planner-form-grid">
                 <div className="planner-field">
-                  <span>执行状态</span>
+                  <span>{mt('Execution status', '执行状态')}</span>
                   <label className="planner-inline-check" style={{ marginTop: 6 }}>
                     <input
                       type="checkbox"
                       checked={enabled}
                       onChange={(e) => setEnabled(e.target.checked)}
                     />
-                    <span>{enabled ? '已启用自动排期' : '仅保存为暂停草稿'}</span>
+                    <span>{enabled ? mt('Auto-scheduling enabled', '已启用自动排期') : mt('Save as paused draft only', '仅保存为暂停草稿')}</span>
                   </label>
                 </div>
 
                 <label className="planner-field">
-                  <span>最多触发次数</span>
+                  <span>{mt('Maximum occurrences', '最多触发次数')}</span>
                   <input
-                    aria-label="最多触发次数"
+                    aria-label={mt('Maximum occurrences', '最多触发次数')}
                     type="number"
                     min={1}
-                    placeholder="不限次数"
+                    placeholder={mt('Unlimited', '不限次数')}
                     value={maxOccurrences}
                     onChange={(e) => setMaxOccurrences(e.target.value)}
                   />
                 </label>
 
                 <label className="planner-field">
-                  <span>截止日期时间</span>
+                  <span>{mt('End date and time', '截止日期时间')}</span>
                   <input
-                    aria-label="截止日期时间"
+                    aria-label={mt('End date and time', '截止日期时间')}
                     type="datetime-local"
                     value={until}
                     onChange={(e) => setUntil(e.target.value)}
@@ -1593,9 +1731,9 @@ export function AgentTaskComposerModal({
                 </label>
 
                 <label className="planner-field">
-                  <span>单次超时 (秒)</span>
+                  <span>{mt('Per-run timeout (seconds)', '单次超时 (秒)')}</span>
                   <input
-                    aria-label="单次超时"
+                    aria-label={mt('Per-run timeout', '单次超时')}
                     type="number"
                     min={1}
                     max={86400}
@@ -1605,9 +1743,21 @@ export function AgentTaskComposerModal({
                 </label>
 
                 <label className="planner-field">
-                  <span>允许执行时间窗 (开始)</span>
+                  <span>{mt('Late-start grace (seconds)', '休眠补跑宽限 (秒)')}</span>
                   <input
-                    aria-label="时间窗开始"
+                    aria-label={mt('Late-start grace', '休眠补跑宽限')}
+                    type="number"
+                    min={1}
+                    max={86400}
+                    value={graceSeconds}
+                    onChange={(e) => setGraceSeconds(e.target.value)}
+                  />
+                </label>
+
+                <label className="planner-field">
+                  <span>{mt('Allowed run window (start)', '允许执行时间窗 (开始)')}</span>
+                  <input
+                    aria-label={mt('Window start', '时间窗开始')}
                     type="time"
                     value={windowStart}
                     onChange={(e) => setWindowStart(e.target.value)}
@@ -1615,9 +1765,9 @@ export function AgentTaskComposerModal({
                 </label>
 
                 <label className="planner-field">
-                  <span>允许执行时间窗 (结束)</span>
+                  <span>{mt('Allowed run window (end)', '允许执行时间窗 (结束)')}</span>
                   <input
-                    aria-label="时间窗结束"
+                    aria-label={mt('Window end', '时间窗结束')}
                     type="time"
                     value={windowEnd}
                     onChange={(e) => setWindowEnd(e.target.value)}
@@ -1625,13 +1775,13 @@ export function AgentTaskComposerModal({
                 </label>
 
                 <label className="planner-field">
-                  <span>推理强度 (Effort)</span>
+                  <span>{mt('Reasoning effort (Effort)', '推理强度 (Effort)')}</span>
                   <AppSelect
-                    aria-label="推理强度"
+                    aria-label={mt('Reasoning effort', '推理强度')}
                     value={effort}
                     onChange={(e) => setEffort(e.target.value)}
                   >
-                    <option value="">遵循员工默认配置</option>
+                    <option value="">{mt('Follow employee default', '遵循员工默认配置')}</option>
                     {effortOptions.map((lv) => (
                       <option key={lv} value={lv}>
                         {lv}
@@ -1641,15 +1791,15 @@ export function AgentTaskComposerModal({
                 </label>
 
                 <label className="planner-field">
-                  <span>深度思考 (Thinking)</span>
+                  <span>{mt('Deep thinking (Thinking)', '深度思考 (Thinking)')}</span>
                   <AppSelect
-                    aria-label="深度思考"
+                    aria-label={mt('Deep thinking', '深度思考')}
                     value={thinking}
                     onChange={(e) => setThinking(e.target.value as 'inherit' | 'on' | 'off')}
                   >
-                    <option value="inherit">遵循员工默认</option>
-                    <option value="on">开启</option>
-                    <option value="off">关闭</option>
+                    <option value="inherit">{mt('Follow employee default', '遵循员工默认')}</option>
+                    <option value="on">{mt('On', '开启')}</option>
+                    <option value="off">{mt('Off', '关闭')}</option>
                   </AppSelect>
                 </label>
               </div>
@@ -1659,7 +1809,7 @@ export function AgentTaskComposerModal({
           {previewTimes && (
             <div className="planner-preview-box">
               <strong>
-                <CalendarClock size={14} /> 未来触发时间预览：
+                <CalendarClock size={14} /> {mt('Upcoming trigger times:', '未来触发时间预览：')}
               </strong>
               {previewTimes.length ? (
                 <ul>
@@ -1669,7 +1819,7 @@ export function AgentTaskComposerModal({
                 </ul>
               ) : (
                 <p className="muted">
-                  {tab === 'event' ? '事件规则有效 · 等待真实事件触发' : '无未来触发时刻（可能已暂停或超过上限）'}
+                  {tab === 'event' ? mt('Event rule is valid · waiting for a real event', '事件规则有效 · 等待真实事件触发') : mt('No upcoming trigger times (paused or occurrence limit reached)', '无未来触发时刻（可能已暂停或超过上限）')}
                 </p>
               )}
             </div>
@@ -1678,7 +1828,7 @@ export function AgentTaskComposerModal({
           {editingJob && history.length > 0 && (
             <details className="planner-advanced">
               <summary>
-                <History size={13} /> 最近执行记录 ({history.length})
+                <History size={13} /> {mt('Recent runs', '最近执行记录')} ({history.length})
               </summary>
               <ul className="planner-history-list">
                 {history.slice(0, 8).map((run) => (
@@ -1695,10 +1845,10 @@ export function AgentTaskComposerModal({
           {editingMission && showCompleteBox && (
             <div className="planner-complete-box">
               <label className="planner-field">
-                <span>交付结果说明 *</span>
+                <span>{mt('Delivery result description *', '交付结果说明 *')}</span>
                 <textarea
                   rows={2}
-                  placeholder="确认已完成的具体交付结果或验证依据…"
+                  placeholder={mt('Describe the delivered result or verification evidence…', '确认已完成的具体交付结果或验证依据…')}
                   value={completeResult}
                   onChange={(e) => setCompleteResult(e.target.value)}
                 />
@@ -1709,7 +1859,7 @@ export function AgentTaskComposerModal({
                   className="secondary-button"
                   onClick={() => setShowCompleteBox(false)}
                 >
-                  取消
+                  {mt('Cancel', '取消')}
                 </button>
                 <button
                   type="button"
@@ -1723,12 +1873,12 @@ export function AgentTaskComposerModal({
                           result: completeResult.trim(),
                           expectedRevision: editingMission.revision,
                         }),
-                      '督办目标已标记完成',
+                      mt('Follow-up goal marked complete', '督办目标已标记完成'),
                       true,
                     )
                   }
                 >
-                  确认完成
+                  {mt('Confirm complete', '确认完成')}
                 </button>
               </div>
             </div>
@@ -1749,7 +1899,7 @@ export function AgentTaskComposerModal({
                   disabled={busy}
                   onClick={() => setModal({ type: 'agent-tasks', pageId })}
                 >
-                  <DatabaseIcon size={14} /> 现有任务总览
+                  <DatabaseIcon size={14} /> {mt('Existing tasks overview', '现有任务总览')}
                 </button>
               )}
               {tab !== 'mission' && (
@@ -1759,7 +1909,7 @@ export function AgentTaskComposerModal({
                   disabled={busy}
                   onClick={() => void previewSchedule()}
                 >
-                  <Sparkles size={14} /> 预览时间
+                  <Sparkles size={14} /> {mt('Preview times', '预览时间')}
                 </button>
               )}
 
@@ -1772,12 +1922,12 @@ export function AgentTaskComposerModal({
                     onClick={() =>
                       void quickAction(
                         () => window.native!.hostCall!('schedule.run', { id: editingJob.id }),
-                        '已派发立即运行',
+                        mt('Dispatched for immediate run', '已派发立即运行'),
                         true,
                       )
                     }
                   >
-                    <Play size={14} /> 立即运行
+                    <Play size={14} /> {mt('Run now', '立即运行')}
                   </button>
                   <button
                     type="button"
@@ -1790,28 +1940,71 @@ export function AgentTaskComposerModal({
                             id: editingJob.id,
                             expectedRevision: editingJob.revision ?? 1,
                           }),
-                        '任务已删除',
+                        mt('Task deleted', '任务已删除'),
                         true,
                         `schedule:${editingJob.id}`,
                       )
                     }
                   >
-                    <Trash2 size={14} /> 删除
+                    <Trash2 size={14} /> {mt('Delete', '删除')}
                   </button>
                 </>
               )}
 
-              {editingMission && !editingMission.engineering && (
+              {editingMission && (
                 <>
-                  {editingMission.status !== 'succeeded' ? (
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={busy}
-                      onClick={() => setShowCompleteBox(true)}
-                    >
-                      <CheckCircle2 size={14} /> 标记完成
-                    </button>
+                  {editingMission.status !== 'succeeded' && editingMission.status !== 'cancelled' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() =>
+                          void quickAction(
+                            () =>
+                              window.native!.hostCall!(
+                                editingMission.status === 'paused' ? 'mission.resume' : 'mission.pause',
+                                {
+                                  id: editingMission.id,
+                                  expectedRevision: editingMission.revision,
+                                },
+                              ),
+                            editingMission.status === 'paused'
+                              ? mt('Follow-up reminders resumed', '已恢复督办提醒')
+                              : mt('Follow-up reminders paused', '已暂停督办提醒'),
+                            true,
+                          )
+                        }
+                      >
+                        {editingMission.status === 'paused' ? mt('Resume', '恢复督办') : mt('Pause', '暂停督办')}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={busy}
+                        onClick={() => setShowCompleteBox(true)}
+                      >
+                        <CheckCircle2 size={14} /> {mt('Mark complete', '标记完成')}
+                      </button>
+                      <button
+                        type="button"
+                        className="danger-button"
+                        disabled={busy}
+                        onClick={() =>
+                          void quickAction(
+                            () =>
+                              window.native!.hostCall!('mission.stop', {
+                                id: editingMission.id,
+                                expectedRevision: editingMission.revision,
+                              }),
+                            mt('Follow-up goal force-stopped', '已强制终止督办目标'),
+                            true,
+                          )
+                        }
+                      >
+                        {mt('Force stop', '强制终止')}
+                      </button>
+                    </>
                   ) : (
                     <>
                       <button
@@ -1825,12 +2018,12 @@ export function AgentTaskComposerModal({
                                 id: editingMission.id,
                                 expectedRevision: editingMission.revision,
                               }),
-                            '已重新打开督办目标',
+                            mt('Follow-up goal reopened', '已重新打开督办目标'),
                             true,
                           )
                         }
                       >
-                        重开督办
+                        {mt('Reopen follow-up', '重开督办')}
                       </button>
                       <button
                         type="button"
@@ -1843,13 +2036,13 @@ export function AgentTaskComposerModal({
                                 id: editingMission.id,
                                 expectedRevision: editingMission.revision,
                               }),
-                            '已完成督办已删除',
+                            mt('Follow-up goal deleted', '督办目标已删除'),
                             true,
                             `mission:${editingMission.id}`,
                           )
                         }
                       >
-                        <Trash2 size={14} /> 删除
+                        <Trash2 size={14} /> {mt('Delete', '删除')}
                       </button>
                     </>
                   )}
@@ -1859,10 +2052,10 @@ export function AgentTaskComposerModal({
 
             <div className="planner-footer-right">
               <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
-                取消
+                {mt('Cancel', '取消')}
               </button>
               <button type="submit" className="primary-button" disabled={busy}>
-                {busy ? '保存中…' : isEditing ? '保存修改' : '布置任务'}
+                {busy ? mt('Saving…', '保存中…') : isEditing ? mt('Save changes', '保存修改') : mt('Assign task', '布置任务')}
               </button>
             </div>
           </div>

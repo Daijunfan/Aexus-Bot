@@ -1,4 +1,5 @@
 import { EventSummary } from './EventSummary';
+import { mt, missionLocale, useI18n } from '../i18nCatalog';
 import { eventDescription, eventPresenter, eventValue } from '../../../../shared/mission-notebook/scheduling/presentation';
 import {AppSelect} from './AppSelect';
 import { isDateProperty } from '../../../../shared/mission-notebook/database/propertySchema';
@@ -41,11 +42,12 @@ export function CalendarView({
   onViewChange?: (changes: Partial<DatabaseView>) => void;
   openRow?: (id: string) => void;
 }) {
-  const { patch, create, setPeekId, setModal, workspace } = useWorkspace();
+  useI18n();
+  const { patch, create, setPeekId, setModal, setPageMenu, workspace } = useWorkspace();
   const theme = useContext(AppearanceTheme);
   const [localView, setLocalView] = useState<DatabaseView>({
     id: 'calendar',
-    name: '日历',
+    name: mt('Calendar', '日历'),
     type: 'calendar',
   });
   const [dropDate, setDropDate] = useState('');
@@ -57,6 +59,7 @@ export function CalendarView({
   const changeView = (changes: Partial<DatabaseView>) =>
     onViewChange ? onViewChange(changes) : setLocalView({ ...currentView, ...changes });
   const month = viewPeriod(currentView).anchor;
+  const readOnly = page.locked;
   const week = currentView.calendarMode === 'week';
   const open = openRow || setPeekId;
   const db = page.database!;
@@ -82,6 +85,10 @@ export function CalendarView({
       })
     : [], [rows, ranges, dayPanel?.date]);
   const unplanned = useMemo(() => rows.filter((row) => !ranges.get(row.id)?.start), [rows, ranges]);
+  const dayPanelLabel = dayPanel
+    ? new Intl.DateTimeFormat(missionLocale(), { month: 'short', day: 'numeric', weekday: 'short' })
+        .format(parseDay(dayPanel.date) || new Date(dayPanel.date))
+    : '';
   useEffect(() => {
     const showDay = (event: Event) => {
       const { pageId, viewId, date, visible } = (event as CustomEvent).detail;
@@ -95,7 +102,7 @@ export function CalendarView({
     return () => window.removeEventListener('mini:calendar-day', showDay);
   }, [page.id, currentView.id]);
   const add = (date = '') => {
-    if (readonlyDates) return;
+    if (readOnly || readonlyDates) return;
     if (isTaskDatabase(db) && window.native?.hostCall) {
       const parentDoc = page.parentId
         ? workspace!.pages.find((p) => p.id === page.parentId && !p.trashedAt && !p.database)
@@ -139,8 +146,8 @@ export function CalendarView({
     return (
       <div className="empty-state">
         <CalendarDays size={30} />
-        <h3>为数据库添加一个日期属性</h3>
-        <p>日历会按照日期属性来展示记录。</p>
+        <h3>{mt('Add a date property to this database', '为数据库添加一个日期属性')}</h3>
+        <p>{mt('The calendar shows records by their date property.', '日历会按照日期属性来展示记录。')}</p>
         <button
           className="primary-button"
           disabled={page.locked}
@@ -148,12 +155,12 @@ export function CalendarView({
             patch(page.id, {
               database: {
                 ...db,
-                columns: [...db.columns, { id: crypto.randomUUID(), name: '日期', type: 'date' }],
+                columns: [...db.columns, { id: crypto.randomUUID(), name: mt('Date', '日期'), type: 'date' }],
               },
             })
           }
         >
-          添加日期属性
+          {mt('Add date property', '添加日期属性')}
         </button>
       </div>
     );
@@ -161,18 +168,21 @@ export function CalendarView({
     displayed.flatMap((column) => {
       const value = readProperty(row, column, workspace!.pages);
       const text = isDateProperty(column) ? dateText(value) : eventValue(value, workspace!.pages);
-      return text && text !== describe(row).owner && text !== describe(row).status ? [labels ? `${column.name}：${text}` : text] : [];
+      return text && text !== describe(row).owner && text !== describe(row).status
+        ? [labels ? mt(`${column.name}: ${text}`, `${column.name}：${text}`) : text]
+        : [];
     });
   const eventContent = (row: Page, before = false, after = false, detailed = false) =>
-    <EventSummary detailed={detailed} info={{ ...describe(row), title: `${before ? '← ' : ''}${row.title || '无标题'}${after ? ' →' : ''}` }} />;
+    <EventSummary detailed={detailed} info={{ ...describe(row), title: `${before ? '← ' : ''}${row.title || mt('Untitled', '无标题')}${after ? ' →' : ''}` }} />;
   return (
     <div className="calendar-view" ref={calendar}>
       <div className="calendar-controls">
         <strong>
-          {month.getFullYear()} 年 {month.getMonth() + 1} 月
+          {mt(`${month.toLocaleDateString('en-US', { month: 'long' })} ${month.getFullYear()}`,
+            `${month.getFullYear()} 年 ${month.getMonth() + 1} 月`)}
         </strong>
         <AppSelect
-          aria-label="日历日期属性"
+          aria-label={mt('Calendar date property', '日历日期属性')}
           value={dateProperty.id}
           onChange={(event) => changeView({ calendarBy: event.target.value })}
         >
@@ -184,12 +194,12 @@ export function CalendarView({
         </AppSelect>
         {dates.length > 1 && (
           <AppSelect
-            aria-label="日历结束日期"
-            title="结束日期属性"
+            aria-label={mt('Calendar end date', '日历结束日期')}
+            title={mt('End date property', '结束日期属性')}
             value={endProperty?.id || ''}
             onChange={(event) => changeView({ timelineEnd: event.target.value })}
           >
-            <option value="">开始属性中的结束日期</option>
+            <option value="">{mt('End date from start property', '开始属性中的结束日期')}</option>
             {dates
               .filter((column) => column.id !== dateProperty.id)
               .map((column) => (
@@ -200,24 +210,24 @@ export function CalendarView({
           </AppSelect>
         )}
         <button className="text-button" onClick={() => changeView(navigateViewDate(currentView, 'today'))}>
-          今天
+          {mt('Today', '今天')}
         </button>
         <IconButton
-          label={week ? '上一周' : '上个月'}
+          label={week ? mt('Previous week', '上一周') : mt('Previous month', '上个月')}
           onClick={() => changeView(navigateViewDate(currentView, 'previous'))}
         >
           <ChevronLeft size={16} />
         </IconButton>
         <IconButton
-          label={week ? '下一周' : '下个月'}
+          label={week ? mt('Next week', '下一周') : mt('Next month', '下个月')}
           onClick={() => changeView(navigateViewDate(currentView, 'next'))}
         >
           <ChevronRight size={16} />
         </IconButton>
       </div>
-      <div className="calendar-month-scroll" tabIndex={0} aria-label="日历网格，可横向滚动">
+      <div className="calendar-month-scroll" tabIndex={0} aria-label={mt('Calendar grid, horizontally scrollable', '日历网格，可横向滚动')}>
       <div className="calendar-weekdays">
-        {['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((day) => (
+        {mt('Mon,Tue,Wed,Thu,Fri,Sat,Sun', '周一,周二,周三,周四,周五,周六,周日').split(',').map((day) => (
           <span key={day}>{day}</span>
         ))}
       </div>
@@ -250,7 +260,10 @@ export function CalendarView({
                 );
               }
             }}
-            onDragLeave={() => setDropDate('')}
+            onDragLeave={(event) => {
+              if (event.currentTarget.contains(event.relatedTarget as Node)) return;
+              setDropDate('');
+            }}
             onDrop={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
               drop(
@@ -272,11 +285,13 @@ export function CalendarView({
                 >
                   <div className="calendar-day-top">
                     <span className={key === today ? 'today' : ''}>
-                      {day.getDate() === 1 ? `${day.getMonth() + 1}月1日` : day.getDate()}
+                      {day.getDate() === 1
+                        ? mt(`${day.toLocaleDateString('en-US', { month: 'short' })} 1`, `${day.getMonth() + 1}月1日`)
+                        : day.getDate()}
                     </span>
                     <IconButton
-                      label={`在 ${key} 新建`}
-                      disabled={page.locked || readonlyDates}
+                      label={mt(`New on ${key}`, `在 ${key} 新建`)}
+                      disabled={readOnly || readonlyDates}
                       onClick={() => add(key)}
                     >
                       <Plus size={12} />
@@ -285,13 +300,14 @@ export function CalendarView({
                   {item.hiddenByDate[key].length > 0 && (
                     <button
                       className="calendar-more"
-                      aria-label={`查看 ${key} 的全部日程，另有 ${item.hiddenByDate[key].length} 项`}
+                      aria-label={mt(`View all events on ${key}, ${item.hiddenByDate[key].length} more`,
+                        `查看 ${key} 的全部日程，另有 ${item.hiddenByDate[key].length} 项`)}
                       onClick={(event) => {
                         const rect = event.currentTarget.getBoundingClientRect();
                         setDayPanel({ date: key, x: rect.left, y: rect.bottom + 4 });
                       }}
                     >
-                      还有 {item.hiddenByDate[key].length} 项
+                      {mt(`${item.hiddenByDate[key].length} more`, `还有 ${item.hiddenByDate[key].length} 项`)}
                     </button>
                   )}
                 </div>
@@ -306,7 +322,8 @@ export function CalendarView({
                     key={row.id}
                     className={`calendar-event ${segment.slot >= calendarVisibleSlots ? 'overflow-event' : ''} ${segment.continuedBefore ? 'continues-before' : ''} ${segment.continuedAfter ? 'continues-after' : ''}`}
                     data-calendar-id={row.id}
-                    aria-label={`${row.title || '无标题'} ${range.start} 至 ${range.end}`}
+                    aria-label={mt(`${row.title || 'Untitled'} ${range.start} to ${range.end}`,
+                      `${row.title || '无标题'} ${range.start} 至 ${range.end}`)}
                     style={{
                       ...recordAppearanceStyle(row, theme, workspace!.settings.appearance),
                       ...conditionalColorStyle(conditionalColor(row, currentView, db, workspace!.pages), theme),
@@ -323,6 +340,10 @@ export function CalendarView({
                       drag(event, row, item.dates[segment.startColumn + offset]);
                     }}
                     onClick={() => open(row.id)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setPageMenu({ id: row.id, x: event.clientX, y: event.clientY });
+                    }}
                     title={eventDescription(describe(row))}
                   >
                     {eventContent(row, segment.continuedBefore, segment.continuedAfter)}
@@ -335,12 +356,12 @@ export function CalendarView({
       </div>
       </div>
       {dayPanel && (
-        <Popover x={dayPanel.x} y={dayPanel.y} width={340} role="dialog" label={`${dayPanel.date} 的全部日程`} onClose={() => setDayPanel(null)}>
+        <Popover x={dayPanel.x} y={dayPanel.y} width={340} role="dialog" label={mt(`All events on ${dayPanelLabel}`, `${dayPanelLabel} 的全部日程`)} onClose={() => setDayPanel(null)}>
           <div className="calendar-day-panel">
             <header>
-              <strong>{dayPanel.date}</strong>
-              <span>{dayRows.length} 项日程</span>
-              <IconButton label="关闭当天日程" onClick={() => setDayPanel(null)}>
+              <strong>{dayPanelLabel}</strong>
+              <span>{mt(`${dayRows.length} event(s)`, `${dayRows.length} 项日程`)}</span>
+              <IconButton label={mt("Close day's events", '关闭当天日程')} onClick={() => setDayPanel(null)}>
                 <X size={15} />
               </IconButton>
             </header>
@@ -362,25 +383,25 @@ export function CalendarView({
                   )}
                 </div>
               ))}
-              {!dayRows.length && <p className="calendar-day-empty">当天没有日程</p>}
+              {!dayRows.length && <p className="calendar-day-empty">{mt('No events on this day', '当天没有日程')}</p>}
             </div>
             <button
               className="calendar-day-add"
-              disabled={page.locked || readonlyDates}
+              disabled={readOnly || readonlyDates}
               onClick={() => {
                 setDayPanel(null);
                 add(dayPanel.date);
               }}
             >
               <Plus size={14} />
-              新建日程
+              {mt('New event', '新建日程')}
             </button>
           </div>
         </Popover>
       )}
       {!!unplanned.length && (
         <details className="calendar-unplanned" onToggle={(event) => setUnplannedOpen(event.currentTarget.open)}>
-          <summary>无日期 · {unplanned.length} 个页面</summary>
+          <summary>{mt(`No date · ${unplanned.length} page(s)`, `无日期 · ${unplanned.length} 个页面`)}</summary>
           {unplannedOpen && unplanned.slice(0, window.native?.printMode ? undefined : unplannedLimit).map((row) => (
             <button
               key={row.id}
@@ -389,12 +410,13 @@ export function CalendarView({
               onClick={() => open(row.id)}
             >
               <PageIcon icon={row.icon} size={14} />
-              {row.title || '无标题'}
+              {row.title || mt('Untitled', '无标题')}
             </button>
           ))}
           {unplannedOpen && !window.native?.printMode && unplanned.length > unplannedLimit && (
             <button className="calendar-unplanned-more" onClick={() => setUnplannedLimit(limit => limit + 80)}>
-              显示更多页面（还有 {unplanned.length - unplannedLimit} 个）
+              {mt(`Show more pages (${unplanned.length - unplannedLimit} remaining)`,
+                `显示更多页面（还有 ${unplanned.length - unplannedLimit} 个）`)}
             </button>
           )}
         </details>

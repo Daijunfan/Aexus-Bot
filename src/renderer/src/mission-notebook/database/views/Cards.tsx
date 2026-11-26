@@ -1,4 +1,5 @@
 import { EventIndicators } from '../../components/EventSummary';
+import { mt, useI18n } from '../../i18nCatalog';
 import { eventSignals, eventValue } from '../../../../../shared/mission-notebook/scheduling/presentation';
 import { CoverImage } from '../../components/CoverImage';
 import { coverPresentation } from '../../presentation';
@@ -21,6 +22,7 @@ import type { ViewProps } from '../../../../../shared/mission-notebook/database/
 import { hierarchyRows, subItemDisplay } from '../../../../../shared/mission-notebook/database/structure';
 import { RecordTitle, SubitemPreview } from '../RecordTitle';
 import { AddGroupButton, GroupHeader } from '../GroupControls';
+import { groupDisplayLabel } from '../groupLabel';
 import { WindowedCards } from './WindowedCards';
 
 function RecordCard({
@@ -40,6 +42,7 @@ function RecordCard({
   onDropCard?: (event: DragEvent<HTMLDivElement>, targetId: string, after: boolean) => void;
   onKeyboardMove?: (direction: -1 | 1) => void;
 }) {
+  useI18n();
   const { setPageMenu, workspace } = useWorkspace();
   const theme = useContext(AppearanceTheme);
   const { view, page, openRow, columns } = props;
@@ -61,7 +64,9 @@ function RecordCard({
       }}
       data-record-id={row.id}
       draggable={!page.locked && !row.locked && (!readOnlyGroup || !!onDropCard) && (!onDropCard || !view.sorts?.length)}
-      title={onDropCard ? (view.sorts?.length ? '请先移除属性排序，再手动排列卡片' : 'Alt+↑/↓ 调整卡片顺序') : undefined}
+      title={onDropCard ? (view.sorts?.length
+        ? mt('Remove property sorting before arranging cards manually', '请先移除属性排序，再手动排列卡片')
+        : mt('Alt+↑/↓ to reorder cards', 'Alt+↑/↓ 调整卡片顺序')) : undefined}
       aria-keyshortcuts={onKeyboardMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       onDragStart={(e) => {
         e.dataTransfer.setData('application/x-mini-row', row.id);
@@ -82,6 +87,7 @@ function RecordCard({
         e.currentTarget.classList.toggle('drop-before', !after);
       } : undefined}
       onDragLeave={onDropCard ? (e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
         e.currentTarget.classList.remove('drop-before', 'drop-after');
       } : undefined}
       onDrop={onDropCard ? (e) => {
@@ -123,7 +129,7 @@ function RecordCard({
       <div className="database-card-body">
         <strong>
           <PageIcon icon={row.icon} size={16} />
-          {row.title || '无标题'}
+          {row.title || mt('Untitled', '无标题')}
         </strong>
         {(signals.repeat || signals.reminders > 0) && (
           <span className="record-event-flags">
@@ -147,10 +153,14 @@ function RecordCard({
                   ))}
                 </div>
               );
+            const text =
+              column.type === 'createdTime' || column.type === 'editedTime'
+                ? formatDate(column.type === 'createdTime' ? row.createdAt : row.updatedAt)
+                : eventValue(value, workspace!.pages);
             return (
               <small key={column.id}>
                 {column.type === 'date' && <Calendar size={12} />}
-                <span>{eventValue(value, workspace!.pages)}</span>
+                <span>{text}</span>
               </small>
             );
           })}
@@ -191,8 +201,10 @@ function personAwareGroupValue(rows: Page[], workspace: Workspace) {
 }
 
 export function BoardView(props: ViewProps) {
+  useI18n();
   const { workspace, patch, notify } = useWorkspace();
   const { rows, view, page, updateView, addRow } = props;
+  const readOnly = page.locked;
   const dragPointer = useRef<{ x: number; y: number; horizontal: HTMLElement; vertical: HTMLElement | null } | null>(null);
   const dragFrame = useRef<number | null>(null);
   const stopDragScroll = () => {
@@ -282,7 +294,7 @@ export function BoardView(props: ViewProps) {
     const fromSub = event.dataTransfer.getData('application/x-mini-row-subgroup');
     const changedGroup = from !== destination || (view.subGroupBy && fromSub !== subDestination);
     if (changedGroup && readOnlyGroup) {
-      notify('这个分组包含只读或计算属性，只能在当前列调整卡片顺序');
+      notify(mt('This group uses read-only or calculated properties; cards can only be reordered within the current column.', '这个分组包含只读或计算属性，只能在当前列调整卡片顺序'));
       return;
     }
     if (changedGroup) {
@@ -310,10 +322,10 @@ export function BoardView(props: ViewProps) {
       onDropCapture={stopDragScroll}>
       {subgroups.map((subgroup) => {
         return (
-          <section key={subgroup.key} data-subgroup-key={subgroup.key}>
+          <section key={subgroup.key} data-subgroup-key={subgroup.key} className="database-group">
           {view.subGroupBy && (
             <div className="database-group-heading">
-              <strong>{subgroup.label}</strong>
+              <strong>{groupDisplayLabel(subgroup)}</strong>
               <span>{subgroup.rows.length}</span>
             </div>
           )}
@@ -339,12 +351,18 @@ export function BoardView(props: ViewProps) {
                     ) {
                       e.preventDefault();
                       e.currentTarget.classList.add('drag-over');
+                      e.currentTarget.closest('.database-group')?.classList.add('drag-over');
                     }
                   }}
-                  onDragLeave={(e) => e.currentTarget.classList.remove('drag-over')}
+                  onDragLeave={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    e.currentTarget.classList.remove('drag-over');
+                    e.currentTarget.closest('.database-group')?.classList.remove('drag-over');
+                  }}
                   onDrop={(e) => {
                     e.preventDefault();
                     e.currentTarget.classList.remove('drag-over');
+                    e.currentTarget.closest('.database-group')?.classList.remove('drag-over');
                     const movingId = e.dataTransfer.getData('application/x-mini-row');
                     const last = [...records].reverse().find(row => row.id !== movingId);
                     moveCard(e, group.key, subgroup.key, last?.id, !!last);
@@ -356,9 +374,9 @@ export function BoardView(props: ViewProps) {
                   {!view.collapsedGroups?.includes(group.key) && (
                     <WindowedCards rows={records} enabled={rows.length > 200} className="board-cards"
                       layoutKey={layoutKey}
-                      footer={<button className="board-add" disabled={readOnlyGroup || page.locked}
+                      footer={readOnly ? null : <button className="board-add" disabled={readOnlyGroup}
                         onClick={() => addRow(valuesInGroup(group.key, subgroup.key))}>
-                        <Plus size={15} />新建
+                        <Plus size={15} />{mt('New', '新建')}
                       </button>}>
                       {(row, index) => (
                         <RecordCard key={row.id} row={row} props={props} groupKey={group.key}
@@ -390,6 +408,7 @@ export function BoardView(props: ViewProps) {
 }
 
 export function GalleryView(props: ViewProps) {
+  useI18n();
   const { workspace, patch, notify } = useWorkspace();
   const groups = useMemo(() => groupRows(
     props.rows,
@@ -402,6 +421,7 @@ export function GalleryView(props: ViewProps) {
   const orderedRowIds = useMemo(() => props.rows.map(row => row.id), [props.rows]);
   const groupProperty = props.page.database!.columns.find(column => column.id === props.view.groupBy);
   const groupValue = personAwareGroupValue(props.rows, workspace!);
+  const readOnly = props.page.locked;
   const readOnlyGroup = !!groupProperty && (isReadOnlyProperty(groupProperty) || groupProperty.type === 'files');
   const moveCard = (event: DragEvent, destination: string, target?: string, after = false) => {
     const id = event.dataTransfer.getData('application/x-mini-row');
@@ -409,7 +429,7 @@ export function GalleryView(props: ViewProps) {
     if (!row || props.page.locked || row.locked || props.view.sorts?.length || id === target) return;
     const from = event.dataTransfer.getData('application/x-mini-row-group');
     if (from !== destination && readOnlyGroup) {
-      notify('这个分组由只读属性计算，只能在当前分组调整卡片顺序');
+      notify(mt('This group is calculated from a read-only property; cards can only be reordered within the current group.', '这个分组由只读属性计算，只能在当前分组调整卡片顺序'));
       return;
     }
     if (from !== destination && props.view.groupBy) patch(row.id, {
@@ -443,8 +463,8 @@ export function GalleryView(props: ViewProps) {
           <WindowedCards rows={group.rows} enabled={props.rows.length > 200} gallery
             className={`gallery-view card-size-${props.view.cardSize || 'medium'}`}
             layoutKey={layoutKey}
-            footer={<button className="gallery-add" disabled={props.page.locked} onClick={() => props.addRow(props.view.groupBy ? { [props.view.groupBy]: groupValue(props.page.database!.columns.find(column => column.id === props.view.groupBy), group.key) } : undefined)}>
-              <Plus size={20} />新建页面
+            footer={readOnly ? null : <button className="gallery-add" disabled={readOnlyGroup} onClick={() => props.addRow(props.view.groupBy ? { [props.view.groupBy]: groupValue(props.page.database!.columns.find(column => column.id === props.view.groupBy), group.key) } : undefined)}>
+              <Plus size={20} />{mt('New record', '新建记录')}
             </button>}>
             {(row, index) => <RecordCard key={row.id} row={row} props={props} gallery groupKey={group.key}
               onDropCard={(event, targetId, after) => moveCard(event, group.key, targetId, after)}
@@ -462,9 +482,11 @@ export function GalleryView(props: ViewProps) {
 }
 
 export function ListView(props: ViewProps) {
-  const { workspace } = useWorkspace();
+  useI18n();
+  const { workspace, setPageMenu } = useWorkspace();
   const theme = useContext(AppearanceTheme);
   const { rows, view, page, columns, openRow, updateOptions, addRow, updateView } = props;
+  const readOnly = page.locked;
   const groups = useMemo(() => groupRows(rows, view.groupBy, page.database!, workspace!.pages, view),
     [rows, view, page.database, workspace!.pages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
@@ -485,18 +507,22 @@ export function ListView(props: ViewProps) {
         <section key={group.key} data-group-key={group.key}>
           {view.groupBy && <GroupHeader page={page} view={view} group={group}
             groupKeys={groupKeys} updateView={updateView} editProperty={props.editProperty}
-            onAdd={() => addRow({ [view.groupBy!]: groupValue(page.database!.columns.find(column => column.id === view.groupBy), group.key) })} />}
+            onAdd={readOnly ? undefined : () => addRow({ [view.groupBy!]: groupValue(page.database!.columns.find(column => column.id === view.groupBy), group.key) })} />}
           {!view.collapsedGroups?.includes(group.key) && (
             <WindowedCards rows={pages} enabled={rows.length > 200}
               className="database-list-rows" layoutKey={layoutKey} estimatedHeight={42}
-              footer={<button className="database-add-row" disabled={page.locked}
+              footer={readOnly ? null : <button className="database-add-row"
                 onClick={() => addRow(view.groupBy ? { [view.groupBy]: groupValue(
                   page.database!.columns.find(column => column.id === view.groupBy), group.key,
                 ) } : undefined)}>
-                <Plus size={16} />新建页面
+                <Plus size={16} />{mt('New record', '新建记录')}
               </button>}>
               {(row) => (
                 <div className="database-list-row" key={row.id} data-record-id={row.id} tabIndex={-1}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPageMenu({ id: row.id, x: e.clientX, y: e.clientY });
+                  }}
                   style={conditionalColorStyle(
                     conditionalColor(row, view, page.database!, workspace!.pages), theme,
                   )}>
@@ -520,6 +546,7 @@ export function ListView(props: ViewProps) {
 }
 
 export function FeedView(props: ViewProps) {
+  useI18n();
   const { patch, workspace } = useWorkspace();
   const theme = useContext(AppearanceTheme);
   const groups = useMemo(() => groupRows(
@@ -527,6 +554,12 @@ export function FeedView(props: ViewProps) {
   ), [props.rows, props.view, props.page.database, workspace!.pages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const layoutKey = JSON.stringify([props.columns.map(column => column.id), props.view.appearance]);
+  const rawWorkspaceName = workspace?.name?.trim();
+  const friendlyWorkspaceName =
+    !rawWorkspaceName || rawWorkspaceName === 'mission-notebook' || rawWorkspaceName === '我的工作空间'
+      ? mt('Mission Workspace', '规划空间')
+      : rawWorkspaceName;
+  const author = workspace?.settings.authorName?.trim() || friendlyWorkspaceName;
   const toggle = (row: Page, path: number[], checked: boolean) => {
     const update = (blocks: JsonBlock[], depth = 0): JsonBlock[] =>
       blocks.map((block, index) =>
@@ -558,23 +591,30 @@ export function FeedView(props: ViewProps) {
             )}
           >
             <div className="feed-record-meta">
-              <span className="workspace-avatar">M</span>
+              <span className="workspace-avatar">{author.charAt(0).toUpperCase() || 'M'}</span>
               <span>
-                我的工作空间<small>{formatDate(row.updatedAt)}</small>
+                {author}
+                <small>{formatDate(row.updatedAt)}</small>
               </span>
-              <IconButton label={`打开 ${row.title || '无标题'}`} onClick={() => props.openRow(row.id)}>
+              <IconButton label={mt(`Open ${row.title || 'Untitled'}`, `打开 ${row.title || '无标题'}`)} onClick={() => props.openRow(row.id)}>
                 <ChevronRight size={17} />
               </IconButton>
             </div>
             <button className="feed-record-title" onClick={() => props.openRow(row.id)}>
               <PageIcon icon={row.icon} size={24} />
-              <h3>{row.title || '无标题'}</h3>
+              <h3>{row.title || mt('Untitled', '无标题')}</h3>
             </button>
             <span className="record-event-flags">
               <EventIndicators {...eventSignals(row, workspace!.pages)} />
             </span>
             <div className="feed-record-properties">
-              {props.columns.map((column) => (
+              {props.columns
+                .filter((column) => {
+                  const value = readProperty(row, column, workspace!.pages);
+                  return !(value === '' || value === false || value === null || value === undefined ||
+                    (Array.isArray(value) && !value.length));
+                })
+                .map((column) => (
                 <div key={column.id}>
                   <span>{column.name}</span>
                   <PropertyValue column={column} page={row} disabled={props.page.locked || row.locked} />
@@ -588,7 +628,7 @@ export function FeedView(props: ViewProps) {
               }
             />
             <button className="text-button" onClick={() => props.openRow(row.id)}>
-              打开页面 →
+              {mt('Open page →', '打开页面 →')}
             </button>
                 </article>
               )}
@@ -596,7 +636,7 @@ export function FeedView(props: ViewProps) {
           )}
         </section>
       ))}
-      {!props.rows.length && <div className="empty-state">这个视图还没有记录。</div>}
+      {!props.rows.length && <div className="empty-state">{mt('No records in this view yet.', '这个视图还没有记录。')}</div>}
     </div>
   );
 }

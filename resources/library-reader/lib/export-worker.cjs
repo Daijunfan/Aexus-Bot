@@ -28,9 +28,10 @@ function markdown(set){
   }).join('');
 }
 function opml(set){
+  const xmlText=v=>escape(String(v||'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]+/g,' '));
   const parent=new Map();for(const c of set.cards){const key=c.parentId||null;if(!parent.has(key))parent.set(key,[]);parent.get(key).push(c);}
-  const build=id=>(parent.get(id)||[]).map(c=>`<outline text="${escape(c.title)}" _note="${escape([c.editedText??c.text,c.note,...(c.comments||[]).map(n=>n.text)].filter(Boolean).join('\n\n'))}" url="margin-reader://card/${set.id}/${c.id}" type="link">${build(c.id)}</outline>`).join('');
-  return `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>${escape(set.title)}</title></head><body>${build(null)}</body></opml>`;
+  const build=id=>(parent.get(id)||[]).map(c=>`<outline text="${xmlText(c.title)}" _note="${xmlText([c.editedText??c.text,c.note,...(c.comments||[]).map(n=>n.text)].filter(Boolean).join('\n\n'))}" url="margin-reader://card/${set.id}/${c.id}" type="link">${build(c.id)}</outline>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>${xmlText(set.title)}</title></head><body>${build(null)}</body></opml>`;
 }
 async function run(){
   if(a.kind==='document')return require('./export-render.cjs').annotatedPdf(a);
@@ -45,4 +46,4 @@ async function run(){
   if(p.format==='apkg')return require('./export-anki.cjs').packageDeck({meta:rel=>safePath(a.workspace,`.margin-reader/${rel}`,{internal:true})},set,p);
   throw Error('Unsupported export format.');
 }
-run().then(result=>parentPort.postMessage({result}),error=>parentPort.postMessage({error:{code:error.code||'EXPORT_FAILED',message:error.message}}));
+run().then(result=>parentPort.postMessage({result}),error=>parentPort.postMessage({error:{code:error.name==='PasswordException'?'PASSWORD_REQUIRED':error.code||'EXPORT_FAILED',message:error.message}}));

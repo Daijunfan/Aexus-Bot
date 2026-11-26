@@ -12,13 +12,13 @@ const root=path.resolve(import.meta.dirname,'..'),native=process.argv.includes('
 fs.mkdirSync(out,{recursive:true});let f,application,app,browser,page
 try{
  application=await profileApplication();const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
- f=await fixtureCore(!native?{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}:{},path.join(application.directory,'out/main/daemon.js'))
+ f=await fixtureCore(!native?{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}:{},path.join(application.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={},token=null)=>{const r=await f.request(token,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  await rpc('settings.set',{language:'en'});await rpc('group.add',{name:'Plan parity'})
  const secretary=await f.create('Secretary','Plan parity','secretary'),token=await f.token(secretary.id),jobs=[]
  for(let i=0;i<3;i++){const worker=await f.create('Temporary target '+i,'Plan parity'),job=await rpc('schedule.create',{spec:{name:'Removed target '+i,enabled:false,action:{type:'agent',employeeId:worker.id,prompt:'TEST ONLY'},rule:{kind:'weekly',days:[1],time:'09:30',timezone:'Asia/Shanghai'}}});jobs.push(job);await rpc('card.remove',{id:worker.id})}
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1280',AGENTS_COMPANY_HEIGHT:'940'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[application.directory],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1280,height:940}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1280',AEXUS_BOT_HEIGHT:'940'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[application.directory],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1280,height:940}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);await expect(page.locator('.agent-board')).toBeVisible()
  const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await call('view.select',{id:'plan'});await expect(page.locator('.plan-table tbody tr')).toHaveCount(3)

@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
-const temp=mkdtempSync(join(tmpdir(),'agents-company-workspace-'))
+const temp=mkdtempSync(join(tmpdir(),'aexus-bot-workspace-'))
 const home=join(temp,'state'),root=join(temp,'external-project'),outside=join(temp,'outside')
 for(const dir of [home,root,outside])mkdirSync(dir)
-process.env.AGENTS_COMPANY_HOME=home
-process.env.AGENTS_COMPANY_BUILTIN_PLUGINS=join(import.meta.dirname,'../build/plugins')
-const previousWorkspaces=process.env.AGENTS_COMPANY_WORKSPACES;delete process.env.AGENTS_COMPANY_WORKSPACES
+process.env.AEXUS_BOT_HOME=home
+process.env.AEXUS_BOT_BUILTIN_PLUGINS=join(import.meta.dirname,'../build/plugins')
+const previousWorkspaces=process.env.AEXUS_BOT_WORKSPACES;delete process.env.AEXUS_BOT_WORKSPACES
 let n=0; const ok=(value,label)=>{assert.ok(value,label);console.log(`PASS  ${label}`);n++}
 try {
   await build({entryPoints:{workspaces:'src/main/workspaces.ts',canvas:'src/shared/canvas.ts'},outdir:join(temp,'lib'),bundle:true,platform:'node',format:'cjs',logLevel:'silent'})
@@ -52,4 +52,4 @@ try {
   const all=planOffice({groups:['Engineering','Design'],sessions:cards,rooms:{}})
   ok(all[1].bounds.x>=all[0].bounds.x+all[0].bounds.width,'automatic Team placement prevents growth from crowding adjacent Teams')
   console.log(`PASS=${n} FAIL=0`)
-}finally{if(previousWorkspaces===undefined)delete process.env.AGENTS_COMPANY_WORKSPACES;else process.env.AGENTS_COMPANY_WORKSPACES=previousWorkspaces;rmSync(temp,{recursive:true,force:true})}
+}finally{if(previousWorkspaces===undefined)delete process.env.AEXUS_BOT_WORKSPACES;else process.env.AEXUS_BOT_WORKSPACES=previousWorkspaces;rmSync(temp,{recursive:true,force:true})}

@@ -12,7 +12,7 @@ fs.mkdirSync(out,{recursive:true})
 const application=await profileApplication(),probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r))
 let f,app,browser,page;const errors=[],checks=[],measurements=[]
 try{
- f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
+ f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)},path.join(application.directory,'out/main/daemon.js'))
  const rpc=async(cmd,args={},token=null)=>{console.log('RPC '+cmd);let timer;try{const r=await Promise.race([f.request(token,cmd,args),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture request timed out: '+cmd)),12000)})]);assert.ok(r.ok,cmd+': '+r.error);return r.data}finally{clearTimeout(timer)}}
  await rpc('settings.set',{language:'en',viewAppearance:{messages:{theme:'white'}}});await f.cli('group','add','Design studio')
  const a=await f.create('Mira','Design studio'),b=await f.create('Rowan','Design studio'),c=await f.create('Lin · 资料与版本检查','Design studio')
@@ -27,8 +27,8 @@ try{
  const long=await post('Implementation notes\n\n'+Array.from({length:24},(_,i)=>`Pass ${i+1} · Check author, reply, file and read-receipt identity.`).join('\n\n'),a)
  const own=await post('收到，接着讨论下一步。'),emoji=await post('👍')
  const before=(await rpc('chat.history',{id:group.id,limit:100})).messages.map(m=>[m.id,m.author,m.text])
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application.directory],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application.directory],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.emulateMedia({reducedMotion:'reduce'})
  await expect(page.locator('.agent-board')).toBeVisible();await page.getByRole('button',{name:'Message',exact:true}).click();await page.getByRole('button',{name:'Open group '+group.name,exact:true}).click()
  const bubble=id=>page.locator('[data-group-message="'+id+'"]'),row=id=>bubble(id).locator('..'),feed=page.locator('.group-conversation .group-transcript')

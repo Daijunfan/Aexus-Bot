@@ -7,7 +7,7 @@ import {_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 import {retainedOffice} from './fixtures/retained-office.mjs'
-const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/management-bindings');fs.mkdirSync(output,{recursive:true})
+const root=process.cwd(),require=createRequire(import.meta.url),output=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/management-bindings');fs.mkdirSync(output,{recursive:true})
 let f,app,page,component;const errors=[]
 const call=(token,...args)=>f.call(token,...args),cli=(...args)=>f.cli(...args),status=async card=>(await cli('session','status','--employee',card.id))[0]
 const create=async(title,group,role='employee',token=null)=>{const card=await call(token,'card','create','--title',title,'--group',group,'--engine','codex','--model','gpt-6-luna','--management-role',role);await f.ready(card.id);return card}
@@ -15,7 +15,7 @@ const line=(source,target)=>page.locator('#retained-office-fixture .management-c
 const mutate=(token,operation,source,target)=>call(token,'management',operation,'--manager',source.id,'--employee',target.id)
 const normal=async source=>{await expect(source).toHaveCount(1);await expect(source).toHaveAttribute('data-active','false');await expect(source).toHaveAttribute('data-temporary','false');const style=await source.locator('.management-line').evaluate(el=>({stroke:getComputedStyle(el).stroke,dash:getComputedStyle(el).strokeDasharray,marker:el.getAttribute('marker-end'),path:el.getAttribute('d')}));assert.notEqual(style.stroke,'rgb(20, 122, 78)');assert.equal(style.dash,'none');assert.match(style.marker,/^url\(#/);assert.ok(style.path)}
 try{
- component=await retainedOffice(false);f=await fixtureCore();await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1600',AGENTS_COMPANY_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
+ component=await retainedOffice(false);f=await fixtureCore();await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1600',AEXUS_BOT_HEIGHT:'1050'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
 
  await page.locator('.agent-board').waitFor()
  await cli('group','add','Binding Team');await cli('group','add','Governor Team')

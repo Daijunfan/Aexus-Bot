@@ -20,12 +20,18 @@ function historyOf(set) {
   assert(Array.isArray(history.undo) && Array.isArray(history.redo), 'STATE_CORRUPT', 'Study history is corrupt.');
   return { undo: [...history.undo], redo: [...history.redo] };
 }
+function entryBytes(v) {
+  if (v && typeof v === 'object' && typeof v._bytes === 'number') return v._bytes;
+  const n = Buffer.byteLength(JSON.stringify(v));
+  if (v && typeof v === 'object') {
+    Object.defineProperty(v, '_bytes', { value: n, enumerable: false, configurable: true });
+  }
+  return n;
+}
 function trim(history, keep) {
   // Keep the next inverse operation. A large study may retain one step up to
   // 32 MiB, while ordinary histories remain within 8 MiB and 30 steps.
-  // Measure each entry once; repeatedly serializing the whole history made
-  // large edits quadratic in the number of snapshots being discarded.
-  const sizes = { undo: history.undo.map(v => Buffer.byteLength(JSON.stringify(v))), redo: history.redo.map(v => Buffer.byteLength(JSON.stringify(v))) };
+  const sizes = { undo: history.undo.map(entryBytes), redo: history.redo.map(entryBytes) };
   assert(sizes[keep].at(-1) + EMPTY_BYTES <= STEP_BYTES, 'TOO_LARGE', 'This change exceeds the 32 MiB limit for one reversible step. No changes were applied.');
   let bytes = EMPTY_BYTES + [...sizes.undo, ...sizes.redo].reduce((n, size) => n + size, 0);
   const total = () => history.undo.length + history.redo.length;

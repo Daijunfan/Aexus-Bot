@@ -10,20 +10,21 @@
 - 调度执行明确标记为 Mission；原生对话将任务说明与事件引用合并为一个默认折叠的输入详情，展开可查看确切发送内容。普通用户正文仍直接显示，已有原生历史不改写。
 - 事件引用按类型及来源分组，同一来源只出现一次；相同 event/message ID 不重复写入，序号、不同的消息 ID 和原始受限数据保留，完整事件仍存于运行审计。界面折叠本身不减少模型输入；实际节省来自去除自我唤醒和重复字段。每轮合法任务的自定义正文仍完整发送。
 
-## 两个主视图
+## 三个主视图
 
 | 显示名称 | 内容 | 接口示例 |
 | --- | --- | --- |
-| Message | 员工创建与集中工作区、私聊、嵌入式原生工作台、群聊、外部 Worker 和只读资讯频道 | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*`、`bot.*`、`channel.*` |
-| Mission | 内置超级 Notion 工作流笔记本、持续目标、排期、提醒与执行记录 | `notebook.*`、`mission.*`、`plan.*`、`schedule.*` |
+| Library | 统一资料库、超级搜索、Aexus Study 精读与思维导图、SSH 云主机 | `library.*`、`reader.*`、`host.*`、`assets.*` |
+| Bots | 员工创建与集中工作区、私聊、嵌入式原生工作台、群聊、外部 Worker 和只读资讯频道 | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*`、`bot.*`、`channel.*` |
+| Mission | 内置工作流笔记本、持续目标、排期、提醒与执行记录 | `notebook.*`、`mission.*`、`plan.*`、`schedule.*` |
 
-内部兼容标识 `messages/plan`、工具名 `agents_company_*`、既有目录和原生会话 ID 保持稳定。它们不是界面名称，不代表另一个视图。笔记本页面内容与工作流使用 `notebook.*`，任务排期与目标仍使用 `mission.*` / `plan.*` / `schedule.*`。
+内部兼容标识 `messages/plan`、工具名 `aexus_bot_*`、既有目录和原生会话 ID 保持稳定。它们不是界面名称，不代表另一个视图。笔记本页面内容与工作流使用 `notebook.*`，任务排期与目标仍使用 `mission.*` / `plan.*` / `schedule.*`。
 
 ## 回复到哪里
 
 1. 本条来源为嵌入原生工作台、CLI 或普通 Mission 工作：使用原生正文回复，结果留在原生会话。
 2. 本条为 Message 私聊：显式调用 `direct.post` 给用户发消息。
-3. 本条为群聊：需要公开答复时，用本条真实群组/消息 ID 调用 `chat.post` 或 `agents_company_discussion_post`。
+3. 本条为群聊：需要公开答复时，用本条真实群组/消息 ID 调用 `chat.post` 或 `aexus_bot_discussion_post`。
 4. 用户本条明确指定其他目的地时按其要求发送；不要因为历史任务曾私聊就把原生对话发到私聊。
 5. 静默阅读阶段只接收上下文，不能发言、写入或产生互相唤醒。阅读回执由 Core 维护。
 
@@ -37,7 +38,7 @@
 
 视图和来源不授予权限。
 
-工具入口是 `agents_company_documentation` 与 `agents_company_api`。先缩小命令范围，再查询准确 schema；只传 `command/args`，不用伪造身份或凭据。大结果按 `nextCall` 续读已完成操作的输出，不能为取结果再次执行写操作。
+工具入口是 `aexus_bot_documentation` 与 `aexus_bot_api`。先缩小命令范围，再查询准确 schema；只传 `command/args`，不用伪造身份或凭据。大结果按 `nextCall` 续读已完成操作的输出，不能为取结果再次执行写操作。
 
 ## 按需阅读
 

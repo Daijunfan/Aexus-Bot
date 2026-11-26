@@ -28,7 +28,7 @@ try{
  assert.equal(hero.avatar,'fate-gilgamesh-chibi');assert.equal(hero.title,'Unrelated display name')
  const cliHero=await f.call(m,'card','create','--title','CLI character','--character','吉尔伽美什','--avatar-style','可爱版','--profession','Reviewer','--engine','codex','--management-role','employee','--thinking','off');assert.equal(cliHero.avatar,'fate-gilgamesh-chibi');assert.equal(cliHero.role,'Reviewer');assert.equal(cliHero.thinking,false)
  for(const args of [{thinking:'off'},{character:'not-a-real-character',avatarStyle:'chibi'},{avatar:'wrong-id'},{avatar:'fate-saber-anime',character:'英雄王',avatarStyle:'chibi'},{character:'英雄王',avatarStyle:'chibi',profession:'Reviewer',role:'Conflicting description'}]){
-  const title='Rejected '+JSON.stringify(args),before=(await cli('session','list')).sessions.length,r=await request(m,'card.create',{title,group:'A',engine:'codex',...args});assert.equal(r.ok,false);assert.equal((await cli('session','list')).sessions.length,before);assert.ok(!fs.existsSync(path.join(f.env.AGENTS_COMPANY_PROJECTS,'A',title)))
+  const title='Rejected '+JSON.stringify(args),before=(await cli('session','list')).sessions.length,r=await request(m,'card.create',{title,group:'A',engine:'codex',...args});assert.equal(r.ok,false);assert.equal((await cli('session','list')).sessions.length,before);assert.ok(!fs.existsSync(path.join(f.env.AEXUS_BOT_PROJECTS,'A',title)))
  }
  await f.ready(hero.id)
  const before=(await cli('session','list')).sessions.find(c=>c.id===hero.id)
@@ -47,10 +47,10 @@ try{
  const catalogItem=await rpc(e,'avatar.get',{id:'fate-rin-anime'});assert.equal(catalogItem.enabled,true);assert.ok(catalogItem.usageCount>=1)
  assert.equal((await request(m,'avatar.update',{id:catalogItem.id,enabled:false})).ok,false)
  assert.equal((await request(e,'avatar.update',{id:catalogItem.id,enabled:false})).ok,false)
- const identities=JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'))).sessions
+ const identities=JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'sessions.json'))).sessions
  const archived=await rpc(sec,'avatar.update',{id:catalogItem.id,enabled:false,expectedRevision:catalogItem.revision});assert.equal(archived.status,'archived');assert.equal(archived.displayId,'fate-rin-chibi');assert.equal(archived.usageCount,0);assert.equal(archived.inUse,false);assert.ok(archived.assignedCount>=1)
  assert.equal((await request(sec,'avatar.update',{id:catalogItem.id,enabled:true,expectedRevision:catalogItem.revision})).ok,false)
- assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'))).sessions,identities)
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'sessions.json'))).sessions,identities)
  assert.equal((await rpc(e,'avatar.list',{status:'archived'})).some(item=>item.id===catalogItem.id),true)
  assert.equal((await request(m,'card.avatar',{id:hero.id,avatar:catalogItem.id})).ok,false)
  await rpc(sec,'avatar.update',{id:catalogItem.id,enabled:true,expectedRevision:archived.revision})

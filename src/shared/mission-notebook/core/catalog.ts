@@ -251,6 +251,16 @@ const notebookCommands: CommandDefinition[] = [
   },
   { method: 'page.get', description: '读取页面及其全部内容', arguments: [arg('pageId', '页面 ID')] },
   {
+    method: 'page.blocks',
+    description: '批量读取一个或多个页面的正文块数组（只读）',
+    options: { pageId: string('单个页面 ID'), pageIds: list('多个页面 ID 数组') },
+  },
+  {
+    method: 'page.backlinks',
+    description: '读取指定页面或全工作空间的双向反向链接索引（只读）',
+    options: { pageId: string('可选页面 ID；省略时返回全部可见页面的反向链接映射') },
+  },
+  {
     method: 'page.create',
     description: '创建页面',
     mutates: true,
@@ -566,7 +576,7 @@ const notebookCommands: CommandDefinition[] = [
   },
   {
     method: 'formula.evaluate',
-    description: '在记录上下文中计算 Notion 公式',
+    description: '在记录上下文中计算公式',
     arguments: [arg('pageId', '记录 ID')],
     options: { expression: string('公式表达式'), propertyId: string('现有公式属性 ID') },
   },
@@ -1464,6 +1474,7 @@ export const commands: CommandDefinition[] = notebookCommands.filter(
 );
 
 export function notebookMethodReadOnly(method: string): boolean {
+  if (method === 'ui.bootstrap' || method === 'page.blocks' || method === 'page.backlinks') return true;
   const command = commands.find((entry) => entry.method === method);
   return !!command && !command.mutates;
 }

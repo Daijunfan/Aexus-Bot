@@ -8,10 +8,10 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 import {writeNativeProfiles,FIXTURE_SECRET} from './fixtures/native-profiles.mjs'
 const listener=net.createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r))
 const url='http://127.0.0.1:'+port
-const f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_HOST:'127.0.0.1',AGENTS_COMPANY_WEB_PORT:String(port)})
+const f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_HOST:'127.0.0.1',AEXUS_BOT_WEB_PORT:String(port)})
 let checks=0;const pass=(label)=>{checks++;console.log('PASS '+label)},sockets=[]
 async function login(client=randomUUID()){
-  const token=fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim()
+  const token=fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim()
   const res=await fetch(url+'/api/login',{method:'POST',headers:{Origin:url,'content-type':'application/json'},body:JSON.stringify({token})}),reply=await res.json()
   assert.equal(res.status,200,JSON.stringify(reply));assert.ok(reply.data.csrf);assert.ok(!JSON.stringify(reply).includes(token));assert.match(res.headers.get('set-cookie'),/HttpOnly/);assert.match(res.headers.get('set-cookie'),/SameSite=Strict/)
   return {cookie:res.headers.get('set-cookie').split(';')[0],csrf:reply.data.csrf,client}
@@ -84,7 +84,7 @@ try{
   const rejected=await request(a,'engine.configure',{engine:'claude',patch:{apiKey:FIXTURE_SECRET}})
   assert.equal(rejected.body.ok,false);assert.match(rejected.body.error,/native CLI configuration/i)
   writeNativeProfiles(f.env,{engines:['claude']})
-  const settingsFile=path.join(f.env.AGENTS_COMPANY_HOME,'engines/settings.json')
+  const settingsFile=path.join(f.env.AEXUS_BOT_HOME,'engines/settings.json')
   assert.ok(!fs.existsSync(settingsFile)||!fs.readFileSync(settingsFile,'utf8').includes(FIXTURE_SECRET),'native credentials never reach plaintext application settings')
   const engines=await call(a,'engine.list'),native=engines.find(engine=>engine.engine==='claude').configuration
   assert.equal(native.inheritNative,true);assert.equal(native.hasApiKey,true,'credential metadata is read from the isolated CLAUDE_CONFIG_DIR/settings.json')
@@ -120,9 +120,9 @@ try{
   fs.rmSync(path.join(f.control,employee.id+'.hold-user'))
   await f.until(async()=>!(await f.status(employee.id)).busy,'backend work completes without browser')
   pass('logout revokes existing HTTP streams without cancelling the backend task')
-  const tokenCLI=fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim()
+  const tokenCLI=fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim()
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util')
-  const remote=await promisify(execFile)(process.execPath,[path.join(f.root,'bin/agents'),'status','--json'],{env:{...f.env,AGENTS_COMPANY_URL:url,AGENTS_COMPANY_TOKEN:tokenCLI},timeout:15000})
+  const remote=await promisify(execFile)(process.execPath,[path.join(f.root,'bin/agents'),'status','--json'],{env:{...f.env,AEXUS_BOT_URL:url,AEXUS_BOT_TOKEN:tokenCLI},timeout:15000})
   assert.equal(JSON.parse(remote.stdout).ok,true);pass('remote CLI uses the same authenticated HTTP Core')
   console.log(`WEB SERVER: ${checks} checks passed; no external model or user-state mutation`)
 }finally{for(const ws of sockets)ws.terminate();await f.close()}

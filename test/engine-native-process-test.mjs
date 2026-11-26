@@ -12,7 +12,7 @@ if(!binaries.cline||!binaries.pi){console.log('SKIP set AGENTS_TEST_CLINE_BIN an
 const root=path.resolve(import.meta.dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-native-process-')),before={...process.env},requests=[],events=[],clients=[]
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600})}
 const home=path.join(temp,'home');fs.mkdirSync(home);fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
-Object.assign(process.env,{HOME:home,USERPROFILE:home,AGENTS_COMPANY_HOME:path.join(temp,'state'),CLINE_BIN:binaries.cline,PI_BIN:binaries.pi,CLINE_DATA_DIR:path.join(home,'.cline/data'),PI_CODING_AGENT_DIR:path.join(home,'.pi/agent')})
+Object.assign(process.env,{HOME:home,USERPROFILE:home,AEXUS_BOT_HOME:path.join(temp,'state'),CLINE_BIN:binaries.cline,PI_BIN:binaries.pi,CLINE_DATA_DIR:path.join(home,'.cline/data'),PI_CODING_AGENT_DIR:path.join(home,'.pi/agent')})
 const gateway=http.createServer(async(req,res)=>{
  let raw='';for await(const part of req)raw+=part
  const body=JSON.parse(raw);requests.push({model:body.model,path:req.url,clineKey:req.headers.authorization==='Bearer NATIVE_CLINE_KEY',piKey:req.headers.authorization==='Bearer NATIVE_PI_KEY'})

@@ -10,9 +10,9 @@ try{
  const employee=await f.create('Draft owner','Studio'),conversation='employee:'+employee.id,key='work:'+conversation
  for(const row of await call('session.status'))if(row.sessionId)await call('session.close',{id:row.sessionId})
  const before=await call('session.transcript',{id:employee.id})
- await f.stop();const legacy={version:1,revision:4,conversations:{},messages:{},drafts:{[conversation]:{text:'Legacy work attempt',sourceView:'company',clientMessageId:'legacy-work',files:['old.txt'],updatedAt:123}}};fs.writeFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'messenger.json'),JSON.stringify(legacy));await f.start()
+ await f.stop();const legacy={version:1,revision:4,conversations:{},messages:{},drafts:{[conversation]:{text:'Legacy work attempt',sourceView:'company',clientMessageId:'legacy-work',files:['old.txt'],updatedAt:123}}};fs.writeFileSync(path.join(f.env.AEXUS_BOT_HOME,'messenger.json'),JSON.stringify(legacy));await f.start()
  const migrated=await call('messenger.state');assert.equal(migrated.drafts[conversation],undefined);assert.deepEqual(migrated.drafts[key],legacy.drafts[conversation]);assert.equal(migrated.draftScopes,1);assert.equal(migrated.revision,5)
- assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'messenger.json.previous'),'utf8')),legacy,'the legacy draft remains recoverable in the atomic backup')
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'messenger.json.previous'),'utf8')),legacy,'the legacy draft remains recoverable in the atomic backup')
  await f.cli('messenger','draft',conversation,'--data',JSON.stringify({text:'Private conversation',clientMessageId:'private-a'}))
  await f.cli('messenger','draft',conversation,'--scope','work','--data',JSON.stringify({text:'Work plan\n工作草稿',files:['.agents-attachments/design.md'],sourceView:'company',clientMessageId:'work-a'}))
  let state=await call('messenger.state')

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PluginGrant, PluginResource, PluginRights } from '../../../shared/plugin-access';
 import { api } from '../api';
@@ -14,9 +14,10 @@ type AccessPayload = {
   grants: PluginGrant[];
   employees: AccessEmployee[];
 };
+type RightKey = 'read' | 'write' | 'create';
 
-const RIGHTS: ReadonlyArray<'read' | 'write' | 'create'> = ['read', 'write', 'create'];
-const RIGHT_LABELS: Record<'read' | 'write' | 'create', string> = {
+const RIGHTS: ReadonlyArray<RightKey> = ['read', 'write', 'create'];
+const RIGHT_LABELS: Record<RightKey, string> = {
   read: 'Read access',
   write: 'Modify access',
   create: 'Create access',
@@ -28,6 +29,37 @@ const KIND_LABELS: Record<string, string> = {
   study: 'Study Set',
   host: 'Cloud Host',
 };
+
+const EMPTY_RIGHTS: PluginRights = { read: false, write: false, create: false };
+
+const TriCheckbox = memo(function TriCheckbox({
+  ariaLabel,
+  checked,
+  indeterminate,
+  disabled,
+  onChange,
+}: {
+  ariaLabel: string;
+  checked: boolean;
+  indeterminate: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={inputRef}
+      type="checkbox"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  );
+});
 
 export function LibraryAccessDialog({
   target,
@@ -51,107 +83,228 @@ export function LibraryAccessDialog({
   const [edits, setEdits] = useState<Record<string, Partial<PluginRights>>>({});
   const [filter, setFilter] = useState('');
   const [personFilter, setPersonFilter] = useState('');
+  const deferredFilter = useDeferredValue(filter);
+  const deferredPersonFilter = useDeferredValue(personFilter);
   const [limit, setLimit] = useState(250);
-  const [busy, setBusy] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const busy = loading || saving;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const loadSeqRef = useRef(0);
+  const aliveRef = useRef(true);
 
   const resourceCmd = target === 'reader' ? 'reader.resources' : 'host.resources';
   const accessCmd = target === 'reader' ? 'reader.access' : 'host.access';
-  const scopeArgs = target === 'reader' && workspace ? { workspace } : {};
 
-  const load = async () => {
-    setBusy(true);
+  const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const scopeArgs = target === 'reader' && workspace ? { workspace } : {};
+    setLoading(true);
     setError('');
     try {
       const [catalog, current] = await Promise.all([
         api.call<{ resources: ResourceItem[] }>(resourceCmd, scopeArgs),
         api.call<AccessPayload>(accessCmd, scopeArgs),
       ]);
+      if (!aliveRef.current || seq !== loadSeqRef.current) return;
       const list = catalog.resources ?? [];
+      const idSet = new Set(list.map((r) => r.id));
       setResources(list);
       setAccess(current);
       setEdits({});
       setSelected((old) => {
-        if (old.length) return old.filter((id) => list.some((r) => r.id === id));
-        if (initialResourceIds?.length) return initialResourceIds.filter((id) => list.some((r) => r.id === id));
+        if (old.length) return old.filter((id) => idSet.has(id));
+        if (initialResourceIds?.length) return initialResourceIds.filter((id) => idSet.has(id));
         const active = list.filter((r) => r.active).map((r) => r.id);
         return active.length ? active : list.slice(0, 1).map((r) => r.id);
       });
     } catch (cause) {
+      if (!aliveRef.current || seq !== loadSeqRef.current) return;
       setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current && seq === loadSeqRef.current) setLoading(false);
     }
-  };
+  }, [accessCmd, initialResourceIds, resourceCmd, target, workspace]);
 
   useEffect(() => {
+    aliveRef.current = true;
     void load();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && !busy) {
+      if (event.key === 'Escape' && !event.isComposing && !savingRef.current) {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [target, workspace]);
+    return () => {
+      aliveRef.current = false;
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [load]);
 
-  const currentRights = (employeeId: string, resourceId: string): PluginRights => {
-    const res = resources.find((r) => r.id === resourceId);
-    return (
-      access?.grants.find((g) => g.employeeId === employeeId && g.resourceId === resourceId) ??
-      access?.grants.find((g) => g.employeeId === employeeId && g.resourceId === res?.inheritFrom) ?? {
-        read: false,
-        write: false,
-        create: false,
+  // O(1) lookup indices so large Cloud Host / Study Reader catalogs + large teams stay instant.
+  const resourceById = useMemo(() => {
+    const map = new Map<string, ResourceItem>();
+    for (const r of resources) map.set(r.id, r);
+    return map;
+  }, [resources]);
+
+  const grantByKey = useMemo(() => {
+    const map = new Map<string, PluginGrant>();
+    for (const g of access?.grants ?? []) {
+      map.set(`${g.employeeId}\0${g.resourceId}`, g);
+    }
+    return map;
+  }, [access?.grants]);
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  const currentRights = useCallback(
+    (employeeId: string, resourceId: string): PluginRights => {
+      const direct = grantByKey.get(`${employeeId}\0${resourceId}`);
+      if (direct) return direct;
+      const inheritFrom = resourceById.get(resourceId)?.inheritFrom;
+      if (inheritFrom) {
+        const inherited = grantByKey.get(`${employeeId}\0${inheritFrom}`);
+        if (inherited) return inherited;
       }
+      return EMPTY_RIGHTS;
+    },
+    [grantByKey, resourceById],
+  );
+
+  const supportedRights = useMemo<Record<RightKey, boolean>>(() => {
+    if (!selected.length) return { read: false, write: false, create: false };
+    let read = false;
+    let write = false;
+    let create = false;
+    for (const id of selected) {
+      const caps = resourceById.get(id)?.capabilities ?? RIGHTS;
+      if (!read && caps.includes('read')) read = true;
+      if (!write && caps.includes('write')) write = true;
+      if (!create && caps.includes('create')) create = true;
+      if (read && write && create) break;
+    }
+    return { read, write, create };
+  }, [resourceById, selected]);
+
+  const filteredResources = useMemo(() => {
+    const q = deferredFilter.trim().toLowerCase();
+    if (!q) return resources;
+    return resources.filter(
+      (r) => r.title.toLowerCase().includes(q) || r.id.toLowerCase().includes(q),
     );
-  };
+  }, [resources, deferredFilter]);
 
-  const supported = (right: 'read' | 'write' | 'create') =>
-    selected.length > 0 &&
-    selected.every((id) => (resources.find((r) => r.id === id)?.capabilities ?? RIGHTS).includes(right));
+  const filteredEmployees = useMemo(() => {
+    const employees = access?.employees ?? [];
+    const q = deferredPersonFilter.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((emp) => `${emp.title} ${emp.team}`.toLowerCase().includes(q));
+  }, [access?.employees, deferredPersonFilter]);
 
-  const valuesFor = (employeeId: string, right: 'read' | 'write' | 'create') =>
-    selected.map((id) => edits[employeeId]?.[right] ?? currentRights(employeeId, id)[right]);
+  // Precompute per-employee checkbox states in O(E * S) using O(1) Map lookups.
+  const employeeRightStates = useMemo(() => {
+    const result = new Map<
+      string,
+      Record<RightKey, { checked: boolean; mixed: boolean }>
+    >();
+    const hasSelection = selected.length > 0;
+    const capableIdsByRight: Record<RightKey, string[]> = {
+      read: [],
+      write: [],
+      create: [],
+    };
+    for (const resId of selected) {
+      const caps = resourceById.get(resId)?.capabilities ?? RIGHTS;
+      if (caps.includes('read')) capableIdsByRight.read.push(resId);
+      if (caps.includes('write')) capableIdsByRight.write.push(resId);
+      if (caps.includes('create')) capableIdsByRight.create.push(resId);
+    }
+    for (const emp of filteredEmployees) {
+      if (emp.role === 'secretary') {
+        result.set(emp.id, {
+          read: { checked: true, mixed: false },
+          write: { checked: true, mixed: false },
+          create: { checked: true, mixed: false },
+        });
+        continue;
+      }
+      const empEdit = edits[emp.id];
+      const entry = {
+        read: { checked: false, mixed: false },
+        write: { checked: false, mixed: false },
+        create: { checked: false, mixed: false },
+      };
+      if (hasSelection) {
+        for (const right of RIGHTS) {
+          const capableIds = capableIdsByRight[right];
+          if (!capableIds.length) continue;
+          const override = empEdit?.[right];
+          if (override !== undefined) {
+            entry[right] = { checked: Boolean(override), mixed: false };
+            continue;
+          }
+          let trueCount = 0;
+          for (const resId of capableIds) {
+            if (currentRights(emp.id, resId)[right]) trueCount += 1;
+          }
+          entry[right] = {
+            checked: trueCount === capableIds.length,
+            mixed: trueCount > 0 && trueCount < capableIds.length,
+          };
+        }
+      }
+      result.set(emp.id, entry);
+    }
+    return result;
+  }, [currentRights, edits, filteredEmployees, resourceById, selected]);
 
-  const filteredResources = useMemo(
-    () =>
-      resources.filter(
-        (r) =>
-          !filter.trim() ||
-          r.title.toLowerCase().includes(filter.trim().toLowerCase()) ||
-          r.id.toLowerCase().includes(filter.trim().toLowerCase()),
-      ),
-    [resources, filter],
-  );
-
-  const filteredEmployees = useMemo(
-    () =>
-      (access?.employees ?? []).filter(
-        (emp) =>
-          !personFilter.trim() ||
-          `${emp.title} ${emp.team}`.toLowerCase().includes(personFilter.trim().toLowerCase()),
-      ),
-    [access?.employees, personFilter],
-  );
+  const toggleEmployeeRight = useCallback((employeeId: string, right: RightKey, checked: boolean) => {
+    setEdits((old) => ({
+      ...old,
+      [employeeId]: {
+        ...old[employeeId],
+        [right]: checked,
+        ...(checked && (right === 'write' || right === 'create') ? { read: true } : {}),
+        ...(!checked && right === 'read' ? { write: false, create: false } : {}),
+      },
+    }));
+  }, []);
 
   const save = async () => {
     if (!access || busy) return;
-    setBusy(true);
+    const scopeArgs = target === 'reader' && workspace ? { workspace } : {};
+    setSaving(true);
     setError('');
     try {
-      const updates = selected.flatMap((resourceId) =>
-        access.employees
+      const updates = selected.flatMap((resourceId) => {
+        const caps = resourceById.get(resourceId)?.capabilities ?? RIGHTS;
+        return access.employees
           .filter((p) => p.role !== 'secretary' && Object.keys(edits[p.id] ?? {}).length > 0)
-          .map((p) => ({
-            employeeId: p.id,
-            resourceId,
-            ...currentRights(p.id, resourceId),
-            ...edits[p.id],
-          })),
-      );
+          .map((p) => {
+            const base = currentRights(p.id, resourceId);
+            const patch = edits[p.id] ?? {};
+            const write = caps.includes('write') ? Boolean(patch.write ?? base.write) : false;
+            const create = caps.includes('create') ? Boolean(patch.create ?? base.create) : false;
+            const read = caps.includes('read')
+              ? Boolean((patch.read ?? base.read) || write || create)
+              : false;
+            return {
+              employeeId: p.id,
+              resourceId,
+              read,
+              write,
+              create,
+            };
+          });
+      });
       await api.call(accessCmd, {
         ...scopeArgs,
         updates,
@@ -160,26 +313,32 @@ export function LibraryAccessDialog({
       onSaved?.();
       onClose();
     } catch (cause) {
-      setError((cause as Error).message);
+      if (aliveRef.current) setError((cause as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setSaving(false);
     }
   };
 
-  const titleText = uiText(target === 'reader' ? 'Study Reader' : 'Cloud Hosts');
+  const titleText = uiText(target === 'reader' ? 'Aexus Study' : 'Cloud Hosts');
   const subtitleText = uiText(
     target === 'reader'
-      ? 'Manage per-employee access for Study Reader'
+      ? 'Manage per-employee access for Aexus Study'
       : 'Manage per-employee access for Cloud Hosts',
   );
 
   return createPortal(
-    <div className="library-modal-backdrop" role="presentation">
+    <div
+      className="library-modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
       <section
         role="dialog"
         aria-modal="true"
         aria-label={uiText('Authorized people')}
-        className="library-access-dialog"
+        className="library-modal-card library-access-dialog"
       >
         <header className="library-access-header">
           <div>
@@ -191,7 +350,7 @@ export function LibraryAccessDialog({
             type="button"
             className="library-icon-btn"
             aria-label={uiText('Close authorization')}
-            disabled={busy}
+            disabled={saving}
             onClick={onClose}
           >
             <Icon name="close" />
@@ -209,7 +368,9 @@ export function LibraryAccessDialog({
                   type="button"
                   disabled={busy || !filteredResources.length}
                   onClick={() => {
-                    setSelected(filteredResources.slice(0, limit).map((r) => r.id));
+                    const nonRoot = filteredResources.filter((r) => r.kind !== 'root');
+                    const pool = nonRoot.length ? nonRoot : filteredResources;
+                    setSelected(pool.slice(0, limit).map((r) => r.id));
                     setEdits({});
                   }}
                 >
@@ -236,7 +397,7 @@ export function LibraryAccessDialog({
             />
             <div className="library-access-list">
               {filteredResources.slice(0, limit).map((resource) => {
-                const isSelected = selected.includes(resource.id);
+                const isSelected = selectedSet.has(resource.id);
                 return (
                   <label key={resource.id} className={isSelected ? 'is-selected' : ''}>
                     <input
@@ -253,7 +414,7 @@ export function LibraryAccessDialog({
                       }}
                     />
                     <span>
-                      <strong>{resource.title}</strong>
+                      <strong title={resource.title}>{resource.title}</strong>
                       <small>{uiText(KIND_LABELS[resource.kind] ?? resource.kind)}</small>
                     </span>
                   </label>
@@ -268,7 +429,7 @@ export function LibraryAccessDialog({
                   {uiText('Load more')}
                 </button>
               )}
-              {!filteredResources.length && !busy && (
+              {!filteredResources.length && !loading && (
                 <p className="library-empty-note">{uiText('No results found')}</p>
               )}
             </div>
@@ -292,48 +453,36 @@ export function LibraryAccessDialog({
                   <span key={right}>{uiText(RIGHT_LABELS[right])}</span>
                 ))}
               </div>
-              {filteredEmployees.map((emp) => (
-                <div key={emp.id} className="library-access-matrix-row">
-                  <span>
-                    <strong>{emp.title}</strong>
-                    <small>
-                      {emp.role === 'secretary'
-                        ? uiText('Secretary · Full access')
-                        : emp.team || uiText('Employee')}
-                    </small>
-                  </span>
-                  {RIGHTS.map((right) => {
-                    const vals = valuesFor(emp.id, right);
-                    const automatic = emp.role === 'secretary';
-                    const mixed = !automatic && vals.some(Boolean) && !vals.every(Boolean);
-                    return (
-                      <input
-                        key={right}
-                        type="checkbox"
-                        aria-label={`${emp.title} ${uiText(RIGHT_LABELS[right])}`}
-                        disabled={busy || automatic || !supported(right)}
-                        checked={automatic || (vals.length > 0 && vals.every(Boolean))}
-                        ref={(el) => {
-                          if (el) el.indeterminate = mixed;
-                        }}
-                        onChange={(event) => {
-                          const checked = event.target.checked;
-                          setEdits((old) => ({
-                            ...old,
-                            [emp.id]: {
-                              ...old[emp.id],
-                              [right]: checked,
-                              ...(checked && (right === 'write' || right === 'create') ? { read: true } : {}),
-                              ...(!checked && right === 'read' ? { write: false, create: false } : {}),
-                            },
-                          }));
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-              {!filteredEmployees.length && !busy && (
+              {filteredEmployees.map((emp) => {
+                const automatic = emp.role === 'secretary';
+                const rowState = employeeRightStates.get(emp.id);
+                return (
+                  <div key={emp.id} className="library-access-matrix-row">
+                    <span>
+                      <strong title={emp.title}>{emp.title}</strong>
+                      <small>
+                        {automatic
+                          ? uiText('Secretary · Full access')
+                          : emp.team || uiText('Employee')}
+                      </small>
+                    </span>
+                    {RIGHTS.map((right) => {
+                      const cell = rowState?.[right] ?? { checked: false, mixed: false };
+                      return (
+                        <TriCheckbox
+                          key={right}
+                          ariaLabel={`${emp.title} ${uiText(RIGHT_LABELS[right])}`}
+                          disabled={busy || automatic || !supportedRights[right]}
+                          checked={automatic || cell.checked}
+                          indeterminate={!automatic && cell.mixed}
+                          onChange={(checked) => toggleEmployeeRight(emp.id, right, checked)}
+                        />
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {!filteredEmployees.length && !loading && (
                 <p className="library-empty-note">{uiText('Add an employee in Message to assign access.')}</p>
               )}
             </div>
@@ -356,7 +505,7 @@ export function LibraryAccessDialog({
         )}
 
         <footer className="library-access-footer">
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>
+          <button type="button" className="btn" disabled={saving} onClick={onClose}>
             {uiText('Cancel')}
           </button>
           <button
@@ -365,7 +514,7 @@ export function LibraryAccessDialog({
             disabled={busy || !selected.length || !Object.keys(edits).length}
             onClick={() => void save()}
           >
-            {uiText(busy ? 'Saving authorization…' : 'Save access')}
+            {uiText(saving ? 'Saving authorization…' : 'Save access')}
           </button>
         </footer>
       </section>

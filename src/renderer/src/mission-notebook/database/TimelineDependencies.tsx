@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type RefObject } from 'react';
 import { useWorkspace } from '../store';
 import { MenuItem, Popover } from '../ui';
 import type { Page } from '../../../../shared/mission-notebook/types';
+import { mt, useI18n } from '../i18nCatalog';
 
 type Connection = { from: string; x: number; y: number } | null;
 export type TimelineBarPosition = { left: number; right: number; y: number };
@@ -21,7 +22,8 @@ export function TimelineDependencies({
   positions?: Map<string, TimelineBarPosition>;
   readOnly?: boolean;
 }) {
-  const { command, notify } = useWorkspace();
+  const { language } = useI18n();
+  const { runCommand, notify } = useWorkspace();
   const marker = useId().replaceAll(':', '');
   const [edges, setEdges] = useState<Edge[]>([]);
   const [drawing, setDrawing] = useState('');
@@ -42,7 +44,7 @@ export function TimelineDependencies({
           }] as const;
         }),
       );
-      const titles = new Map(rows.map((row) => [row.id, row.title || '无标题']));
+      const titles = new Map(rows.map((row) => [row.id, row.title || mt('Untitled', '无标题')]));
       const next: Edge[] = [];
       for (const row of rows)
         for (const from of row.blockedBy || []) {
@@ -56,7 +58,7 @@ export function TimelineDependencies({
           next.push({
             from,
             to: row.id,
-            title: `${titles.get(from) || '无标题'} → ${row.title || '无标题'}`,
+            title: `${titles.get(from) || mt('Untitled', '无标题')} → ${row.title || mt('Untitled', '无标题')}`,
             overlap: x1 >= x2,
             path: `M${x1} ${y1} H${x1 + 12} V${(y1 + y2) / 2} H${x2 - 12} V${y2} H${x2 - 3}`,
           });
@@ -74,17 +76,17 @@ export function TimelineDependencies({
     const observer = new ResizeObserver(measure);
     if (container.current) observer.observe(container.current);
     return () => observer.disconnect();
-  }, [container, rows, refresh, connection, positions]);
-  const remove = (edge: Edge) => {
+  }, [container, rows, refresh, connection, positions, language]);
+  const remove = async (edge: Edge) => {
     if (readOnly) return;
     try {
-      command('dependency.remove', { pageId: edge.to, predecessorId: edge.from });
+      await runCommand('dependency.remove', { pageId: edge.to, predecessorId: edge.from });
     } catch (error) {
       notify(String(error));
     }
   };
   return (
-    <svg className="timeline-dependencies" width={size.width} height={size.height} aria-label="任务依赖关系">
+    <svg className="timeline-dependencies" width={size.width} height={size.height} aria-label={mt('Task dependencies', '任务依赖关系')}>
       <defs>
         <marker id={marker} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
           <path d="M0 0 L7 3.5 L0 7Z" fill="context-stroke" />
@@ -99,7 +101,7 @@ export function TimelineDependencies({
           role="button"
           tabIndex={readOnly ? -1 : 0}
           aria-disabled={readOnly}
-          aria-label={`移除依赖 ${edge.title}`}
+          aria-label={mt(`Remove dependency ${edge.title}`, `移除依赖 ${edge.title}`)}
           onClick={() => remove(edge)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ' || event.key === 'Delete' || event.key === 'Backspace') {
@@ -108,7 +110,7 @@ export function TimelineDependencies({
             }
           }}
         >
-          <title>{edge.title} · 点击移除依赖</title>
+          <title>{mt(`${edge.title} · Click to remove the dependency`, `${edge.title} · 点击移除依赖`)}</title>
         </path>
       ))}
       {drawing && <path className="dependency-drawing" d={drawing} markerEnd={`url(#${marker})`} />}
@@ -124,13 +126,14 @@ export function DependencyHandle({
   rows: Page[];
   onConnection: (connection: Connection) => void;
 }) {
-  const { command, notify } = useWorkspace();
+  useI18n();
+  const { runCommand, notify } = useWorkspace();
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
   const [moved, setMoved] = useState(false);
-  const add = (id: string) => {
+  const add = async (id: string) => {
     try {
-      command('dependency.add', { pageId: id, predecessorId: row.id });
+      await runCommand('dependency.add', { pageId: id, predecessorId: row.id });
       setPicker(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
@@ -140,7 +143,7 @@ export function DependencyHandle({
     <>
       <button
         className="dependency-handle"
-        aria-label={`从 ${row.title || '无标题'} 创建依赖`}
+        aria-label={mt(`Create a dependency from ${row.title || 'Untitled'}`, `从 ${row.title || '无标题'} 创建依赖`)}
         disabled={row.locked}
         onPointerDown={(event) => {
           event.preventDefault();
@@ -201,12 +204,12 @@ export function DependencyHandle({
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="picker-heading">选择后续任务</div>
+            <div className="picker-heading">{mt('Choose the next task', '选择后续任务')}</div>
             {rows
               .filter((target) => target.id !== row.id && !target.locked)
               .map((target) => (
                 <MenuItem key={target.id} onClick={() => add(target.id)}>
-                  {target.title || '无标题'}
+                  {target.title || mt('Untitled', '无标题')}
                 </MenuItem>
               ))}
           </div>

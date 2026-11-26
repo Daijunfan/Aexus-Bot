@@ -4,6 +4,32 @@ import { materializeBlocks } from '../content/references.ts';
 import { flattenBlocks } from './blocks.ts';
 import { CommandError } from './errors.ts';
 
+const pureBlockTextCache = new WeakMap<Page['blocks'], { hasSynced: boolean; lowerText: string }>();
+
+function cachedBlocksSearchText(page: Page, pages: Page[]): string {
+  let cached = pureBlockTextCache.get(page.blocks);
+  if (!cached) {
+    let hasSynced = false;
+    const checkSynced = (items: Page['blocks']) => {
+      for (const b of items) {
+        if (b.type === 'syncedBlock') {
+          hasSynced = true;
+          return;
+        }
+        if (b.children?.length) checkSynced(b.children);
+        if (hasSynced) return;
+      }
+    };
+    checkSynced(page.blocks);
+    cached = {
+      hasSynced,
+      lowerText: hasSynced ? '' : plainText(page.blocks).toLocaleLowerCase(),
+    };
+    pureBlockTextCache.set(page.blocks, cached);
+  }
+  return cached.hasSynced ? plainText(materializeBlocks(page.blocks, { pages })).toLocaleLowerCase() : cached.lowerText;
+}
+
 export const searchSorts = ['relevance', 'edited-desc', 'edited-asc', 'created-desc', 'created-asc'] as const;
 export type SearchOptions = {
   titleOnly?: boolean;
@@ -58,8 +84,11 @@ export function searchPages(pages: Page[], query: string, options: SearchOptions
       if (!words.length || titleMatches(page)) return true;
       if (options.titleOnly) return false;
       const columns = byId.get(page.parentId || '')?.database?.columns || [];
+      const bodyLower = cachedBlocksSearchText(page, pages);
+      if (words.every((word) => (`${page.title.toLocaleLowerCase()} ${bodyLower}`).includes(word))) return true;
+      if (!columns.length && !Object.keys(page.values).length) return false;
       const text =
-        `${page.title} ${plainText(materializeBlocks(page.blocks, { pages }))} ${Object.values(page.values).join(' ')} ${columns.map((column) => readProperty(page, column, pages)).join(' ')}`.toLocaleLowerCase();
+        `${page.title.toLocaleLowerCase()} ${bodyLower} ${Object.values(page.values).join(' ').toLocaleLowerCase()} ${columns.map((column) => readProperty(page, column, pages)).join(' ').toLocaleLowerCase()}`;
       return words.every((word) => text.includes(word));
     })
     .sort((a, b) => {

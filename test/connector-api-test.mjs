@@ -12,11 +12,11 @@ try{
  assert.equal((await raw(mToken,'connector','set','--manager',g.id,'--employee',other.id,'--target','top')).ok,false)
  assert.equal((await raw(mToken,'connector','set','--manager',m.id,'--employee',other.id,'--target','top')).ok,false)
  assert.equal((await raw(gToken,'connector','set','--manager',e.id,'--employee',m.id,'--target','top')).ok,false)
- const stateBefore=JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')))
+ const stateBefore=JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'sessions.json')))
  await call(mToken,'connector','set',...args,'--source','bottom','--source-offset','0.3','--target','top','--target-offset','0.6')
  let setting=await cli('connector','get',...args);assert.deepEqual(setting.source,{side:'bottom',offset:.3});assert.deepEqual(setting.target,{side:'top',offset:.6})
  await call(mToken,'connector','set',...args,'--source','left','--source-offset','.4');assert.deepEqual((await cli('connector','get',...args)).target,setting.target,'partial update preserves other endpoint');await call(mToken,'connector','set',...args,'--source','bottom','--source-offset','.3');
- const after=JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')));assert.deepEqual(after.access.relations,stateBefore.access.relations,'settings do not create relationships');assert.deepEqual(after.rooms,stateBefore.rooms,'no auto reflow')
+ const after=JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'sessions.json')));assert.deepEqual(after.access.relations,stateBefore.access.relations,'settings do not create relationships');assert.deepEqual(after.rooms,stateBefore.rooms,'no auto reflow')
  for(const invalid of [{side:'diagonal'},{side:'top',offset:1.1},{side:'top',offset:'0.5'}])assert.equal((await request(mToken,'connector.set',{manager:m.id,employee:e.id,target:invalid})).ok,false)
  assert.equal((await raw(null,'connector','set',...args,'--target-offset','.5')).ok,false)
  await cli('room','bounds','A','--width','1000','--height','1100');await cli('card','place',m.id,'--x','390','--y','230','--snap','off');await cli('card','place',e.id,'--x','100','--y','650','--snap','off')
@@ -32,6 +32,6 @@ try{
  assert.equal((await call(mToken,'api','list')).some(c=>c.name==='connector.set'),true)
  assert.equal((await call(eToken,'api','list')).some(c=>c.name==='connector.set'),false)
  await call(mToken,'connector','reset',...args);assert.deepEqual((await cli('connector','get',...args)).source,{side:'auto'})
- await cli('card','remove',e.id);const cleaned=JSON.parse(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')));assert.ok(Object.values(cleaned.connectorAnchors).every(c=>c.employeeId!==e.id))
+ await cli('card','remove',e.id);const cleaned=JSON.parse(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'sessions.json')));assert.ok(Object.values(cleaned.connectorAnchors).every(c=>c.employeeId!==e.id))
  console.log('PASS real CLI / raw Socket: anchor persistence, partial updates, validation, scoped authorization, no implicit relation or reflow, restart and deletion cleanup')
 }finally{await f.close()}

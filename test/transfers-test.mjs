@@ -9,8 +9,8 @@ import {directoryName} from '../src/shared/directory-names.ts'
 const run=promisify(execFile),root=path.resolve(import.meta.dirname,'..'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-transfers-')))
 const dirs=Object.fromEntries(['home','shared','local','cloud','outside','bin'].map(n=>[n,path.join(temp,n)]));for(const d of Object.values(dirs))fs.mkdirSync(d)
 fs.writeFileSync(path.join(dirs.bin,'ssh'),`#!/usr/bin/env python3\nimport os,sys\nif 'offline' in sys.argv:sys.stderr.write('fixture disconnected');sys.exit(255)\nos.execv('/bin/sh',['sh','-c',sys.argv[-1]])\n`,{mode:0o755})
-const env={...process.env,AGENTS_COMPANY_HOME:dirs.home,AGENTS_COMPANY_SHARED_DIR:dirs.shared,AGENTS_COMPANY_PROJECTS:path.join(temp,'projects'),AGENTS_COMPANY_BUILTIN_PLUGINS:path.join(root,'build/plugins'),AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel'),PATH:dirs.bin+':'+process.env.PATH}
-const proc=spawn(process.execPath,process.env.AGENTS_COMPANY_TEST_CORE_ENTRY?[process.env.AGENTS_COMPANY_TEST_CORE_ENTRY]:[path.join(root,'bin/agents'),'serve'],{env,stdio:['ignore','ignore','pipe']});let stderr='';proc.stderr.on('data',x=>stderr+=x)
+const env={...process.env,AEXUS_BOT_HOME:dirs.home,AEXUS_BOT_SHARED_DIR:dirs.shared,AEXUS_BOT_PROJECTS:path.join(temp,'projects'),AEXUS_BOT_BUILTIN_PLUGINS:path.join(root,'build/plugins'),AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel'),PATH:dirs.bin+':'+process.env.PATH}
+const proc=spawn(process.execPath,process.env.AEXUS_BOT_TEST_CORE_ENTRY?[process.env.AEXUS_BOT_TEST_CORE_ENTRY]:[path.join(root,'bin/agents'),'serve'],{env,stdio:['ignore','ignore','pipe']});let stderr='';proc.stderr.on('data',x=>stderr+=x)
 const done=new Promise(r=>proc.once('exit',r))
 const cli=async(...args)=>{const r=JSON.parse((await run(process.execPath,[path.join(root,'bin/agents'),...args,'--json'],{env,timeout:60000})).stdout);assert.ok(r.ok,r.error);return r.data}
 const until=async f=>{for(let i=0;i<300;i++){const v=await f();if(v)return v;await new Promise(r=>setTimeout(r,30))}throw Error('Timed out: '+stderr)}
@@ -39,9 +39,9 @@ try{
  const readOnly=path.join(dirs.local,'read-only.bin');fs.writeFileSync(readOnly,crypto.randomBytes(700000),{mode:0o444})
  j=await finish((await start({local:true,path:readOnly},{team:'Cloud',path:'.'})).id)
  ok(j.state==='completed'&&hash(readOnly)===hash(path.join(dirs.cloud,'read-only.bin'))&&(fs.statSync(path.join(dirs.cloud,'read-only.bin')).mode&0o777)===0o444,'read-only multi-chunk files copy successfully and restore source mode at completion')
- const folder=path.join(dirs.local,'Folder');fs.mkdirSync(path.join(folder,'子目录'),{recursive:true});fs.writeFileSync(path.join(folder,'子目录','空文件'),'');fs.writeFileSync(path.join(folder,'script.sh'),'#!/bin/sh\n',{mode:0o755});fs.mkdirSync(path.join(folder,'.agents-company'));fs.writeFileSync(path.join(folder,'.agents-company','private'),'managed')
+ const folder=path.join(dirs.local,'Folder');fs.mkdirSync(path.join(folder,'子目录'),{recursive:true});fs.writeFileSync(path.join(folder,'子目录','空文件'),'');fs.writeFileSync(path.join(folder,'script.sh'),'#!/bin/sh\n',{mode:0o755});fs.mkdirSync(path.join(folder,'.aexus-bot'));fs.writeFileSync(path.join(folder,'.aexus-bot','private'),'managed')
  j=await finish((await start({local:true,path:folder},{team:'Cloud',path:'.'})).id)
- ok(j.state==='completed'&&fs.existsSync(path.join(dirs.cloud,'Folder',directoryName('子目录'),'空文件'))&&!fs.existsSync(path.join(dirs.cloud,'Folder/.agents-company'))&&(fs.statSync(path.join(dirs.cloud,'Folder/script.sh')).mode&0o111)!==0,'directory copy preserves empty files and executable bit; host metadata stays out')
+ ok(j.state==='completed'&&fs.existsSync(path.join(dirs.cloud,'Folder',directoryName('子目录'),'空文件'))&&!fs.existsSync(path.join(dirs.cloud,'Folder/.aexus-bot'))&&(fs.statSync(path.join(dirs.cloud,'Folder/script.sh')).mode&0o111)!==0,'directory copy preserves empty files and executable bit; host metadata stays out')
  j=await finish((await start({local:true,path:file},{shared:true,path:'inbox'})).id)
  ok(j.state==='failed'&&hash(file)===hash(path.join(dirs.shared,'inbox/二进制 data.bin')),'duplicate destination fails without overwriting either file')
  const removed=await cli('workspace','trash','inbox/二进制 data.bin','--shared')

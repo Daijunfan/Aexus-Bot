@@ -1,5 +1,6 @@
 import { booleanSchema, nonemptySchema, objectSchema, textSchema } from './api-schema.ts';
 import type { CliSpec } from './cli-contract';
+import { NOTEBOOK_AGENT_COMMANDS } from './notebook-agent.ts';
 
 type NotebookCommandDef = {
   name: string;
@@ -14,7 +15,7 @@ export const NOTEBOOK_COMMANDS: NotebookCommandDef[] = [
   {
     name: 'notebook.status',
     args: '',
-    summary: 'Read the Mission Super-Notion Notebook workspace path, revision and authorized page counts.',
+    summary: 'Read the Mission Notebook workspace path, revision and authorized page counts.',
     gui: 'Mission 笔记本状态',
     cli: {},
     inputSchema: objectSchema({}, []),
@@ -22,7 +23,7 @@ export const NOTEBOOK_COMMANDS: NotebookCommandDef[] = [
   {
     name: 'notebook.guide',
     args: '[TOPIC]',
-    summary: 'Read the Mission Super-Notion Notebook API handbook by optional topic (workflow, files, database, views, relations, templates, blocks).',
+    summary: 'Read the Mission Notebook API handbook by optional topic (start, pages, blocks, databases, views, relations, templates, workflows, files, delegation, verify).',
     gui: 'Mission 笔记本手册',
     cli: { positionals: ['topic'] },
     inputSchema: objectSchema({ topic: textSchema }, []),
@@ -103,9 +104,10 @@ export const NOTEBOOK_COMMANDS: NotebookCommandDef[] = [
   {
     name: 'notebook.asset',
     args: '<asset/...|workspace/...>',
-    summary: 'Read a scoped attachment or workspace export file inside the Mission Notebook directory (user only).',
+    summary: 'Read a scoped attachment or workspace export file inside the Mission Notebook directory (User or Secretary).',
     gui: 'Mission 笔记本附件',
     cli: { positionals: ['path'], required: ['path'] },
     inputSchema: objectSchema({ path: nonemptySchema }, ['path']),
   },
+  ...NOTEBOOK_AGENT_COMMANDS,
 ];

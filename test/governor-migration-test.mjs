@@ -5,8 +5,8 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 const f=await fixtureCore(),{cli,call,token}=f
 try{
  await f.stop()
- const home=f.env.AGENTS_COMPANY_HOME,file=path.join(home,'sessions.json'),root=path.join(f.temp,'ordinary-folder')
- fs.mkdirSync(root);fs.writeFileSync(path.join(root,'.agents-company-manager'),'legacy marker is not a grant')
+ const home=f.env.AEXUS_BOT_HOME,file=path.join(home,'sessions.json'),root=path.join(f.temp,'ordinary-folder')
+ fs.mkdirSync(root);fs.writeFileSync(path.join(root,'.aexus-bot-manager'),'legacy marker is not a grant')
  const make=(id,group,role='employee')=>{const cwd=path.join(root,id);fs.mkdirSync(cwd);return {id,title:id,group,managementRole:role,kind:'worker',engine:'codex',cwd,createdAt:1}}
  const cards=[make('team-employee','OldControl'),make('team-manager','OldControl','manager'),make('explicit','Other'),make('plain','Other')]
  cards.forEach((card,i)=>card.position={x:80+(i%2)*270,y:230})

@@ -10,7 +10,7 @@ const cwd=path.join(remote,'claude'),project=path.join(home,'.claude/projects/fi
 const transcript=path.join(project,id+'.jsonl');fs.writeFileSync(transcript,JSON.stringify({type:'user',cwd,message:{content:'帮我查看工作目录'}})+'\n'+JSON.stringify({type:'assistant',cwd,message:{content:[{type:'text',text:'目录已确认'}]}})+'\n')
 fs.writeFileSync(path.join(bin,'ssh'),'#!/bin/sh\nfor arg in "$@"; do last="$arg"; done\nexec sh -c "$last"\n',{mode:0o755})
 fs.writeFileSync(path.join(bin,'claude'),'#!/bin/sh\ncase "$*" in *--version*) echo "2.1.233 Claude Code";; *--help*) echo "--input-format stream-json --output-format stream-json";; *"auth status --json"*) echo "{\\"loggedIn\\":true}";; *) exit 2;; esac\n',{mode:0o755})
-const env={...process.env,HOME:home,PATH:[bin,path.dirname(process.execPath),'/usr/bin','/bin','/usr/sbin','/sbin'].join(':'),AGENTS_COMPANY_HOME:path.join(temp,'state'),AGENTS_COMPANY_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
+const env={...process.env,HOME:home,PATH:[bin,path.dirname(process.execPath),'/usr/bin','/bin','/usr/sbin','/sbin'].join(':'),AEXUS_BOT_HOME:path.join(temp,'state'),AEXUS_BOT_TUNNEL_DIR:path.join(root,'Modules/Tunnel')}
 const daemon=spawn(process.execPath,[root+'/bin/agents','serve'],{env,stdio:'ignore'}),done=new Promise(resolve=>daemon.once('exit',resolve))
 const cli=async(...args)=>{try{const r=JSON.parse((await promisify(execFile)(process.execPath,[root+'/bin/agents',...args,'--json'],{env,timeout:30000})).stdout);if(!r.ok)throw Error(r.error);return r.data}catch(error){if(error.stdout)throw Error(JSON.parse(error.stdout).error);throw error}}
 try{

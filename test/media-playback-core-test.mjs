@@ -5,9 +5,9 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {mediaFiles} from './fixtures/media-files.mjs'
-const listener=net.createServer();await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=listener.address().port;await new Promise(resolve=>listener.close(resolve));const url='http://127.0.0.1:'+port,f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+const listener=net.createServer();await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=listener.address().port;await new Promise(resolve=>listener.close(resolve));const url='http://127.0.0.1:'+port,f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
 const rpc=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,result.error);return result.data}
-async function login(){const token=fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim(),res=await fetch(url+'/api/login',{method:'POST',headers:{Origin:url,'content-type':'application/json'},body:JSON.stringify({token})}),body=await res.json();return {cookie:res.headers.get('set-cookie').split(';')[0],csrf:body.data.csrf,client:randomUUID()}}
+async function login(){const token=fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim(),res=await fetch(url+'/api/login',{method:'POST',headers:{Origin:url,'content-type':'application/json'},body:JSON.stringify({token})}),body=await res.json();return {cookie:res.headers.get('set-cookie').split(';')[0],csrf:body.data.csrf,client:randomUUID()}}
 async function request(who,cmd,args={}){const res=await fetch(url+'/api/rpc',{method:'POST',headers:{Origin:url,Cookie:who.cookie,'x-agents-csrf':who.csrf,'x-agents-client':who.client,'content-type':'application/json'},body:JSON.stringify({cmd,args})});return res.json()}
 async function call(who,cmd,args={}){const result=await request(who,cmd,args);assert.ok(result.ok,result.error);return result.data}
 const mediaUrl=(who,id)=>url+'/api/media/'+id+'?client='+who.client

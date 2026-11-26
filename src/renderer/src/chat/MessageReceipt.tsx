@@ -1,45 +1,558 @@
-import {formatMessageClock,formatMessageDateTime} from '../message-time'
-import {useLayoutEffect,useRef,useState} from 'react'
-import type {OutboundReceipt} from '../../../shared/types'
-import type {ChatDelivery} from '../../../shared/chat-groups'
-import {retryableChatDelivery} from '../../../shared/chat-groups'
-import {translate as uiText,useI18n} from '../i18n'
-import {Icon} from '../components/Icon'
-import {MessageMenu} from '../components/MessageMenu'
-import {playMessageMotion} from './surfaceMotion'
+import '../styles/bots-command-craft.css'
+import { formatMessageClock, formatMessageDateTime } from '../message-time'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import type { OutboundReceipt } from '../../../shared/types'
+import type { ChatDelivery } from '../../../shared/chat-groups'
+import { retryableChatDelivery } from '../../../shared/chat-groups'
+import { translate as uiText, useI18n } from '../i18n'
+import { Icon } from '../components/Icon'
+import { MessageMenu } from '../components/MessageMenu'
+import { emitAmbientFeedback } from './ambientFeedback'
+import { playMessageMotion } from './surfaceMotion'
 
-type Milestones={deliveredAt?:number;readAt?:number}
-const receiptState=({deliveredAt,readAt}:Milestones)=>readAt!==undefined?'read':deliveredAt!==undefined?'delivered':'sent'
-const needsAttention=(item:ChatDelivery)=>(item.status==='failed'||item.status==='interrupted')&&(item.mode!=='awareness'||item.readAt===undefined)
-const deliveryError=(error:string)=>error.includes('Employee is reserved by a scheduled task')?'The member was running a scheduled task when delivery was attempted. Retry after it finishes.':error
-const stateLabel={sent:'Sent',delivered:'Delivered',read:'Read',queued:'Queued',failed:'Not delivered'} as const
-function ReceiptTimes({deliveredAt,readAt}:Milestones){
-  return <span className="message-receipt-times">{([['Delivered',deliveredAt,'Not yet delivered'],['Read',readAt,'Not yet read']] as const).map(([label,value,pending])=><span key={label}><span>{uiText(label)}</span>{value===undefined?<small>{uiText(pending)}</small>:<time dateTime={new Date(value).toISOString()} title={formatMessageDateTime(value,true)}>{formatMessageClock(value,true)}</time>}</span>)}</span>
+export type DeliveryMemberInfo = {
+  id: string
+  title: string
+  color?: string
+  ready?: boolean
+  busy?: boolean
+}
+
+type Milestones = { deliveredAt?: number; readAt?: number }
+const receiptState = ({ deliveredAt, readAt }: Milestones) =>
+  readAt !== undefined ? 'read' : deliveredAt !== undefined ? 'delivered' : 'sent'
+const needsAttention = (item: ChatDelivery) =>
+  (item.status === 'failed' || item.status === 'interrupted') &&
+  (item.mode !== 'awareness' || item.readAt === undefined)
+const deliveryError = (error: string) =>
+  error.includes('Employee is reserved by a scheduled task')
+    ? 'The member was running a scheduled task when delivery was attempted. Retry after it finishes.'
+    : error
+const stateLabel = {
+  sent: 'Sent',
+  delivered: 'Delivered',
+  read: 'Read',
+  queued: 'Queued',
+  failed: 'Not delivered',
+} as const
+
+function ReceiptTimes({ deliveredAt, readAt }: Milestones) {
+  return (
+    <span className="message-receipt-times">
+      {(
+        [
+          ['Delivered', deliveredAt, 'Not yet delivered'],
+          ['Read', readAt, 'Not yet read'],
+        ] as const
+      ).map(([label, value, pending]) => (
+        <span key={label}>
+          <span>{uiText(label)}</span>
+          {value === undefined ? (
+            <small>{uiText(pending)}</small>
+          ) : (
+            <time dateTime={new Date(value).toISOString()} title={formatMessageDateTime(value, true)}>
+              {formatMessageClock(value, true)}
+            </time>
+          )}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function deliveryIcon(delivery: ChatDelivery): string {
+  if (delivery.mode === 'awareness') return delivery.readAt !== undefined ? 'eye' : 'eye'
+  if (delivery.status === 'running' || delivery.status === 'routing') return 'loading'
+  if (delivery.status === 'queued' || delivery.status === 'pending') return 'clock'
+  if (delivery.status === 'completed') return 'check'
+  return 'warning'
 }
 
 /** These are transport/recipient milestones, independent of task progress or inbound read marks. */
-export function MessageReceipt({outbound,deliveries,memberName,onOpenRecipient,canOpenRecipient,onRetry}:{outbound?:OutboundReceipt;deliveries?:ChatDelivery[];memberName?:(id:string)=>string;onOpenRecipient?:(id:string)=>void;canOpenRecipient?:(id:string)=>boolean;onRetry?:(employeeIds:string[])=>Promise<void>}){
+export function MessageReceipt({
+  outbound,
+  deliveries,
+  members,
+  memberName,
+  onOpenRecipient,
+  onPeekRecipient,
+  canOpenRecipient,
+  onRetry,
+  onReassign,
+}: {
+  outbound?: OutboundReceipt
+  deliveries?: ChatDelivery[]
+  members?: DeliveryMemberInfo[]
+  memberName?: (id: string) => string
+  onOpenRecipient?: (id: string) => void
+  onPeekRecipient?: (id: string) => void
+  canOpenRecipient?: (id: string) => boolean
+  onRetry?: (employeeIds: string[]) => Promise<void>
+  onReassign?: (fromEmployeeId: string, toEmployeeId: string) => Promise<void>
+}) {
   useI18n()
-  const trigger=useRef<HTMLButtonElement>(null),[point,setPoint]=useState<{x:number;y:number;originX:number;originY:number}|null>(null)
-  const [retrying,setRetrying]=useState(false),[error,setError]=useState(''),retryable=deliveries?.filter(retryableChatDelivery)??[]
-  const total=deliveries?.length??0,delivered=deliveries?.filter(item=>item.deliveredAt!==undefined).length??0,read=deliveries?.filter(item=>item.readAt!==undefined).length??0,present=!!outbound||total>0
-  const allFailed=!!total&&deliveries!.every(item=>item.status==='failed'||item.status==='interrupted')
-  const stage=total?(read?'read':delivered?'delivered':allFailed?'failed':deliveries!.some(item=>item.status==='queued')?'queued':'sent'):receiptState(outbound??{})
-  const label=total&&read>0&&read<total?uiText('Read {0} of {1}',[read,total]):total&&read===0&&delivered>0&&delivered<total?uiText('Delivered {0} of {1}',[delivered,total]):uiText(stateLabel[stage])
-  const attention=deliveries?.filter(needsAttention).length??0,attentionLabel=attention?uiText(attention===1?'{0} delivery needs attention':'{0} deliveries need attention',[attention]):''
-  const signature=present?total+':'+delivered+':'+read+':'+stage:'',previous=useRef(signature)
-  useLayoutEffect(()=>{if(previous.current===signature)return;previous.current=signature;if(!present||!trigger.current)return;const icon=trigger.current.querySelector('.codicon');if(!icon)return;const animation=playMessageMotion(icon,[{opacity:.45,transform:'translateY(2px) scale(.8)'},{opacity:1,transform:'none'}],220);return()=>animation?.cancel()},[signature,present])
-  if(!present)return null
-  const close=()=>{setPoint(null);trigger.current?.focus()}
-  const retry=async()=>{if(retrying||!onRetry)return;setRetrying(true);setError('');try{await onRetry(retryable.map(item=>item.employeeId))}catch(cause){setError((cause as Error).message)}finally{setRetrying(false)}}
-  return <><button ref={trigger} className="message-receipt" data-receipt-state={stage} data-receipt-attention={attention||undefined} aria-label={[uiText('{0} · Delivery details',[label]),attentionLabel].filter(Boolean).join(' · ')} title={[uiText('Message delivery details'),attentionLabel].filter(Boolean).join(' · ')} aria-haspopup="dialog" aria-expanded={!!point} onClick={event=>{const box=event.currentTarget.getBoundingClientRect();setError('');setPoint(point?null:{x:box.right-340,y:box.bottom+7,originX:box.right,originY:box.bottom})}}><Icon name={stage==='failed'?'warning':stage==='queued'?'clock':stage==='sent'?'check':'check-all'}/><span>{label}</span>{attention>0&&stage!=='failed'&&<span className="message-receipt-attention" title={attentionLabel} aria-hidden="true"><Icon name="warning"/></span>}</button>
-    {point&&<MessageMenu anchor={point} role="dialog" nativeKeys label={uiText('Message delivery details')} className="message-receipt-menu" onClose={()=>setPoint(null)}>
-      <header><div><strong>{uiText('Message delivery details')}</strong>{total>0&&<small>{uiText(total===1?'{0} recipient':'{0} recipients',[total])}</small>}</div><button aria-label={uiText('Close delivery details')} onClick={close}><Icon name="close"/></button></header>
-      {total>0?<ul className="message-receipt-list" tabIndex={0} aria-label={uiText('Message recipients')}>{deliveries!.map(delivery=>{
-        const name=memberName?.(delivery.employeeId)??uiText('Former member'),available=!!onOpenRecipient&&(canOpenRecipient?.(delivery.employeeId)??true)
-        return <li key={delivery.employeeId} data-task-state={delivery.status}><div className="message-receipt-person"><button disabled={!available} aria-label={uiText('Open private conversation with {0}',[name])} title={uiText(available?'Open the full private conversation':'Conversation unavailable')} onClick={()=>{close();onOpenRecipient?.(delivery.employeeId)}}><span>{name}</span>{available&&<Icon name="arrow-up-right"/>}</button><span data-receipt-state={delivery.readAt===undefined?'unread':'read'}><Icon name={delivery.readAt===undefined?'circle-outline':'check-all'}/>{uiText(delivery.readAt===undefined?'Unread':'Read')}</span></div><ReceiptTimes deliveredAt={delivery.deliveredAt} readAt={delivery.readAt}/><div className="message-receipt-task"><span>{uiText(delivery.mode==='awareness'?'Context only':'Task status')}</span>{(delivery.mode!=='awareness'||delivery.readAt===undefined&&['pending','routing','queued','failed','interrupted'].includes(delivery.status))&&<strong>{uiText(delivery.status)}</strong>}</div>{delivery.error&&needsAttention(delivery)&&<p className="message-receipt-error">{uiText(deliveryError(delivery.error))}</p>}</li>
-      })}</ul>:outbound&&<div className="message-receipt-private"><ReceiptTimes deliveredAt={outbound.deliveredAt} readAt={outbound.readAt}/></div>}
-      {onRetry&&retryable.length>0&&<footer className="message-receipt-recovery"><p>{uiText('Retry only recipients who have not received this message. Existing replies and tasks stay intact.')}</p>{error&&<p role="alert" className="message-receipt-error">{uiText(error)}</p>}<button type="button" disabled={retrying} onClick={()=>void retry()}><Icon name={retrying?'loading':'refresh'}/>{uiText(retrying?'Retrying…':'Retry undelivered')}</button></footer>}
-    </MessageMenu>}
-  </>
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [point, setPoint] = useState<{ x: number; y: number; originX: number; originY: number } | null>(null)
+  const [reassignMenu, setReassignMenu] = useState<{
+    fromId: string
+    anchor: { x: number; y: number; originX: number; originY: number }
+  } | null>(null)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [reassigningTo, setReassigningTo] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const [error, setError] = useState('')
+  const retryable = deliveries?.filter(retryableChatDelivery) ?? []
+  const total = deliveries?.length ?? 0
+  const delivered = deliveries?.filter((item) => item.deliveredAt !== undefined).length ?? 0
+  const read = deliveries?.filter((item) => item.readAt !== undefined).length ?? 0
+  const present = !!outbound || total > 0
+  const allFailed = !!total && deliveries!.every((item) => item.status === 'failed' || item.status === 'interrupted')
+  const stage = total
+    ? read
+      ? 'read'
+      : delivered
+        ? 'delivered'
+        : allFailed
+          ? 'failed'
+          : deliveries!.some((item) => item.status === 'queued')
+            ? 'queued'
+            : 'sent'
+    : receiptState(outbound ?? {})
+  const label =
+    total && read > 0 && read < total
+      ? uiText('Read {0} of {1}', [read, total])
+      : total && read === 0 && delivered > 0 && delivered < total
+        ? uiText('Delivered {0} of {1}', [delivered, total])
+        : uiText(stateLabel[stage])
+  const attention = deliveries?.filter(needsAttention).length ?? 0
+  const attentionLabel = attention
+    ? uiText(attention === 1 ? '{0} delivery needs attention' : '{0} deliveries need attention', [attention])
+    : ''
+  const signature = present ? total + ':' + delivered + ':' + read + ':' + stage : ''
+  const previous = useRef(signature)
+  useLayoutEffect(() => {
+    if (previous.current === signature) return
+    previous.current = signature
+    if (!present || !trigger.current) return
+    const icon = trigger.current.querySelector('.codicon')
+    if (!icon) return
+    const animation = playMessageMotion(
+      icon,
+      [
+        { opacity: 0.45, transform: 'translateY(2px) scale(.8)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      220,
+    )
+    return () => animation?.cancel()
+  }, [signature, present])
+  if (!present) return null
+
+  const memberInfo = (id: string): DeliveryMemberInfo => {
+    const found = members?.find((m) => m.id === id)
+    if (found) return found
+    return { id, title: memberName?.(id) ?? uiText('Former member') }
+  }
+
+  const close = () => {
+    setPoint(null)
+    trigger.current?.focus()
+  }
+
+  const retry = async (targetIds?: string[]) => {
+    if (retrying || !onRetry) return
+    const ids = targetIds ?? retryable.map((item) => item.employeeId)
+    if (!ids.length) return
+    setRetrying(true)
+    if (ids.length === 1) setRetryingId(ids[0])
+    setError('')
+    try {
+      await onRetry(ids)
+    } catch (cause) {
+      setError((cause as Error).message)
+    } finally {
+      setRetrying(false)
+      setRetryingId(null)
+    }
+  }
+
+  const reassign = async (fromId: string, toId: string) => {
+    if (!onReassign || reassigningTo) return
+    setReassigningTo(toId)
+    setError('')
+    try {
+      await onReassign(fromId, toId)
+      setReassignMenu(null)
+      emitAmbientFeedback({
+        icon: 'arrow-swap',
+        tone: 'success',
+        label: uiText('Reassigned to {0} as Work task', [memberInfo(toId).title]),
+      })
+    } catch (cause) {
+      setError((cause as Error).message)
+    } finally {
+      setReassigningTo(null)
+    }
+  }
+
+  const openDetailsAt = (el: HTMLElement) => {
+    const box = el.getBoundingClientRect()
+    setError('')
+    setPoint(point ? null : { x: box.right - 340, y: box.bottom + 7, originX: box.right, originY: box.bottom })
+  }
+
+  // Group capsules: show all Work + attention items first, plus up to 2 Awareness capsules (overflow collapses into +N aware)
+  const workAndAlert = (deliveries ?? []).filter((d) => d.mode !== 'awareness' || needsAttention(d))
+  const awarenessOnly = (deliveries ?? []).filter((d) => d.mode === 'awareness' && !needsAttention(d))
+  const visibleAwareness = awarenessOnly.slice(0, Math.max(0, 4 - workAndAlert.length))
+  const hiddenAwarenessCount = Math.max(0, awarenessOnly.length - visibleAwareness.length)
+  const visibleCapsules = [...workAndAlert, ...visibleAwareness]
+
+  const reassignCandidates = (fromId: string) =>
+    (members ?? []).filter((m) => m.id !== fromId && m.ready !== false)
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        className="message-receipt"
+        data-receipt-state={stage}
+        data-receipt-attention={attention || undefined}
+        aria-label={[uiText('{0} · Delivery details', [label]), attentionLabel].filter(Boolean).join(' · ')}
+        title={[uiText('Message delivery details'), attentionLabel].filter(Boolean).join(' · ')}
+        aria-haspopup="dialog"
+        aria-expanded={!!point}
+        onClick={(event) => openDetailsAt(event.currentTarget)}
+      >
+        <Icon name={stage === 'failed' ? 'warning' : stage === 'queued' ? 'clock' : stage === 'sent' ? 'check' : 'check-all'} />
+        <span>{label}</span>
+        {attention > 0 && stage !== 'failed' && (
+          <span className="message-receipt-attention" title={attentionLabel} aria-hidden="true">
+            <Icon name="warning" />
+          </span>
+        )}
+      </button>
+
+      {total > 0 && (
+        <div className="receipt-capsule-strip" data-receipt-capsules="true">
+          {visibleCapsules.map((delivery) => {
+            const info = memberInfo(delivery.employeeId)
+            const isWork = delivery.mode !== 'awareness'
+            const isFailed = needsAttention(delivery)
+            const canRetryOne = !!onRetry && retryableChatDelivery(delivery)
+            const canReassignOne = !!onReassign && isWork && reassignCandidates(delivery.employeeId).length > 0
+            const isActiveWork = isWork && (delivery.status === 'running' || delivery.status === 'routing' || delivery.status === 'queued')
+            const tooltip = [
+              info.title,
+              isWork ? uiText('Work') : uiText('Awareness'),
+              uiText(delivery.status),
+              delivery.reassignedFrom ? uiText('Reassigned from {0}', [memberInfo(delivery.reassignedFrom).title]) : '',
+              delivery.reassignedTo ? uiText('Reassigned to {0}', [memberInfo(delivery.reassignedTo).title]) : '',
+              delivery.error ? uiText(deliveryError(delivery.error)) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <span
+                key={delivery.employeeId}
+                className={`receipt-capsule ${isWork ? 'is-work' : 'is-awareness'}`}
+                data-receipt-capsule={delivery.employeeId}
+                data-delivery-mode={isWork ? 'work' : 'awareness'}
+                data-delivery-status={delivery.status}
+                style={info.color ? ({ '--capsule-accent': info.color } as CSSProperties) : undefined}
+                title={tooltip}
+              >
+                <button
+                  type="button"
+                  className="receipt-capsule-main"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    if (isActiveWork && onPeekRecipient) {
+                      onPeekRecipient(delivery.employeeId)
+                    } else if (onOpenRecipient && (canOpenRecipient?.(delivery.employeeId) ?? true)) {
+                      openDetailsAt(event.currentTarget)
+                    } else {
+                      openDetailsAt(event.currentTarget)
+                    }
+                  }}
+                >
+                  {isWork ? (
+                    <span className="receipt-capsule-dot" aria-hidden="true" />
+                  ) : (
+                    <Icon name={deliveryIcon(delivery)} />
+                  )}
+                  <span>{info.title}</span>
+                  <span className="receipt-capsule-mode-tag">
+                    {isWork ? (
+                      delivery.reassignedTo ? (
+                        `→ ${memberInfo(delivery.reassignedTo).title}`
+                      ) : (
+                        <Icon name={deliveryIcon(delivery)} />
+                      )
+                    ) : delivery.readAt !== undefined ? (
+                      '✓'
+                    ) : (
+                      ''
+                    )}
+                  </span>
+                </button>
+
+                {isFailed && canRetryOne && (
+                  <button
+                    type="button"
+                    className="receipt-capsule-action"
+                    data-receipt-retry-one={delivery.employeeId}
+                    disabled={retrying}
+                    title={uiText('Retry failed')}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void retry([delivery.employeeId])
+                    }}
+                  >
+                    <Icon name={retryingId === delivery.employeeId ? 'loading' : 'refresh'} />
+                    <span>{uiText('Retry')}</span>
+                  </button>
+                )}
+
+                {isFailed && canReassignOne && (
+                  <button
+                    type="button"
+                    className="receipt-capsule-action is-reassign"
+                    data-receipt-reassign-trigger={delivery.employeeId}
+                    disabled={!!reassigningTo}
+                    title={uiText('Reassign to another member')}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      const box = event.currentTarget.getBoundingClientRect()
+                      setError('')
+                      setReassignMenu({
+                        fromId: delivery.employeeId,
+                        anchor: { x: box.left, y: box.bottom + 6, originX: box.left, originY: box.bottom },
+                      })
+                    }}
+                  >
+                    <Icon name="arrow-swap" />
+                    <span>{uiText('Reassign')}</span>
+                  </button>
+                )}
+              </span>
+            )
+          })}
+
+          {hiddenAwarenessCount > 0 && (
+            <button
+              type="button"
+              className="receipt-capsule-overflow"
+              data-receipt-aware-overflow="true"
+              onClick={(event) => {
+                event.stopPropagation()
+                openDetailsAt(event.currentTarget)
+              }}
+            >
+              <Icon name="eye" />
+              <span>{uiText('+{0} aware', [hiddenAwarenessCount])}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {reassignMenu && (
+        <MessageMenu
+          anchor={reassignMenu.anchor}
+          role="dialog"
+          nativeKeys
+          label={uiText('Reassign to another member')}
+          className="message-receipt-menu receipt-reassign-menu"
+          onClose={() => setReassignMenu(null)}
+        >
+          <header>
+            <div>
+              <strong>{uiText('Reassign to another member')}</strong>
+              <small>{memberInfo(reassignMenu.fromId).title}</small>
+            </div>
+            <button aria-label={uiText('Close delivery details')} onClick={() => setReassignMenu(null)}>
+              <Icon name="close" />
+            </button>
+          </header>
+          {error && (
+            <p role="alert" className="message-receipt-error">
+              {uiText(error)}
+            </p>
+          )}
+          <ul className="receipt-reassign-list" data-receipt-reassign-list="true">
+            {reassignCandidates(reassignMenu.fromId).length === 0 ? (
+              <li className="receipt-reassign-status">{uiText('No other ready group members available.')}</li>
+            ) : (
+              reassignCandidates(reassignMenu.fromId).map((candidate) => (
+                <li key={candidate.id}>
+                  <button
+                    type="button"
+                    className="receipt-reassign-item"
+                    data-receipt-reassign-to={candidate.id}
+                    disabled={!!reassigningTo}
+                    onClick={() => void reassign(reassignMenu.fromId, candidate.id)}
+                  >
+                    <span className="receipt-reassign-who">
+                      <span
+                        className="receipt-capsule-dot"
+                        style={candidate.color ? ({ '--capsule-accent': candidate.color } as CSSProperties) : undefined}
+                      />
+                      <span>{candidate.title}</span>
+                    </span>
+                    <span className={`receipt-reassign-status${candidate.busy ? ' is-busy' : ''}`}>
+                      {reassigningTo === candidate.id
+                        ? uiText('Retrying…')
+                        : candidate.busy
+                          ? uiText('Working')
+                          : uiText('Ready')}
+                    </span>
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </MessageMenu>
+      )}
+
+      {point && (
+        <MessageMenu
+          anchor={point}
+          role="dialog"
+          nativeKeys
+          label={uiText('Message delivery details')}
+          className="message-receipt-menu"
+          onClose={() => setPoint(null)}
+        >
+          <header>
+            <div>
+              <strong>{uiText('Message delivery details')}</strong>
+              {total > 0 && (
+                <small>{uiText(total === 1 ? '{0} recipient' : '{0} recipients', [total])}</small>
+              )}
+            </div>
+            <button aria-label={uiText('Close delivery details')} onClick={close}>
+              <Icon name="close" />
+            </button>
+          </header>
+          {total > 0 ? (
+            <ul className="message-receipt-list" tabIndex={0} aria-label={uiText('Message recipients')}>
+              {deliveries!.map((delivery) => {
+                const name = memberName?.(delivery.employeeId) ?? uiText('Former member')
+                const available = !!onOpenRecipient && (canOpenRecipient?.(delivery.employeeId) ?? true)
+                const canRetryOne = !!onRetry && retryableChatDelivery(delivery)
+                const candidates = reassignCandidates(delivery.employeeId)
+                return (
+                  <li key={delivery.employeeId} data-task-state={delivery.status}>
+                    <div className="message-receipt-person">
+                      <button
+                        disabled={!available}
+                        aria-label={uiText('Open private conversation with {0}', [name])}
+                        title={uiText(available ? 'Open the full private conversation' : 'Conversation unavailable')}
+                        onClick={() => {
+                          close()
+                          onOpenRecipient?.(delivery.employeeId)
+                        }}
+                      >
+                        <span>{name}</span>
+                        {available && <Icon name="arrow-up-right" />}
+                      </button>
+                      <span data-receipt-state={delivery.readAt === undefined ? 'unread' : 'read'}>
+                        <Icon name={delivery.readAt === undefined ? 'circle-outline' : 'check-all'} />
+                        {uiText(delivery.readAt === undefined ? 'Unread' : 'Read')}
+                      </span>
+                    </div>
+                    <ReceiptTimes deliveredAt={delivery.deliveredAt} readAt={delivery.readAt} />
+                    <div className="message-receipt-task">
+                      <span>{uiText(delivery.mode === 'awareness' ? 'Context only' : 'Task status')}</span>
+                      {(delivery.mode !== 'awareness' ||
+                        (delivery.readAt === undefined &&
+                          ['pending', 'routing', 'queued', 'failed', 'interrupted'].includes(delivery.status))) && (
+                        <strong>{uiText(delivery.status)}</strong>
+                      )}
+                    </div>
+                    {delivery.reassignedFrom && (
+                      <small>{uiText('Reassigned from {0}', [memberInfo(delivery.reassignedFrom).title])}</small>
+                    )}
+                    {delivery.reassignedTo && (
+                      <small>{uiText('Reassigned to {0}', [memberInfo(delivery.reassignedTo).title])}</small>
+                    )}
+                    {delivery.error && needsAttention(delivery) && (
+                      <p className="message-receipt-error">{uiText(deliveryError(delivery.error))}</p>
+                    )}
+                    {(onPeekRecipient || canRetryOne || (onReassign && candidates.length > 0)) && (
+                      <div className="receipt-row-actions">
+                        {onPeekRecipient && (
+                          <button
+                            type="button"
+                            className="receipt-row-btn"
+                            onClick={() => {
+                              close()
+                              onPeekRecipient(delivery.employeeId)
+                            }}
+                          >
+                            <Icon name="tools" />
+                            <span>{uiText('Live tools')}</span>
+                          </button>
+                        )}
+                        {canRetryOne && (
+                          <button
+                            type="button"
+                            className="receipt-row-btn"
+                            disabled={retrying}
+                            onClick={() => void retry([delivery.employeeId])}
+                          >
+                            <Icon name="refresh" />
+                            <span>{uiText('Retry')}</span>
+                          </button>
+                        )}
+                        {onReassign && candidates.length > 0 && (
+                          <button
+                            type="button"
+                            className="receipt-row-btn"
+                            onClick={(event) => {
+                              const box = event.currentTarget.getBoundingClientRect()
+                              setPoint(null)
+                              setReassignMenu({
+                                fromId: delivery.employeeId,
+                                anchor: { x: box.left, y: box.bottom + 6, originX: box.left, originY: box.bottom },
+                              })
+                            }}
+                          >
+                            <Icon name="arrow-swap" />
+                            <span>{uiText('Reassign')}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            outbound && (
+              <div className="message-receipt-private">
+                <ReceiptTimes deliveredAt={outbound.deliveredAt} readAt={outbound.readAt} />
+              </div>
+            )
+          )}
+          {onRetry && retryable.length > 0 && (
+            <footer className="message-receipt-recovery">
+              <p>
+                {uiText('Retry only recipients who have not received this message. Existing replies and tasks stay intact.')}
+              </p>
+              {error && (
+                <p role="alert" className="message-receipt-error">
+                  {uiText(error)}
+                </p>
+              )}
+              <button type="button" disabled={retrying} onClick={() => void retry()}>
+                <Icon name={retrying ? 'loading' : 'refresh'} />
+                {uiText(retrying ? 'Retrying…' : 'Retry undelivered')}
+              </button>
+            </footer>
+          )}
+        </MessageMenu>
+      )}
+    </>
+  )
 }

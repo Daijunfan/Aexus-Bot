@@ -23,7 +23,7 @@ const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r
 const evidence={passed:false,provider:'DeepSeek official',model:'deepseek-flash',actualEngines:['Claude Agent SDK','Pi RPC'],mockModel:false,productionDataUsed:false,cases:[],ui:[],versions:[]};let f,browser,page,people=[],group
 const redact=value=>JSON.stringify(value).replaceAll(key,'[redacted]')
 try{
- f=await fixtureCore({AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port),CLAUDE_CONFIG_DIR:profile,ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic',ANTHROPIC_AUTH_TOKEN:key,ANTHROPIC_API_KEY:'',CLAUDE_BIN:claudePath,PI_BIN:piPath,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',NO_PROXY:'127.0.0.1,localhost'})
+ f=await fixtureCore({AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port),CLAUDE_CONFIG_DIR:profile,ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic',ANTHROPIC_AUTH_TOKEN:key,ANTHROPIC_API_KEY:'',CLAUDE_BIN:claudePath,PI_BIN:piPath,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',NO_PROXY:'127.0.0.1,localhost'})
  const rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);if(!r.ok)throw Error(cmd+': '+r.error);return r.data}
  const until=async(check,label,timeout=180000)=>{const started=Date.now();while(Date.now()-started<timeout){const result=await check();if(result)return result;await new Promise(r=>setTimeout(r,250))}throw Error('Timeout '+label)}
  await rpc('engine.configure',{engine:'claude',patch:{path:claudePath,sdkPath,baseUrl:'https://api.deepseek.com/anthropic'}})
@@ -40,7 +40,7 @@ try{
  const speech=items=>items.filter(i=>i.role==='assistant').flatMap(i=>i.blocks.filter(b=>b.kind==='text').map(b=>b.text)).join('\n')
  const settle=async(label)=>until(async()=>{const states=await Promise.all(people.map(status)),messages=await history();const failed=messages.flatMap(m=>m.deliveries.filter(d=>d.status==='failed'));if(failed.length)throw Error(label+' delivery failed: '+redact(failed));return states.every(s=>!s.busy&&!s.acknowledging&&!s.waitingApproval&&!s.pendingMessages?.length)&&messages.every(m=>m.deliveries.every(d=>['completed','interrupted'].includes(d.status)))},label)
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1360,height:1000}});page.setDefaultTimeout(30000);await page.emulateMedia({reducedMotion:'no-preference'});await page.goto('http://127.0.0.1:'+port)
- await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:/Enter workspace|进入工作空间|进入工作区/}).click();await page.locator('.infinite-canvas').waitFor()
+ await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:/Enter workspace|进入工作空间|进入工作区/}).click();await page.locator('.infinite-canvas').waitFor()
  const ui=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await ui('view.open',{kind:'messages',employee:analyst.id});await page.locator('.message-conversation .composer textarea').fill('请独自完成：在当前目录每秒采样一次文件数量，共采样六次，核对 invoice.json 的应付金额，再把采样是否稳定、应付数字私聊告诉我。不要访问其他目录，也不要调用其他 Agent。')
  const baseline=(await transcript(analyst)).items.length;await page.getByRole('button',{name:'发送消息',exact:true}).click()

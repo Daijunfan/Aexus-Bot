@@ -5,7 +5,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {build} from 'vite'
 import {chromium,expect} from '@playwright/test'
-const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-window-navigation-'))),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/message-window-navigation');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');let browser,page;const errors=[]
+const root=path.resolve(import.meta.dirname,'..'),renderer=path.join(root,'src/renderer/src'),temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-window-navigation-'))),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/message-window-navigation');fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir');let browser,page;const errors=[]
 try{
  const styles=[...fs.readFileSync(path.join(renderer,'main.tsx'),'utf8').matchAll(/import\s+(['"])([^'"]+\.css)\1/g)].map(([,quote,file])=>'import '+JSON.stringify(file.startsWith('.')?path.resolve(renderer,file):file)).join('\n')
  fs.writeFileSync(path.join(temp,'index.html'),'<html data-theme="white"><head><meta charset="utf-8"/></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>')

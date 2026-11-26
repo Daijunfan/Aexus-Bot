@@ -12,11 +12,11 @@ export async function deepseekProvider(){
    requests.push({scenario,model:body.model,body,url:req.url});if(requests.length===1){fs.mkdirSync('artifacts/deepseek/native',{recursive:true});fs.writeFileSync('artifacts/deepseek/native/tool-schema.json',JSON.stringify(tools,null,2))}let content=[{type:'text',text:scenario==='INIT'||scenario==='PROBE'?'OK':'NATIVE_OK '+scenario}]
    const tool=fragment=>tools.find(tool=>tool.name?.includes(fragment))?.name
    if(scenario==='INIT'){
-    const name=tool('agents_company_documentation'),operations=called.filter(call=>call.name===name).map(call=>call.input?.operation),operation=!operations.includes('identity')?'identity':!operations.includes('index')?'index':undefined
+    const name=tool('aexus_bot_documentation'),operations=called.filter(call=>call.name===name).map(call=>call.input?.operation),operation=!operations.includes('identity')?'identity':!operations.includes('index')?'index':undefined
     if(operation){if(!name)throw Error('Native DeepSeek did not expose the documentation MCP tool');content=[{type:'tool_use',id:'call_'+requests.length,name,input:{operation}}]}
-   }else if(scenario==='CASE_API'&&!called.length){const name=tool('agents_company_api');if(!name)throw Error('Native DeepSeek did not expose the API MCP tool');content=[{type:'tool_use',id:'call_'+requests.length,name,input:{command:'plan.query',args:{}}}]}
-   else if(scenario==='CASE_DIRECT'&&!called.length){content=[{type:'tool_use',id:'call_'+requests.length,name:tool('agents_company_api'),input:{command:'direct.post',args:{text:'NATIVE_DEEPSEEK_PUBLICATION',clientMessageId:'deepseek-direct-publication'}}}]}
-   else if((scenario==='CASE_CORE_ALLOW'||scenario==='CASE_CORE_DENY')&&!called.length){content=[{type:'tool_use',id:'call_'+requests.length,name:tool('agents_company_api'),input:{command:'workspace.write',args:{employee:state.employeeId,path:scenario+'.txt',content:'APPROVED_NATIVE_CORE_WRITE'}}}]}
+   }else if(scenario==='CASE_API'&&!called.length){const name=tool('aexus_bot_api');if(!name)throw Error('Native DeepSeek did not expose the API MCP tool');content=[{type:'tool_use',id:'call_'+requests.length,name,input:{command:'plan.query',args:{}}}]}
+   else if(scenario==='CASE_DIRECT'&&!called.length){content=[{type:'tool_use',id:'call_'+requests.length,name:tool('aexus_bot_api'),input:{command:'direct.post',args:{text:'NATIVE_DEEPSEEK_PUBLICATION',clientMessageId:'deepseek-direct-publication'}}}]}
+   else if((scenario==='CASE_CORE_ALLOW'||scenario==='CASE_CORE_DENY')&&!called.length){content=[{type:'tool_use',id:'call_'+requests.length,name:tool('aexus_bot_api'),input:{command:'workspace.write',args:{employee:state.employeeId,path:scenario+'.txt',content:'APPROVED_NATIVE_CORE_WRITE'}}}]}
    else if((scenario==='CASE_NATIVE_WRITE_ALLOW'||scenario==='CASE_NATIVE_WRITE_DENY'||scenario==='CASE_NATIVE_ESCALATE_ALLOW'||scenario==='CASE_NATIVE_ESCALATE_DENY')&&called.length<(scenario.includes('ESCALATE')?2:1)){
     const selected=tools.find(tool=>tool.name==='write_file'||tool.name==='write'||tool.name==='fs_write')
     if(!selected)throw Error('Inspect the advertised native file-writing schema')

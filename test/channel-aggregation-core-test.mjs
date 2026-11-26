@@ -7,7 +7,7 @@ import {fixtureCore} from './fixtures/headless-core.mjs'
 const f=await fixtureCore(),rpc=async(cmd,args={})=>{const r=await f.request(null,cmd,args);assert.ok(r.ok,r.error);return r.data}
 try{
  const a=await rpc('channel.source-add',{plugin:'telegram',locator:'aggregate_alpha',name:'Alpha'}),b=await rpc('channel.source-add',{plugin:'telegram',locator:'aggregate_beta',name:'Beta'});assert.equal(a.channelId,b.channelId)
- await f.stop();const db=new DatabaseSync(path.join(f.env.AGENTS_COMPANY_HOME,'channels/channels.sqlite')),old='nc_legacy_telegram'
+ await f.stop();const db=new DatabaseSync(path.join(f.env.AEXUS_BOT_HOME,'channels/channels.sqlite')),old='nc_legacy_telegram'
  db.prepare('INSERT INTO channels VALUES(?,?,?,?,?,?,?)').run(old,'Legacy Telegram','telegram',Date.now()+10,Date.now(),'[]',1);db.prepare('UPDATE sources SET channel_id=? WHERE id=?').run(old,b.id);db.close();await f.start()
  const first=await rpc('channel.publish',{sourceId:a.id,externalId:'a',publishedAt:Date.now()-1000,title:'Alpha story',body:'Full original Alpha text'}),second=await rpc('channel.publish',{sourceId:b.id,externalId:'b',publishedAt:Date.now()-900,title:'Beta story',body:'Full original Beta text'})
  await rpc('channel.save',{id:second.id,saved:true});await rpc('channel.acknowledge',{id:old,entryIds:[second.id]})

@@ -8,12 +8,12 @@ const { existsSync } = require('node:fs')
 const { join } = require('node:path')
 const { homedir } = require('node:os')
 
-const APP_HOME = process.env.AGENTS_COMPANY_HOME || join(homedir(), 'AgentsCompany')
-const SOCKET = process.env.AGENTS_COMPANY_SOCKET || require('./platform.cjs').controlEndpoint(APP_HOME)
+const APP_HOME = process.env.AEXUS_BOT_HOME || join(homedir(), '.aexus-bot')
+const SOCKET = process.env.AEXUS_BOT_SOCKET || require('./platform.cjs').controlEndpoint(APP_HOME)
 
 const useJson = process.argv.includes('--json')
 const argv = process.argv.slice(2).filter((a) => a !== '--json')
-const parseOnly = process.env.AGENTS_COMPANY_PARSE_ONLY === '1'
+const parseOnly = process.env.AEXUS_BOT_PARSE_ONLY === '1'
 let remoteInputs
 function readInputFile(file) {
   if(!parseOnly)return require('node:fs').readFileSync(file,'utf8')
@@ -28,12 +28,17 @@ function die(msg,code) {
   process.exit(1)
 }
 
-/** Parse `--flag value` pairs and positional args. */
+/** Parse `--flag value`, `--flag=value` pairs and positional args. */
 function parse(args) {
   const out = { _: [] }
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      if (eq > 2) {
+        out[a.slice(2, eq)] = a.slice(eq + 1)
+        continue
+      }
       const key = a.slice(2)
       const next = args[i + 1]
       if (next === undefined || next.startsWith('--')) out[key] = true
@@ -89,8 +94,60 @@ function scheduleSpec(p) {
   if ([p.at, p['after-seconds'], p['every-seconds'], p.time, p['on-event']].filter(v => v !== undefined).length !== 1) throw new Error('Choose one: --at, --after-seconds, --every-seconds, --time, --on-event')
   if (p.thinking !== undefined && !['on','off'].includes(p.thinking)) throw new Error('--thinking must be on|off')
   if(p['month-day']!==undefined&&(!p.time||p.days))throw Error('--month-day requires --time and cannot be combined with --days')
-  if((['event-channel','event-conversation','event-employee','monitor-id','cooldown-seconds'].some(k=>p[k]!==undefined))&&!p['on-event'])throw Error('Event options require --on-event')
-  const rule = p['on-event']?{kind:'event',event:p['on-event'],channelId:p['event-channel'],conversation:p['event-conversation'],employeeId:p['event-employee'],monitorId:p['monitor-id'],cooldownSeconds:p['cooldown-seconds']===undefined?60:Number(p['cooldown-seconds'])}:p['after-seconds']!==undefined?undefined:p.at ? { kind: 'once', at: p.at }
+  const listOpt = (name, value, allowFile = true) => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`--${name} requires a value`)
+    const trimmed = value.trim()
+    if (trimmed.startsWith('[')) {
+      const parsed = jsonArgument(trimmed)
+      if (!Array.isArray(parsed)) throw new Error(`--${name} JSON must be an array`)
+      return parsed
+    }
+    if (allowFile && trimmed.startsWith('@') && existsSync(trimmed.slice(1))) {
+      const parsed = jsonArgument(trimmed)
+      if (!Array.isArray(parsed)) throw new Error(`--${name} file must contain a JSON array`)
+      return parsed
+    }
+    return trimmed.split(/[,，]/).map(s => s.trim()).filter(Boolean)
+  }
+  const boolOpt = (name, value) => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !['true', 'false'].includes(value)) throw new Error(`--${name} must be true|false`)
+    return value === 'true'
+  }
+  const intOpt = (name, value) => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`--${name} requires an integer value`)
+    const n = Number(value)
+    if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`)
+    return n
+  }
+  const eventFlags=['event-channel','event-channels','event-platforms','event-sources','event-authors','event-keywords-any','event-keywords-all','event-exclude-keywords','event-has-media','event-has-links','event-min-count','event-count-by','event-max-wait-seconds','event-dedupe-by','event-match-mode','event-branches','event-conversation','event-employee','monitor-id','cooldown-seconds']
+  if(eventFlags.some(k=>p[k]!==undefined)&&!p['on-event'])throw Error('Event options require --on-event')
+  const rule = p['on-event']?{
+    kind:'event',
+    event:p['on-event'],
+    ...(p['event-channel']!==undefined?{channelId:p['event-channel']}:{}),
+    ...(p['event-channels']!==undefined?{channelIds:listOpt('event-channels',p['event-channels'])}:{}),
+    ...(p['event-platforms']!==undefined?{platforms:listOpt('event-platforms',p['event-platforms'])}:{}),
+    ...(p['event-sources']!==undefined?{sourceIds:listOpt('event-sources',p['event-sources'])}:{}),
+    ...(p['event-authors']!==undefined?{authors:listOpt('event-authors',p['event-authors'],false)}:{}),
+    ...(p['event-keywords-any']!==undefined?{keywordsAny:listOpt('event-keywords-any',p['event-keywords-any'])}:{}),
+    ...(p['event-keywords-all']!==undefined?{keywordsAll:listOpt('event-keywords-all',p['event-keywords-all'])}:{}),
+    ...(p['event-exclude-keywords']!==undefined?{excludeKeywords:listOpt('event-exclude-keywords',p['event-exclude-keywords'])}:{}),
+    ...(p['event-has-media']!==undefined?{hasMedia:boolOpt('event-has-media',p['event-has-media'])}:{}),
+    ...(p['event-has-links']!==undefined?{hasLinks:boolOpt('event-has-links',p['event-has-links'])}:{}),
+    ...(p['event-min-count']!==undefined?{minCount:intOpt('event-min-count',p['event-min-count'])}:{}),
+    ...(p['event-count-by']!==undefined?{countBy:p['event-count-by']}:{}),
+    ...(p['event-max-wait-seconds']!==undefined?{maxWaitSeconds:intOpt('event-max-wait-seconds',p['event-max-wait-seconds'])}:{}),
+    ...(p['event-dedupe-by']!==undefined?{dedupeBy:p['event-dedupe-by']}:{}),
+    ...(p['event-match-mode']!==undefined?{matchMode:p['event-match-mode']}:{}),
+    ...(p['event-branches']!==undefined?{branches:typeof p['event-branches']==='string'?jsonArgument(p['event-branches']):(() => { throw new Error('--event-branches requires a JSON array or @file') })()}:{}),
+    ...(p['event-conversation']!==undefined?{conversation:p['event-conversation']}:{}),
+    ...(p['event-employee']!==undefined?{employeeId:p['event-employee']}:{}),
+    ...(p['monitor-id']!==undefined?{monitorId:p['monitor-id']}:{}),
+    cooldownSeconds:p['cooldown-seconds']===undefined?60:intOpt('cooldown-seconds',p['cooldown-seconds']),
+  }:p['after-seconds']!==undefined?undefined:p.at ? { kind: 'once', at: p.at }
     : p.time&&p['month-day']!==undefined?{kind:'monthly',time:p.time,timezone,day:p['month-day']==='last'?'last':Number(p['month-day'])}:p.time ? { kind: 'weekly', time: p.time, timezone, days: (p.days || '1,2,3,4,5,6,7').split(',').map(Number) }
     : { kind: 'interval', everySeconds: Number(p['every-seconds']), anchor: p.start }
   let window
@@ -105,17 +162,17 @@ function scheduleSpec(p) {
 
 function send(req, { stream = false } = {}) {
   if(parseOnly)return new Promise((resolve,reject)=>{process.stdout.write(JSON.stringify(req)+'\n',error=>{if(error)reject(error);else process.exit(0)})})
-  if(process.env.AGENTS_COMPANY_URL)return require('./http-client.cjs').send(req,{stream,onEvent})
+  if(process.env.AEXUS_BOT_URL)return require('./http-client.cjs').send(req,{stream,onEvent})
   return new Promise((resolve, reject) => {
-    if (process.platform!=='win32'&&!process.env.AGENTS_COMPANY_PORT&&!existsSync(SOCKET)) {
+    if (process.platform!=='win32'&&!process.env.AEXUS_BOT_PORT&&!existsSync(SOCKET)) {
       reject(new Error('Aexus Bot is not running. Run `agents serve` first.'))
       return
     }
     let auth
-    if(process.env.AGENTS_COMPANY_EMPLOYEE&&!process.env.AGENTS_COMPANY_TOKEN&&!process.env.AGENTS_COMPANY_TOKEN_FILE){reject(new Error('Agent identity missing; reopen this employee'));return}
-    try{auth=process.env.AGENTS_COMPANY_TOKEN||require('node:fs').readFileSync(process.env.AGENTS_COMPANY_TOKEN_FILE||join(APP_HOME,'control.token'),'utf8').trim()}catch{reject(new Error('Cannot read control credential; use your assigned Agent CLI channel'));return}
+    if(process.env.AEXUS_BOT_EMPLOYEE&&!process.env.AEXUS_BOT_TOKEN&&!process.env.AEXUS_BOT_TOKEN_FILE){reject(new Error('Agent identity missing; reopen this employee'));return}
+    try{auth=process.env.AEXUS_BOT_TOKEN||require('node:fs').readFileSync(process.env.AEXUS_BOT_TOKEN_FILE||join(APP_HOME,'control.token'),'utf8').trim()}catch{reject(new Error('Cannot read control credential; use your assigned Agent CLI channel'));return}
     req={...req,auth}
-    const sock = connect(process.env.AGENTS_COMPANY_PORT?{host:'127.0.0.1',port:Number(process.env.AGENTS_COMPANY_PORT)}:SOCKET)
+    const sock = connect(process.env.AEXUS_BOT_PORT?{host:'127.0.0.1',port:Number(process.env.AEXUS_BOT_PORT)}:SOCKET)
     sock.setEncoding('utf8')
     let buf = ''
     let first = true
@@ -204,10 +261,10 @@ let onEvent = (m) => {
 
 async function main() {
   const [group, sub, ...rest] = argv
-  if(group==='web'&&sub==='token'){if(parseOnly||process.env.AGENTS_COMPANY_EMPLOYEE||process.env.AGENTS_COMPANY_TOKEN||process.env.AGENTS_COMPANY_TOKEN_FILE)throw Error('Only the local user can read the web access token');const token=require('node:fs').readFileSync(join(APP_HOME,'control.token'),'utf8').trim();return out({token},value=>value.token)}
+  if(group==='web'&&sub==='token'){if(parseOnly||process.env.AEXUS_BOT_EMPLOYEE||process.env.AEXUS_BOT_TOKEN||process.env.AEXUS_BOT_TOKEN_FILE)throw Error('Only the local user can read the web access token');const token=require('node:fs').readFileSync(join(APP_HOME,'control.token'),'utf8').trim();return out({token},value=>value.token)}
   if(parseOnly&&group==='serve')throw new Error('Remote CLI cannot start a host service')
   if (!group || group === 'help' || group === '--help') {
-    if(parseOnly||process.env.AGENTS_COMPANY_EMPLOYEE||process.env.AGENTS_COMPANY_TOKEN||process.env.AGENTS_COMPANY_TOKEN_FILE||process.env.AGENTS_COMPANY_PORT){
+    if(parseOnly||process.env.AEXUS_BOT_EMPLOYEE||process.env.AEXUS_BOT_TOKEN||process.env.AEXUS_BOT_TOKEN_FILE||process.env.AEXUS_BOT_PORT){
       const commands=await send({cmd:'api.list'})
       out(commands,items=>['Aexus Bot — 当前身份可调用的 CLI',...items.map(c=>'agents '+c.name.replaceAll('.',' ')+' '+c.args+'\n  '+c.summary),'共享文档索引：agents api docs；完整命令目录：agents api list --all'].join('\n'))
     }else console.log(help())
@@ -245,6 +302,7 @@ async function main() {
     case 'settings.set': {
       const p=parse(rest),a={};if(p.language!==undefined)a.language=p.language;if(p.theme!==undefined)a.theme=p.theme;if(p['theme-color']!==undefined)a.themeColor=p['theme-color'];if(p['default-permission']!==undefined)a.defaultPermissionMode=p['default-permission'];if(p['employee-workspaces-root']!==undefined)a.employeeWorkspacesRoot=p['employee-workspaces-root'];for(const [key,flag] of [['defaultCodexModel','default-codex-model'],['defaultClaudeModel','default-claude-model'],['defaultClineModel','default-cline-model'],['defaultPiModel','default-pi-model']])if(p[flag]!==undefined)a[key]=p[flag];for(const [key,flag] of [['assetDrawerWidth','asset-drawer-width'],['explorerWidth','explorer-width'],['terminalHeight','terminal-height'],['pageZoom','page-zoom'],['sidebarWidth','sidebar-width']])if(p[flag]!==undefined)a[key]=Number(p[flag]);for(const [key,flag] of [['explorerCollapsed','explorer-collapsed'],['explorerTreeCollapsed','explorer-tree-collapsed']])if(p[flag]!==undefined){if(!['on','off'].includes(p[flag]))throw new Error(`--${flag} accepts on|off`);a[key]=p[flag]==='on'}
       if(p['message-wallpaper']!==undefined)a.messageWallpaper=jsonArgument(p['message-wallpaper'])
+      if(p['library-item-order']!==undefined)a.libraryItemOrder=jsonArgument(p['library-item-order'])
       if(p['view-appearance']!==undefined)a.viewAppearance=jsonArgument(p['view-appearance'])
       if(p.view!==undefined){
         if(!['library','messages','plan'].includes(p.view))throw Error('--view accepts library, messages or plan')
@@ -269,7 +327,7 @@ async function main() {
     }
     case 'management.global':if(!['on','off'].includes(rest[1]))throw Error('Use on or off');return out(await call('management.global',{id:rest[0],enabled:rest[1]==='on'}))
     case 'session.status':{const p=parse(rest);return out(await call('session.status',{employee:p.employee}))}
-    case 'view.select': {const p=parse(rest);if(p['toggle-navigation']!==undefined&&typeof p['toggle-navigation']!=='boolean')throw Error('Use --toggle-navigation without a value');return out(await call('view.select',{id:p._[0],...(p.section?{librarySection:p.section}:{}),missionTab:p['mission-tab'],toggleNavigation:p['toggle-navigation']}))}
+    case 'view.select': {const p=parse(rest);if(p['toggle-navigation']!==undefined&&typeof p['toggle-navigation']!=='boolean')throw Error('Use --toggle-navigation without a value');return out(await call('view.select',{id:p._[0],...(p.section?{librarySection:p.section}:{}),toggleNavigation:p['toggle-navigation']}))}
     case 'transfer.download-save':{const p=parse(rest);if(!p.path)throw Error('Provide --path on the Core host');return out(await call('transfer.download-save',{from:jsonArgument(p.from),path:p.path,overwrite:!!p.overwrite}))}
     case 'chat.file':{const p=parse(rest);return out(await call('chat.file',{id:p._[0],path:p.path,operation:p.operation,offset:Number(p.offset??0)}))}
     case 'messenger.draft':{const p=parse(rest),data=jsonArgument(p.data);if(!data||typeof data!=='object'||Array.isArray(data)||'conversation' in data)throw Error('Use a draft object without conversation');if(p.scope!==undefined&&data.scope!==undefined&&p.scope!==data.scope)throw Error('Draft scope options must agree');return out(await call('messenger.draft',{...data,...(p.scope!==undefined?{scope:p.scope}:{}),conversation:p._[0]}))}
@@ -281,9 +339,9 @@ async function main() {
     case 'chat.update': {const p=parse(rest),patch=jsonArgument(p.patch);if(!patch||typeof patch!=='object'||Array.isArray(patch)||'id' in patch)throw Error('Use a group patch without id');return out(await call('chat.update',{...patch,id:p._[0]}))}
     case 'chat.edit': {const p=parse(rest);return out(await call('chat.edit',{id:p._[0],messageId:p.message,text:p.file?readInputFile(p.file):p.text,expectedRevision:p['expected-revision']===undefined?undefined:Number(p['expected-revision'])}))}
     case 'chat.mute': {const p=parse(rest);return out(await call('chat.mute',{id:p._[0],member:p.member,muted:!p.off,durationSeconds:p.for===undefined?undefined:Number(p.for)}))}
-    case 'chat.send':case 'chat.post': {const p=parse(rest);if(p.silent!==undefined)throw Error('Silent publication is removed. To remain silent, do not call chat post');const a={id:p._[0],text:p.file?readInputFile(p.file):p.text,images:p.images===undefined?undefined:jsonArgument(p.images),files:p.files===undefined?undefined:jsonArgument(p.files),clientMessageId:p['client-message-id'],replyTo:p['reply-to'],replyConversation:p['reply-conversation'],replyTextOnly:p['reply-text-only']?true:undefined,replyQuote:p['reply-quote']===undefined?undefined:jsonArgument(p['reply-quote'])};if(sub==='send'){a.mentions=p.mentions===undefined?[]:p.mentions==='all'?'all':jsonArgument(p.mentions)}else a.kind=p.kind;return out(await call('chat.'+sub,a))}
+    case 'chat.send':case 'chat.post': {const p=parse(rest);if(p.silent!==undefined)throw Error('Silent publication is removed. To remain silent, do not call chat post');const a={id:p._[0],text:p.file?readInputFile(p.file):p.text,images:p.images===undefined?undefined:jsonArgument(p.images),files:p.files===undefined?undefined:jsonArgument(p.files),clientMessageId:p['client-message-id'],replyTo:p['reply-to'],replyConversation:p['reply-conversation'],replyTextOnly:p['reply-text-only']?true:undefined,replyQuote:p['reply-quote']===undefined?undefined:jsonArgument(p['reply-quote'])};if(sub==='send'){a.mentions=p.mentions===undefined?[]:p.mentions==='all'?'all':jsonArgument(p.mentions)}else{a.kind=p.kind;if(p.mentions!==undefined)a.mentions=jsonArgument(p.mentions)}return out(await call('chat.'+sub,a))}
     case 'view.open': {
-      const p=parse(rest);return out(await call('view.open',{kind:p._[0],...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),...(p['reader-workspace']?{readerWorkspace:p['reader-workspace']}:{}),...(p['reader-document']?{readerDocumentId:p['reader-document']}:{}),missionTab:p['mission-tab'],name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,planViewId:p['plan-view'],pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
+      const p=parse(rest);return out(await call('view.open',{kind:p._[0],...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),...(p['reader-workspace']?{readerWorkspace:p['reader-workspace']}:{}),...(p['reader-document']?{readerDocumentId:p['reader-document']}:{}),name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,planViewId:p['plan-view'],pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
     }
     case 'view.details': return out(await call('view.details',{enabled:rest[0]==='on'}))
     case 'remote.check': {const p=parse(rest);return out(await call('remote.check',{employee:p.employee,hostId:p['host-id'],directory:p['remote-dir']??p.directory,remote:remoteFlags(p)}))}
@@ -314,7 +372,7 @@ async function main() {
       return out(await call(`workspace.${sub}`,{shared:!!p.shared,employee:p.employee,path:p._[0]??p.path,to:p.to,content,contentBase64:p['base64-file']?readInputFile(p['base64-file']).trim():p['content-base64'],hash:p.hash,create:!!p.create,hidden:!!p.hidden,id:p.id}))
     }
     case 'serve': {
-      const p=parse(argv.slice(1));if(p.web)process.env.AGENTS_COMPANY_WEB='1';for(const [flag,key] of [['host','HOST'],['port','PORT'],['public-url','PUBLIC_URL']])if(p[flag]!==undefined)process.env['AGENTS_COMPANY_WEB_'+key]=p[flag];if(p['allow-insecure'])process.env.AGENTS_COMPANY_WEB_ALLOW_INSECURE='1';
+      const p=parse(argv.slice(1));if(p.web)process.env.AEXUS_BOT_WEB='1';for(const [flag,key] of [['host','HOST'],['port','PORT'],['public-url','PUBLIC_URL']])if(p[flag]!==undefined)process.env['AEXUS_BOT_WEB_'+key]=p[flag];if(p['allow-insecure'])process.env.AEXUS_BOT_WEB_ALLOW_INSECURE='1';
       require(join(__dirname, '..', 'out', 'main', 'daemon.js'))
     }
       return
@@ -531,7 +589,7 @@ async function main() {
     case 'card.rename':
       return out(await call('card.rename', { cardId: rest[0], title: rest.slice(1).join(' ') }))
     case 'card.clone': {const p=parse(rest);return out(await call('card.clone',{id:p._[0],title:p.title,folderName:p['folder-name'],cwd:p.cwd,directoryMode:p['directory-mode']}))}
-    case 'card.initialize': {const p=parse(rest);return out(await call('card.initialize',{id:p._[0],model:p.model,effort:p.effort}))}
+    case 'card.initialize': {const p=parse(rest);return out(await call('card.initialize',{id:p._[0],model:p.model,effort:p.effort,...(p['skip-probe']!==undefined?{skipProbe:p['skip-probe']===true||String(p['skip-probe'])==='true'||String(p['skip-probe'])==='1'}:{})}))}
     case 'avatar.list': {const p=parse(rest);return out(await call('avatar.list',{query:p.query,style:p.style,status:p.status,all:!!p.all}))}
     case 'avatar.get': {const p=parse(rest);return out(await call('avatar.get',{id:p._[0]}))}
     case 'avatar.update': {const p=parse(rest);if(!['true','false'].includes(String(p.enabled)))throw Error('--enabled must be true or false');return out(await call('avatar.update',{id:p._[0],enabled:String(p.enabled)==='true',expectedRevision:p['expected-revision']===undefined?undefined:Number(p['expected-revision'])}))}

@@ -10,9 +10,91 @@ export type PresentationView=typeof PRESENTATION_VIEWS[number]
 export type ViewAppearance={theme:typeof THEMES[number];themeColor:string}
 export type ViewAppearanceMap=Record<PresentationView,ViewAppearance>
 export const DEFAULT_VIEW_APPEARANCE:ViewAppearanceMap={library:{theme:'white',themeColor:'#526dc3'},messages:{theme:'white',themeColor:'#526dc3'},plan:{theme:'white',themeColor:'#526dc3'}}
-export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;theme:typeof THEMES[number];themeColor:string;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
-export type PreferencesPatch=Omit<Partial<Preferences>,'viewAppearance'|'messageWallpaper'>&{messageWallpaper?:Partial<MessageWallpaperSettings>;viewAppearance?:Partial<Record<PresentationView,Partial<ViewAppearance>>>}
-export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'default',employeeWorkspacesRoot:'',theme:'white',themeColor:'#526dc3',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
+export const LIBRARY_ORDER_SECTIONS=['workspaces','messages'] as const
+export type LibraryOrderSection=typeof LIBRARY_ORDER_SECTIONS[number]
+export type LibraryItemOrder=Partial<Record<LibraryOrderSection,string[]>>
+export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;theme:typeof THEMES[number];themeColor:string;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;libraryItemOrder:LibraryItemOrder;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
+export type PreferencesPatch=Omit<Partial<Preferences>,'viewAppearance'|'messageWallpaper'|'libraryItemOrder'>&{messageWallpaper?:Partial<MessageWallpaperSettings>;viewAppearance?:Partial<Record<PresentationView,Partial<ViewAppearance>>>;libraryItemOrder?:LibraryItemOrder}
+export const UI_PREFERENCE_KEYS = [
+  'messageWallpaper',
+  'language',
+  'theme',
+  'themeColor',
+  'viewAppearance',
+  'sidebarWidth',
+  'pageZoom',
+  'explorerWidth',
+  'explorerCollapsed',
+  'explorerTreeCollapsed',
+  'assetDrawerWidth',
+  'terminalHeight',
+  'libraryItemOrder',
+] as const
+export type UiPreferenceKey = typeof UI_PREFERENCE_KEYS[number]
+export type UiPreferences = Pick<Preferences, UiPreferenceKey>
+export const CORE_PREFERENCE_KEYS = [
+  'defaultPermissionMode',
+  'employeeWorkspacesRoot',
+  'defaultCodexModel',
+  'defaultClaudeModel',
+  'defaultClineModel',
+  'defaultPiModel',
+] as const
+export type CorePreferenceKey = typeof CORE_PREFERENCE_KEYS[number]
+export type CorePreferences = Pick<Preferences, CorePreferenceKey>
+const UI_PREFERENCE_KEY_SET = new Set<string>(UI_PREFERENCE_KEYS)
+const CORE_PREFERENCE_KEY_SET = new Set<string>(CORE_PREFERENCE_KEYS)
+
+export function splitPreferencesPatch(patch: PreferencesPatch): { ui: PreferencesPatch; core: PreferencesPatch; hasUi: boolean; hasCore: boolean } {
+  const ui: Record<string, unknown> = {}
+  const core: Record<string, unknown> = {}
+  let hasUi = false
+  let hasCore = false
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue
+    if (UI_PREFERENCE_KEY_SET.has(key)) {
+      ui[key] = value
+      hasUi = true
+    } else if (CORE_PREFERENCE_KEY_SET.has(key)) {
+      core[key] = value
+      hasCore = true
+    }
+  }
+  return { ui: ui as PreferencesPatch, core: core as PreferencesPatch, hasUi, hasCore }
+}
+
+export function pickUiPreferences(preferences: Partial<Preferences> = {}): UiPreferences {
+  const merged = mergePreferences(preferences)
+  return {
+    messageWallpaper: merged.messageWallpaper,
+    language: merged.language,
+    theme: merged.theme,
+    themeColor: merged.themeColor,
+    viewAppearance: merged.viewAppearance,
+    sidebarWidth: normalizedSidebarWidth(merged.sidebarWidth),
+    pageZoom: merged.pageZoom,
+    explorerWidth: merged.explorerWidth,
+    explorerCollapsed: merged.explorerCollapsed,
+    explorerTreeCollapsed: merged.explorerTreeCollapsed,
+    assetDrawerWidth: merged.assetDrawerWidth,
+    terminalHeight: merged.terminalHeight,
+    libraryItemOrder: merged.libraryItemOrder,
+  }
+}
+
+export function pickCorePreferences(preferences: Partial<Preferences> = {}): CorePreferences {
+  const merged = mergePreferences(preferences)
+  return {
+    defaultPermissionMode: merged.defaultPermissionMode,
+    employeeWorkspacesRoot: merged.employeeWorkspacesRoot,
+    defaultCodexModel: merged.defaultCodexModel,
+    defaultClaudeModel: merged.defaultClaudeModel,
+    defaultClineModel: merged.defaultClineModel,
+    defaultPiModel: merged.defaultPiModel,
+  }
+}
+
+export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'default',employeeWorkspacesRoot:'',theme:'white',themeColor:'#526dc3',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,libraryItemOrder:{},defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
 export const THEME_LABELS:Record<Preferences['theme'],string> = {violet:'Violet',blue:'Blue',mint:'Green',teal:'Teal',cyan:'Cyan',rose:'Rose',coral:'Coral',amber:'Amber',indigo:'Indigo',graphite:'Graphite',custom:'Custom color',white:'White',light:'Light',space:'Space gray',black:'Black',midnight:'Midnight blue',sage:'Sage'}
 
 /** Legacy color fields remain Messages aliases; a partial edit never recolors another view. */
@@ -26,7 +108,16 @@ export function mergePreferences(current:Partial<Preferences>={},patch:Preferenc
     ...(view==='messages'?{...(patch.theme!==undefined?{theme:patch.theme}:{}),...(patch.themeColor!==undefined?{themeColor:patch.themeColor}:{})}:{}),
     ...patch.viewAppearance?.[view]
   }])) as ViewAppearanceMap
-  return {...DEFAULT_PREFERENCES,...(cleanCurrent as Partial<Preferences>),...patch,messageWallpaper:{...DEFAULT_MESSAGE_WALLPAPER,...current.messageWallpaper,...patch.messageWallpaper},viewAppearance,theme:viewAppearance.messages.theme,themeColor:viewAppearance.messages.themeColor}
+  const rawOrder={...current.libraryItemOrder,...patch.libraryItemOrder}
+  const libraryItemOrder:LibraryItemOrder={}
+  for(const sec of LIBRARY_ORDER_SECTIONS){
+    const list=rawOrder[sec]
+    if(Array.isArray(list)){
+      const seen=new Set<string>()
+      libraryItemOrder[sec]=list.filter((id):id is string=>typeof id==='string'&&id.length>0&&!seen.has(id)&&(seen.add(id),true))
+    }
+  }
+  return {...DEFAULT_PREFERENCES,...(cleanCurrent as Partial<Preferences>),...patch,messageWallpaper:{...DEFAULT_MESSAGE_WALLPAPER,...current.messageWallpaper,...patch.messageWallpaper},viewAppearance,libraryItemOrder,theme:viewAppearance.messages.theme,themeColor:viewAppearance.messages.themeColor}
 }
 export const resolveViewAppearance=(preferences?:Partial<Preferences>)=>mergePreferences(preferences).viewAppearance
 export function presentationForView(view:{kind:string;returnTo?:{kind:string}}):PresentationView{
@@ -43,6 +134,7 @@ export const PREFERENCES_PATCH_SCHEMA={type:'object',additionalProperties:false,
   viewAppearance:{type:'object',additionalProperties:false,properties:Object.fromEntries(PRESENTATION_VIEWS.map(view=>[view,appearanceSchema])),description:'Partial per-view changes; omitted views and fields are retained'},
   sidebarWidth:{type:'number',minimum:SIDEBAR_MIN,maximum:SIDEBAR_MAX},
   pageZoom:{type:'number',minimum:.75,maximum:1.5},explorerWidth:{type:'number',minimum:140,maximum:520},explorerCollapsed:{type:'boolean'},explorerTreeCollapsed:{type:'boolean'},assetDrawerWidth:{type:'number',minimum:260,maximum:600},terminalHeight:{type:'number',minimum:120,maximum:600},
+  libraryItemOrder:{type:'object',additionalProperties:false,properties:{workspaces:{type:'array',items:{type:'string',minLength:1,maxLength:200},uniqueItems:true,maxItems:2000},messages:{type:'array',items:{type:'string',minLength:1,maxLength:200},uniqueItems:true,maxItems:5000}},description:'Ordered Library sidebar and shelf folder IDs per section'},
   ...Object.fromEntries(['defaultCodexModel','defaultClaudeModel','defaultClineModel','defaultPiModel'].map(key=>[key,{type:'string'}]))
 }}
 

@@ -8,7 +8,7 @@ import {createRequire} from 'node:module'
 import {build} from 'electron-vite'
 import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
-const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Agents-company1.md','share_chat/Agents-company1-channel-views.md']
+const root=path.resolve(import.meta.dirname,'..'),require=createRequire(import.meta.url),logs=['progress/Aexus-Bot1.md','share_chat/Aexus-Bot1-channel-views.md']
 if(process.getuid?.()===0){const{uid,gid}=fs.statSync(root);for(const file of [...logs,'test/mentions-engines-ui-test.mjs','src/renderer/src/chat/useMentionPicker.ts'])fs.chownSync(path.join(root,file),uid,gid);process.setgroups([gid]);process.setgid(gid);process.setuid(uid);const user=os.userInfo();Object.assign(process.env,{HOME:user.homedir,USER:user.username,LOGNAME:user.username,TMPDIR:'/tmp'})}
 const out=path.join(root,'artifacts/mentions-engines-cloud'),application=path.join(out,'application');fs.mkdirSync(application,{recursive:true})
 const note=text=>{console.log(text);for(const file of logs)fs.appendFileSync(path.join(root,file),'\n- ['+new Date().toISOString()+'] '+text+'\n')}
@@ -20,7 +20,7 @@ if(!process.argv.includes('--skip-build')){
 }
 async function run(native){
  const mode=native?'desktop':'web',probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
- const f=await fixtureCore({...(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)}),CLINE_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),PI_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),CLAUDE_CONFIG_DIR:path.join(out,'unused-test-claude')},path.join(application,'out/main/daemon.js'))
+ const f=await fixtureCore({...(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)}),CLINE_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),PI_BIN:path.join(root,'test/fixtures/process-adapter.cjs'),CLAUDE_CONFIG_DIR:path.join(out,'unused-test-claude')},path.join(application,'out/main/daemon.js'))
  const rpc=async(cmd,args={})=>{const result=await f.request(null,cmd,args);assert.ok(result.ok,cmd+': '+result.error);return result.data}
  let browser,app,page;const report={passed:false,mode,platform:process.platform,checks:[],errors:[]},check=text=>{report.checks.push(text);note('PASS '+mode+'：'+text)}
  try{
@@ -29,8 +29,8 @@ async function run(native){
   const a=await f.create('Aster','Newsroom'),b=await f.create('张三','Newsroom')
   const group=await rpc('chat.create',{name:'Mention laboratory',members:[a.id,b.id]}),channel=await rpc('channel.create',{name:'Channel laboratory',engine:{kind:'employees',employeeIds:[a.id,b.id]}})
   for(const engine of ['cline','pi'])await rpc('engine.configure',{engine,patch:{apiKey:'school-'+engine+'-fixture',baseUrl:'https://school.invalid/v1',model:'deepseek-v4-flash'}})
-  if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application],env});page=await app.firstWindow()}
-  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+  if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;app=await electron.launch({executablePath:require('electron'),args:[application],env});page=await app.firstWindow()}
+  else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
   page.setDefaultTimeout(15000);await page.emulateMedia({reducedMotion:'reduce'});page.on('pageerror',error=>report.errors.push(error.message));await expect(page.locator('.infinite-canvas')).toBeVisible()
   const ui=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
   for(const kind of ['group','channel']){

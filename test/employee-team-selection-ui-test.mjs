@@ -9,9 +9,9 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {_electron as electron,expect} from '@playwright/test'
-const root=process.cwd(),require=createRequire(import.meta.url),built=process.env.AGENTS_COMPANY_TEST_APP?null:await profileApplication(),f=await fixtureCore({},built?path.join(built.directory,'out/main/daemon.js'):undefined),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/deleted-teams');fs.mkdirSync(out,{recursive:true});await f.stop()
-const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE
-const application=process.env.AGENTS_COMPANY_TEST_APP,app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[built.directory],env}),page=await app.firstWindow(),errors=[]
+const root=process.cwd(),require=createRequire(import.meta.url),built=process.env.AEXUS_BOT_TEST_APP?null:await profileApplication(),f=await fixtureCore({},built?path.join(built.directory,'out/main/daemon.js'):undefined),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/deleted-teams');fs.mkdirSync(out,{recursive:true});await f.stop()
+const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1100'};delete env.ELECTRON_RUN_AS_NODE
+const application=process.env.AEXUS_BOT_TEST_APP,app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[built.directory],env}),page=await app.firstWindow(),errors=[]
 page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message))
 const call=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
 const team=page.locator('select[name="group"]'),save=page.locator('.save-employee')

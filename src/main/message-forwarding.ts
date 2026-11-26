@@ -13,7 +13,7 @@ import {directSendKey} from './direct-messages'
 import {lookupPrivateSendReceipt} from './private-send-receipts'
 import {privateSendQueued} from './sessions'
 import {readMessengerMessages} from './messenger'
-import {requireSavedChannelEntry} from './channel-content-policy'
+import {grantEphemeralChannelEntryAccess} from './channel-content-policy'
 import {employeeReady} from '../shared/types'
 import type {MessengerMessage,ForwardStatus,ForwardResult} from '../shared/messenger'
 
@@ -52,16 +52,21 @@ export async function forwardMessages(args:Record<string,any>,call:(command:stri
  const key='forward:'+args.clientMessageId,fingerprint=createHash('sha256').update(JSON.stringify([args.to,args.messages,args.comment??'',!!args.textOnly])).digest('hex'),previous=receipts()[key]
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Forwarding request ID already used for different content');const pending=active.get(key);if(pending)return pending;const known=forwardStatus({clientMessageId:args.clientMessageId});if(known.status==='sent')return known.result;if(!known.retryable)throw Error(known.status==='interrupted'?'The queued forward was interrupted. It will not be sent again automatically.':'The earlier forwarding result is uncertain. Check the destination before creating a new request.');if(!args.retry)throw Error(previous.error??'The earlier forwarding failed. Retry the same request.')}
  const [kind,id]=args.to.split(':')
- if(kind==='group')getChatGroup(id);else {const card=visibleEmployees().find(card=>card.id===id);if(!card||!employeeReady(card))throw Error('Destination employee is not ready')}
+ const targetGroup=kind==='group'?getChatGroup(id):undefined
+ if(kind!=='group'){const card=visibleEmployees().find(card=>card.id===id);if(!card||!employeeReady(card))throw Error('Destination employee is not ready')}
+ const targetGrantees=kind==='group'?(targetGroup?.memberIds??[]):[id]
  const selected:MessengerMessage[]=[],histories=new Map<string,MessengerMessage[]>()
  for(const ref of args.messages){
   if(ref?.conversation)requireGroupExport(ref.conversation)
   if(!ref||typeof ref.conversation!=='string'||typeof ref.id!=='string')throw Error('Invalid source message')
-  if(ref.conversation.startsWith('channel:'))requireSavedChannelEntry(ref.conversation.slice(8),ref.id)
   if(ref.conversation.startsWith('channel:')){if(ref.id.startsWith('np_'))await loadChannelPost(ref.id);else if(ref.id.startsWith('cm_'))await loadChannelMessage(ref.conversation.slice(8),ref.id)}
   if(!histories.has(ref.conversation))histories.set(ref.conversation,readMessengerMessages(ref.conversation,args.messages.filter((value:any)=>value.conversation===ref.conversation).map((value:any)=>value.id)))
   const found=histories.get(ref.conversation)!.find(message=>message.id===ref.id&&!message.preferences.hidden)
   if(!found)throw Error('Source message is unavailable or hidden')
+  // Quote/forward grants ephemeral, RAM-only read access to this exact channel entry for the destination recipients without permanently bookmarking it.
+  if(ref.conversation.startsWith('channel:')){
+   grantEphemeralChannelEntryAccess({channelId:ref.conversation.slice(8),entryId:ref.id,grantees:targetGrantees,snapshot:found.news})
+  }
   selected.push(found)
  }
  const attachments=args.textOnly?[]:selected.flatMap(message=>[...message.images.map(path=>({path,kind:'image' as const})),...(message.files??[])].map(file=>({...file,from:{...(message.conversation.startsWith('employee:')?{employee:message.conversation.slice(9)}:message.conversation.startsWith('channel:')?{channel:message.conversation.slice(8)}:{group:message.conversation.slice(6)}),path:file.path}})))

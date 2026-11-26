@@ -43,7 +43,7 @@
 ## 0.58.1 — Avalon application naming and live view captures
 
 - Rename the current product, UI, window title, package and CLI documentation to Avalon; retain data identities and legacy CLI/API namespaces.
-- Add avalon CLI and migrate stopped Anexus / Agents Company installations through the standard installer.
+- Add avalon CLI and migrate stopped Anexus / Aexus Bot installations through the standard installer.
 - Show the actual submitted task while waiting for engine activity; preserve real output and unread-reply semantics.
 - Handle readline connection errors for disconnected progress streams and filter unrelated session events before subscription checks.
 - Replace README artwork with three real Company, Messages and Plan captures.

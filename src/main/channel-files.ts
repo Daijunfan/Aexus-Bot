@@ -10,6 +10,8 @@ import {cloudHostTarget} from './cloud-hosts'
 import {conversationFileEndpoint} from './conversation-workspaces'
 import {requestContext,withCaller} from './authorization'
 import {startTransfer,getTransfer,type FileEndpoint} from './transfers'
+import {assetIndex} from './asset-index'
+import {invalidateLibraryOverview} from './library'
 
 const imports=new Map<string,ChannelFileStatus>()
 const key=(postId:string,fileId:string)=>postId+'/'+fileId
@@ -99,7 +101,7 @@ export async function downloadChannelFile(postId:string,fileId:string):Promise<C
  void withCaller(context,async()=>{
   try{
    for(;;){const current=getTransfer(job.id);if(['failed','cancelled'].includes(current.state)){status.state='failed';status.error=current.error??'Download cancelled';break}
-    if(current.state==='completed'){const saved=path.join(target.root,current.destination!);run('INSERT INTO channel_file_imports(post_id,file_id,sha256,path,saved_at) VALUES(?,?,?,?,?) ON CONFLICT(post_id,file_id) DO UPDATE SET sha256=excluded.sha256,path=excluded.path,saved_at=excluded.saved_at',postId,fileId,file.sha256!,saved,Date.now());status.state='completed';status.bytes=file.bytes;status.path=path.basename(saved);break}
+    if(current.state==='completed'){const saved=path.join(target.root,current.destination!);run('INSERT INTO channel_file_imports(post_id,file_id,sha256,path,saved_at) VALUES(?,?,?,?,?) ON CONFLICT(post_id,file_id) DO UPDATE SET sha256=excluded.sha256,path=excluded.path,saved_at=excluded.saved_at',postId,fileId,file.sha256!,saved,Date.now());status.state='completed';status.bytes=file.bytes;status.path=path.basename(saved);assetIndex.invalidate();invalidateLibraryOverview();break}
     await new Promise(resolve=>setTimeout(resolve,200))
    }
    changed('posts',{channelIds:[post.channel_id],postIds:[postId]})

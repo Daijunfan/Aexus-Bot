@@ -6,13 +6,13 @@ import assert from 'node:assert/strict'
 import {chromium,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 const probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
-const home=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-shell-home-')),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS||'artifacts/product-polish-v2/shell');fs.mkdirSync(out,{recursive:true})
-const f=await fixtureCore({HOME:home,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+const home=fs.mkdtempSync(path.join(os.tmpdir(),'aexus-shell-home-')),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS||'artifacts/product-polish-v2/shell');fs.mkdirSync(out,{recursive:true})
+const f=await fixtureCore({HOME:home,SHELL:'/bin/bash',HISTFILE:'/dev/null',BASH_SILENCE_DEPRECATION_WARNING:'1',AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
 let browser,page;const errors=[],checks=[],pass=value=>{checks.push(value);console.log('PASS '+value)}
 try{
  await f.cli('settings','set','--language','en');await f.cli('group','add','Studio');const employee=await f.create('Mira','Studio')
  browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message))
- await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
+ await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click();await expect(page.locator('.web-connection')).toContainText('Connected to Core')
  const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await rpc('view.open',{kind:'conversation',employee:employee.id});const shell=page.locator('.conversation-layer .employee-terminal'),keyboard=shell.locator('.xterm-helper-textarea');await expect(keyboard).toBeAttached();await expect(shell.locator('.xterm-screen')).toContainText('$')
  const geometry=()=>shell.locator('.terminal-screen').evaluate(element=>{const screen=element.querySelector('.xterm-screen').getBoundingClientRect(),box=element.getBoundingClientRect();return {fits:screen.bottom<=box.bottom+1&&screen.right<=box.right+1,height:screen.height,available:box.height}});await expect.poll(async()=>(await geometry()).fits).toBe(true)

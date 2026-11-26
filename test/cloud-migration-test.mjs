@@ -8,7 +8,7 @@ const temp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ac-cmig-'))),ho
 fs.mkdirSync(home);fs.mkdirSync(local);fs.writeFileSync(path.join(local,'keep.txt'),'unchanged')
 const remote={host:'cloud.example',directory:'/srv/project',os:'linux'},threadId='11111111-1111-4111-8111-111111111111'
 fs.writeFileSync(path.join(home,'sessions.json'),JSON.stringify({groups:['Existing'],teamRoots:{Existing:local},teamSettings:{Existing:{mode:'build'}},sessions:[{id:'local-person',title:'Local','engine':'codex',group:'Existing',cwd:local,createdAt:1},{id:'old-cloud-person',title:'Cloud','engine':'codex',group:'Existing',cwd:local,remote,threadId,createdAt:1}]}))
-const env={...process.env,AGENTS_COMPANY_HOME:home},executable=process.env.AGENTS_COMPANY_TEST_CLI||process.execPath,prefix=process.env.AGENTS_COMPANY_TEST_CLI?[]:[path.join(project,'bin/agents')]
+const env={...process.env,AEXUS_BOT_HOME:home},executable=process.env.AEXUS_BOT_TEST_CLI||process.execPath,prefix=process.env.AEXUS_BOT_TEST_CLI?[]:[path.join(project,'bin/agents')]
 const server=spawn(executable,[...prefix,'serve'],{env,stdio:'ignore'}),done=new Promise(r=>server.once('exit',r))
 const cli=async(...args)=>JSON.parse((await run(executable,[...prefix,...args,'--json'],{env,timeout:10000})).stdout).data
 try{

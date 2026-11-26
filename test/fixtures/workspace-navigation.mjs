@@ -11,7 +11,7 @@ export async function selectWorkspaceTab(page,name){
  if(name==='Board'&&view.kind!=='plan'){
   await showTeamNavigation(page)
  }else{
-  if(view.kind!=='plan')await page.evaluate(()=>window.agents.call('view.select',{id:'plan',missionTab:'plan'}))
+  if(view.kind!=='plan')await page.evaluate(()=>window.agents.call('view.select',{id:'plan'}))
   await page.locator('.plan-view-tabs').getByRole('tab',{name,exact:true}).click()
  }
 }

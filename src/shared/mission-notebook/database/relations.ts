@@ -46,7 +46,28 @@ export function relationIds(page: Page, column: Property, pages: Page[]): string
     return target && !target.trashedAt;
   });
 }
-export function validateRelationships(workspace: Workspace) {
+const validatedRelationships = new WeakSet<Page[]>();
+export function validateRelationships(workspace: Workspace, previous?: Workspace | null) {
+  if (validatedRelationships.has(workspace.pages)) return;
+  if (
+    previous &&
+    validatedRelationships.has(previous.pages) &&
+    previous.pages.length === workspace.pages.length &&
+    workspace.pages.every((page, idx) => {
+      const old = previous.pages[idx];
+      return (
+        old &&
+        old.id === page.id &&
+        old.parentId === page.parentId &&
+        old.subItemOf === page.subItemOf &&
+        old.blockedBy === page.blockedBy &&
+        Boolean(old.database) === Boolean(page.database)
+      );
+    })
+  ) {
+    validatedRelationships.add(workspace.pages);
+    return;
+  }
   const pages = pageIndex(workspace.pages);
   const remaining = new Map<string, number>();
   const dependents = new Map<string, string[]>();
@@ -89,6 +110,7 @@ export function validateRelationships(workspace: Workspace) {
     }
   if (ready.length !== workspace.pages.length)
     throw new CommandError('DEPENDENCY_CYCLE', '依赖关系不能形成循环');
+  validatedRelationships.add(workspace.pages);
 }
 export function assignSystemRelation(
   workspace: Workspace,

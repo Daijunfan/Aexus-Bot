@@ -48,10 +48,10 @@ const runEvents=run=>run.events??(run.event?[run.event]:[])
 const until=async(check,label,timeout=180000)=>{const start=Date.now();while(Date.now()-start<timeout){const value=await check();if(value)return value;await new Promise(r=>setTimeout(r,250))}throw Error('Timed out after '+timeout+'ms: '+label)}
 try{
  fs.symlinkSync(path.join(root,'node_modules'),path.join(temp,'node_modules'),'dir')
- const entry=process.env.AGENTS_COMPANY_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
- if(!process.env.AGENTS_COMPANY_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
- f=await fixtureCore({AGENTS_COMPANY_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,CLAUDE_CONFIG_DIR:profile,CLAUDE_BIN:executable,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',NO_PROXY:'127.0.0.1,localhost'},entry)
- coreHome=f.env.AGENTS_COMPANY_HOME
+ const entry=process.env.AEXUS_BOT_TEST_CORE_ENTRY??path.join(temp,'daemon.cjs')
+ if(!process.env.AEXUS_BOT_TEST_CORE_ENTRY)await build({entryPoints:[path.join(root,'src/main/daemon.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',packages:'external',define:{__AGENTS_PROJECT_ROOT__:JSON.stringify(root)},logLevel:'silent'})
+ f=await fixtureCore({AEXUS_BOT_TEST_BOTS_URL:'http://127.0.0.1:'+server.address().port,CLAUDE_CONFIG_DIR:profile,CLAUDE_BIN:executable,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',NO_PROXY:'127.0.0.1,localhost'},entry)
+ coreHome=f.env.AEXUS_BOT_HOME
  const rpc=async(cmd,args={},token=null)=>{const value=await f.request(token,cmd,args);assert.ok(value.ok,sanitize(value.error));return value.data}
  const items=async employee=>(await rpc('direct.history',{employee})).items
  const idle=async(employee,label)=>until(async()=>{const status=(await rpc('session.status',{employee}))[0];if(status?.initialization?.status==='failed')throw Error('Native initialization failed: '+status.initialization.error);return status?.initialization?.status==='ready'&&!status.busy&&!status.acknowledging},label)
@@ -76,7 +76,7 @@ try{
  await rpc('direct.send',{employee:secretary.id,text:prompt,clientMessageId:'natural-bot-delegation'})
  const deployment=await until(()=>delegationAttempts[0],'Secretary delegates to the synthetic Dot')
  assert.ok(deployment.text.trim(),'Delegation must contain a real task')
- assert.ok(!/\[Aexus|agents_company|AGENTS_COMPANY|Core Plan|system instruction|系统提示|You are an AI/i.test(deployment.text),'Delegated task must not contain Company routing wrappers or system instructions')
+ assert.ok(!/\[Aexus|aexus_bot|AEXUS_BOT|Core Plan|system instruction|系统提示|You are an AI/i.test(deployment.text),'Delegated task must not contain Company routing wrappers or system instructions')
  assert.deepEqual([...deployment.argsKeys].sort(),['binding','files','requestId','text'],'Provider receives only the raw task contract')
  const watch=deployment.schedules[0]
  assert.ok(watch,'A matching message.received schedule must already be durable on disk when the delegation reaches the provider')
@@ -115,7 +115,7 @@ try{
  const publication=await until(async()=>{const history=await items(secretary.id);return history.filter(item=>item.role==='assistant').find(item=>item.createdAt>=finalItem.createdAt&&item.blocks?.some(block=>block.kind==='text'&&/42|四十二/.test(block.text)))},'explicit private publication of the final result')
  const transcript=(await rpc('session.transcript',{employee:secretary.id,thinking:true})).items
  const tools=transcript.flatMap(item=>item.role==='assistant'?item.blocks.filter(block=>block.kind==='tool'):[])
- const apiCalls=tools.filter(block=>/agents_company_api/.test(String(block.name??''))).map(block=>{let input=block.input;if(typeof input==='string'){try{input=JSON.parse(input)}catch{}}return {command:input?.command,args:input?.args}}).filter(call=>typeof call.command==='string')
+ const apiCalls=tools.filter(block=>/aexus_bot_api/.test(String(block.name??''))).map(block=>{let input=block.input;if(typeof input==='string'){try{input=JSON.parse(input)}catch{}}return {command:input?.command,args:input?.args}}).filter(call=>typeof call.command==='string')
  const commands=[...new Set(apiCalls.map(call=>call.command))]
  for(const required of ['bot.list','schedule.create','direct.send','direct.post'])assert.ok(commands.includes(required),'The Agent must independently discover and call '+required+' (saw: '+commands.join(', ')+')')
  assert.ok(tools.every(block=>!/^(Agent|Task)$/i.test(String(block.name??''))),'The Agent must not create artificial child agents')

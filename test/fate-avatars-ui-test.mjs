@@ -10,8 +10,8 @@ import {_electron as electron,expect} from '@playwright/test'
 import {FATE_AVATARS,FATE_CHARACTERS,SPRITE_COLORS} from '../src/shared/office.ts'
 const root=process.cwd(),require=createRequire(import.meta.url),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ac-fate-')),control=temp+'/fixture',out=root+'/artifacts/fate-companions'
 fs.mkdirSync(control);fs.writeFileSync(control+'/release-all','');fs.mkdirSync(out,{recursive:true})
-const env={...process.env,AGENTS_COMPANY_HOME:temp+'/state',AGENTS_COMPANY_PROJECTS:temp+'/projects',AGENTS_COMPANY_HIDDEN:'1',CODEX_HOME:temp+'/codex',CODEX_BIN:root+'/test/fixtures/initialization-codex.cjs',AC_INIT_FIXTURE:control}
-for(const k of Object.keys(env))if(k.startsWith('AGENTS_COMPANY_TOKEN')||['ELECTRON_RUN_AS_NODE','AGENTS_COMPANY_SOCKET','AGENTS_COMPANY_EMPLOYEE','AGENTS_COMPANY_PORT'].includes(k))delete env[k]
+const env={...process.env,AEXUS_BOT_HOME:temp+'/state',AEXUS_BOT_PROJECTS:temp+'/projects',AEXUS_BOT_HIDDEN:'1',CODEX_HOME:temp+'/codex',CODEX_BIN:root+'/test/fixtures/initialization-codex.cjs',AC_INIT_FIXTURE:control}
+for(const k of Object.keys(env))if(k.startsWith('AEXUS_BOT_TOKEN')||['ELECTRON_RUN_AS_NODE','AEXUS_BOT_SOCKET','AEXUS_BOT_EMPLOYEE','AEXUS_BOT_PORT'].includes(k))delete env[k]
 assert.equal(FATE_CHARACTERS.length,21);assert.equal(new Set(FATE_AVATARS).size,42)
 const assets=JSON.parse(fs.readFileSync(root+'/src/renderer/src/assets/pets/fate/sources.json'));assert.equal(assets.length,42)
 for(const id of FATE_AVATARS){
@@ -20,7 +20,7 @@ for(const id of FATE_AVATARS){
  const hashes=[];for(let i=0;i<8;i++){const frame=await sharp(file).extract({left:i*384,top:0,width:384,height:416}).raw().toBuffer();hashes.push(createHash('sha256').update(frame).digest('hex'));let alpha=0;for(let j=3;j<frame.length;j+=4)if(frame[j]>128)alpha++;assert.ok(alpha>4000&&alpha<384*416*.9,id+' contains visible art and a transparent margin')}
  assert.ok(new Set(hashes).size>=6,id+' has distinct authored animation frames');assert.notEqual(hashes[2],hashes[3]);assert.notEqual(hashes[4],hashes[5])
 }
-const app=await electron.launch({executablePath:process.env.AGENTS_COMPANY_TEST_APP||require('electron'),args:process.env.AGENTS_COMPANY_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
+const app=await electron.launch({executablePath:process.env.AEXUS_BOT_TEST_APP||require('electron'),args:process.env.AEXUS_BOT_TEST_APP?[]:[root],env}),page=await app.firstWindow(),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
 const call=(cmd,args={})=>page.evaluate(async({cmd,args})=>{try{return await window.agents.call(cmd,args)}catch(error){throw Error(error?.message??error?.error??JSON.stringify(error))}},{cmd,args})
 try{
  await page.locator('.infinite-canvas').waitFor();await call('group.add',{name:'Fate verification',mode:'build'});await call('settings.set',{theme:'white'});for(const id of FATE_AVATARS)await call('avatar.update',{id,enabled:true});await page.emulateMedia({reducedMotion:'no-preference'})

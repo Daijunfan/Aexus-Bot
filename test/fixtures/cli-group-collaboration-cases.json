@@ -779,5 +779,30 @@
         "clientRequestId": "storage-create"
       }
     }
+  },
+  {
+    "args": [
+      "chat",
+      "reassign",
+      "cg_fixture",
+      "--message",
+      "gm_1",
+      "--from",
+      "e1",
+      "--to",
+      "e2",
+      "--note",
+      "Take over API check"
+    ],
+    "expected": {
+      "cmd": "chat.reassign",
+      "args": {
+        "id": "cg_fixture",
+        "messageId": "gm_1",
+        "fromEmployeeId": "e1",
+        "toEmployeeId": "e2",
+        "note": "Take over API check"
+      }
+    }
   }
 ]

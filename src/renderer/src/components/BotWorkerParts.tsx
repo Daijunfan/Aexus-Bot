@@ -1,9 +1,6 @@
 import {useEffect,useMemo,useState} from 'react'
 import {createPortal} from 'react-dom'
 import type {ChatGroup} from '../../../shared/chat-groups'
-import {type BotBinding,type BotProvider} from '../../../shared/bot-workers'
-import {type MessageAvatarState} from './MessageListAvatar'
-import {GrokAvatar} from './GrokAvatar'
 import {DotAvatar} from './DotAvatar'
 import {translate as uiText,useI18n} from '../i18n'
 import {useDialogFocus} from '../office/useDialogFocus'
@@ -11,19 +8,11 @@ import {api} from '../api'
 import {Icon} from './Icon'
 import {MessageWorkspace} from './MessageWorkspace'
 import '../styles/bot-workers.css'
+export {BotAvatar,botConversationSubtitle,botProviderLabel} from './BotAvatar'
 
 type AccessEmployee={id:string;title:string;role:string;team:string}
 type AccessResult={id:string;employeeIds:string[];revision:number;employees:AccessEmployee[];automaticRoles:string[]}
 
-export function botProviderLabel(provider:BotProvider){return provider==='grok'?'Grok':'Dot'}
-export function botConversationSubtitle(bot:BotBinding){
- const label=`${botProviderLabel(bot.provider)} · Worker`
- if(bot.kind!=='group')return label
- return `${label} · Group`
-}
-export function BotAvatar({provider,bot,size,state='idle'}:{provider:BotProvider;bot?:BotBinding;size?:number;state?:MessageAvatarState}){
- return <span className="bot-avatar" data-provider={provider} style={size?{width:size,height:size}:undefined} aria-hidden="true">{provider==='grok'?<GrokAvatar shape={bot?.grokShape} color={bot?.grokColor} seed={bot?.remoteId} state={state==='working'?'thinking':state==='responding'?'streaming':'idle'}/>:<DotAvatar state={state}/>}</span>
-}
 export function BotAppearanceDialog({id,onClose}:{id:string;onClose:()=>void}){
  useI18n();useDialogFocus('.dot-native-preview',true)
  return createPortal(<div className="group-editor-overlay" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();onClose()}}}><div className="group-editor-backdrop" onClick={onClose}/><section className="group-editor dot-native-preview" role="dialog" aria-modal="true" aria-label={uiText('Dot native appearance')}><header><h2>{uiText('Dot native appearance')}</h2><button aria-label={uiText('Close')} onClick={onClose}><Icon name="close"/></button></header><div className="dot-native-preview-stage"><DotAvatar state="idle"/></div><strong>Codey · OpenAI</strong><p>{uiText('Dot uses the original blue computer animation from OpenAI. Its native colors and character remain fixed.')}</p></section></div>,document.body)
@@ -34,7 +23,7 @@ export function BotConnectionDialog({bot,mode,onClose,onSaved}:{bot:ChatGroup;mo
  useI18n();useDialogFocus('.bot-connection-dialog',true)
  const [name,setName]=useState(bot.name),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const save=async()=>{setBusy(true);setError('');try{await api.call(mode==='edit'?'bot.update':'bot.delete',mode==='edit'?{id:bot.id,name,expectedRevision:bot.bot!.profileRevision??1}:{id:bot.id});onSaved()}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
- return createPortal(<div className="group-editor-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.stopPropagation();onClose()}}}><div className="group-editor-backdrop" onClick={()=>!busy&&onClose()}/><section className="group-editor bot-connection-dialog" role={mode==='remove'?'alertdialog':'dialog'} aria-modal="true" aria-label={uiText(mode==='edit'?'Edit bot':'Remove bot')}><header><h2>{uiText(mode==='edit'?'Edit bot':'Remove bot')}</h2><button disabled={busy} aria-label={uiText('Close')} onClick={onClose}><Icon name="close"/></button></header>{mode==='edit'?<label>{uiText('Display name')}<input autoFocus maxLength={80} value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>:<><strong>{bot.name}</strong><p>{uiText('Remove this connection from Aexus. The native bot and its history are retained.')}</p></>}{error&&<p className="group-error" role="alert">{error}</p>}<footer><button disabled={busy} onClick={onClose}>{uiText('Cancel')}</button><button className="primary" disabled={busy||mode==='edit'&&!name.trim()} onClick={()=>void save()}>{uiText(busy?'Saving…':mode==='edit'?'Save changes':'Remove bot')}</button></footer></section></div>,document.body)
+ return createPortal(<div className="group-editor-overlay" onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&!busy){e.stopPropagation();onClose()}}}><div className="group-editor-backdrop" onClick={()=>!busy&&onClose()}/><section className="group-editor bot-connection-dialog" role={mode==='remove'?'alertdialog':'dialog'} aria-modal="true" aria-label={uiText(mode==='edit'?'Edit bot':'Remove bot')}><header><h2>{uiText(mode==='edit'?'Edit bot':'Remove bot')}</h2><button disabled={busy} aria-label={uiText('Close')} onClick={onClose}><Icon name="close"/></button></header>{mode==='edit'?<label>{uiText('Display name')}<input autoFocus maxLength={80} value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>:<><strong>{bot.name}</strong><p>{uiText('Remove this connection from Aexus. The native bot and its history are retained.')}</p></>}{error&&<p className="group-error" role="alert">{error}</p>}<footer><button disabled={busy} onClick={onClose}>{uiText('Cancel')}</button><button className="primary" disabled={busy||mode==='edit'&&!name.trim()} onClick={()=>void save()}>{uiText(busy?'Saving…':mode==='edit'?'Save changes':'Remove bot')}</button></footer></section></div>,document.body)
 }
 export function BotAccessDialog({id,name,onClose,onRefresh}:{id:string;name?:string;onClose:()=>void;onRefresh?:()=>void}){
  useI18n()

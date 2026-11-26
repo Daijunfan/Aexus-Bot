@@ -11,16 +11,17 @@ import type {FileLocation} from '../shared/transfers'
 import {requestContext} from './authorization'
 import {readStore} from './store'
 import {employeeSettings} from '../shared/types'
-import {catalog} from './chat-group-store'
-import {groupMediaRoot} from './chat-groups'
+import {catalog,indexFile as chatGroupIndexFile} from './chat-group-store'
+import {fileVersion} from './read-cache'
 import {directMediaRoot} from './direct-messages'
 import {listCloudHosts,getCloudHost} from './cloud-hosts'
 import {libraryReaderRoot} from './library-reader/paths'
-import {all,projectChannelDocuments,postSelect} from './channel-store'
+import {all,projectChannelDocuments,postSelect,revision as channelRevision} from './channel-store'
 import {workspaceForMember} from './conversation-workspaces'
 import {sharedDirectory} from './shared-directory'
 import {workspaceFiles,workspacePath} from './files'
 import {assetIndex} from './asset-index'
+import {invalidateLibraryOverview} from './library'
 
 type Call=(command:string,args:Record<string,unknown>)=>Promise<any>
 export type AssetMount={host?:AssetHost;id:string;name:string;label:string;root:string;scope:Omit<FileLocation,'path'>;owner:AssetOwner;remote?:boolean;lazyRemote?:boolean;readOnly?:boolean;participantIds?:string[];members?:Record<string,string>;memberOwners?:Record<string,AssetOwner>;kind?:string}
@@ -28,9 +29,56 @@ const operator=requireAppAdministrator
 const folder=(id:string,name:string,children:AssetNode[]=[]):AssetNode=>({id,name,directory:true,locked:true,children})
 const mountNode=(mount:AssetMount):AssetNode=>({...folder(mount.id,mount.name),host:mount.host,label:mount.label,kind:mount.kind,storage:mount.remote?'remote':'local',owner:mount.owner,readOnly:mount.readOnly,location:{asset:mount.id,path:'.'},children:undefined})
 
+let cachedCatalogEntry:{key:string;value:{tree:AssetNode;mounts:AssetMount[]}}|null=null
+export function invalidateAssetCatalog():void{cachedCatalogEntry=null}
+
+function groupMediaPath(id:string):string{
+ const candidate=path.join(APP_HOME,'chats','media',id)
+ if(!fs.existsSync(candidate))return candidate
+ try{return fs.realpathSync(candidate)}catch{return candidate}
+}
+
+function hasLegacyChannelWorkspaceFiles(channelId:string):boolean{
+ const base=path.join(APP_HOME,'conversation-workspaces','channel',channelId)
+ if(!fs.existsSync(base))return false
+ const stack=[base]
+ while(stack.length){
+  const dir=stack.pop()!
+  let entries:fs.Dirent[]
+  try{entries=fs.readdirSync(dir,{withFileTypes:true})}catch{continue}
+  for(const entry of entries){
+   if(dir===base&&entry.name==='workspace.json')continue
+   if(entry.name==='.DS_Store')continue
+   const full=path.join(dir,entry.name)
+   if(entry.isDirectory())stack.push(full)
+   else return true
+  }
+ }
+ return false
+}
+
 /** View folders are a projection of existing identities, never a second workspace store. */
 export function assetCatalog(){
- operator();const store=readStore(),mounts:AssetMount[]=[],add=(mount:AssetMount)=>{mount.host??=localAssetHost();mounts.push(mount);return mountNode(mount)}
+ operator();const store=readStore()
+ const sessionKey=store.sessions
+  .filter(card=>!card.deleting)
+  .map(card=>`${card.id}:${card.title}:${card.cwd}:${card.avatar ?? ''}:${card.color ?? ''}:${JSON.stringify(card.remote ?? null)}`)
+  .join('\n')
+ const cacheKey=[
+  APP_HOME,
+  process.env.AEXUS_BOT_SHARED_DIR??'',
+  sessionKey,
+  channelRevision('config_revision'),
+  fileVersion(chatGroupIndexFile),
+  fileVersion(path.join(APP_HOME,'cloud-hosts','hosts.json')),
+  fileVersion(path.join(APP_HOME,'direct','media')),
+  fileVersion(path.join(APP_HOME,'mission-notebook')),
+ ].join('|')
+ if(cachedCatalogEntry&&cachedCatalogEntry.key===cacheKey){
+  return cachedCatalogEntry.value
+ }
+ const mounts:AssetMount[]=[],add=(mount:AssetMount)=>{mount.host??=localAssetHost();mounts.push(mount);return mountNode(mount)}
+ const sessionById=new Map(store.sessions.map(card=>[card.id,card]))
  const agents=[add({id:'shared',name:'Shared',label:'Shared',root:sharedDirectory(),scope:{shared:true},kind:'shared',owner:{view:'Agents',label:'Shared'}})]
  for(const card of store.sessions.filter(card=>!card.deleting)){
   const config=employeeSettings(store,card)
@@ -38,9 +86,10 @@ export function assetCatalog(){
  }
  const conversation=(kind:'group'|'channel',item:{id:string;name:string})=>{
   const ref=kind+':'+item.id,workspace=workspaceForMember(ref,undefined,false)
-  return add({id:ref,name:workspace.folderName,label:item.name,root:workspace.root,scope:{conversation:ref},...(workspace.storage?.kind==='remote'?{remote:true,host:assetHost({mode:'cloud',hostId:workspace.storage.hostId})}:{}),owner:{view:'Messages',label:item.name,conversation:ref,conversationName:item.name},kind,...(kind==='group'?{participantIds:workspace.members.map(member=>member.employeeId)}:{}),members:Object.fromEntries(workspace.members.filter(member=>member.directory).map(member=>[member.directory!,member.employeeId])),memberOwners:Object.fromEntries(workspace.members.filter(member=>member.directory).map(member=>[member.directory!,{view:'Messages',label:item.name+' / '+member.name,conversation:ref,conversationName:item.name,employee:member.employeeId,employeeName:member.name,avatar:store.sessions.find(card=>card.id===member.employeeId)?.avatar,color:store.sessions.find(card=>card.id===member.employeeId)?.color}]))})
+  return add({id:ref,name:workspace.folderName,label:item.name,root:workspace.root,scope:{conversation:ref},...(workspace.storage?.kind==='remote'?{remote:true,host:assetHost({mode:'cloud',hostId:workspace.storage.hostId})}:{}),owner:{view:'Messages',label:item.name,conversation:ref,conversationName:item.name},kind,...(kind==='group'?{participantIds:workspace.members.map(member=>member.employeeId)}:{}),members:Object.fromEntries(workspace.members.filter(member=>member.directory).map(member=>[member.directory!,member.employeeId])),memberOwners:Object.fromEntries(workspace.members.filter(member=>member.directory).map(member=>[member.directory!,{view:'Messages',label:item.name+' / '+member.name,conversation:ref,conversationName:item.name,employee:member.employeeId,employeeName:member.name,avatar:sessionById.get(member.employeeId)?.avatar,color:sessionById.get(member.employeeId)?.color}]))})
  }
- const groups=catalog().groups.map(item=>{const node=conversation('group',item);const published=add({id:'published:group:'+item.id,name:'Published',label:item.name+' / Published',root:groupMediaRoot(item.id),scope:{group:item.id},kind:'published',owner:{view:'Messages',label:item.name,conversation:'group:'+item.id},readOnly:true});published.external=true;node.children=[published];return node}),channels=all('SELECT id,name FROM channels').map(item=>conversation('channel',{id:String(item.id),name:String(item.name)}))
+ const aliasedChannelIds=new Set(all('SELECT alias FROM channel_aliases').map(row=>String(row.alias)))
+ const groups=catalog().groups.map(item=>{const node=conversation('group',item);const published=add({id:'published:group:'+item.id,name:'Published',label:item.name+' / Published',root:groupMediaPath(item.id),scope:{group:item.id},kind:'published',owner:{view:'Messages',label:item.name,conversation:'group:'+item.id},readOnly:true});published.external=true;node.children=[published];return node}),channels=all('SELECT id,name FROM channels').filter(item=>!aliasedChannelIds.has(String(item.id))||hasLegacyChannelWorkspaceFiles(String(item.id))).map(item=>conversation('channel',{id:String(item.id),name:String(item.name)}))
  const directNodes=store.sessions.filter(card=>!card.deleting&&fs.existsSync(directMediaRoot(card.id))).map(card=>add({id:'published:direct:'+card.id,name:card.title,label:card.title+' (Private chat media)',root:directMediaRoot(card.id),scope:{},kind:'published',owner:{view:'Messages',label:card.title+' / Private chat',employee:card.id,employeeName:card.title,avatar:card.avatar,color:card.color},readOnly:true}))
  const planChildren:AssetNode[]=[add({id:'plan:exports',name:'Exports',label:"Mission exports",root:path.join(APP_HOME,'plan-assets'),scope:{},kind:'exports',owner:{view:'Plan',label:'Exports'}})]
  const notebookRoot=path.join(APP_HOME,'mission-notebook')
@@ -48,7 +97,9 @@ export function assetCatalog(){
  const readerNode=add({id:'reader:library',name:'Study Reader',label:'Study Reader Library',root:libraryReaderRoot(APP_HOME),scope:{},kind:'reader',owner:{view:'Reader',label:'Study Reader'}})
  const hostNodes=listCloudHosts().filter(host=>!host.vm||host.vm.access==='ssh').map(host=>add({id:'host:'+host.id,name:host.name,label:`${host.name} (${host.host})`,root:host.defaultDirectory,scope:{hostId:host.id},kind:'cloud-host',owner:{view:'Hosts',label:host.name},host:{id:host.id,name:host.name,kind:'remote',os:host.os,distribution:host.distribution},remote:true,lazyRemote:true}))
  const messageFolders=[folder('groups','Groups',groups),folder('channels','Channels',channels),...(directNodes.length?[folder('direct','Private Chats',directNodes)]:[])]
- return {tree:folder('root','Workspaces',[folder('agents','Agents',agents),folder('messages','Messages',messageFolders),folder('plan','Plan',planChildren),folder('reader','Study Reader',[readerNode]),folder('hosts','Cloud Hosts',hostNodes)]),mounts}
+ const value={tree:folder('root','Workspaces',[folder('agents','Agents',agents),folder('messages','Messages',messageFolders),folder('plan','Plan',planChildren),folder('reader','Study Reader',[readerNode]),folder('hosts','Cloud Hosts',hostNodes)]),mounts}
+ cachedCatalogEntry={key:cacheKey,value}
+ return value
 }
 export function assetLocation(id:string,value?:string){
  operator();const parsed=assetReference(id,value);id=parsed.asset;value=parsed.path;const store=readStore()
@@ -111,17 +162,32 @@ function owns(owner:AssetOwner|undefined,scope:QueryScope){
 }
 function memberNodes(mount:AssetMount):AssetNode[]{return Object.entries(mount.memberOwners??{}).map(([directory,owner])=>({id:assetNodeId(mount.id,directory),name:directory,label:owner.employeeName,kind:'member',host:mount.host,storage:mount.remote?'remote':'local',directory:true,locked:true,owner,location:{asset:mount.id,path:directory}}))}
 const publishedWorkspace=(channelId:string,name:string):AssetNode=>({id:'published:channel:'+channelId,name:'Published',label:'Published attachments',kind:'published',directory:true,locked:true,readOnly:true,storage:'local',host:localAssetHost(),owner:{view:'Messages',label:name,conversation:'channel:'+channelId,conversationName:name},location:{asset:'published:channel:'+channelId,path:'.'}})
+const unfilteredTreeCache=new WeakMap<Catalog,AssetNode>()
+const mountIndexCache=new WeakMap<Catalog,Map<string,AssetMount>>()
+function mountById(catalog:Catalog):Map<string,AssetMount>{
+ let idx=mountIndexCache.get(catalog)
+ if(!idx){idx=new Map(catalog.mounts.map(m=>[m.id,m]));mountIndexCache.set(catalog,idx)}
+ return idx
+}
 function enrichedTree(catalog:Catalog,scope:QueryScope):AssetNode{
+ const isUnfiltered=!scope.host&&!scope.view&&!scope.employee&&!scope.conversation&&!scope.kind&&!scope.storage
+ if(isUnfiltered){
+  const cached=unfilteredTreeCache.get(catalog)
+  if(cached)return cached
+ }
+ const mountsMap=mountById(catalog)
  const visit=(node:AssetNode):AssetNode|undefined=>{
-  const mount=catalog.mounts.find(mount=>mount.id===node.id),members=mount?memberNodes(mount):[],published=node.id.startsWith('channel:')?[publishedWorkspace(node.id.slice(8),mount?.label??node.name)]:[]
+  const mount=mountsMap.get(node.id),members=mount?memberNodes(mount):[],published=node.id.startsWith('channel:')?[publishedWorkspace(node.id.slice(8),mount?.label??node.name)]:[]
   const children=[...(node.children??[]),...members,...published].map(visit).filter((node):node is AssetNode=>!!node)
   if(node.location&&(!owns(node.owner,scope)||scope.host&&node.host?.id!==scope.host)&&!children.length)return
   if(!node.location&&!['root','agents','messages','groups','channels','direct','plan','reader','hosts'].includes(node.id)&&!children.length)return
   return {...node,children:children.length||node.children?children:undefined}
  }
- return visit(catalog.tree)!
+ const built=visit(catalog.tree)!
+ if(isUnfiltered)unfilteredTreeCache.set(catalog,built)
+ return built
 }
-const facets=(catalog:Catalog)=>{const store=readStore();return {hosts:[...new Map([...catalog.mounts.map(mount=>mount.host!),...cloudDocuments().map(node=>node.host).filter((host):host is AssetHost=>!!host)].map(host=>[host.id,host])).values()],employees:store.sessions.filter(card=>!card.deleting).map(card=>({id:card.id,name:card.title})),conversations:catalog.mounts.filter(mount=>mount.kind==='group'||mount.kind==='channel').map(mount=>({id:mount.id,name:mount.label,kind:mount.kind as 'group'|'channel'}))}}
+const facets=(catalog:Catalog,cloudDocs:AssetNode[])=>{const store=readStore();return {hosts:[...new Map([...catalog.mounts.map(mount=>mount.host!),...cloudDocs.map(node=>node.host).filter((host):host is AssetHost=>!!host)].map(host=>[host.id,host])).values()],employees:store.sessions.filter(card=>!card.deleting).map(card=>({id:card.id,name:card.title})),conversations:catalog.mounts.filter(mount=>mount.kind==='group'||mount.kind==='channel').map(mount=>({id:mount.id,name:mount.label,kind:mount.kind as 'group'|'channel'}))}}
 const pageSlice=(entries:AssetNode[],args:Record<string,any>)=>{const offset=args.offset??0,limit=args.limit??500;return {entries:entries.slice(offset,offset+limit),total:entries.length,nextOffset:offset+limit<entries.length?offset+limit:null}}
 function publishedImages(id:string,value='.'){
  const channelId=id.slice(18),files=cloudDocuments('channel:'+channelId).filter(node=>!node.document&&node.location)
@@ -137,7 +203,7 @@ function rootScopes(catalog:Catalog,id?:string){
 function filterCloud(nodes:AssetNode[],scope:QueryScope,scopes?:{id:string;path:string}[]){return nodes.filter(node=>owns(node.owner,scope)&&(!scope.host||node.host?.id===scope.host)&&(!scope.kind||scope.kind==='all'||assetFileKind(node.name)===scope.kind)&&(!scope.storage||node.storage===scope.storage)&&(!scopes||scopes.some(root=>root.path==='.'&&(root.id===node.owner?.conversation||root.id===node.location?.asset))))}
 function ancestors(node:AssetNode,id:string,path:{id:string;name:string}[]=[]):{id:string;name:string}[]|undefined{const here=[...path,{id:node.id,name:node.label??node.name}];return node.id===id?here:node.children?.map(child=>ancestors(child,id,here)).find(Boolean)}
 export async function locateAsset(id:string,catalog:Catalog,call:Call):Promise<AssetLocation>{
- const tree=enrichedTree(catalog,{sharedConversations:[]}),advertised=cloudDocuments().find(node=>node.id===id)
+ const tree=enrichedTree(catalog,{sharedConversations:[]}),advertised=(id.startsWith('cloud:')||id.startsWith('published-media:'))?cloudDocuments().find(node=>node.id===id):undefined
  if(advertised?.document){const parent=find(tree,advertised.owner!.conversation!)!;return {node:advertised,workspace:parent,parent,breadcrumbs:ancestors(tree,parent.id)??[],canReveal:false}}
  let ref=advertised?.location?.asset?{asset:advertised.location.asset,path:advertised.location.path}:assetReference(id)
  if(ref.asset.startsWith('published:channel:')){const mapped=assetLocation(ref.asset,ref.path);ref={asset:ref.asset,path:mapped.path}}
@@ -169,15 +235,23 @@ export async function assetRequest(command:string,args:Record<string,any>,call:C
  if(command==='assets.browse')return browseAssets(args,catalog,scope,call,inventory)
  if(command==='assets.locate')return locateAsset(args.id,catalog,call)
  if(command==='assets.tree'){
-  await assetIndex.prepare(catalog.mounts,inventory);const tree=await assetIndex.treeCounts(enrichedTree(catalog,scope),scope),cloud=filterCloud(cloudDocuments(),scope)
+  await assetIndex.prepare(catalog.mounts,inventory)
+  const allCloud=cloudDocuments()
+  const [tree]=await Promise.all([assetIndex.treeCounts(enrichedTree(catalog,scope),scope)])
+  const cloud=filterCloud(allCloud,scope)
+  const publishedCounts=new Map<string,number>(),convCounts=new Map<string,number>()
+  for(const file of cloud){
+   if(file.location?.asset?.startsWith('published:channel:'))publishedCounts.set(file.location.asset,(publishedCounts.get(file.location.asset)??0)+1)
+   else if(file.owner?.conversation)convCounts.set(file.owner.conversation,(convCounts.get(file.owner.conversation)??0)+1)
+  }
   const add=(node:AssetNode):number=>{
    for(const child of node.children??[])add(child)
-   if(node.id.startsWith('published:channel:'))node.fileCount=cloud.filter(file=>file.location?.asset===node.id).length
-   else if(node.location)node.fileCount=(node.fileCount??0)+cloud.filter(file=>file.owner?.conversation===node.id).length
+   if(node.id.startsWith('published:channel:'))node.fileCount=publishedCounts.get(node.id)??0
+   else if(node.location)node.fileCount=(node.fileCount??0)+(convCounts.get(node.id)??0)
    else node.fileCount=(node.children??[]).reduce((sum,child)=>sum+(child.fileCount??0),0)
    return node.fileCount??0
   };add(tree)
-  return {...tree,facets:facets(catalog)} satisfies AssetTree
+  return {...tree,facets:facets(catalog,allCloud)} satisfies AssetTree
  }
  if(command==='assets.search'){
   await assetIndex.prepare(catalog.mounts,inventory,args.refresh===true)
@@ -226,7 +300,7 @@ export async function assetRequest(command:string,args:Record<string,any>,call:C
    result=await call('host.files',{id:id.slice(5),operation,...parameters})
   }
   else result=await call(mount.scope.conversation?'conversation.file':'workspace.'+operation,{...mount.scope,...parameters,...(mount.scope.conversation?{operation}:{} )})
-  if(['write','mkdir','move','trash','restore'].includes(operation))assetIndex.invalidate()
+  if(['write','mkdir','move','trash','restore'].includes(operation)){assetIndex.invalidate();invalidateLibraryOverview()}
   return result
  }
  throw Error('Unknown asset operation')
@@ -244,12 +318,12 @@ async function browseAssets(args:Record<string,any>,catalog:Catalog,scope:QueryS
  if(root==='root'){
   const candidates=catalog.mounts.flatMap(mount=>scope.employee?(mount.kind!=='published'&&mount.kind!=='cloud-host'?[...(mount.owner.employee===scope.employee||mount.kind==='group'&&scope.sharedConversations.includes(mount.owner.conversation!)?[mountNode(mount)]:[]),...memberNodes(mount).filter(node=>node.owner?.employee===scope.employee)]:[]):mount.kind==='published'||(mount.kind==='cloud-host'&&scope.view!=='Hosts')?[]:[mountNode(mount)])
   const matching=candidates.filter(node=>owns(node.owner,scope)&&(!scope.host||node.host?.id===scope.host)).sort((a,b)=>(a.owner?.view??'').localeCompare(b.owner?.view??'')||assetTitleForSort(a).localeCompare(assetTitleForSort(b)))
-  const entries=await assetIndex.counts(matching.slice(offset,offset+limit),args.hidden,scope),status=await assetIndex.search({limit:1})
+  const [entries,status]=await Promise.all([assetIndex.counts(matching.slice(offset,offset+limit),args.hidden,scope),assetIndex.status()])
   return {entries,total:matching.length,nextOffset:offset+limit<matching.length?offset+limit:null,parent:folder('root','Your file library'),breadcrumbs:[{id:'root',name:'All spaces'}],indexing:status.indexing,errors:status.errors}
  }
  const location=await locateAsset(root,catalog,call)
  if(!location.node.directory)throw Error('Choose a folder to browse')
- const result=await assetRequest('assets.children',{...args,id:root,offset,limit},call,inventory),status=await assetIndex.search({limit:1})
+ const [result,status]=await Promise.all([assetRequest('assets.children',{...args,id:root,offset,limit},call,inventory),assetIndex.status()])
  return {...result,parent:location.node,breadcrumbs:location.breadcrumbs,indexing:status.indexing,errors:status.errors}
 }
 const assetTitleForSort=(node:AssetNode)=>node.label??node.name

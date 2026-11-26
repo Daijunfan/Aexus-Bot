@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {execFileSync} from 'node:child_process'
 import sharp from 'sharp'
-const root=path.resolve(import.meta.dirname,'..'),source=path.join(root,'app_icon.png'),directory=path.join(root,'build'),set=path.join(directory,'AgentsCompany.iconset')
+const root=path.resolve(import.meta.dirname,'..'),source=path.join(root,'app_icon.png'),directory=path.join(root,'build'),set=path.join(directory,'AexusBot.iconset')
 fs.mkdirSync(directory,{recursive:true})
 await sharp(source).resize(1024,1024).png().toFile(path.join(directory,'icon.png'))
 // ICO containers can carry PNG frames; one 256-pixel frame covers modern Windows.

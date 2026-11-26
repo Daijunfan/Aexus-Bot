@@ -51,7 +51,7 @@ try{
   await cli('management','global',global.id,'off');assert.equal((await raw(g,'room','bounds','B','--x','10')).ok,false)
   clean((await cli('office','layout')).rooms)
   await f.stop()
-  const stateFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json'),legacyStore=JSON.parse(fs.readFileSync(stateFile,'utf8'))
+  const stateFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json'),legacyStore=JSON.parse(fs.readFileSync(stateFile,'utf8'))
   legacyStore.rooms.B.bounds={...legacyStore.rooms.B.bounds,x:legacyStore.rooms.A.bounds.x,y:legacyStore.rooms.A.bounds.y}
   const members=JSON.stringify(legacyStore.sessions),oldCamera=JSON.stringify(legacyStore.viewport)
   fs.writeFileSync(stateFile,JSON.stringify(legacyStore));await f.start()

@@ -50,7 +50,7 @@ try{
  const schema=(await f.cli('api','describe','settings.set')).inputSchema.properties.messageWallpaper;assert.equal(schema.additionalProperties,false);assert.deepEqual(schema.properties.pattern.enum,WALLPAPER_PATTERNS)
  assert.deepEqual(schema.properties.palette.enum,WALLPAPER_PALETTES);assert.equal(schema.properties.colors.type,'array');assert.equal(schema.properties.colors.minItems,1);assert.equal(schema.properties.colors.maxItems,4);assert.equal(schema.properties.colors.items.pattern,'^#[0-9a-fA-F]{6}$');assert.equal(schema.properties.rotation.type,'integer');assert.equal(schema.properties.rotation.minimum,0);assert.equal(schema.properties.rotation.maximum,360)
  pass('Native CLI JSON/@file and authenticated API use one canonical preference; all 22 Telegram presets, custom 1–4 colors and rotation persist across partial updates and restart; schema exposes palette enum/colors/rotation; unrelated views and native actor identity retained')
- const stateFile=path.join(f.env.AGENTS_COMPANY_HOME,'sessions.json')
+ const stateFile=path.join(f.env.AEXUS_BOT_HOME,'sessions.json')
  for(const invalid of [null,[],false,'daydream',{pattern:'custom-url'},{layout:'random'},{density:69},{density:161},{density:'115'},{opacity:-1},{opacity:46},{opacity:null},{palette:'not-a-palette'},{palette:null},{colors:[]},{colors:['#000000','#111111','#222222','#333333','#444444']},{colors:['#GGGGGG']},{colors:['#000000',null]},{colors:null},{rotation:1.5},{rotation:-45},{rotation:361},{image:'https://invalid.example'},{layout:'ordered',extra:1}]){
   const before=fs.readFileSync(stateFile,'utf8');assert.equal((await f.request(null,'settings.set',{language:'zh-CN',messageWallpaper:invalid})).ok,false);assert.equal(fs.readFileSync(stateFile,'utf8'),before)
  }

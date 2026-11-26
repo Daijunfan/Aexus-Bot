@@ -1,9 +1,17 @@
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useState, useId, type CSSProperties, type ReactNode } from 'react';
 import { useWorkspace } from '../store';
 import { MathValue } from '../content/MathValue';
+import { LoadingSurface } from './LoadingSurface';
 import { PageIcon } from '../ui';
 import { plainText } from '../../../../shared/mission-notebook/model';
 import type { JsonBlock } from '../../../../shared/mission-notebook/types';
+import { interfaceLanguage, useI18n } from '../../i18n';
+
+const LazyMermaidSvgPreview = lazy(() =>
+  import('../content/MermaidBlock').then((m) => ({ default: m.MermaidSvgPreview })),
+);
+
+const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
 export function BlockPreview({
   blocks,
@@ -14,8 +22,10 @@ export function BlockPreview({
   onToggle?: (path: number[], checked: boolean) => void;
   seenSources?: string[];
 }) {
-  const { workspace, navigate, command } = useWorkspace();
+  useI18n();
+  const { workspace, navigate, runCommand, notify } = useWorkspace();
   const prefix = useId();
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const styles = (props: Record<string, unknown> = {}): CSSProperties => ({
     color: props.textColor && props.textColor !== 'default' ? `var(--content-${props.textColor}-text)` : undefined,
     backgroundColor: props.backgroundColor && props.backgroundColor !== 'default' ? `var(--content-${props.backgroundColor}-background)` : undefined,
@@ -38,7 +48,7 @@ export function BlockPreview({
         return (
           <button key={index} className="page-mention" onClick={() => page && navigate(page.id)}>
             <PageIcon icon={page?.icon} size={14} />
-            {page?.title || '已删除页面'}
+            {page?.title || mt('Deleted page', '已删除页面')}
           </button>
         );
       }
@@ -90,7 +100,7 @@ export function BlockPreview({
         case 'button':
           return (
             <div key={block.id} className="preview-button">
-              ↗ {String(block.props?.label || '按钮')}
+              ↗ {String(block.props?.label || mt('Button', '按钮'))}
             </div>
           );
         case 'syncedBlock': {
@@ -107,13 +117,17 @@ export function BlockPreview({
                     ? (path, checked) => {
                         let block = source.blocks[path[0]];
                         for (const index of path.slice(1)) block = block.children![index];
-                        command('block.update', { pageId: source.id, blockId: block.id, props: { checked } });
+                        void runCommand('block.update', {
+                          pageId: source.id,
+                          blockId: block.id,
+                          props: { checked },
+                        }).catch((err) => notify(err instanceof Error ? err.message : String(err)));
                       }
                     : undefined
                 }
               />
             ) : (
-              <p className="muted">同步内容不可用</p>
+              <p className="muted">{mt('Synced content unavailable', '同步内容不可用')}</p>
             );
           break;
         }
@@ -140,7 +154,7 @@ export function BlockPreview({
               <input
                 type="checkbox"
                 checked={!!props.checked}
-                aria-label={plainText(block.content) || '待办'}
+                aria-label={plainText(block.content) || mt('To-do', '待办')}
                 disabled={!onToggle}
                 onChange={(e) => onToggle?.(here, e.target.checked)}
               />
@@ -163,18 +177,25 @@ export function BlockPreview({
           result = <blockquote>{content}</blockquote>;
           break;
         case 'bookmark':
-          result = <button className="preview-bookmark" onClick={() => openLink(String(props.url || ''))}>{String(props.title || props.url || '网页书签')}</button>;
+          result = <button className="preview-bookmark" onClick={() => openLink(String(props.url || ''))}>{String(props.title || props.url || mt('Web bookmark', '网页书签'))}</button>;
           break;
         case 'breadcrumb':
-          result = <span className="muted">页面路径</span>;
+          result = <span className="muted">{mt('Page path', '页面路径')}</span>;
           break;
         case 'equation':
           result = <MathValue expression={String(props.expression || '')} display />;
           break;
+        case 'mermaid':
+          result = (
+            <Suspense fallback={<LoadingSurface compact label={mt('Loading diagram…', '正在加载图表…')} />}>
+              <LazyMermaidSvgPreview code={String(props.code || '')} />
+            </Suspense>
+          );
+          break;
         case 'callout':
           result = (
             <aside className="preview-callout">
-              {props.emoji !== '' && <PageIcon icon={String(props.emoji ?? '💡')} size={20} />}
+              {props.emoji !== '' && <PageIcon icon={String(props.emoji ?? 'icon:Lightbulb:yellow')} size={20} />}
               <div>{content}</div>
             </aside>
           );
@@ -190,20 +211,29 @@ export function BlockPreview({
             </div>
           );
           break;
-        case 'image':
-          result = props.url ? (
+        case 'image': {
+          const imageUrl = String(props.url || '');
+          result = imageUrl && !failedImages.has(imageUrl) ? (
             <figure>
               <img
-                src={String(props.url)}
-                alt={String(props.caption || props.name || '图片')}
+                src={imageUrl}
+                alt={String(props.caption || props.name || mt('Image', '图片'))}
                 loading="lazy"
+                onError={() =>
+                  setFailedImages((previous) => {
+                    const next = new Set(previous);
+                    next.add(imageUrl);
+                    return next;
+                  })
+                }
               />
               {!!props.caption && <figcaption>{String(props.caption)}</figcaption>}
             </figure>
           ) : (
-            <div className="muted">图片</div>
+            <div className="muted">{imageUrl ? mt('Image unavailable', '图片无法加载') : mt('Image', '图片')}</div>
           );
           break;
+        }
         case 'video':
           result = props.url ? <video src={String(props.url)} controls preload="metadata" /> : null;
           break;
@@ -213,7 +243,7 @@ export function BlockPreview({
         case 'file':
           result = (
             <button className="preview-file" onClick={() => openLink(String(props.url || ''))}>
-              ↗ {String(props.name || '附件')}
+              ↗ {String(props.name || mt('Attachment', '附件'))}
             </button>
           );
           break;
@@ -225,7 +255,7 @@ export function BlockPreview({
           result = (
             <button className="page-link-block" onClick={() => page && navigate(page.id)}>
               <PageIcon icon={page?.icon} />
-              <span>{page?.title || '已删除页面'}</span>
+              <span>{page?.title || mt('Deleted page', '已删除页面')}</span>
             </button>
           );
           break;
@@ -234,15 +264,15 @@ export function BlockPreview({
           result = (
             <div className="preview-table-scroll">
               <table>
-                {block.content?.rows?.map((row: any, i: number) => (
-                  <tbody key={i}>
-                    <tr>
+                <tbody>
+                  {block.content?.rows?.map((row: any, i: number) => (
+                    <tr key={i}>
                       {row.cells.map((cell: any, j: number) => (
                         <td key={j}>{inline(cell?.content || cell)}</td>
                       ))}
                     </tr>
-                  </tbody>
-                ))}
+                  ))}
+                </tbody>
               </table>
             </div>
           );
@@ -266,7 +296,7 @@ export function BlockPreview({
                       ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                   }
                 >
-                  {heading.text || '无标题'}
+                  {heading.text || mt('Untitled', '无标题')}
                 </button>
               ))}
             </div>

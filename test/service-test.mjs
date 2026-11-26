@@ -9,8 +9,8 @@ import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 const run = promisify(execFile)
 const root = join(import.meta.dirname, '..')
-const home = mkdtempSync(join(tmpdir(), 'agents-company-service-'))
-const projects=mkdtempSync(join(tmpdir(),'agents-company-service-roots-'))
+const home = mkdtempSync(join(tmpdir(), 'aexus-bot-service-'))
+const projects=mkdtempSync(join(tmpdir(),'aexus-bot-service-roots-'))
 const fake = join(home, 'codex-fixture')
 writeFileSync(fake, `#!/usr/bin/env node
 let prompt = ''; process.stdin.on('data', d => prompt += d);
@@ -23,7 +23,7 @@ process.stdin.on('end', () => {
   emit({ type: 'turn.completed' });
 });
 `, { mode: 0o755 })
-const env = { ...process.env, AGENTS_COMPANY_HOME: home, AGENTS_COMPANY_PROJECTS: projects, AGENTS_COMPANY_CWD: join(home, 'workspace'), CODEX_BIN: nativeFixture(fake) }
+const env = { ...process.env, AEXUS_BOT_HOME: home, AEXUS_BOT_PROJECTS: projects, AEXUS_BOT_CWD: join(home, 'workspace'), CODEX_BIN: nativeFixture(fake) }
 const start = () => {
   const child = spawn(process.execPath, ['bin/agents', 'serve'], { cwd: root, env, stdio: 'ignore' })
   child.done = new Promise((r) => child.once('exit', r))

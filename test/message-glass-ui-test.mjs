@@ -8,18 +8,18 @@ import {chromium,_electron as electron,expect} from '@playwright/test'
 import {fixtureCore} from './fixtures/headless-core.mjs'
 import {desktopExecutable} from './fixtures/desktop-app.mjs'
 
-const root=process.cwd(),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AGENTS_COMPANY_TEST_ARTIFACTS??'artifacts/message-glass/'+(native?'desktop':'web'))
+const root=process.cwd(),native=process.argv.includes('--desktop'),require=createRequire(import.meta.url),out=path.resolve(process.env.AEXUS_BOT_TEST_ARTIFACTS??'artifacts/message-glass/'+(native?'desktop':'web'))
 fs.mkdirSync(out,{recursive:true});const checks=[],errors=[],measurements=[],probe=net.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve))
 let f,app,browser,page
 try{
- f=await fixtureCore(native?{}:{AGENTS_COMPANY_WEB:'1',AGENTS_COMPANY_WEB_PORT:String(port)})
+ f=await fixtureCore(native?{}:{AEXUS_BOT_WEB:'1',AEXUS_BOT_WEB_PORT:String(port)})
  const core=async(cmd,args={},auth=null)=>{const r=await f.request(auth,cmd,args);assert.ok(r.ok,cmd+': '+r.error);return r.data}
  await core('settings.set',{language:'en',viewAppearance:{messages:{theme:'violet'}}});const employee=await f.create('Mira','employee'),token=await f.token(employee.id),group=await core('chat.create',{name:'Field notes',members:[employee.id]})
  const text=Array.from({length:70},(_,i)=>'Paragraph '+(i+1)+'. Keep the evidence in view, including the corners behind the floating controls. 浮动栏两侧仍然可见消息，正文保持清晰。').join('\n\n')
  await core('direct.post',{text,clientMessageId:'glass-private'},token);await core('chat.post',{id:group.id,text,clientMessageId:'glass-group'},token)
  const source=await core('channel.source-add',{plugin:'telegram',locator:'glass_fixture',name:'Everything English fixture'})
- if(native){await f.stop();const env={...f.env,AGENTS_COMPANY_HIDDEN:'1',AGENTS_COMPANY_WIDTH:'1440',AGENTS_COMPANY_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AGENTS_COMPANY_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
- else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AGENTS_COMPANY_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
+ if(native){await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
+ else{browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1440,height:1000}});await page.goto('http://127.0.0.1:'+port);await page.locator('.web-login input').fill(fs.readFileSync(path.join(f.env.AEXUS_BOT_HOME,'control.token'),'utf8').trim());await page.getByRole('button',{name:'Enter workspace',exact:true}).click()}
  page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor();const rpc=(cmd,args={})=>page.evaluate(({cmd,args})=>window.agents.call(cmd,args),{cmd,args})
  await core('channel.publish',{sourceId:source.id,externalId:'glass-news',publishedAt:Date.now(),title:'A reading surface',body:text})
  for(const kind of ['private','group','channel']){

@@ -10,7 +10,7 @@ export function retireRootInstructions(root:string){
   const file=path.join(root,name);if(!fs.existsSync(file)||fs.lstatSync(file).isSymbolicLink())continue
   const before=fs.readFileSync(file,'utf8');let after=before
   for(const kind of ['workspace','control']){
-   const begin=`<!-- agents-company:${kind}:start -->`,end=`<!-- agents-company:${kind}:end -->`,a=after.indexOf(begin),b=after.indexOf(end)
+   const begin=`<!-- aexus-bot:${kind}:start -->`,end=`<!-- aexus-bot:${kind}:end -->`,a=after.indexOf(begin),b=after.indexOf(end)
    if(a>=0&&b>=a)after=after.slice(0,a)+after.slice(b+end.length)
   }
   if(after!==before){if(after.trim())fs.writeFileSync(file,after);else fs.unlinkSync(file)}

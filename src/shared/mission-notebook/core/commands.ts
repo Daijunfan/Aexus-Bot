@@ -2,6 +2,7 @@ import { agentGuide } from './agentGuide';
 import { isSelectProperty, isReadOnlyProperty, isDateProperty } from '../database/propertySchema.ts';
 import type { Database, DatabaseView, JsonBlock, Page, Property, ViewType, Workspace } from '../types.ts';
 import { searchPages } from './search.ts';
+import { parseTaskRefValue } from '../taskRefs.ts';
 import {
   ancestors,
   defaultDatabase,
@@ -10,6 +11,7 @@ import {
   internalPageIds,
   makePage,
   movePage,
+  nonHierarchyPageIds,
   pageIndex,
   plainText,
   readProperty,
@@ -332,7 +334,11 @@ export function executeWorkspaceCommand(
       if (page && operation.workspace.spaces?.[id]?.engine !== input!.spaces![id].engine)
         throw new CommandError('IMMUTABLE_ENGINE', '空间与 Agent 引擎固定绑定');
     }
-  const workspace = normalizeWorkspace(finalizeProperties(input, operation.workspace, method), false, input);
+  const workspace = finalizeProperties(
+    input,
+    normalizeWorkspace(operation.workspace, false, input, true),
+    method,
+  );
   let result =
     operation.result?.id && Array.isArray(operation.result?.blocks)
       ? workspace.pages.find((page) => page.id === operation.result.id) || operation.result
@@ -587,12 +593,17 @@ function executeCommand(input: Workspace | null, method: string, params: Command
     return result({ rootId: root.id, pageCount: pages.length, maxDepth: pages.reduce((max, page) => Math.max(max, page.depth), 0), totalCharacters: pages.reduce((sum, page) => sum + page.characters, 0), emptyLeafPages: pages.filter(page => page.native && !page.database && !page.childCount && !page.characters).map(page => page.id), pages, databases });
   }
   if (method === 'page.tree') {
-    const internal = !params.internal && !params.templates ? internalPageIds(workspace.pages) : null;
+    const excluded =
+      !params.internal && !params.templates && !params.databases
+        ? nonHierarchyPageIds(workspace.pages)
+        : !params.internal && !params.templates
+          ? internalPageIds(workspace.pages)
+          : null;
     const children = new Map<string | null, Page[]>();
     for (const page of workspace.pages) {
       if ((context.folderMode && !params.files && page.sourceFile && page.sourceFile.kind !== 'directory') ||
           (!params.trash && page.trashedAt) ||
-          (!params.internal && (page.syncedSource || internal?.has(page.id)))) continue;
+          (!params.internal && (page.syncedSource || excluded?.has(page.id)))) continue;
       const parent = page.subItemOf || page.parentId;
       const siblings = children.get(parent) || [];
       siblings.push(page);
@@ -703,7 +714,7 @@ function executeCommand(input: Workspace | null, method: string, params: Command
     const page = requirePage(workspace, params.pageId);
     const changes = pageColorChanges({
       ...params.changes,
-      ...pick(params, ['title', 'icon', 'cover', 'font', 'fullWidth', 'smallText', 'locked', 'color', 'textColor']),
+      ...pick(params, ['title', 'icon', 'cover', 'font', 'fullWidth', 'smallText', 'locked', 'color', 'textColor', 'blocks']),
     });
     if (['createdAt', 'createdBy', 'editedBy', 'uniqueId'].some((key) => Object.hasOwn(changes, key)))
       throw new CommandError('READ_ONLY_PROPERTY', '创建时间、作者和编号由系统管理');
@@ -810,6 +821,13 @@ function executeCommand(input: Workspace | null, method: string, params: Command
     if (page.templateFor && parent !== page.templateFor)
       throw new CommandError('TEMPLATE_MOVE', '模板属于固定数据库；可在目标数据库从此模板创建副本');
     checkParent(workspace, parent);
+    if (parent) {
+      const targetParent = workspace.pages.find((value) => value.id === parent);
+      const sourceParent = page.parentId ? workspace.pages.find((value) => value.id === page.parentId) : undefined;
+      if (targetParent?.database && !sourceParent?.database && !page.templateFor) {
+        throw new CommandError('INVALID_MOVE', '页面的下级只能是子页面，不能将普通页面移动到数据库内部');
+      }
+    }
     if (parent && descendants(workspace.pages, page.id).has(parent))
       throw new CommandError('INVALID_MOVE', '不能把页面移动到自身或子页面内');
     const ids = descendants(workspace.pages, page.id);
@@ -1211,6 +1229,19 @@ function executeCommand(input: Workspace | null, method: string, params: Command
     } else if (method === 'property.delete') {
       if (!database.columns.some((column) => column.id === params.propertyId))
         throw new CommandError('PROPERTY_NOT_FOUND', '未找到属性');
+      const bindsActiveTasks = workspace.pages.some((record) => {
+        if (record.trashedAt || record.parentId !== page.id) return false;
+        const val = record.values?.[params.propertyId];
+        if (typeof val === 'string') return Boolean(parseTaskRefValue(val));
+        if (Array.isArray(val)) return val.some((entry) => Boolean(parseTaskRefValue(entry)));
+        return false;
+      });
+      if (params.propertyId === 'task_ref' || bindsActiveTasks) {
+        throw new CommandError(
+          'PROTECTED_PROPERTY',
+          '该属性用于关联 Core 真实调度/督办任务，不可直接删除；请删除具体任务行以停止对应任务',
+        );
+      }
       database = {
         ...database,
         columns: database.columns.filter((column) => column.id !== params.propertyId),
