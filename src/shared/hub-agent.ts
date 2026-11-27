@@ -16,62 +16,15 @@ export type HubContextSource =
       kind: 'channel-post'
       channelId: string
       postId: string
-      documentId?: string
-      page?: number
-      pageId?: string
-      blockId?: string
     })
   | (HubContextSourceBase & {
       kind: 'text-selection'
       text: string
       channelId?: string
       postId?: string
-      documentId?: string
-      page?: number
-      pageId?: string
-      blockId?: string
-    })
-  | (HubContextSourceBase & {
-      kind: 'study-card'
-      cardId: string
-      studySetId?: string
-      documentId?: string
-      page?: number
-      channelId?: string
-      postId?: string
-      pageId?: string
-      blockId?: string
-    })
-  | (HubContextSourceBase & {
-      kind: 'pdf-page'
-      documentId: string
-      page: number
-      studySetId?: string
-      channelId?: string
-      postId?: string
-      pageId?: string
-      blockId?: string
-    })
-  | (HubContextSourceBase & {
-      kind: 'mission-page'
-      pageId: string
-      blockId?: string
-      channelId?: string
-      postId?: string
-      documentId?: string
-      page?: number
-    })
-  | (HubContextSourceBase & {
-      kind: 'mission-block'
-      pageId: string
-      blockId: string
-      channelId?: string
-      postId?: string
-      documentId?: string
-      page?: number
     })
 
-export type HubWriteBackTarget = 'inline-card' | 'study-mindmap' | 'mission-brief' | 'direct-chat'
+export type HubWriteBackTarget = 'inline-card' | 'direct-chat'
 
 export type HubAgentPresetId =
   | 'summarize-facts'
@@ -112,7 +65,7 @@ export type HubPostSynthesis = {
   updatedAt: number
 }
 
-export type HubSearchScope = 'all' | 'messages' | 'channels' | 'library' | 'mission'
+export type HubSearchScope = 'all' | 'messages' | 'channels' | 'library'
 
 export type HubSearchItem = {
   id: string

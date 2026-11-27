@@ -1,9 +1,6 @@
-import {notebookMethodReadOnly} from './mission-notebook/core/catalog.ts'
-import {readerMethodReadOnly} from './library-api.ts'
-
 /** Shared read-only classification. Unknown commands require write approval and replay protection; Core authorization is independent. */
 export const READ_ONLY_APIS=new Set(`
-mission.get mission.list mission.summary question.get question.list question.wait
+question.get question.list question.wait
 workspace.catalog conversation.files conversation.entry conversation.download-status channel.post-trigger-list channel.post-trigger-history channel.post-trigger-batch
 conversation.upload-status
 direct.history direct.send-status direct.files direct.search direct.storage
@@ -15,11 +12,8 @@ status auth.whoami api.list api.describe api.docs api.result avatar.list avatar.
 system.info system.directories settings.get engine.list engine.providers engine.check engine.capabilities engine.models engine.inspect engine.install-plan engine.install-status engine.login-status
 session.list session.status session.info session.snapshot session.activity session.transcript session.inbox session.queue session.background session.search commands.list commands.complete
 card.profile
-plan.schema plan.query plan.views plan.calendar plan.timeline plan.analytics plan.feed
-library.overview library.search library.agent-presets library.agent-tasks library.agent-get library.agent-sync-context reader.status reader.guide reader.methods reader.resources host.resources
+library.overview library.search host.resources
 capture.read storage.my-usage storage.scan storage.approvals workspace.health team.radar notion.fetch
-notebook.status notebook.guide notebook.methods notebook.resources notebook.asset notebook.agent-presets notebook.agent-tasks notebook.agent-get notebook.agent-sync-context
-schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 chat.invites chat.join-requests chat.trash chat.export chat.list chat.get chat.history chat.context chat.file chat.details chat.thread chat.topic-list chat.poll-get chat.checklist-get
 channel.source-info channel.fetch-text channel.fetch-images channel.search channel.subscription-status channel.list channel.get channel.sources channel.history channel.context channel.timeline channel.convergedTimeline channel.listSyntheses channel.read-state channel.posts channel.post channel.image channel.avatar-image channel.source-image channel.connection channel.collectors channel.collector-config channel.file-status
 messenger.sticker-list messenger.sticker-image messenger.directory messenger.state messenger.search messenger.gallery messenger.reference messenger.forward-status messenger.social messenger.profile-image
@@ -32,7 +26,6 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='worker.terminal')return ['list','read'].includes(String(args.operation))
  if(command==='worker.file')return ['list','read','image','info','chunk'].includes(String(args.operation))
  if(command==='worker.export')return args.path===undefined
- if(command==='plan.preferences')return args.patch===undefined
  if(command==='bot.list')return true
  if(command==='bot.catalog'||command==='bot.profile')return true
  if(command==='bot.members')return args.members===undefined
@@ -45,10 +38,7 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='conversation.transfer')return !args.cancel
  if(command==='channel.settings'||command==='channel.storage')return args.patch===undefined
  if(command==='plugin.access')return args.employees===undefined&&args.updates===undefined
- if(command==='notebook.access')return args.employees===undefined&&args.updates===undefined
- if(command==='notebook.call')return notebookMethodReadOnly(String(args.method??''))
- if(command==='reader.access'||command==='host.access')return args.employees===undefined&&args.updates===undefined
- if(command==='reader.call')return readerMethodReadOnly(String(args.method??''))
+ if(command==='host.access')return args.employees===undefined&&args.updates===undefined
  if(command==='host.files')return ['list','read','image','info','chunk'].includes(String(args.operation))
  if(command==='channel.source-order')return args.sourceIds===undefined
  if(command==='channel.access')return args.employeeIds===undefined

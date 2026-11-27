@@ -1,15 +1,11 @@
 import { booleanSchema, nonemptySchema, objectSchema, textSchema } from './api-schema.ts';
 import type { CliSpec } from './cli-contract';
-import { LIBRARY_AGENT_COMMANDS } from './library-agent.ts';
-export * from './library-agent.ts';
 
-export type LibrarySection = 'overview' | 'files' | 'search' | 'reader' | 'hosts';
+export type LibrarySection = 'overview' | 'files' | 'search' | 'hosts';
 export type LibraryDomainId =
   | 'employees'
   | 'privateChats'
   | 'groupsAndChannels'
-  | 'reader'
-  | 'notebook'
   | 'shared'
   | 'hosts';
 
@@ -43,7 +39,6 @@ export type LibraryFileHighlight = {
   employeeId?: string;
   conversation?: string;
   hostId?: string;
-  canOpenInReader: boolean;
 };
 
 export type LibraryOverview = {
@@ -53,19 +48,6 @@ export type LibraryOverview = {
   byKind: Array<{ kind: string; count: number; bytes: number }>;
   recentFiles: LibraryFileHighlight[];
   largestFiles: LibraryFileHighlight[];
-  reader: {
-    root: string;
-    documentCount: number;
-    studySetCount: number;
-    cardCount: number;
-    reviewDueCount: number;
-    revision: number;
-  };
-  notebook: {
-    root: string;
-    pageCount: number;
-    revision: number;
-  };
   hosts: {
     total: number;
     connected: number;
@@ -74,7 +56,7 @@ export type LibraryOverview = {
   generatedAt: number;
 };
 
-export type LibrarySearchDomain = 'files' | 'content' | 'conversations' | 'notebook' | 'reader' | 'hosts';
+export type LibrarySearchDomain = 'files' | 'content' | 'conversations' | 'hosts';
 
 export type LibrarySearchItem = {
   id: string;
@@ -90,15 +72,10 @@ export type LibrarySearchItem = {
   assetPath?: string;
   conversation?: string;
   messageId?: string;
-  pageId?: string;
-  documentId?: string;
-  studySetId?: string;
-  cardId?: string;
   hostId?: string;
   employeeId?: string;
   storage?: 'local' | 'remote' | 'cloud';
   score: number;
-  canOpenInReader?: boolean;
 };
 
 export type LibrarySearchResponse = {
@@ -108,86 +85,6 @@ export type LibrarySearchResponse = {
   indexing: boolean;
   items: LibrarySearchItem[];
 };
-
-export type ReaderSessionView = {
-  id: string;
-  plugin: 'library-reader';
-  name: string;
-  workspace: string;
-  clientId?: string;
-  url: string;
-  document?: any;
-  studySet?: any;
-};
-
-const READER_READ_ONLY_METHODS = new Set([
-  'system.info',
-  'system.fonts',
-  'settings.get',
-  'appearance.get',
-  'appearance.theme.inspect',
-  'import.status',
-  'document.list',
-  'document.get',
-  'document.content',
-  'document.preview',
-  'document.search',
-  'document.av.info',
-  'document.pages.query',
-  'document.virtual.source',
-  'toc.get',
-  'toc.list',
-  'bookmark.list',
-  'reader.position.get',
-  'reader.ink.get',
-  'reader.annotation.list',
-  'reader.reading.get',
-  'reader.outline.get',
-  'reader.notebook.source',
-  'study.list',
-  'study.get',
-  'study.library.get',
-  'study.search',
-  'study.catalog',
-  'study.cards.query',
-  'study.card.render',
-  'study.card.image',
-  'study.card.backlinks',
-  'study.excerpt.image',
-  'study.board.query',
-  'study.workspace.query',
-  'study.map.geometry',
-  'study.package.inspect',
-  'study.dictionary.lookup',
-  'study.dictionary.match',
-  'study.review.queue',
-  'study.review.stats',
-  'study.review.preview',
-  'study.review.render',
-  'study.review.log',
-  'study.mindmap.catalog',
-  'study.mindmap.query',
-  'study.mindmap.tasks.plan',
-  'study.mindmap.pitch.plan',
-  'study.mindmap.equation.preview',
-  'study.mindmap.xmind.inspect',
-  'link.list',
-  'link.create',
-  'link.resolve',
-  'fs.list',
-  'fs.tree',
-  'fs.read',
-  'library.search',
-  'library.backup.plan',
-  'library.backup.inspect',
-  'speech.voices',
-  'speech.render',
-  'dictionary.lookup',
-]);
-
-export function readerMethodReadOnly(method: string): boolean {
-  return READER_READ_ONLY_METHODS.has(method) || method.endsWith('.get') || method.endsWith('.list');
-}
 
 type LibraryCommandDef = {
   name: string;
@@ -238,7 +135,7 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
   {
     name: 'library.overview',
     args: '[--refresh]',
-    summary: 'User or Secretary: inspect unified visual storage metrics, recent/largest files, Study Reader and Cloud Hosts summaries across all storage domains.',
+    summary: 'User or Secretary: inspect unified visual storage metrics, recent/largest files and Cloud Hosts summaries across all storage domains.',
     gui: '资料库全景统计',
     cli: {},
     inputSchema: objectSchema({ refresh: booleanSchema }, []),
@@ -246,7 +143,7 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
   {
     name: 'library.search',
     args: '[--query TEXT] [--domains JSON] [--kind TYPE] [--employee ID] [--host ID] [--min-bytes N] [--max-bytes N] [--updated-after N] [--sort relevance|recent|largest|name] [--limit N]',
-    summary: 'User or Secretary: super-search filenames, full-text content snippets, conversation attachments, Mission Notebook pages, Study Reader documents/cards/mindmaps and Cloud Hosts.',
+    summary: 'User or Secretary: super-search filenames, full-text content snippets, conversation attachments and Cloud Hosts.',
     gui: '资料库超级搜索',
     cli: { positionals: ['query'] },
     inputSchema: objectSchema(
@@ -254,8 +151,8 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
         query: textSchema,
         domains: {
           type: 'array',
-          items: { enum: ['files', 'content', 'conversations', 'notebook', 'reader', 'hosts'] },
-          maxItems: 6,
+          items: { enum: ['files', 'content', 'conversations', 'hosts'] },
+          maxItems: 4,
         },
         kind: { enum: ['all', 'folder', 'document', 'image', 'audio', 'video', 'code', 'archive', 'other'] },
         employeeId: nonemptySchema,
@@ -268,90 +165,6 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
       },
       [],
     ),
-  },
-  {
-    name: 'reader.status',
-    args: '[--workspace PATH]',
-    summary: 'Read the built-in Library Study Reader path, document/study-set/card counts and access revision.',
-    gui: '精读工作台状态',
-    cli: {},
-    inputSchema: objectSchema({ workspace: textSchema }, []),
-  },
-  {
-    name: 'reader.guide',
-    args: '[TOPIC]',
-    summary: 'Read the built-in Study Reader API manual by optional topic.',
-    gui: '精读工作台手册',
-    cli: { positionals: ['topic'] },
-    inputSchema: objectSchema({ topic: textSchema }, []),
-  },
-  {
-    name: 'reader.methods',
-    args: '[QUERY]',
-    summary: 'Search or list declared Study Reader method schemas (documents, outlines, ink, study sets, cards, FSRS review, mindmaps).',
-    gui: '精读工作台方法目录',
-    cli: { positionals: ['query'] },
-    inputSchema: objectSchema({ query: textSchema }, []),
-  },
-  {
-    name: 'reader.resources',
-    args: '[--workspace PATH]',
-    summary: 'List Study Reader documents and study sets with effective employee read/write/create rights.',
-    gui: '精读文献权限目录',
-    cli: {},
-    inputSchema: objectSchema({ workspace: textSchema }, []),
-  },
-  {
-    name: 'reader.access',
-    args: '[--workspace PATH] [--resources JSON --employees JSON --updates JSON --expected-revision N]',
-    summary: 'User or Secretary: inspect or atomically update per-employee read/write/create grants on Study Reader documents and study sets.',
-    gui: '精读文献授权管理',
-    cli: { aliases: { resourceIds: 'resources' } },
-    inputSchema: accessSchema,
-  },
-  {
-    name: 'reader.call',
-    args: '<method> [--workspace PATH] [--params JSON] [--state-mode full|delta|none] [--include-envelope]',
-    summary: 'Execute a built-in Study Reader operation (document, outline, annotation, study set, card, mindmap, FSRS review or fs) under caller permissions.',
-    gui: '精读核心操作',
-    cli: { positionals: ['method'] },
-    inputSchema: objectSchema(
-      {
-        method: nonemptySchema,
-        workspace: textSchema,
-        params: { type: 'object', additionalProperties: true },
-        origin: textSchema,
-        stateMode: { enum: ['full', 'delta', 'none'] },
-        includeEnvelope: booleanSchema,
-        viewId: textSchema,
-      },
-      ['method'],
-    ),
-  },
-  {
-    name: 'reader.open',
-    args: '[--workspace PATH] [--path PATH] [--document-id ID] [--study-set-id ID] [--import-to-library]',
-    summary: 'User or Secretary: open or reuse an internal Study Reader webview/frame session and optionally open a document or study set.',
-    gui: '在精读工作台打开',
-    cli: {},
-    inputSchema: objectSchema(
-      {
-        workspace: textSchema,
-        path: textSchema,
-        documentId: nonemptySchema,
-        studySetId: nonemptySchema,
-        importToLibrary: booleanSchema,
-      },
-      [],
-    ),
-  },
-  {
-    name: 'reader.close',
-    args: 'ID',
-    summary: 'User or Secretary: close an open Study Reader HTTP session and release any temporary cached document copies.',
-    gui: '关闭精读会话',
-    cli: { positionals: ['id'], required: ['id'] },
-    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
   },
   {
     name: 'host.resources',
@@ -400,5 +213,4 @@ export const LIBRARY_COMMANDS: LibraryCommandDef[] = [
       ['id', 'operation'],
     ),
   },
-  ...LIBRARY_AGENT_COMMANDS,
 ];
