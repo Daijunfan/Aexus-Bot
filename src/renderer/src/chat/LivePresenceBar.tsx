@@ -27,8 +27,7 @@ const TOOL_LABELS: Array<[RegExp, string]> = [
   [/^(search|grep|glob|find|ripgrep|list|ls)$/i, 'Searching workspace'],
   [/^(web|fetch|browse|browser|http|curl)/i, 'Browsing web'],
   [/^(chat|discussion|message|direct|send)/i, 'Coordinating reply'],
-  [/^(notebook|plan|schedule|mission)/i, 'Updating Records'],
-  [/^(reader|study|library|document)/i, 'Inspecting Library'],
+  [/^(library|document)/i, 'Inspecting Library'],
 ]
 
 function friendlyToolName(raw?: string): string | undefined {

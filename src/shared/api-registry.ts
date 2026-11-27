@@ -279,7 +279,7 @@ permissions['worker.terminal']='operator';permissions['worker.upload-begin']='op
 permissions['monitor.list']='schedule';permissions['monitor.read']='schedule';
 permissions['capture.channel-post']='chat';permissions['capture.read']='chat';
 permissions['capture.employee-state']='relation';permissions['capture.view']='relation';
-permissions['visual.notebook-card']='schedule';permissions['visual.reader-card']='schedule';permissions['visual.board-card']='chat';
+permissions['visual.board-card']='chat';
 permissions['notion.config']='operator';permissions['notion.fetch']='chat';
 permissions['storage.my-usage']='identity';permissions['storage.my-clean']='identity';permissions['storage.restore']='identity';permissions['workspace.health']='identity';
 permissions['channel.archive-media']='chat';

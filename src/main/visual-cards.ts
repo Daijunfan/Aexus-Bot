@@ -3,79 +3,7 @@ import { CHANNEL_PLATFORM_NAMES } from '../shared/channels'
 import type { MessageVisualCard, VisualCardBlock, VisualCardJumpTarget, VisualCardMetric } from '../shared/visual-cards'
 import { authorize } from './authorization'
 import { getChannelPost } from './channels'
-import { notionFetchPage } from './notion-connector'
 import { captureChannelPost, deliverVisualToConversation, renderRichCardHtml, renderVisualPng } from './visual-capture'
-
-export async function buildNotebookVisualCard(args: {
-  pageId: string
-  source?: 'external-notion'
-  blockId?: string
-  includeSnapshot?: boolean
-  maxBlocks?: number
-  theme?: 'light' | 'dark'
-  sendTo?: { conversation: string; text?: string; clientMessageId?: string; includeCard?: boolean }
-}) {
-  authorize('visual.notebook-card', args)
-  const theme = args.theme === 'dark' ? 'dark' : 'light'
-  const maxBlocks = Math.min(60, Math.max(1, Number(args.maxBlocks ?? 18)))
-
-  const ext = await notionFetchPage({ pageId: args.pageId, maxBlocks })
-  const jump: VisualCardJumpTarget = { kind: 'external-notion', url: ext.url, pageId: ext.pageId, label: '在 Notion 中打开' }
-  const card: MessageVisualCard = {
-    id: 'vc_' + crypto.randomUUID(),
-    kind: 'notebook-page',
-    title: ext.title,
-    subtitle: `${ext.workspaceName} · 外部 Notion 页面`,
-    icon: ext.icon,
-    badge: 'Notion',
-    badgeTone: 'accent',
-    coverGradient: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%)',
-    summary: ext.blocks.find((b) => b.kind === 'paragraph')?.kind === 'paragraph'
-      ? (ext.blocks.find((b) => b.kind === 'paragraph') as { text: string }).text.slice(0, 180)
-      : undefined,
-    metrics: ext.metrics,
-    blocks: ext.blocks,
-    jump,
-    source: { provider: 'external-notion', refId: ext.pageId, capturedAt: Date.now() },
-    expandable: ext.blocks.length > 3,
-    createdAt: Date.now(),
-  }
-
-  let pngBuffer: Buffer | undefined
-  if (args.includeSnapshot) {
-    const html = renderRichCardHtml(card, theme)
-    const rendered = await renderVisualPng(
-      html,
-      {
-        title: card.title,
-        subtitle: card.subtitle,
-        badge: card.badge,
-        theme,
-        width: 780,
-        lines: (card.blocks ?? []).map((b) => ('text' in b ? b.text : b.kind === 'code' ? b.code : b.kind)),
-      },
-      { width: 780, maxHeight: 2400, theme },
-    )
-    pngBuffer = rendered.png
-    card.images = [{ width: rendered.width, height: rendered.height, caption: card.title, jump: card.jump }]
-  }
-
-  let delivered: { conversation: string; messageId: string; cardId?: string } | undefined
-  if (args.sendTo) {
-    delivered = await deliverVisualToConversation(args.sendTo.conversation, {
-      text: args.sendTo.text ?? '',
-      pngBuffers: pngBuffer ? [{ name: `notebook-${args.pageId.slice(0, 10)}.png`, buffer: pngBuffer }] : undefined,
-      visualCards: [card],
-      clientMessageId: args.sendTo.clientMessageId,
-    })
-  }
-
-  return { card, ...(delivered ? { delivered } : {}), hasSnapshot: Boolean(pngBuffer) }
-}
-
-export async function buildReaderVisualCard(_args: Record<string, unknown>) {
-  throw Error('Study Reader has been removed')
-}
 
 export async function buildBoardVisualCard(args: {
   title: string

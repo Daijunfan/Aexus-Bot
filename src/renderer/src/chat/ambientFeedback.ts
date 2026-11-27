@@ -4,9 +4,7 @@ export type AmbientFeedbackSource =
   | 'system'
   | 'library'
   | 'conversation'
-  | 'error'
-  | 'mindmap'
-  | 'mission';
+  | 'error';
 
 export type AmbientFeedbackAction = {
   label: string;
@@ -26,7 +24,7 @@ export type AmbientFeedbackInput = {
   queue?: boolean;
   /** High-priority notifications (and errors) preempt normal toasts while preserving them in the queue. */
   priority?: 'normal' | 'high';
-  /** Stable deduplication / replacement key (e.g. 'app-error', 'mindmap-undo'). */
+  /** Stable deduplication / replacement key (e.g. 'app-error', 'hub-origin-return'). */
   dedupeKey?: string;
   /** Conversation key (`employee:<id>`, `group:<id>`, `channel:<id>`) so entering that chat auto-dismisses it. */
   targetConversation?: string;

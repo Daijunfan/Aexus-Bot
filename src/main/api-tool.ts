@@ -12,7 +12,7 @@ import type {Live} from './sessions'
 export const API_TOOL={
  name:'aexus_bot_api',
  description:'以当前员工身份执行既有 Core API。先按需 api.list 缩小范围，再 api.describe 查询准确参数；插件先读对应方法文档。参数只用 command 与 args，不传身份或 token。读取文档不增加权限，写入仍受 Core 与原生批准检查。成功结果出现 api-result-page 时按 nextCall 续读，不重复写操作。普通 Team 回复使用原生正文，私聊 direct.post，群聊显式 chat.post。',
- inputSchema:{type:'object',additionalProperties:false,required:['command'],properties:{command:{type:'string',minLength:1,description:'Exact existing Core command, e.g. plan.query, schedule.delete or plugin.call'},args:{type:'object',additionalProperties:true,description:'That command’s API arguments; no token, identity or wrapper. Omit for {}.'}}}
+ inputSchema:{type:'object',additionalProperties:false,required:['command'],properties:{command:{type:'string',minLength:1,description:'Exact existing Core command, e.g. channel.list, host.list or plugin.call'},args:{type:'object',additionalProperties:true,description:'That command’s API arguments; no token, identity or wrapper. Omit for {}.'}}}
 } as const
 const approvals=new WeakMap<Live,ReturnType<typeof approvalHandler>>()
 export function prepareApiTool(state:Live,sessionId:string,changed:()=>void){approvals.set(state,approvalHandler(sessionId,changed))}

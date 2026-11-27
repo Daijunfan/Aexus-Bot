@@ -17,7 +17,7 @@ export type CaptureHighlight = {
 
 export type CaptureRecord = {
   captureId: string
-  kind: 'channel-post' | 'employee-state' | 'view' | 'notebook-page' | 'reader-excerpt' | 'board'
+  kind: 'channel-post' | 'employee-state' | 'view' | 'board'
   mimeType: 'image/png'
   width: number
   height: number
@@ -125,7 +125,7 @@ export const VISUAL_CAPTURE_COMMANDS: Array<{
   },
   {
     name: 'capture.view',
-    args: '--view library|messages|plan|mission|notebook|reader|hosts|employee|group|channel [--target-id ID --component NAME --region JSON --scroll-stitch --width N --height N --theme light|dark --privacy --annotation TEXT --send-to JSON]',
+    args: '--view library|messages|news|hosts|employee|group|channel [--target-id ID --component NAME --region JSON --scroll-stitch --width N --height N --theme light|dark --privacy --annotation TEXT --send-to JSON]',
     summary:
       'Secretary (highest visual authority across all views, components and custom rectangular region crops) / Supervisors (managed business panels only): capture offscreen high-fidelity screenshots without altering foreground UI or focus; unavailable to regular Employees',
     gui: 'Secretary · Full-app & region visual capture',
@@ -133,7 +133,7 @@ export const VISUAL_CAPTURE_COMMANDS: Array<{
     inputSchema: objectSchema(
       {
         view: {
-          enum: ['library', 'messages', 'plan', 'mission', 'notebook', 'reader', 'hosts', 'employee', 'group', 'channel'],
+          enum: ['library', 'messages', 'news', 'hosts', 'employee', 'group', 'channel'],
         },
         targetId: nonemptySchema,
         component: textSchema,

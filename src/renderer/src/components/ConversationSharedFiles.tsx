@@ -52,9 +52,7 @@ export function ConversationSharedFiles({conversation,query,author,onAuthor,onMe
  },[preview?.id,preview?.version])
  const open=async(file:SharedFile)=>{
   if(file.state==='missing'||file.state==='trashed'||opening)return
-  if(file.mimeType==='application/pdf'||/\.pdf$/i.test(file.name)){
-   setOpening(file.id);setError('');try{await api.call('conversation.file-open',{conversation,path:file.path,version:file.version})}catch(cause){setError((cause as Error).message)}finally{setOpening('')}
-  }else if(file.mimeType.startsWith('image/')){
+  if(file.mimeType.startsWith('image/')){
    const files=data.files.filter(value=>value.mimeType.startsWith('image/')&&['available','external'].includes(value.state));setImages({items:files.map(value=>({group:conversation.slice(6),path:value.path,messageId:value.messageId,caption:value.name})),index:files.findIndex(value=>value.id===file.id)})
   }else if(!data.readOnly&&editableSharedFile(file)){setEditor({mode:'edit',file})}
   else{setCover(null);setPreviewLoading(!!file.previewId);setPreview(file)}

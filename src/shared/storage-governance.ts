@@ -114,17 +114,15 @@ export const STORAGE_AND_GOVERNANCE_COMMANDS: Array<{
   },
   {
     name: 'channel.archive-media',
-    args: '--post-ids JSON [--destination workspace|notebook|reader --page-id ID --study-set-id ID --include-snapshot true|false --title TEXT --folder PATH]',
+    args: '--post-ids JSON [--destination workspace --include-snapshot true|false --title TEXT --folder PATH]',
     summary:
-      'Batch-extract high-resolution original media and metadata from authorized Channel posts, optionally generate a visual post snapshot briefing, and archive into your own workspace or an explicitly authorized Mission Notebook page / Study Reader library',
+      'Batch-extract high-resolution original media and metadata from authorized Channel posts, optionally generate a visual post snapshot briefing, and archive into your own workspace',
     gui: 'Channel · Visual archive pipeline',
     cli: {},
     inputSchema: objectSchema(
       {
         postIds: { type: 'array', items: nonemptySchema, minItems: 1, maxItems: 12 },
-        destination: { enum: ['workspace', 'notebook', 'reader'], default: 'workspace' },
-        pageId: nonemptySchema,
-        studySetId: nonemptySchema,
+        destination: { enum: ['workspace'], default: 'workspace' },
         includeSnapshot: booleanSchema,
         title: { type: 'string', maxLength: 200 },
         folder: { type: 'string', maxLength: 200 },
@@ -140,13 +138,13 @@ export const STORAGE_AND_GOVERNANCE_COMMANDS: Array<{
     name: 'storage.scan',
     args: '[--domains JSON --include-remote true|false --host-id ID --top N --stale-days N --include-duplicates true|false --publish-to JSON]',
     summary:
-      'User/Secretary: deep fine-grained space audit across all 7 local Library domains and connected SSH Cloud Hosts — top directory rankings, growth trends, oversized files, duplicate attachments, stale channel media, orphan temp files and build artifacts (node_modules/.venv/target/logs)',
+      'User/Secretary: deep fine-grained space audit across all 5 local Library domains and connected SSH Cloud Hosts — top directory rankings, growth trends, oversized files, duplicate attachments, stale channel media, orphan temp files and build artifacts (node_modules/.venv/target/logs)',
     gui: 'Library · Full-stack storage diagnostics',
     cli: {},
     inputSchema: objectSchema({
       domains: {
         type: 'array',
-        items: { enum: ['employees', 'privateChats', 'groupsAndChannels', 'reader', 'notebook', 'shared', 'hosts'] },
+        items: { enum: ['employees', 'privateChats', 'groupsAndChannels', 'shared', 'hosts'] },
       },
       includeRemote: booleanSchema,
       hostId: nonemptySchema,
@@ -172,7 +170,7 @@ export const STORAGE_AND_GOVERNANCE_COMMANDS: Array<{
     cli: {},
     inputSchema: objectSchema(
       {
-        domain: { enum: ['employees', 'privateChats', 'groupsAndChannels', 'reader', 'notebook', 'shared', 'hosts'] },
+        domain: { enum: ['employees', 'privateChats', 'groupsAndChannels', 'shared', 'hosts'] },
         targetPath: nonemptySchema,
         mode: { enum: ['cache', 'targets', 'empty-dir'], default: 'empty-dir' },
         paths: { type: 'array', items: nonemptySchema, maxItems: 200 },
@@ -278,15 +276,15 @@ export const STORAGE_AND_GOVERNANCE_COMMANDS: Array<{
   },
   {
     name: 'governance.matrix',
-    args: '[--operation read|grant|revoke --employee ID --module all|channel|reader|notebook|host --resource-id ID --rights JSON]',
+    args: '[--operation read|grant|revoke --employee ID --module all|channel|host --resource-id ID --rights JSON]',
     summary:
-      'User/Secretary: read the unified cross-module access matrix (Channels, Study Reader, Mission Notebook, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations',
+      'User/Secretary: read the unified cross-module access matrix (Channels, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations',
     gui: 'Secretary · Cross-module permission orchestration',
     cli: {},
     inputSchema: objectSchema({
       operation: { enum: ['read', 'grant', 'revoke'], default: 'read' },
       employee: nonemptySchema,
-      module: { enum: ['all', 'channel', 'reader', 'notebook', 'host'], default: 'all' },
+      module: { enum: ['all', 'channel', 'host'], default: 'all' },
       resourceId: nonemptySchema,
       rights: objectSchema({
         read: booleanSchema,
@@ -297,14 +295,14 @@ export const STORAGE_AND_GOVERNANCE_COMMANDS: Array<{
   },
   {
     name: 'governance.recycle',
-    args: '[--scope all|orphan-schedules|stale-channel-media|abandoned-uploads|archived-employees --stale-days N --dry-run true|false --approval-id ID]',
+    args: '[--scope all|stale-channel-media|abandoned-uploads|archived-employees --stale-days N --dry-run true|false --approval-id ID]',
     summary:
-      'User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (orphan schedules, stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data',
+      'User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data',
     gui: 'Secretary · Lifecycle housekeeping',
     cli: {},
     inputSchema: objectSchema({
       scope: {
-        enum: ['all', 'orphan-schedules', 'stale-channel-media', 'abandoned-uploads', 'archived-employees'],
+        enum: ['all', 'stale-channel-media', 'abandoned-uploads', 'archived-employees'],
         default: 'all',
       },
       staleDays: { type: 'integer', minimum: 1, maximum: 365, default: 14 },

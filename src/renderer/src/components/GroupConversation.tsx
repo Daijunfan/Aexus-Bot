@@ -471,7 +471,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   })
  }
  const playbooks=[
-  {id:'roundtable',title:interfaceLanguage()==='zh-CN'?'多 Bot 圆桌辩论（三角色）':'Multi-Bot Roundtable (3 Roles)',desc:interfaceLanguage()==='zh-CN'?'乐观派分析师 + 红队审稿人 + 主编汇总员，一键收敛入 Records':'Optimist Analyst + Red-Team Reviewer + Chief Editor',prompt:'请开启【多 Bot 圆桌研判】并按以下三个角色依次发言：\n1. 【乐观派分析师】：提炼最大机会、上行催化与核心论据；\n2. 【红队审稿人】：针锋相对指出逻辑盲区、反证与最大风险；\n3. 【主编汇总员】：收敛共识与关键分歧，输出 3 条可验证的今日 Records 行动项。\n\n议题：',mentionAll:true},
+  {id:'roundtable',title:interfaceLanguage()==='zh-CN'?'多 Bot 圆桌辩论（三角色）':'Multi-Bot Roundtable (3 Roles)',desc:interfaceLanguage()==='zh-CN'?'乐观派分析师 + 红队审稿人 + 主编汇总员，一键收敛为行动清单':'Optimist Analyst + Red-Team Reviewer + Chief Editor',prompt:'请开启【多 Bot 圆桌研判】并按以下三个角色依次发言：\n1. 【乐观派分析师】：提炼最大机会、上行催化与核心论据；\n2. 【红队审稿人】：针锋相对指出逻辑盲区、反证与最大风险；\n3. 【主编汇总员】：收敛共识与关键分歧，输出 3 条可验证的今日可执行行动项。\n\n议题：',mentionAll:true},
   {id:'brainstorm',title:uiText('Brainstorm @All'),desc:uiText('Ask every member for independent ideas & trade-offs'),prompt:'请各位结合各自专业视角，独立给出 3 条核心思路与关键权衡，避免重复彼此结论：',mentionAll:true},
   {id:'review',title:uiText('Parallel code review'),desc:uiText('Split architecture, security & test review across teammates'),prompt:'请各位并行评审当前改动：分别聚焦架构解耦、权限/安全边界与测试覆盖，列出必须修复的问题与建议。',mentionAll:true},
   {id:'debate',title:uiText('Red-team debate'),desc:uiText('Challenge assumptions with pros, cons & risks'),prompt:'请针对该方案展开正反辩论：指出最容易被忽视的 2 个风险点、替代方案以及最低成本验证方式。',mentionAll:true},

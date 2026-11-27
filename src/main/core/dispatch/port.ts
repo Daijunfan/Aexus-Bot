@@ -10,7 +10,7 @@ let activeDispatcher: RequestDispatcher | null = null
 
 /**
  * Bind the canonical Core request pipeline once at server initialization.
- * Decouples leaf modules (api-tool, plugins/runtime, mission-notebook) from importing `server.ts`.
+ * Decouples leaf modules (api-tool, plugins/runtime) from importing `server.ts`.
  */
 export function setRequestDispatcher(dispatcher: RequestDispatcher): void {
   activeDispatcher = dispatcher

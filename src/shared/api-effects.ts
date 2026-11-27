@@ -45,7 +45,7 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='notion.config')return args.token===undefined&&args.workspaceName===undefined&&args.apiBase===undefined&&!args.clear
  if(command==='governance.matrix')return (args.operation??'read')==='read'
  if(command==='storage.my-clean'||command==='storage.execute-clean'||command==='governance.recycle')return args.dryRun!==false
- if((command==='capture.channel-post'||command==='capture.employee-state'||command==='capture.view'||command==='visual.notebook-card'||command==='visual.reader-card'||command==='visual.board-card')&&!args.sendTo)return true
+ if((command==='capture.channel-post'||command==='capture.employee-state'||command==='capture.view'||command==='visual.board-card')&&!args.sendTo)return true
  return READ_ONLY_APIS.has(command)
 }
 export const RETIRED_APIS:Record<string,string>={

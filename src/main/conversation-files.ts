@@ -68,9 +68,3 @@ export async function restoreConversationFiles(args:Record<string,any>){
  try{for(const item of planned)if(!item.already){await sharedFileIO(item.source.end!,'restore',{id:item.id,keepReceipt:true});restored.push(item)}}catch(error){let failed=false;for(const item of restored.reverse())try{await sharedFileIO(item.source.end!,'restore-rollback',{id:item.id})}catch{failed=true};sharedFilesChanged(args.conversation);if(failed)throw Error('Some files were restored. Refresh to inspect their current locations before retrying.');throw error}
  sharedFilesChanged(args.conversation);return {restored:planned.map(item=>({path:item.source.path,trashId:item.id})),count:planned.length}
 }
-export async function sharedFileForReading(args:Record<string,any>){
- authorize('conversation.file-open',args);validateApiArguments('conversation.file-open',args);const source=(await catalog(args.conversation)).byPath.get(args.path)
- if(!source||source.external||!source.end)throw Error('Choose an available shared PDF');if(path.posix.extname(source.end.path).toLowerCase()!=='.pdf')throw Error('Choose a PDF to open in Aexus Study')
- const validate=async()=>{const stat=await sharedFileIO(source.end!,'copy-info',{path:source.end!.path});if(!stat.exists||!stat.regular||stat.symlink||stat.version!==args.version)throw Error('File changed or is unavailable; refresh before opening')};await validate()
- return {root:source.end.root,path:source.end.path,version:args.version,end:source.end,validate}
-}

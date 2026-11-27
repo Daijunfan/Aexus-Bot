@@ -3,11 +3,9 @@ import type { CliSpec } from './cli-contract'
 
 export type VisualCardJumpTarget =
   | { kind: 'channel-post'; channelId: string; postId: string; label?: string }
-  | { kind: 'notebook-page'; pageId: string; blockId?: string; label?: string }
   | { kind: 'external-notion'; url: string; pageId?: string; label?: string }
-  | { kind: 'reader-document'; documentId: string; page?: number; studySetId?: string; label?: string }
   | { kind: 'employee-chat'; employeeId: string; workbench?: boolean; label?: string }
-  | { kind: 'library-section'; section: 'overview' | 'files' | 'search' | 'reader' | 'hosts'; path?: string; label?: string }
+  | { kind: 'library-section'; section: 'overview' | 'files' | 'search' | 'hosts'; path?: string; label?: string }
   | { kind: 'group-chat'; groupId: string; messageId?: string; label?: string }
 
 export type VisualCardMetric = {
@@ -42,8 +40,6 @@ export type MessageVisualCard = {
   kind:
     | 'channel-snapshot'
     | 'employee-workbench'
-    | 'notebook-page'
-    | 'reader-excerpt'
     | 'storage-approval'
     | 'team-radar'
     | 'data-board'
@@ -74,7 +70,7 @@ export type MessageVisualCard = {
     removedFiles?: number
   }
   source?: {
-    provider?: 'mission-notebook' | 'external-notion' | 'study-reader' | 'channel' | 'workbench' | 'storage' | 'radar'
+    provider?: 'external-notion' | 'channel' | 'workbench' | 'storage' | 'radar'
     refId?: string
     capturedAt?: number
   }
@@ -106,47 +102,6 @@ export const VISUAL_CARD_COMMANDS: Array<{
   cli?: CliSpec
   inputSchema?: Record<string, unknown>
 }> = [
-  {
-    name: 'visual.notebook-card',
-    args: '--page-id ID [--source mission-notebook|external-notion --include-snapshot true|false --max-blocks N --send-to JSON]',
-    summary:
-      'Render a Mission Notebook page (strictly enforcing per-page read ACL) or configured external Notion page into a rich expandable visual card and optional high-DPI snapshot, with optional direct delivery to a chat conversation',
-    gui: 'Message · Notebook visual card',
-    cli: {},
-    inputSchema: objectSchema(
-      {
-        pageId: idSchema,
-        source: { enum: ['mission-notebook', 'external-notion'], default: 'mission-notebook' },
-        blockId: idSchema,
-        includeSnapshot: booleanSchema,
-        maxBlocks: { type: 'integer', minimum: 1, maximum: 60, default: 18 },
-        theme: { enum: ['light', 'dark'] },
-        sendTo: sendToSchema,
-      },
-      ['pageId'],
-    ),
-  },
-  {
-    name: 'visual.reader-card',
-    args: '--document-id ID [--page N --study-set-id ID --include-mindmap true|false --include-fsrs true|false --include-snapshot true|false --send-to JSON]',
-    summary:
-      'Render a Study Reader document page, highlights, margin notes, mindmap branches or FSRS review summary (strictly enforcing reader.access ACL) into a visual card/snapshot and optionally deliver directly into chat',
-    gui: 'Message · Study Reader card',
-    cli: {},
-    inputSchema: objectSchema(
-      {
-        documentId: idSchema,
-        studySetId: idSchema,
-        page: { type: 'integer', minimum: 1, maximum: 5000 },
-        includeMindmap: booleanSchema,
-        includeFsrs: booleanSchema,
-        includeSnapshot: booleanSchema,
-        theme: { enum: ['light', 'dark'] },
-        sendTo: sendToSchema,
-      },
-      ['documentId'],
-    ),
-  },
   {
     name: 'visual.board-card',
     args: '--title TEXT [--kind data-board|channel-snapshot|team-radar --subtitle TEXT --summary TEXT --metrics JSON --blocks JSON --post-ids JSON --include-snapshot true|false --send-to JSON]',

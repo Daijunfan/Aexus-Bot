@@ -26,7 +26,6 @@ const RIGHT_LABELS: Record<RightKey, string> = {
 const KIND_LABELS: Record<string, string> = {
   root: 'Top-level Creation',
   document: 'Document',
-  study: 'Study Set',
   host: 'Cloud Host',
 };
 
@@ -62,13 +61,12 @@ const TriCheckbox = memo(function TriCheckbox({
 });
 
 export function LibraryAccessDialog({
-  target,
-  workspace,
+  target = 'host',
   initialResourceIds,
   onClose,
   onSaved,
 }: {
-  target: 'reader' | 'host';
+  target?: 'host';
   workspace?: string;
   initialResourceIds?: string[];
   onClose: () => void;
@@ -98,12 +96,12 @@ export function LibraryAccessDialog({
   const loadSeqRef = useRef(0);
   const aliveRef = useRef(true);
 
-  const resourceCmd = target === 'reader' ? 'reader.resources' : 'host.resources';
-  const accessCmd = target === 'reader' ? 'reader.access' : 'host.access';
+  const resourceCmd = 'host.resources';
+  const accessCmd = 'host.access';
 
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
-    const scopeArgs = target === 'reader' && workspace ? { workspace } : {};
+    const scopeArgs = {};
     setLoading(true);
     setError('');
     try {
@@ -129,7 +127,7 @@ export function LibraryAccessDialog({
     } finally {
       if (aliveRef.current && seq === loadSeqRef.current) setLoading(false);
     }
-  }, [accessCmd, initialResourceIds, resourceCmd, target, workspace]);
+  }, [accessCmd, initialResourceIds, resourceCmd, target]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -148,7 +146,7 @@ export function LibraryAccessDialog({
     };
   }, [load]);
 
-  // O(1) lookup indices so large Cloud Host / Study Reader catalogs + large teams stay instant.
+  // O(1) lookup indices so large Cloud Host catalogs + large teams stay instant.
   const resourceById = useMemo(() => {
     const map = new Map<string, ResourceItem>();
     for (const r of resources) map.set(r.id, r);
@@ -280,7 +278,6 @@ export function LibraryAccessDialog({
 
   const save = async () => {
     if (!access || busy) return;
-    const scopeArgs = target === 'reader' && workspace ? { workspace } : {};
     setSaving(true);
     setError('');
     try {
@@ -306,7 +303,6 @@ export function LibraryAccessDialog({
           });
       });
       await api.call(accessCmd, {
-        ...scopeArgs,
         updates,
         expectedRevision: access.revision,
       });
@@ -319,12 +315,8 @@ export function LibraryAccessDialog({
     }
   };
 
-  const titleText = uiText(target === 'reader' ? 'Aexus Study' : 'Cloud Hosts');
-  const subtitleText = uiText(
-    target === 'reader'
-      ? 'Manage per-employee access for Aexus Study'
-      : 'Manage per-employee access for Cloud Hosts',
-  );
+  const titleText = uiText('Cloud Hosts');
+  const subtitleText = uiText('Manage per-employee access for Cloud Hosts');
 
   return createPortal(
     <div

@@ -653,119 +653,6 @@
       ]
     ]
   },
-  "visual.notebook-card": {
-    "fields": [
-      [
-        "pageId",
-        "page-id",
-        "text",
-        false,
-        false
-      ],
-      [
-        "source",
-        "source",
-        "text",
-        false,
-        false
-      ],
-      [
-        "blockId",
-        "block-id",
-        "text",
-        false,
-        false
-      ],
-      [
-        "includeSnapshot",
-        "include-snapshot",
-        "boolean",
-        false,
-        false
-      ],
-      [
-        "maxBlocks",
-        "max-blocks",
-        "number",
-        false,
-        false
-      ],
-      [
-        "theme",
-        "theme",
-        "text",
-        false,
-        false
-      ],
-      [
-        "sendTo",
-        "send-to",
-        "json",
-        false,
-        false
-      ]
-    ]
-  },
-  "visual.reader-card": {
-    "fields": [
-      [
-        "documentId",
-        "document-id",
-        "text",
-        false,
-        false
-      ],
-      [
-        "studySetId",
-        "study-set-id",
-        "text",
-        false,
-        false
-      ],
-      [
-        "page",
-        "page",
-        "number",
-        false,
-        false
-      ],
-      [
-        "includeMindmap",
-        "include-mindmap",
-        "boolean",
-        false,
-        false
-      ],
-      [
-        "includeFsrs",
-        "include-fsrs",
-        "boolean",
-        false,
-        false
-      ],
-      [
-        "includeSnapshot",
-        "include-snapshot",
-        "boolean",
-        false,
-        false
-      ],
-      [
-        "theme",
-        "theme",
-        "text",
-        false,
-        false
-      ],
-      [
-        "sendTo",
-        "send-to",
-        "json",
-        false,
-        false
-      ]
-    ]
-  },
   "visual.board-card": {
     "fields": [
       [
@@ -1051,20 +938,6 @@
       [
         "destination",
         "destination",
-        "text",
-        false,
-        false
-      ],
-      [
-        "pageId",
-        "page-id",
-        "text",
-        false,
-        false
-      ],
-      [
-        "studySetId",
-        "study-set-id",
         "text",
         false,
         false
@@ -5409,31 +5282,6 @@
         "cancel",
         "boolean",
         false,
-        false
-      ]
-    ]
-  },
-  "conversation.file-open": {
-    "fields": [
-      [
-        "conversation",
-        0,
-        "text",
-        false,
-        false
-      ],
-      [
-        "path",
-        "path",
-        "text",
-        true,
-        false
-      ],
-      [
-        "version",
-        "version",
-        "text",
-        true,
         false
       ]
     ]

@@ -273,7 +273,7 @@ export async function governanceMatrix(args: {
 }
 
 export function governanceRecycle(args: {
-  scope?: 'all' | 'orphan-schedules' | 'stale-channel-media' | 'abandoned-uploads' | 'archived-employees'
+  scope?: 'all' | 'stale-channel-media' | 'abandoned-uploads' | 'archived-employees'
   staleDays?: number
   dryRun?: boolean
   approvalId?: string

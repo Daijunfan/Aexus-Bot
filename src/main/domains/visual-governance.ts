@@ -15,7 +15,7 @@ import {
 } from '../storage-governance'
 import { governanceMatrix, governanceRecycle, teamRadar } from '../team-governance'
 import { archiveChannelMedia, captureAppView, captureChannelPost, captureEmployeeState, readCapture } from '../visual-capture'
-import { buildBoardVisualCard, buildNotebookVisualCard, buildReaderVisualCard } from '../visual-cards'
+import { buildBoardVisualCard } from '../visual-cards'
 
 export const visualGovernanceDomain: DomainModule = {
   name: 'visual-governance',
@@ -27,8 +27,6 @@ export const visualGovernanceDomain: DomainModule = {
     'capture.view': ({ args: a }) => captureAppView(a as any),
     'capture.read': ({ args: a }) => readCapture(a as any),
     'channel.archive-media': ({ args: a }) => archiveChannelMedia(a as any),
-    'visual.notebook-card': ({ args: a }) => buildNotebookVisualCard(a as any),
-    'visual.reader-card': ({ args: a }) => buildReaderVisualCard(a as any),
     'visual.board-card': ({ args: a }) => buildBoardVisualCard(a as any),
     'notion.config': ({ args: a }) => notionConfig(a as any),
     'notion.fetch': ({ args: a }) => notionFetchPage(a as any),

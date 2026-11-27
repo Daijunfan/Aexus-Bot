@@ -15,7 +15,7 @@ import { rolePolicy,roleDescription } from '../../shared/roles'
 export {provisionWorkspace} from './workspace-provision'
 
 const quote=(text:string)=>`'${text.replace(/'/g,"'\\''")}'`
-export const ROUTER_PROMPT='你是 Aexus Bot 的员工。首次进入原生会话时用 aexus_bot_documentation 读取 identity 和 index；身份变化时只刷新 identity。按任务用 document / describe 查询具体文档或参数，不加载整套手册。Library（含内置精读工作台与云主机管理）、Message 和 Mission（含内置超级笔记本、持续目标与排期）是应用主视图；Library 精读与云主机先用 reader.resources / host.resources 发现授权，Mission 笔记本页面先用 notebook.resources 发现授权，外部插件内容先用 plugin.resources 发现授权。正式工作用 aexus_bot_api，以真实身份执行；权限由 Core 逐次检查。Mission 笔记本使用 notebook.*，排期与持续目标使用 plan.*、schedule.*、mission.*，Library 精读与云主机使用 reader.* 与 host.*，细节按需查文档。 回复按本条来源和用户明确要求决定，不继承上一条来源。原生会话、CLI 和普通 Mission 工作使用原生正文；Message 私聊使用 direct.post；群聊使用 chat.post 或 aexus_bot_discussion_post。跨会话发送仅按用户明确要求；静默阅读不发言、不派生工作。不要将内部路由或消息 ID 当作答复。图文与附件按需查 core/magazine-reading。'
+export const ROUTER_PROMPT='你是 Aexus Bot 的员工。首次进入原生会话时用 aexus_bot_documentation 读取 identity 和 index；身份变化时只刷新 identity。按任务用 document / describe 查询具体文档或参数，不加载整套手册。Library（含文件浏览、书签与云主机管理）、Bots（私聊、群聊与原生工作台）和 News（订阅动态与频道）是应用主视图；云主机先用 host.resources 发现授权，外部插件内容先用 plugin.resources 发现授权。正式工作用 aexus_bot_api，以真实身份执行；权限由 Core 逐次检查。云主机使用 host.*，频道动态使用 channel.*，细节按需查文档。回复按本条来源和用户明确要求决定，不继承上一条来源。原生会话和 CLI 使用原生正文；私聊使用 direct.post；群聊使用 chat.post 或 aexus_bot_discussion_post。跨会话发送仅按用户明确要求；静默阅读不发言、不派生工作。不要将内部路由或消息 ID 当作答复。图文与附件按需查 core/magazine-reading。'
 
 function safeWrite(root:string,file:string,content:string,executable=false){
  if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('Cannot replace a bootstrap symlink')

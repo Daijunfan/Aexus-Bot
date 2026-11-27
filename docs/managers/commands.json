@@ -812,7 +812,7 @@
   },
   {
     "name": "capture.view",
-    "args": "--view library|messages|plan|mission|notebook|reader|hosts|employee|group|channel [--target-id ID --component NAME --region JSON --scroll-stitch --width N --height N --theme light|dark --privacy --annotation TEXT --send-to JSON]",
+    "args": "--view library|messages|news|hosts|employee|group|channel [--target-id ID --component NAME --region JSON --scroll-stitch --width N --height N --theme light|dark --privacy --annotation TEXT --send-to JSON]",
     "summary": "Secretary (highest visual authority across all views, components and custom rectangular region crops) / Supervisors (managed business panels only): capture offscreen high-fidelity screenshots without altering foreground UI or focus; unavailable to regular Employees",
     "gui": "Secretary · Full-app & region visual capture",
     "inputSchema": {
@@ -823,10 +823,7 @@
           "enum": [
             "library",
             "messages",
-            "plan",
-            "mission",
-            "notebook",
-            "reader",
+            "news",
             "hosts",
             "employee",
             "group",
@@ -960,154 +957,6 @@
     },
     "readOnly": true,
     "permission": "chat",
-    "target": "request"
-  },
-  {
-    "name": "visual.notebook-card",
-    "args": "--page-id ID [--source mission-notebook|external-notion --include-snapshot true|false --max-blocks N --send-to JSON]",
-    "summary": "Render a Mission Notebook page (strictly enforcing per-page read ACL) or configured external Notion page into a rich expandable visual card and optional high-DPI snapshot, with optional direct delivery to a chat conversation",
-    "gui": "Message · Notebook visual card",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "pageId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "source": {
-          "enum": [
-            "mission-notebook",
-            "external-notion"
-          ],
-          "default": "mission-notebook"
-        },
-        "blockId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "includeSnapshot": {
-          "type": "boolean"
-        },
-        "maxBlocks": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 60,
-          "default": 18
-        },
-        "theme": {
-          "enum": [
-            "light",
-            "dark"
-          ]
-        },
-        "sendTo": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "conversation": {
-              "type": "string",
-              "pattern": "^(employee|group):.+",
-              "description": "Target conversation reference: employee:<id> or group:<id>"
-            },
-            "text": {
-              "type": "string",
-              "maxLength": 16000
-            },
-            "clientMessageId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 160
-            },
-            "includeCard": {
-              "type": "boolean",
-              "description": "Attach interactive visual card metadata alongside snapshot (default true)"
-            }
-          },
-          "required": [
-            "conversation"
-          ]
-        }
-      },
-      "required": [
-        "pageId"
-      ]
-    },
-    "readOnly": false,
-    "permission": "schedule",
-    "target": "request"
-  },
-  {
-    "name": "visual.reader-card",
-    "args": "--document-id ID [--page N --study-set-id ID --include-mindmap true|false --include-fsrs true|false --include-snapshot true|false --send-to JSON]",
-    "summary": "Render a Study Reader document page, highlights, margin notes, mindmap branches or FSRS review summary (strictly enforcing reader.access ACL) into a visual card/snapshot and optionally deliver directly into chat",
-    "gui": "Message · Study Reader card",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "documentId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "studySetId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "page": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 5000
-        },
-        "includeMindmap": {
-          "type": "boolean"
-        },
-        "includeFsrs": {
-          "type": "boolean"
-        },
-        "includeSnapshot": {
-          "type": "boolean"
-        },
-        "theme": {
-          "enum": [
-            "light",
-            "dark"
-          ]
-        },
-        "sendTo": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "conversation": {
-              "type": "string",
-              "pattern": "^(employee|group):.+",
-              "description": "Target conversation reference: employee:<id> or group:<id>"
-            },
-            "text": {
-              "type": "string",
-              "maxLength": 16000
-            },
-            "clientMessageId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 160
-            },
-            "includeCard": {
-              "type": "boolean",
-              "description": "Attach interactive visual card metadata alongside snapshot (default true)"
-            }
-          },
-          "required": [
-            "conversation"
-          ]
-        }
-      },
-      "required": [
-        "documentId"
-      ]
-    },
-    "readOnly": false,
-    "permission": "schedule",
     "target": "request"
   },
   {
@@ -1459,8 +1308,8 @@
   },
   {
     "name": "channel.archive-media",
-    "args": "--post-ids JSON [--destination workspace|notebook|reader --page-id ID --study-set-id ID --include-snapshot true|false --title TEXT --folder PATH]",
-    "summary": "Batch-extract high-resolution original media and metadata from authorized Channel posts, optionally generate a visual post snapshot briefing, and archive into your own workspace or an explicitly authorized Mission Notebook page / Study Reader library",
+    "args": "--post-ids JSON [--destination workspace --include-snapshot true|false --title TEXT --folder PATH]",
+    "summary": "Batch-extract high-resolution original media and metadata from authorized Channel posts, optionally generate a visual post snapshot briefing, and archive into your own workspace",
     "gui": "Channel · Visual archive pipeline",
     "inputSchema": {
       "type": "object",
@@ -1477,19 +1326,9 @@
         },
         "destination": {
           "enum": [
-            "workspace",
-            "notebook",
-            "reader"
+            "workspace"
           ],
           "default": "workspace"
-        },
-        "pageId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "studySetId": {
-          "type": "string",
-          "minLength": 1
         },
         "includeSnapshot": {
           "type": "boolean"
@@ -1514,7 +1353,7 @@
   {
     "name": "storage.scan",
     "args": "[--domains JSON --include-remote true|false --host-id ID --top N --stale-days N --include-duplicates true|false --publish-to JSON]",
-    "summary": "User/Secretary: deep fine-grained space audit across all 7 local Library domains and connected SSH Cloud Hosts — top directory rankings, growth trends, oversized files, duplicate attachments, stale channel media, orphan temp files and build artifacts (node_modules/.venv/target/logs)",
+    "summary": "User/Secretary: deep fine-grained space audit across all 5 local Library domains and connected SSH Cloud Hosts — top directory rankings, growth trends, oversized files, duplicate attachments, stale channel media, orphan temp files and build artifacts (node_modules/.venv/target/logs)",
     "gui": "Library · Full-stack storage diagnostics",
     "inputSchema": {
       "type": "object",
@@ -1527,8 +1366,6 @@
               "employees",
               "privateChats",
               "groupsAndChannels",
-              "reader",
-              "notebook",
               "shared",
               "hosts"
             ]
@@ -1598,8 +1435,6 @@
             "employees",
             "privateChats",
             "groupsAndChannels",
-            "reader",
-            "notebook",
             "shared",
             "hosts"
           ]
@@ -1866,8 +1701,8 @@
   },
   {
     "name": "governance.matrix",
-    "args": "[--operation read|grant|revoke --employee ID --module all|channel|reader|notebook|host --resource-id ID --rights JSON]",
-    "summary": "User/Secretary: read the unified cross-module access matrix (Channels, Study Reader, Mission Notebook, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations",
+    "args": "[--operation read|grant|revoke --employee ID --module all|channel|host --resource-id ID --rights JSON]",
+    "summary": "User/Secretary: read the unified cross-module access matrix (Channels, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations",
     "gui": "Secretary · Cross-module permission orchestration",
     "inputSchema": {
       "type": "object",
@@ -1889,8 +1724,6 @@
           "enum": [
             "all",
             "channel",
-            "reader",
-            "notebook",
             "host"
           ],
           "default": "all"
@@ -1922,8 +1755,8 @@
   },
   {
     "name": "governance.recycle",
-    "args": "[--scope all|orphan-schedules|stale-channel-media|abandoned-uploads|archived-employees --stale-days N --dry-run true|false --approval-id ID]",
-    "summary": "User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (orphan schedules, stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data",
+    "args": "[--scope all|stale-channel-media|abandoned-uploads|archived-employees --stale-days N --dry-run true|false --approval-id ID]",
+    "summary": "User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data",
     "gui": "Secretary · Lifecycle housekeeping",
     "inputSchema": {
       "type": "object",
@@ -1932,7 +1765,6 @@
         "scope": {
           "enum": [
             "all",
-            "orphan-schedules",
             "stale-channel-media",
             "abandoned-uploads",
             "archived-employees"
@@ -8122,7 +7954,7 @@
   {
     "name": "assets.preview",
     "args": "ID",
-    "summary": "User-only: derive bounded PDF/image/text covers with the built-in Study Reader renderer. Configured group storage may use disposable remote preview scratch space; other remote originals are not fetched.",
+    "summary": "User-only: derive bounded PDF/image/text covers with the built-in document preview renderer. Configured group storage may use disposable remote preview scratch space; other remote originals are not fetched.",
     "gui": "Document cover",
     "inputSchema": {
       "type": "object",
@@ -8629,38 +8461,6 @@
       },
       "required": [
         "id"
-      ]
-    },
-    "readOnly": false,
-    "permission": "chat",
-    "target": "request"
-  },
-  {
-    "name": "conversation.file-open",
-    "args": "CONVERSATION --path PATH --version VERSION",
-    "summary": "User/Secretary: open a current shared PDF in Aexus Study. Local originals open in place; registered-host originals use an on-demand reading cache released when the reader closes. Rechecks membership/version and keeps the conversation open.",
-    "gui": "Read shared PDF",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "conversation": {
-          "type": "string",
-          "pattern": "^group:[a-zA-Z0-9_-]+$"
-        },
-        "path": {
-          "type": "string",
-          "minLength": 1
-        },
-        "version": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "conversation",
-        "path",
-        "version"
       ]
     },
     "readOnly": false,
