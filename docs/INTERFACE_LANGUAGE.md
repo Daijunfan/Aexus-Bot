@@ -22,14 +22,14 @@ machine-readable protocols do not change with the interface language.
 - `test/language-core-test.mjs`: validated values, CLI parity, restart persistence and
   unchanged employee/Team state.
 - `test/language-ui-test.mjs`: actual settings picker, English/Chinese switching, messages,
-  menus, emoji search, dates, Plan, forms, mention routing values, reload and unchanged user
-  content. A paused schedule verifies that localized reasoning labels still submit `high`.
+  menus, emoji search, dates, forms, mention routing values, reload and unchanged user
+  content.
 - `test/language-web-test.mjs`: authenticated browser choice, cross-tab synchronization,
   390px Chinese layout, reload, host folder picker and no token in browser storage.
 - `test/language-coverage-test.mjs`: nonempty catalog entries, interpolation consistency,
   known literal call sites and explicit values on translated select options.
 
-Plugin-owned application interiors (Margin Reader and Cloud Hosts) and the Mission Notebook canvas have their
+External plugin-owned application interiors have their
 own renderers. Their language propagation/localization has not been accepted as part of
 this pass. Host controls are localized; this document does not claim those independent
 interfaces or operating-system dialogs are fully bilingual. The continuing product audit

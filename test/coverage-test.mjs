@@ -63,8 +63,8 @@ const {CONVERSATION_CONTROL_APIS}=await import('../src/shared/conversation-contr
 if(!server.includes('CONVERSATION_CONTROL_APIS.has(req.cmd)')||!server.includes('return conversationControlRequest(req.cmd,a)'))throw Error('Conversation controls are not dispatched by Core')
 const {CHANNEL_FETCH_APIS}=await import('../src/shared/channel-fetch.ts')
 if(!server.includes('CHANNEL_FETCH_APIS.has(command)')||!server.includes('return fetchChannelMessages(command,args)'))throw Error('Channel fetch APIs are not dispatched by Core')
-const {MISSION_COMMANDS}=await import('../src/shared/missions.ts'),{QUESTION_COMMANDS}=await import('../src/shared/chat-questions.ts'),{PLAN_PREFERENCE_COMMANDS}=await import('../src/shared/plan-preferences.ts')
-if(!server.includes("return missionRequest(req.cmd.slice(8),a)")||!server.includes("return questionRequest(req.cmd.slice(9),a)")||!server.includes("return planPreferencesRequest(req.cmd.slice(5),a)"))throw Error('Mission, question or global preference dispatch is missing')
+const {QUESTION_COMMANDS}=await import('../src/shared/chat-questions.ts')
+if(!server.includes("return questionRequest(req.cmd.slice(9),a)"))throw Error('Question dispatch is missing')
 const {GROUP_COLLABORATION_APIS}=await import('../src/shared/group-collaboration.ts'),{MESSAGE_STICKER_APIS}=await import('../src/shared/message-stickers.ts')
 if(!server.includes('return groupCollaborationRequest(command,a,')||!server.includes('return stickerRequest(req.cmd,a)'))throw Error('Group collaboration or sticker dispatch is missing')
 const {WORKER_CONTROL_APIS}=await import('../src/shared/worker-controls.ts')
@@ -72,7 +72,7 @@ if(!server.includes('WORKER_CONTROL_APIS.has(req.cmd)')||!server.includes('retur
 const serverCommands = new Set([
   ...WORKER_CONTROL_APIS,
   ...GROUP_COLLABORATION_APIS,...MESSAGE_STICKER_APIS,
-  ...[...MISSION_COMMANDS,...QUESTION_COMMANDS,...PLAN_PREFERENCE_COMMANDS].map(command=>command.name),
+  ...QUESTION_COMMANDS.map(command=>command.name),
   ...CHANNEL_FETCH_APIS,
   ...CONVERSATION_CONTROL_APIS,...MESSAGE_COLLABORATION_APIS,
   ...[...server.matchAll(/case '([a-z][a-z-]*\.[a-z][a-zA-Z-]*)'/g)].map((m) => m[1]),
@@ -97,8 +97,8 @@ for(const [,id,file]of coreDocumentBlock.matchAll(/\['(core\/[^']+)','([^']+)'\]
 
 const registry=JSON.parse(readFileSync(join(ROOT,'docs/managers/commands.json'),'utf8'))
 ok(registry.every(command=>typeof command.permission==='string'&&typeof command.target==='string'),'every API declares an authorization policy and resource target')
-for(const command of ['messenger.social','schedule.get','status','plan.query']){
- const args=command==='messenger.social'?{platform:'x'}:command==='schedule.get'?{id:'fixture-only'}:command==='plan.query'?{limit:3,filter:{states:['paused']}}:{}
+for(const command of ['messenger.social','channel.list','status','library.search']){
+ const args=command==='messenger.social'?{platform:'x'}:command==='library.search'?{query:'fixture',limit:3}:{}
  const parsed=spawnSync(process.execPath,[join(ROOT,'bin/agents'),'api','call',command,'--args',JSON.stringify(args),'--json'],{env:{...process.env,AEXUS_BOT_PARSE_ONLY:'1'},encoding:'utf8'})
  let request;try{request=JSON.parse(parsed.stdout)}catch{}
  ok(parsed.status===0&&request?.cmd===command&&JSON.stringify(request?.args)===JSON.stringify(args),'raw CLI forwards canonical command → '+command)
@@ -126,13 +126,13 @@ ok(
 const missingInGuide=[...declared].filter(command=>!managerGuide.includes(`<code>agents ${command.replace('.', ' ')}</code>`))
 ok(missingInGuide.length===0,`Manager handbook indexes every CLI command (${declared.size})`,missingInGuide.join(', '))
 const documentation=spawnSync(process.execPath,[join(ROOT,'scripts','sync-manager-docs.mjs'),'--check'],{cwd:ROOT,encoding:'utf8'})
-ok(documentation.status===0,'Manager API, scheduler and supporting docs match their sources',documentation.stderr.trim())
+ok(documentation.status===0,'Manager API and supporting docs match their sources',documentation.stderr.trim())
 const rendererCommands = new Set([...renderer.matchAll(/(?:act|configure|api\.call(?:<[^>]+>)?)\('([a-z][a-z-]*\.[a-z][a-z-]*)'/g)].map((m) => m[1]))
 for (const command of rendererCommands) {
   ok(cliCommands.has(command) && serverCommands.has(command), `frontend API call → ${command}`)
 }
 
-const requiredBusiness=['notebook.call','notebook.access','notebook.resources','card.create','card.update','session.open','session.send','session.transcript','session.interrupt','config.engine','config.model','config.permission','config.thinking','config.effort','plugin.call','workspace.write','terminal.input','schedule.create','schedule.run','schedule.cancel','schedule.history','schedule.preview','schedule.schema']
+const requiredBusiness=['library.overview','library.search','host.resources','host.access','host.files','card.create','card.update','session.open','session.send','session.transcript','session.interrupt','config.engine','config.model','config.permission','config.thinking','config.effort','plugin.call','workspace.write','terminal.input']
 for(const command of requiredBusiness)ok(cliCommands.has(command)&&declared.has(command)&&serverCommands.has(command),`CLI-first business contract → ${command}`)
 
 // ---- the GUI controls that must have an equivalent ----

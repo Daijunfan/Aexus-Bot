@@ -197,14 +197,13 @@ Channels are read-only news feeds. **Channel options → Channel access** assign
 
 Channel member/role/mute/silence/notice writes, `channel.update {adminIds}`, discussion publication and post-count writes are rejected. Existing channel policy, notice, discussion and batch read APIs remain for authorized historical inspection; they are not current write workflows.
 
-## Announcements and Mission work
+## Announcements
 
 | Feature | API | Effect |
 | --- | --- | --- |
-| Group announcement | `conversation.notice-*` with `group:ID` | Publishes literal saved text through the independent notice timer. No model, employee task queue or Mission schedule/run. |
-| Employee task | `schedule.*`, `plan.*` | Explicit work with its own scheduling, authority and Mission records. |
+| Group announcement | `conversation.notice-*` with `group:ID` | Publishes literal saved text through the independent notice timer. No model or employee task queue. |
 
-Static announcement text is not a prompt and accepts no executable `action`, work target or Plan job ID. Channel post-count tasks are retired; incoming news does not dispatch employees automatically. An explicitly configured Mission may read authorized channel content as part of its task.
+Static announcement text is not a prompt and accepts no executable `action` or work target. Channel post-count tasks are retired; incoming news does not dispatch employees automatically.
 
 See [Conversation controls](CONVERSATION_CONTROLS.md) for group announcement timing, mute deadlines, quiet banners, publication history and restart rules.
 

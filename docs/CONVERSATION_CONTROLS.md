@@ -9,19 +9,18 @@ without joining or saving.
 
 This is the Message group governance contract. Read `conversation.policy` before changing a group, using its exact `group:cg_…` reference. Channels use `channel.access` reading grants; their `channel:nc_…` references also remain valid for authorized news and historical reads. Employee names, Team names and the current UI do not identify a destination.
 
-## Three separate domains
+## Two separate domains
 
 | Domain | Identity and purpose | API / storage |
 | --- | --- | --- |
 | Aexus | Employee / Manager / Governor / Secretary; engine work and organizational control | `card.*`, `management.*`, `session.*` |
 | Message group | Independent **Owner / Admin / Member** offices; group governance and fixed-text announcements | `chat.*`, `conversation.policy/role/mute/silence`, `conversation.notice-*` |
-| Plan | Employee schedules explicitly created in Plan, including time/event-triggered research and publishing tasks | `plan.*`, `schedule.*`; existing Plan scheduler and records |
 
 Message chat groups use `chat.*`; owning a chat group never grants application-level management or employee deletion.
 
-Group offices never change `managementRole`, engine permissions, workspaces, credentials or Mission target authority. An Employee may own a group containing a Secretary; Secretary does not acquire an Owner/Admin office automatically. Secretary separately retains application-administration access without joining, as does the user. Other employees need the relevant group membership/office, and channel reading requires an explicit grant. Secretary always has channel access.
+Group offices never change `managementRole`, engine permissions, workspaces or credentials. An Employee may own a group containing a Secretary; Secretary does not acquire an Owner/Admin office automatically. Secretary separately retains application-administration access without joining, as does the user. Other employees need the relevant group membership/office, and channel reading requires an explicit grant. Secretary always has channel access.
 
-Conversation notifications contain literal saved text. Core posts it to this conversation without invoking a model, performing private reading, queuing Agent work, running tools, or creating a Plan record. They do not appear in Plan; they have no `action`, `prompt`, `employeeId` work target, event trigger, or Mission view. Never substitute a notice for an employee task. Announcements apply to groups only. Channel discussion, announcement and post-count writes are retired; retained history is described in [Message collaboration](MESSAGE_COLLABORATION.md#retained-channel-history-apis). Explicit Mission schedules remain available for employee work.
+Conversation notifications contain literal saved text. Core posts it to this conversation without invoking a model, performing private reading, queuing Agent work or running tools. Never substitute a notice for an employee task. Announcements apply to groups only. Channel discussion, announcement and post-count writes are retired; retained history is described in [Message collaboration](MESSAGE_COLLABORATION.md#retained-channel-history-apis).
 
 The user and Secretary administer through the same authenticated Core APIs. These application-level rights do not create an Owner/Admin membership, change employee identities or bypass the explicit Owner transfer/removal safeguards. Owner, Admin and Member offices are held by existing employees; their protocol values remain `owner`, `admin` and `member`.
 

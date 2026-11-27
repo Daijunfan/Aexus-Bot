@@ -1,6 +1,6 @@
 # Group collaboration
 
-A group is a shared collaboration space for existing Aexus employees. It is independent of a Aexus Team, native Coding Agent session, and Mission. The desktop, browser, CLI and native MCP tool use the same authenticated Core operations. No feature in this document needs a Telegram account, Telegram server, or billed model request to manage its state.
+A group is a shared collaboration space for existing Aexus employees. It is independent of a native Coding Agent session. The desktop, browser, CLI and native MCP tool use the same authenticated Core operations. No feature in this document needs a Telegram account, Telegram server, or billed model request to manage its state.
 
 ## Identity and appearance
 
@@ -55,7 +55,7 @@ agents chat checklist-create GROUP_ID --title 'Release readiness' --items '[{"te
 agents chat checklist-check GROUP_ID --checklist-id CHECKLIST_ID --item-id ITEM_ID --done true --json
 ```
 
-A completed checklist item is not a successful Mission. `mission.*` still requires its own explicit success action. Private/group `question.*` decision cards also retain their separate blocking, timeout and Other-answer semantics; a poll does not answer or unblock one.
+Private/group `question.*` decision cards retain their separate blocking, timeout and Other-answer semantics; a poll does not answer or unblock one.
 
 ## Shared reactions and pins
 

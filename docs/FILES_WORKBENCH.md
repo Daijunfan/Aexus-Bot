@@ -86,7 +86,7 @@ All tests use disposable workspaces; no production files or paid model calls are
 
 Files retains the compact folder tree. Assets opens a large-icon library over the same
 canonical workspaces. The expand button provides a larger window inside the app, without
-switching Company, Messages or Plan. Single-click selects; double-click or Enter opens.
+switching Library, Bots or News. Single-click selects; double-click or Enter opens.
 Tree folders also expand on click. Secondary click (including a trackpad two-finger click),
 Shift+F10 and the ellipsis expose the same actions. Command/Ctrl+I opens Get Info.
 

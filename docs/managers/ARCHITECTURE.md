@@ -15,7 +15,7 @@ dispatch and uses current `managementRole`, never creation lines, views or promp
 The Core request context also follows plugin host calls. Employee mailboxes require
 authentication. Plugin commands must explicitly declare `agentAccess: "workspace"`
 to be available to a non-global employee; missing declarations remain user/global
-only. The built-in Mission Workflow Notebook runs directly on Core `notebook.*` commands with per-page `read`/`write`/`create` ACL enforcement.
+only.
 
 ## State and relations
 
@@ -31,14 +31,14 @@ Legacy explicit/global-Team grants receive a one-time migration into each employ
 
 ## Execution and revocation
 
-Accepted messages, pending messages and schedules record their originating principal,
+Accepted messages and pending messages record their originating principal,
 request ID and optional global grant. Legacy relation IDs are not authorization conditions. Execution rechecks the current authorization after
-asynchronous preparation. Revocation drops invalid queued messages, cancels only
-the affected delegated activity and disables its future schedules. Followers are
+asynchronous preparation. Revocation drops invalid queued messages and cancels only
+the affected delegated activity. Followers are
 checked before sensitive events are delivered and closed when access is lost.
 
-The session adapters keep the existing app-server/SDK transports. Scheduling and
-management use the application's transcript mirror and session controls; native
+The session adapters keep the existing app-server/SDK transports. Management
+uses the application's transcript mirror and session controls; native
 history compatibility remains inside `native-sessions.ts`. Unsupported isolated
 native-history cloning returns an explicit error. Deleted Employees first persist
 `deleting`, which revokes access; a failed remote cleanup leaves native references
@@ -66,7 +66,7 @@ closes the gateway, and a failed connection has no local execution fallback.
 
 ## Presentation
 
-Library, Message and Mission are the three primary Core views (`library`, `messages` and `plan`), each maintaining independent persisted theme preferences. Library unifies visual storage overview (`library.overview` across all 7 domains including decoupled Private Chat storage), cross-domain super search (`library.search`), integrated Study Reader (`reader.*`), Library ↔ Bots closed-loop orchestration (`library.agent-*` backed by `src/main/library-agent.ts` and `APP_HOME/library-agent-tasks.json`, emitting `library:agent-changed`, posting bidirectional `MessageVisualCard` links into Bots private chat, and committing idempotent conflict-safe write-backs into Study Reader), and Cloud Hosts SSH/SFTP management (`host.*`). Mission unifies the native block notebook, multi-view databases, knowledge graph, schedules/missions, and decoupled Mission ↔ Bots closed-loop orchestration (`notebook.agent-*` backed by `src/main/notebook-agent.ts` and `APP_HOME/notebook-agent-tasks.json`, emitting `notebook:agent-changed`, granting minimal scoped `notebook.access` on explicit User/Secretary dispatch, posting bidirectional `MessageVisualCard` links into Bots private chat with live `pageId#blockId` jump-back, and committing idempotent write-backs across pages, blocks, comments, subpages, databases and cross-page checklists strictly through Core/CLI APIs). Employee creation and native Agent workbenches live directly inside Message alongside private DM, group and channel conversations. The renderer reuses the same conversation state, composer, approvals, transcript blocks and exact-reply read guard; workbench files/terminals are mounted only when explicitly opened, and returning from the embedded native session returns cleanly without changing execution state.
+Library, Bots and News are the three primary Core views (`library`, `messages` and `news`), each maintaining independent persisted theme preferences. Library unifies the folder shelf, Saved Clips, workspace file browsing and basic file viewing, visual storage overview (`library.overview` including decoupled Private Chat storage), cross-domain super search (`library.search`), and Cloud Hosts SSH/SFTP management (`host.*`). Bots hosts direct employee conversations, group chats, employee creation and native Agent workbenches. News hosts the converged All Feeds stream and subscribed channels (`channel.*`). The renderer reuses the same conversation state, composer, approvals, transcript blocks and exact-reply read guard; workbench files/terminals are mounted only when explicitly opened, and returning from the embedded native session returns cleanly without changing execution state.
 
 `session.inbox` authorizes employees before projecting bounded public previews.
 Closed histories use a 256-entry file-version cache; live histories reuse the current
@@ -97,10 +97,9 @@ consult this delivery cache. Initialization must still prove real identity/index
 runtime. It projects canonical application resources and validated installed plugin API/schema
 into one `APP_HOME/api-docs` directory, replacing only changed contents. `readApiDocument`
 accepts a catalogued ID and returns `{markdown,document,path,catalogRoot}`; `index` is short
-and lists Message and Mission before plugins. Each plugin has a method/summary
+and lists Core documentation before plugins. Each plugin has a method/summary
 `index`; its `command/<method>` virtual document selects one exact schema entry and
-references the existing schema file, without producing a file per command. Core Mission is the `plan.*`/`schedule.*`
-view of existing scheduler records alongside the built-in Mission Workflow Notebook (`notebook.*`). The native
+references the existing schema file, without producing a file per command. The native
 read-only documentation tool and `api.docs` reuse this source for remote and isolated engines.
 No extra execution system, private per-role documentation store or workspace copy is introduced.
 Public discovery (`api.list/describe --all`) never changes authorization at dispatch.
@@ -115,7 +114,7 @@ Ordinary local Managers can call the authenticated Core endpoint (Unix socket or
 
 ## Reply receipts and presentation state
 
-Compact primary navigation stays centered on the whole window, switching cleanly between Library, Message and Mission while retaining composer drafts, library section state and native terminals.
+Compact primary navigation stays centered on the whole window, switching cleanly between Library, Bots and News while retaining composer drafts, library section state and native terminals.
 
 `reply-receipts.ts` records only the latest completed public assistant reply on the stored employee. Its ID hashes the task/answer identity and complete text; the final-paragraph preview is bounded. Completion and exact-version acknowledgement each write at most once. Full text remains in the transcript. Initialization is intercepted before this publication path; clones do not copy unread state.
 
@@ -137,7 +136,7 @@ Manager authorization is independent of creation provenance. `access.relations` 
 
 `management-bindings.ts` implements `management.bind` and `management.unbind` through the authenticated Core. Managers may mutate only their own outgoing bindings. Operator/Governor may select another supervisor, but binding must still satisfy that source's existing role/scope. Unbind may clean an old outgoing link after the target becomes ineligible. These operations never modify true createdBy, role, global-grant epochs or native references. Legacy permission request/approval endpoints remain rejected.
 
-Existing tasks are reauthorized from current role and credentials; historical relation IDs and logical bindings do not control execution. Unbinding during a real task leaves execution running without cancelling queues, followers or schedules.
+Existing tasks are reauthorized from current role and credentials; historical relation IDs and logical bindings do not control execution. Unbinding during a real task leaves execution running without cancelling queues or followers.
 
 ## Desktop, Web and engine boundaries (0.49)
 
@@ -151,7 +150,7 @@ Each client maintains its own navigation independently of shared company data. R
 
 ## Shared presentation modes and group conversations
 
-`shared/app-views.ts` defines Message and Mission (`messages` and `plan`). `view.list` exposes their
+`shared/app-views.ts` defines Library, Bots and News (`library`, `messages` and `news`). `view.list` exposes their
 canonical data contracts and `view.select` routes through Core with editor flushing.
 Independent composers
 use the existing atomic session queue and request receipts, retaining drafts during
@@ -183,26 +182,20 @@ are recovered from durable group history. Group-storage errors do not cancel ind
 private-session persistence or engine cleanup. Group read cursors acknowledge published
 content only, independently of unseen detailed private replies.
 
-Bots View multi-agent command surfaces stay decoupled over existing authenticated Core APIs: `GroupLiveSituationBar` projects active group session presence into clickable per-agent capsules that slide open `AgentLivePeekDrawer` (backed strictly by read-only `session.transcript`, `session:*` live updates, `session.enqueue`/`session.send` quick steer, and `session.interrupt` without altering read receipts); `MessageReceipt` renders colored `Work` vs `Awareness` role capsules with inline `chat.retry` and User/Secretary `chat.reassign` handoffs; and one-click `Save to Mission` appends chat snippets into Mission's Today note via `notebook.call`.
+Bots View multi-agent command surfaces stay decoupled over existing authenticated Core APIs: `GroupLiveSituationBar` projects active group session presence into clickable per-agent capsules that slide open `AgentLivePeekDrawer` (backed strictly by read-only `session.transcript`, `session:*` live updates, `session.enqueue`/`session.send` quick steer, and `session.interrupt` without altering read receipts); and `MessageReceipt` renders colored `Work` vs `Awareness` role capsules with inline `chat.retry` and User/Secretary `chat.reassign` handoffs.
 
-## Plan database and portrait framing
+## Portrait framing
 
-The third shared presentation is Plan. plan.ts queries the existing scheduler jobs and runs; saved presentation definitions alone use plan-views.json. No new task executor or employee history is introduced. Scheduler mutations emit schedule:changed, and Plan mounts only lightweight job queries. Optional maxOccurrences, revision, plan metadata and retry keys extend the existing v1 records. Self-target-only scheduler delegations are validated separately from immediate session.send permission.
-
-Small identity portraits use generated static crops; the original sprite players remain the canvas implementation. A single EmployeePortrait component serves message and Plan identity relations. Source art and all animation frames remain unchanged.
-
-## Plan layout read models
-
-Ten database layouts share the original scheduler records and identities. `plan.timeline`, `plan.analytics` and `plan.feed` form explicit read models over scheduler-authorized lists/history; rendering does not load raw global state or clone the executor. Estimated duration is additive metadata, separate from actual run timestamps and safety timeout. UI forms and one-off drag confirmations reuse the original mutation and revision guards. The source-catalog parity regression prevents layout drift against `src/shared/mission-notebook/database/viewTypes.ts`. See `docs/PLAN_VIEW_PARITY.md`.
+Small identity portraits use generated static crops; the original sprite players remain the canvas implementation. A single EmployeePortrait component serves identity relations across views. Source art and all animation frames remain unchanged.
 
 ## Independent presentation appearance
 
-`Preferences.viewAppearance` owns separate Message and Mission color selections.
+`Preferences.viewAppearance` owns separate Library, Bots and News color selections.
 The shared preferences helper normalizes legacy data and merges sparse patches; legacy
 color fields mirror Messages only. Core validates and persists the same patch shape exposed
 by CLI and GUI. App derives the active presentation from navigation (including dialog
 return destinations) and applies its tokens before paint. Plugin
-themes and scheduler records remain independently owned.
+themes remain independently owned.
 
 ## Slimming boundaries and read-path reuse
 
@@ -244,7 +237,7 @@ concurrent attempts only; persisted retry/uncertainty policy stays with its owne
 Engine/group request handlers live in `main/commands`, behind the same Core preflight.
 
 Store events include additive changed-field, employee, authority, member and inbox hints.
-Only authority changes revalidate scheduling/delegation. Visual and reading updates do
+Only authority changes revalidate delegation. Visual and reading updates do
 not trigger unrelated execution queries. Old events without hints remain conservative.
 Frontend inbox/group/channel lists share `useCatalog`, and all composers share durable
 pre-send identity checks. These mechanisms do not merge separate histories or read receipts.
@@ -310,8 +303,8 @@ is inert and never opens a platform picker.
 
 `shared/engines.ts` adds the stable `deepseek` ID. The existing ACP transport and
 runtime normalize its model tuple IDs, `reasoning_effort` choices and `session/resume`
-semantics. Core remains the owner of role authority, queues, transcripts, publishing
-and schedules. Native history restoration does not replay Aexus messages.
+semantics. Core remains the owner of role authority, queues, transcripts and
+publishing. Native history restoration does not replay Aexus messages.
 
 `deepseek-config.ts` reads the user's native YAML/credential sources without evaluating
 embedded code or returning secrets. It creates a private employee overlay for native
@@ -327,18 +320,18 @@ input frame preserves multiline tasks without displaying transport JSON. The int
 Node bootstrap flag is removed before launching the native engine. Worker ownership,
 stop/remove behavior and file/history preservation stay in the existing Core APIs.
 
-The employee workbench uses one FileWorkspace split: explorer on the left, editor/conversation and terminal stacked in the right column. Explorer visibility and section collapse are shared presentation preferences, independent of workspace authorization and native sessions. Collapsed explorers suspend directory polling; unchanged directory snapshots retain their React identity. Calendar dates expose bounded two-axis scroll areas instead of truncating schedule names.
+The employee workbench uses one FileWorkspace split: explorer on the left, editor/conversation and terminal stacked in the right column. Explorer visibility and section collapse are shared presentation preferences, independent of workspace authorization and native sessions. Collapsed explorers suspend directory polling; unchanged directory snapshots retain their React identity.
 
 Embedded native workbenches and Web reconnect reuse EmployeeWorkbench directly. File and terminal polling pauses when not active; editor state is retained and terminal input uses a nonblocking bounded queue with per-write acknowledgements while output continues draining.
 
 Bounded panel scrollbars are transient presentation state: idle tracks/thumbs are transparent, wheel/scroll interaction inside a panel reveals them, and inactivity or pointer departure hides them. A delegated renderer handler covers native bars and ScrollArea's overlay fallback; active thumb dragging and keyboard access remain visible. Gutter sizes and overflow behavior do not change.
 
-## Durable missions and application questions
+## Application questions
 
-`missions.ts` owns persistent goals, explicit success/failure, supervision and coalesced reminders. It uses the existing employee queue and immutable employee/native identity rather than native Goal/subagent interfaces. `chat-questions.ts` owns saved private/group user decisions and bounded network waits; only the asking task is gated, incoming tasks stay independent. Both validate current delegated authority before dispatch and after asynchronous session opening. `plan-preferences.ts` owns cross-layout display preferences and retention of ended work; filtering/archiving is separate from execution. Plan read models project both schedules and goals without turning a reminder receipt or native turn completion into goal success. These stores are private Core state and use atomic writes.
+`chat-questions.ts` owns saved private/group user decisions and bounded network waits; only the asking task is gated, incoming tasks stay independent. It validates current delegated authority before dispatch and after asynchronous session opening. This store is private Core state and uses atomic writes.
 
 ## Internal snapshot transport performance
 
 The desktop and Web workbench readers can negotiate a private snapshot projection after the ordinary authenticated Core operation. An opaque base token is scoped to the transport client and credentials; immutable transcript items and text appends cross IPC/HTTP only when changed. Metadata is always current. Each reader decodes against the base captured at request start; missing/expired bases resync through the same read operation. Size/entry/time limits and reconnect invalidation bound derived references. Ordinary `api.call`, Core/CLI command arguments and full results remain unchanged. The projection never acknowledges messages, starts engines or reuses an authorization decision.
 
-The employee scope index checks the actual state-file version before reuse, including replacement and in-place edits. State writes still synchronously fsync and preserve their prior recovery inode. A bounded cache skips reparsing only when freshly read prior bytes exactly equal already validated JSON; external/corrupt data follows the same checks. No scheduling/FIFO, persistence boundary or UI behavior changes are introduced.
+The employee scope index checks the actual state-file version before reuse, including replacement and in-place edits. State writes still synchronously fsync and preserve their prior recovery inode. A bounded cache skips reparsing only when freshly read prior bytes exactly equal already validated JSON; external/corrupt data follows the same checks. No FIFO, persistence boundary or UI behavior changes are introduced.
