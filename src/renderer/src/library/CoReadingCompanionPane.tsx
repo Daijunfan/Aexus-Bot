@@ -12,6 +12,7 @@ import {
   Loader2,
   MapPin,
   MessageSquare,
+  NotebookText,
   Pin,
   Send,
   Server,
@@ -30,6 +31,7 @@ import type {
 import type { CloudHost } from '../../../shared/remote'
 import type { Item } from '../../../shared/types'
 import { api } from '../api'
+import { pushEntityToMission } from '../chat/saveToMission'
 import { EmployeePortrait } from '../components/EmployeePortrait'
 import { interfaceLanguage } from '../i18n'
 import { sliceUtf16Safe } from './mindmapLayout'
@@ -150,7 +152,7 @@ export function CoReadingCompanionPane(props: {
   onDispatchTask: (input: LibraryBotDispatchInput) => Promise<LibraryAgentTask>
   onCancelTask: (taskId: string) => Promise<unknown>
   onApplyTask: (taskId: string) => Promise<unknown>
-  onPinToMargin: (opts: {
+  onPinToMargin?: (opts: {
     cardId?: string
     anchor?: CoReadingAnchor | null
     text: string
@@ -189,11 +191,15 @@ export function CoReadingCompanionPane(props: {
   const readyEmployees = useMemo(() => sortReadyEmployees(employees), [employees])
   const [selectedBotId, setSelectedBotId] = useState<string>(() => pickDefaultBotId(readyEmployees))
   const [hosts, setHosts] = useState<CloudHost[]>([])
+  const [hostsLoaded, setHostsLoaded] = useState(false)
+  const [hostsLoading, setHostsLoading] = useState(false)
   const [selectedHostId, setSelectedHostId] = useState<string>(() => loadLastHostId())
   const [prompt, setPrompt] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [pinningTaskId, setPinningTaskId] = useState<string | null>(null)
   const [pinnedTaskIds, setPinnedTaskIds] = useState<Record<string, string>>({})
+  const [pushingMissionId, setPushingMissionId] = useState<string | null>(null)
+  const [pushedMissionIds, setPushedMissionIds] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [liveActivity, setLiveActivity] = useState<{
     taskId: string
@@ -203,6 +209,10 @@ export function CoReadingCompanionPane(props: {
   const paneRef = useRef<HTMLElement | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const hostsLoadedRef = useRef(false)
+  const hostsPromiseRef = useRef<Promise<CloudHost[]> | null>(null)
+  const hostsRef = useRef<CloudHost[]>([])
+  hostsRef.current = hosts
 
   useEffect(() => {
     if (!selectedBotId && readyEmployees.length > 0) {
@@ -210,26 +220,36 @@ export function CoReadingCompanionPane(props: {
     }
   }, [readyEmployees, selectedBotId])
 
-  // Load registered Cloud Hosts (GPU servers) for 1-click reproduction experiments
-  const refreshHosts = useCallback(async () => {
-    try {
-      const list = await api.call<CloudHost[]>('host.list', {})
-      const normalized = Array.isArray(list) ? list : []
-      setHosts(normalized)
-      setSelectedHostId((cur) => {
-        if (cur && normalized.some((h) => h.id === cur)) return cur
-        const preferred = normalized.find((h) => h.status?.connected) ?? normalized[0]
-        return preferred?.id ?? ''
-      })
-    } catch {
-      /* host.list may be empty or restricted */
-    }
+  // Lazy-load registered Cloud Hosts (GPU servers) only on demand (host picker focus or GPU Repro click)
+  const ensureHostsLoaded = useCallback(async (): Promise<CloudHost[]> => {
+    if (hostsLoadedRef.current) return hostsRef.current
+    if (hostsPromiseRef.current) return hostsPromiseRef.current
+    setHostsLoading(true)
+    const pending = (async () => {
+      try {
+        const list = await api.call<CloudHost[]>('host.list', {})
+        const normalized = Array.isArray(list) ? list : []
+        hostsLoadedRef.current = true
+        setHostsLoaded(true)
+        setHosts(normalized)
+        setSelectedHostId((cur) => {
+          if (cur && normalized.some((h) => h.id === cur)) return cur
+          const preferred = normalized.find((h) => h.status?.connected) ?? normalized[0]
+          return preferred?.id ?? ''
+        })
+        return normalized
+      } catch {
+        hostsLoadedRef.current = true
+        setHostsLoaded(true)
+        return []
+      } finally {
+        setHostsLoading(false)
+        hostsPromiseRef.current = null
+      }
+    })()
+    hostsPromiseRef.current = pending
+    return pending
   }, [])
-
-  useEffect(() => {
-    if (!active) return
-    void refreshHosts()
-  }, [active, refreshHosts])
 
   const selectedEmployee = useMemo(
     () => readyEmployees.find((e) => e.id === selectedBotId) ?? readyEmployees[0],
@@ -422,9 +442,10 @@ export function CoReadingCompanionPane(props: {
   }, [relevantTasks.length, liveActivity?.streamingText, liveActivity?.tools.length])
 
   const buildSource = useCallback(
-    (includeHost: boolean) => {
+    (includeHost: boolean, hostOverride?: CloudHost | null) => {
       const a = effectiveAnchor
       const hasSel = Boolean(a && (a.excerpt?.trim() || a.selection?.rects?.length))
+      const hostToUse = hostOverride !== undefined ? hostOverride : selectedHost
       return {
         kind: hasSel ? ('reader-selection' as const) : ('reader-document' as const),
         workspace: workspace || undefined,
@@ -437,8 +458,8 @@ export function CoReadingCompanionPane(props: {
         ...(a?.locator ? { locator: a.locator } : {}),
         ...(a?.selection ? { selection: a.selection } : {}),
         ...(a?.excerpt?.trim() ? { excerpt: a.excerpt.trim() } : {}),
-        ...(includeHost && selectedHost
-          ? { hostId: selectedHost.id, hostName: selectedHost.name }
+        ...(includeHost && hostToUse
+          ? { hostId: hostToUse.id, hostName: hostToUse.name }
           : {}),
       }
     },
@@ -456,9 +477,18 @@ export function CoReadingCompanionPane(props: {
       try {
         saveLastBotId(selectedEmployee.id)
         const isRepro = action === 'pdf.reproduce' || override?.includeHost === true
+        let resolvedHost: CloudHost | null = selectedHost
+        if (isRepro && !hostsLoadedRef.current) {
+          const loaded = await ensureHostsLoaded()
+          if (selectedHostId) {
+            resolvedHost = loaded.find((h) => h.id === selectedHostId) ?? null
+          } else {
+            resolvedHost = loaded.find((h) => h.status?.connected) ?? loaded[0] ?? null
+          }
+        }
         const target: LibraryAgentWriteBackTarget =
           override?.target ?? (action === 'mindmap.cloze' ? 'cloze-cards' : 'card-comment')
-        const source = buildSource(isRepro)
+        const source = buildSource(isRepro && Boolean(resolvedHost), resolvedHost)
         const textPrompt = (override?.prompt ?? prompt).trim()
         await onDispatchTask({
           action,
@@ -483,7 +513,7 @@ export function CoReadingCompanionPane(props: {
         setSubmitting(false)
       }
     },
-    [selectedEmployee, submitting, buildSource, prompt, onDispatchTask, effectiveAnchor],
+    [selectedEmployee, submitting, selectedHost, selectedHostId, ensureHostsLoaded, buildSource, prompt, onDispatchTask, effectiveAnchor],
   )
 
   // Focus composer or auto-hint when launched with a specific mode
@@ -494,6 +524,7 @@ export function CoReadingCompanionPane(props: {
   }, [initialAction, onConsumeInitialAction])
 
   const handlePinTask = async (task: LibraryAgentTask) => {
+    if (!onPinToMargin || !studySet) return
     const body = stripFencedJsonNoise(
       task.parsedPayload?.comment || task.parsedPayload?.summary || task.replyText || '',
     )
@@ -538,6 +569,37 @@ export function CoReadingCompanionPane(props: {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setPinningTaskId(null)
+    }
+  }
+
+  const handlePushToMission = async (task: LibraryAgentTask, displayReply: string) => {
+    const body = displayReply.trim()
+    if (!body || pushingMissionId === task.id) return
+    setPushingMissionId(task.id)
+    setError('')
+    try {
+      const docTitle =
+        task.source.documentTitle ||
+        (activeDoc?.title ? String(activeDoc.title) : '') ||
+        (studySet?.title ? String(studySet.title) : '') ||
+        lt('Co-Reading Note', '伴读笔记')
+      await pushEntityToMission({
+        title: docTitle,
+        authorName: task.employeeTitle || 'Bot',
+        snippet: body,
+        sourceRef: {
+          kind: 'reader',
+          documentId: task.source.documentId ?? (activeDoc?.id ? String(activeDoc.id) : undefined),
+          studySetId: studySet?.id ? String(studySet.id) : undefined,
+          page: task.source.page ?? anchor?.page ?? effectiveAnchor?.page,
+          title: activeDoc?.title ? String(activeDoc.title) : task.source.documentTitle,
+        },
+      })
+      setPushedMissionIds((prev) => ({ ...prev, [task.id]: true }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setPushingMissionId(null)
     }
   }
 
@@ -695,13 +757,23 @@ export function CoReadingCompanionPane(props: {
             className="coread-host-select"
             data-coread-host-select="true"
             aria-label={lt('GPU Cloud Host', '关联 GPU 云主机')}
-            value={selectedHostId}
+            value={hostsLoaded ? selectedHostId : ''}
+            onFocus={() => void ensureHostsLoaded()}
+            onMouseDown={() => void ensureHostsLoaded()}
             onChange={(e) => {
               setSelectedHostId(e.target.value)
               saveLastHostId(e.target.value)
             }}
           >
-            {hosts.length === 0 ? (
+            {hostsLoading ? (
+              <option value="">
+                {lt('Loading Cloud Hosts…', '正在加载云主机列表…')}
+              </option>
+            ) : !hostsLoaded ? (
+              <option value="">
+                {lt('Select GPU Cloud Host (click to load)…', '选择 GPU 云主机（点击按需加载）…')}
+              </option>
+            ) : hosts.length === 0 ? (
               <option value="">
                 {lt('No Cloud Host configured (generate script)', '未配置云主机（生成可运行复现脚本）')}
               </option>
@@ -735,7 +807,7 @@ export function CoReadingCompanionPane(props: {
                   '推导公式并生成极简 PyTorch/Python 复现实验脚本',
                 )
           }
-          onClick={() => void dispatchCoRead('pdf.reproduce', { includeHost: Boolean(selectedHost) })}
+          onClick={() => void dispatchCoRead('pdf.reproduce', { includeHost: !hostsLoaded || Boolean(selectedHost) })}
         >
           {submitting ? <Loader2 size={12} className="lbb-spin" /> : <FlaskConical size={12} />}
           <span>{selectedHost ? lt('GPU Repro', 'GPU 复现实验') : lt('Code Repro', '代码复现')}</span>
@@ -804,6 +876,8 @@ export function CoReadingCompanionPane(props: {
                   task.status === 'completed' &&
                   (task.appliedArtifacts?.sourceCardId || task.writeBack.cardId)),
             )
+            const isPushedToMission = Boolean(pushedMissionIds[task.id])
+            const canPinToMargin = Boolean(studySet && onPinToMargin)
             return (
               <article
                 key={task.id}
@@ -909,7 +983,7 @@ export function CoReadingCompanionPane(props: {
                 {task.error && <div className="coread-turn-error">{task.error}</div>}
 
                 <div className="coread-turn-actions">
-                  {displayReply && !isActive && (
+                  {displayReply && !isActive && canPinToMargin && (
                     <button
                       type="button"
                       className={`coread-pin-btn${isPinned ? ' is-pinned' : ''}`}
@@ -931,6 +1005,29 @@ export function CoReadingCompanionPane(props: {
                               task.source.page ? `已钉在 P.${task.source.page} 页边` : '已钉为页边批注',
                             )
                           : lt('Pin to Page Margin', '钉为页边批注')}
+                      </span>
+                    </button>
+                  )}
+                  {displayReply && !isActive && (
+                    <button
+                      type="button"
+                      className={`coread-mission-btn${isPushedToMission ? ' is-pushed' : ''}`}
+                      data-coread-push-mission={task.id}
+                      disabled={pushingMissionId === task.id}
+                      title={lt('Push this Co-Reading insight to Mission Today', '将此伴读结论一键推入 Mission 今日情报手记')}
+                      onClick={() => void handlePushToMission(task, displayReply)}
+                    >
+                      {pushingMissionId === task.id ? (
+                        <Loader2 size={11} className="lbb-spin" />
+                      ) : isPushedToMission ? (
+                        <Check size={11} />
+                      ) : (
+                        <NotebookText size={11} />
+                      )}
+                      <span>
+                        {isPushedToMission
+                          ? lt('Pushed to Mission', '已推入 Mission')
+                          : lt('Push to Mission', '推入 Mission')}
                       </span>
                     </button>
                   )}

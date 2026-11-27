@@ -1,7 +1,7 @@
 import {authorize} from './authorization'
 import {readChannelIdentity,getChannelMessage} from './channel-discussion'
-import {all,one,postSelect,projectChannelPost} from './channel-store'
-import type {ChannelTimeline,ChannelTimelineEntry} from '../shared/channels'
+import {all,one,postSelect,projectChannelPosts,type Row} from './channel-store'
+import type {ChannelPost,ChannelTimeline,ChannelTimelineEntry} from '../shared/channels'
 
 const news="SELECT p.id,p.published_at AS time,'news' AS kind FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?)"
 const messages="SELECT id,created_at AS time,'message' AS kind FROM channel_messages WHERE channel_id=?"
@@ -30,9 +30,18 @@ export function channelTimeline(args:Record<string,any>):ChannelTimeline{
  }
  const selection=kind==='news'?news:kind==='message'?messages:news+' UNION ALL '+messages
  const rows=all('SELECT id,time,kind FROM ('+selection+')'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY time DESC,id COLLATE BINARY DESC LIMIT ?',...values,limit+1),page=rows.slice(0,limit),last=page.at(-1)
- const entries:ChannelTimelineEntry[]=page.reverse().map(row=>{
+ const ordered=page.reverse()
+ const newsIds=ordered.filter(row=>row.kind!=='message').map(row=>String(row.id))
+ const postsById=new Map<string,ChannelPost>()
+ if(newsIds.length){
+  const rawRows=all(postSelect+' WHERE p.id IN (SELECT value FROM json_each(?))',JSON.stringify(newsIds))
+  const rawById=new Map<string,Row>(rawRows.map(row=>[String(row.id),row]))
+  const orderedRaw=newsIds.map(id=>rawById.get(id)).filter((row):row is Row=>!!row)
+  for(const post of projectChannelPosts(orderedRaw))postsById.set(post.id,post)
+ }
+ const entries:ChannelTimelineEntry[]=ordered.map(row=>{
   if(row.kind==='message')return {kind:'message',id:row.id,time:row.time,message:getChannelMessage(channel.id,row.id)}
-  const {saved:_saved,savedAt:_savedAt,...post}=projectChannelPost(one(postSelect+' WHERE p.id=?',row.id)!)
+  const {saved:_saved,savedAt:_savedAt,...post}=postsById.get(String(row.id))!
   return {kind:'news',id:row.id,time:row.time,post}
  })
  return {entries,nextCursor:rows.length>limit&&last?Buffer.from(JSON.stringify([1,channel.id,kind,beforeEntry,last.time,last.id])).toString('base64url'):null,order:'chronological'}

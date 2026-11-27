@@ -39,7 +39,6 @@ import './styles/voice-recorder.css'
 import './styles/emoji-picker.css'
 
 import './styles/message-categories.css'
-import './styles/employee-workbench.css'
 
 import './styles/message-management.css'
 

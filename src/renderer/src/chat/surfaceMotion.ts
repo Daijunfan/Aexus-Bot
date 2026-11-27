@@ -21,12 +21,12 @@ export function playViewReveal(element:HTMLElement,done?:()=>void){
   return playMessageMotion(
     element,
     [
-      {opacity:0.14},
+      {opacity:0.07},
       {opacity:0},
     ],
-    95,
+    65,
     done,
-    'ease-out',
+    springEase,
   )
 }
 

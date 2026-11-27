@@ -21,7 +21,10 @@ import { sliceUtf16Safe } from '../chat/utf16Safe';
 import { interfaceLanguage, interfaceLocale, translate as uiText, useI18n } from '../i18n';
 import { openSearchHitInLibrary } from '../library/openChannelInLibrary';
 import { ensureNativeMissionAdapter } from '../mission-notebook/hostAdapter';
+import { useHubContextActions } from '../navigation/hubActivityStore';
 import { CanvasMotion } from '../office/motion';
+import { useSessionSummaries } from '../state/sessionStore';
+import { clientModSymbol, isClientMac, isImeComposing } from '../utils/clientPlatform';
 import { scheduleLabel } from '../utils/scheduleLabel';
 import { ChannelAvatar } from './ChannelNewsCard';
 import { Icon } from './Icon';
@@ -31,6 +34,7 @@ import { useMessengerActions } from './useMessenger';
 type Action = (cmd: string, args?: Record<string, unknown>) => Promise<any>;
 
 type CommandSection =
+  | 'context'
   | 'recent'
   | 'people'
   | 'files'
@@ -112,9 +116,32 @@ const warmPaletteState: WarmPaletteState = {
   studySets: [],
   planRows: [],
 };
+const WARM_PALETTE_TTL_MS = 15_000;
+let warmPaletteFetchedAt = 0;
+let warmPaletteInvalidationAttached = false;
 let warmPaletteInflight: Promise<WarmPaletteState> | null = null;
 
-function fetchPaletteBaseIndexes(): Promise<WarmPaletteState> {
+function ensurePaletteInvalidationListener(): void {
+  if (warmPaletteInvalidationAttached || typeof window === 'undefined') return;
+  warmPaletteInvalidationAttached = true;
+  api.onEvent((event) => {
+    if (
+      event.channel === 'store:changed' ||
+      event.channel === 'hosts:changed' ||
+      event.channel === 'notebook:changed' ||
+      event.channel === 'schedule:changed' ||
+      event.channel === 'mission:changed'
+    ) {
+      warmPaletteFetchedAt = 0;
+    }
+  });
+}
+
+function fetchPaletteBaseIndexes(force = false): Promise<WarmPaletteState> {
+  ensurePaletteInvalidationListener();
+  if (!force && warmPaletteFetchedAt > 0 && Date.now() - warmPaletteFetchedAt < WARM_PALETTE_TTL_MS) {
+    return Promise.resolve({ ...warmPaletteState });
+  }
   if (warmPaletteInflight) return warmPaletteInflight;
   const p = Promise.allSettled([
     api.call<{ pages?: MissionPageSummary[] }>('notebook.call', { method: 'workspace.get', params: {} }),
@@ -143,6 +170,7 @@ function fetchPaletteBaseIndexes(): Promise<WarmPaletteState> {
       if (planRes.status === 'fulfilled' && Array.isArray(planRes.value?.rows)) {
         warmPaletteState.planRows = retainEqual(warmPaletteState.planRows, planRes.value.rows);
       }
+      warmPaletteFetchedAt = Date.now();
       return { ...warmPaletteState };
     })
     .finally(() => {
@@ -313,6 +341,7 @@ function fuzzyScoreItem(
 }
 
 const SECTION_LABELS: Record<CommandSection, string> = {
+  context: 'Current View',
   recent: 'Recent',
   people: 'People & Groups',
   files: 'Files & Content',
@@ -328,6 +357,7 @@ const SECTION_LABELS: Record<CommandSection, string> = {
 };
 
 const IDLE_SECTION_ORDER: Array<Exclude<CommandSection, 'recent'>> = [
+  'context',
   'people',
   'study',
   'tasks',
@@ -352,6 +382,7 @@ const SCOPE_OPTIONS: Array<{ id: SearchScope; label: string; zhLabel: string }> 
 
 function sectionMatchesScope(section: Exclude<CommandSection, 'recent'>, scope: SearchScope): boolean {
   if (scope === 'all') return true;
+  if (section === 'context') return scope === 'commands';
   if (scope === 'files') return section === 'files';
   if (scope === 'study') return section === 'study';
   if (scope === 'messages') return section === 'messages' || section === 'people' || section === 'channels';
@@ -442,7 +473,7 @@ type GlobalCommandPaletteProps = {
   closing?: boolean;
   onClose: () => void;
   store: Store;
-  sessions: Session[];
+  sessions?: Session[];
   groups: ChatGroupView[];
   channels: ChannelView[];
   view: ViewState;
@@ -552,7 +583,7 @@ function GlobalCommandPaletteContent({
   closing = false,
   onClose,
   store,
-  sessions,
+  sessions: propSessions,
   groups,
   channels,
   view,
@@ -567,6 +598,9 @@ function GlobalCommandPaletteContent({
   act,
 }: GlobalCommandPaletteProps) {
   useI18n();
+  const liveSessions = useSessionSummaries();
+  const sessions = propSessions ?? liveSessions;
+  const hubContextActions = useHubContextActions();
   const messenger = useMessengerActions();
   const animate = useMessageAvatarMotion();
   const [query, setQuery] = useState('');
@@ -598,8 +632,8 @@ function GlobalCommandPaletteContent({
   const justCommittedImeRef = useRef(false);
   const [isComposing, setIsComposing] = useState(false);
   const listId = useId();
-  const isMac = api.platform === 'macos';
-  const modKey = isMac ? '⌘' : 'Ctrl+';
+  const isMac = isClientMac();
+  const modKey = clientModSymbol();
   const modCap = isMac ? '⌘' : 'Ctrl';
   const activeMode = presentationForView(view);
   const currentTheme =
@@ -779,9 +813,14 @@ function GlobalCommandPaletteContent({
       setRemoteSearching(false);
       return invalidate;
     }
-    const trimmed = query.trim();
+    const rawTrimmed = query.trim();
+    const isCommandPrefix = rawTrimmed.startsWith('>');
+    const trimmed =
+      rawTrimmed.startsWith('>') || rawTrimmed.startsWith('@') || rawTrimmed.startsWith('#')
+        ? rawTrimmed.slice(1).trim()
+        : rawTrimmed;
     const seq = ++searchSeqRef.current;
-    if (!trimmed) {
+    if (!trimmed || isCommandPrefix) {
       justCommittedImeRef.current = false;
       setLibraryHits([]);
       setMessageHits([]);
@@ -814,8 +853,18 @@ function GlobalCommandPaletteContent({
     return invalidate;
   }, [query, isComposing, closing]);
 
+  const sessionStatusSignature = useMemo(
+    () =>
+      sessions
+        .map((s) => `${s.cardId ?? s.id}:${s.approvals?.length ? 2 : s.busy || s.acknowledging ? 1 : 0}`)
+        .join('|'),
+    [sessions],
+  );
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+
   const peopleAndChannelItems = useMemo<CommandItem[]>(() => {
-    const liveMap = new Map(sessions.map((s) => [s.cardId ?? s.id, s]));
+    const liveMap = new Map(sessionsRef.current.map((s) => [s.cardId ?? s.id, s]));
     const list: CommandItem[] = [];
 
     // 1. Employees
@@ -906,7 +955,30 @@ function GlobalCommandPaletteContent({
     }
 
     return list.map(indexCommandItem);
-  }, [store.sessions, sessions, groups, channels, onClose, act, isZh]);
+  }, [store.sessions, sessionStatusSignature, groups, channels, onClose, act, isZh]);
+
+  const contextActionItems = useMemo<CommandItem[]>(
+    () =>
+      hubContextActions.map((action) =>
+        indexCommandItem({
+          id: `ctx:${action.id}`,
+          section: 'context',
+          title: action.title,
+          subtitle: action.subtitle,
+          keywords: `${action.title} ${action.subtitle ?? ''} ${action.keywords ?? ''} context action`,
+          icon: action.icon ?? 'sparkle',
+          shortcut: action.shortcut,
+          badge: action.badge ?? (isZh ? '当前视图' : 'Context'),
+          badgeTone: 'accent',
+          ephemeral: true,
+          run: () => {
+            onClose();
+            void action.run();
+          },
+        }),
+      ),
+    [hubContextActions, onClose, isZh],
+  );
 
   const workspaceBaseSlice = useMemo(() => {
     const list: CommandItem[] = [];
@@ -1502,16 +1574,27 @@ function GlobalCommandPaletteContent({
 
   const items = useMemo<CommandItem[]>(
     () => [
+      ...contextActionItems,
       ...peopleAndChannelItems,
       ...workspaceBaseSlice.items,
       ...missionAndDeepItems,
       ...commandAndThemeItems,
     ],
-    [peopleAndChannelItems, workspaceBaseSlice.items, missionAndDeepItems, commandAndThemeItems],
+    [contextActionItems, peopleAndChannelItems, workspaceBaseSlice.items, missionAndDeepItems, commandAndThemeItems],
   );
 
   const { filtered, sections, scopeCounts } = useMemo(() => {
-    const q = query.trim();
+    const rawQ = query.trim();
+    const prefixChar = rawQ.length > 0 && (rawQ[0] === '>' || rawQ[0] === '@' || rawQ[0] === '#') ? rawQ[0] : '';
+    const q = prefixChar ? rawQ.slice(1).trim() : rawQ;
+    const effectiveScope: SearchScope =
+      prefixChar === '>'
+        ? 'commands'
+        : prefixChar === '@'
+          ? 'messages'
+          : prefixChar === '#'
+            ? 'mission'
+            : scope;
     const counts: Record<SearchScope, number> = {
       all: 0,
       files: 0,
@@ -1523,9 +1606,9 @@ function GlobalCommandPaletteContent({
       commands: 0,
     };
 
-    if (!q) {
+    if (!q && !prefixChar) {
       for (const item of items) {
-        if (item.ephemeral) continue;
+        if (item.ephemeral && item.section !== 'context') continue;
         counts.all++;
         for (const opt of SCOPE_OPTIONS) {
           if (opt.id !== 'all' && sectionMatchesScope(item.section, opt.id)) {
@@ -1547,6 +1630,21 @@ function GlobalCommandPaletteContent({
       const flat: CommandItem[] = [];
       const grouped: Array<{ section: CommandSection; entries: Array<{ item: CommandItem; flatIndex: number }> }> = [];
 
+      // Surface active view context actions right at the top when idle.
+      if (scope === 'all' || scope === 'commands') {
+        const ctxMatches = items.filter((item) => item.section === 'context').slice(0, 4);
+        if (ctxMatches.length) {
+          grouped.push({
+            section: 'context',
+            entries: ctxMatches.map((item) => {
+              const flatIndex = flat.length;
+              flat.push(item);
+              return { item, flatIndex };
+            }),
+          });
+        }
+      }
+
       if (recentItems.length) {
         grouped.push({
           section: 'recent',
@@ -1559,6 +1657,7 @@ function GlobalCommandPaletteContent({
       }
 
       for (const sec of IDLE_SECTION_ORDER) {
+        if (sec === 'context') continue;
         if (!sectionMatchesScope(sec, scope)) continue;
         const cap = scope !== 'all' ? 12 : sec === 'themes' ? 4 : sec === 'people' ? 5 : sec === 'navigation' || sec === 'actions' ? 5 : 3;
         const matches = items
@@ -1584,7 +1683,7 @@ function GlobalCommandPaletteContent({
     const allMatched: Array<{ item: CommandItem; score: number }> = [];
 
     for (const item of items) {
-      const localScore = fuzzyScoreItem(qLower, normQ, qTokens, item);
+      const localScore = q ? fuzzyScoreItem(qLower, normQ, qTokens, item) : 100;
       const effectiveBase =
         item.backendScore !== undefined ? Math.max(localScore, item.backendScore) : localScore;
       if (effectiveBase <= 0) continue;
@@ -1601,7 +1700,11 @@ function GlobalCommandPaletteContent({
     }
 
     const scopedMatched = allMatched
-      .filter((entry) => sectionMatchesScope(entry.item.section, scope))
+      .filter((entry) =>
+        prefixChar === '#'
+          ? entry.item.section === 'channels' || entry.item.section === 'mission'
+          : sectionMatchesScope(entry.item.section, effectiveScope),
+      )
       .sort((a, b) => b.score - a.score);
 
     // Group by section while preserving global relevance order (section with highest top hit comes first!)
@@ -1640,11 +1743,6 @@ function GlobalCommandPaletteContent({
     '.spotlight-scope-pill.is-active',
     `${scope}:${query.trim() ? 'q' : 'idle'}:${SCOPE_OPTIONS.map((o) => scopeCounts[o.id]).join(',')}`,
   );
-  useSelectionMotion(
-    listRef,
-    '.spotlight-row[data-active="true"]',
-    `${activeIndex}:${query}:${scope}:${filtered.length}:${mruIds.length}`,
-  );
 
   useEffect(() => {
     setActiveIndex(0);
@@ -1678,7 +1776,7 @@ function GlobalCommandPaletteContent({
   useEffect(() => {
     if (closing) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || composingRef.current) return;
+      if (isImeComposing(event) || composingRef.current) return;
       const inPostCompositionGuard = performance.now() - lastCompositionEndRef.current < 40;
       if (event.key === 'Escape') {
         if (inPostCompositionGuard) return;

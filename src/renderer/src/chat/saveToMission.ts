@@ -1,10 +1,17 @@
+import { formatHubEntityUri, hubEntitySummaryLabel, type HubEntityRef } from '../../../shared/hub-entity'
 import { api } from '../api'
 import { interfaceLanguage, translate as uiText } from '../i18n'
+import { recordHubHistoryLocation } from '../navigation/hubActivityStore'
+import { primeHubEntityPreview } from '../navigation/hubRouter'
 import { emitAmbientFeedback } from './ambientFeedback'
-import { MISSION_TARGET_BLOCK_KEY, MISSION_TARGET_JUMP_EVENT, MISSION_TARGET_JUMP_KEY } from './MessageVisualCard'
 import { sliceUtf16Safe } from './utf16Safe'
 
+const MISSION_TARGET_JUMP_KEY = 'aexus.missionTargetPageId'
+const MISSION_TARGET_BLOCK_KEY = 'aexus.missionTargetBlockId'
+const MISSION_TARGET_JUMP_EVENT = 'aexus:jump-mission-page'
+
 let missionSaveTail: Promise<unknown> = Promise.resolve()
+let cachedTodayEntry: { stamp: string; pageId: string } | null = null
 
 function enqueueMissionSave<T>(task: () => Promise<T>): Promise<T> {
   const next = missionSaveTail.catch(() => {}).then(task)
@@ -50,7 +57,10 @@ export function sanitizeMissionHttpUrl(raw?: string): string | null {
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
     return null
   }
-  const encoded = sliceUtf16Safe(whitespaceEncoded, 0, 2048)
+  if (parsed.username || parsed.password) return null
+  const origin = parsed.origin
+  if (!origin || origin === 'null' || origin.length > 512) return null
+  const escapedSuffix = (parsed.pathname + parsed.search + parsed.hash)
     .replace(/\(/g, '%28')
     .replace(/\)/g, '%29')
     .replace(/\\/g, '%5C')
@@ -58,7 +68,18 @@ export function sanitizeMissionHttpUrl(raw?: string): string | null {
     .replace(/>/g, '%3E')
     .replace(/\[/g, '%5B')
     .replace(/\]/g, '%5D')
-  return /^https?:\/\/[^\s()<>[\]\\]+$/i.test(encoded) ? encoded : null
+  const suffixBudget = Math.max(0, 2048 - origin.length)
+  const clippedSuffix = sliceUtf16Safe(escapedSuffix, 0, suffixBudget).replace(/%[0-9a-fA-F]?$/, '')
+  const encoded = origin + clippedSuffix
+  try {
+    const verify = new URL(encoded)
+    if (verify.origin !== origin) return null
+  } catch {
+    return null
+  }
+  return /^https?:\/\/(?:\[[0-9a-f:.]+\](?::\d+)?|[^\s/?#()<>[\]\\]+)(?:[/?#][^\s()<>[\]\\]*)?$/i.test(encoded)
+    ? encoded
+    : null
 }
 
 function formatMissionUrlMeta(rawUrl: string | undefined, isZh: boolean): string {
@@ -69,13 +90,8 @@ function formatMissionUrlMeta(rawUrl: string | undefined, isZh: boolean): string
   if (safeHttp) {
     return isZh ? ` · [原文链接](${safeHttp})` : ` · [Original](${safeHttp})`
   }
-  // Degrade non-http(s) protocols (file://, javascript:, data:, etc.) to inert escaped plain text without clickable Markdown links
   const inertText = escapeMissionInlineText(collapsed, 240).replace(/:\/\//g, ':\\/\\/')
   return inertText ? (isZh ? ` · 原始标识：${inertText}` : ` · Raw ref: ${inertText}`) : ''
-}
-
-function sanitizeAnchorCode(raw: string): string {
-  return sliceUtf16Safe(collapseSingleLine(raw).replace(/[`*\\[\]]+/g, ''), 0, 160)
 }
 
 function formatBlockquote(snippet: string): string {
@@ -85,6 +101,91 @@ function formatBlockquote(snippet: string): string {
     .join('\n')
 }
 
+async function resolveOrCreateTodayPageId(stamp: string, isZh: boolean): Promise<string> {
+  let targetPageId = ''
+  try {
+    const pages = await api.call<Array<{ id: string; title?: string; trashedAt?: number; database?: unknown }>>(
+      'notebook.call',
+      { method: 'page.list', params: {} },
+    )
+    if (Array.isArray(pages)) {
+      if (cachedTodayEntry && cachedTodayEntry.stamp === stamp && cachedTodayEntry.pageId) {
+        const verified = pages.find((p) => p.id === cachedTodayEntry!.pageId && !p.trashedAt && !p.database)
+        if (verified?.id) targetPageId = verified.id
+      }
+      if (!targetPageId) {
+        const today = pages.find(
+          (p) => !p.trashedAt && !p.database && typeof p.title === 'string' && p.title.includes(stamp),
+        )
+        if (today?.id) targetPageId = today.id
+      }
+    }
+  } catch {
+    /* create fresh page below */
+  }
+
+  if (!targetPageId) {
+    const created = await api.call<{ id: string }>('notebook.call', {
+      method: 'page.create',
+      params: {
+        title: isZh ? `${stamp} · 今日情报手记` : `${stamp} · Daily Intelligence Brief`,
+        color: 'white',
+        icon: 'icon:Sun:yellow',
+      },
+    })
+    targetPageId = created.id
+  }
+  cachedTodayEntry = { stamp, pageId: targetPageId }
+  return targetPageId
+}
+
+async function appendMarkdownWithRetry(
+  targetPageId: string | undefined,
+  stamp: string,
+  isZh: boolean,
+  markdown: string,
+): Promise<string> {
+  if (targetPageId && targetPageId !== 'today') {
+    await api.call('notebook.call', {
+      method: 'page.write-markdown',
+      params: { pageId: targetPageId, mode: 'append', markdown },
+    })
+    return targetPageId
+  }
+  let pageId = await resolveOrCreateTodayPageId(stamp, isZh)
+  try {
+    await api.call('notebook.call', {
+      method: 'page.write-markdown',
+      params: { pageId, mode: 'append', markdown },
+    })
+    return pageId
+  } catch {
+    cachedTodayEntry = null
+    pageId = await resolveOrCreateTodayPageId(stamp, isZh)
+    await api.call('notebook.call', {
+      method: 'page.write-markdown',
+      params: { pageId, mode: 'append', markdown },
+    })
+    return pageId
+  }
+}
+
+function openMissionPageFromToast(targetPageId: string, pageTitle?: string): void {
+  try {
+    sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY)
+    sessionStorage.removeItem('aexus.missionTargetScheduleId')
+    sessionStorage.removeItem('aexus.missionTargetMissionId')
+    sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, targetPageId)
+  } catch {}
+  void api
+    .call('view.open', { kind: 'plan' })
+    .then(() => {
+      window.dispatchEvent(new CustomEvent(MISSION_TARGET_JUMP_EVENT, { detail: { pageId: targetPageId } }))
+      recordHubHistoryLocation({ kind: 'mission', pageId: targetPageId, title: pageTitle })
+    })
+    .catch(() => {})
+}
+
 export type SaveChatSnippetToMissionOptions = {
   sourceTitle: string
   authorName: string
@@ -92,9 +193,92 @@ export type SaveChatSnippetToMissionOptions = {
   conversation?: string
   messageId?: string
   url?: string
+  targetPageId?: string
 }
 
-/** Decoupled Bots -> Mission helper: appends a formatted blockquote + time/source anchor into Mission's Today Daily Brief via Core API. */
+export type PushEntityToMissionOptions = {
+  title: string
+  authorName?: string
+  snippet: string
+  note?: string
+  sourceRef: HubEntityRef
+  externalUrl?: string
+  targetPageId?: 'today' | string
+}
+
+/**
+ * Unified cross-view -> Mission bridge (usable from Bots, Channels, Library Reader/Cards, and Quick Peek).
+ * Embeds a clickable `aexus://` provenance link so Mission renders an interactive back-jump anchor.
+ */
+export async function pushEntityToMission(opts: PushEntityToMissionOptions): Promise<string> {
+  try {
+    const snippet = sliceUtf16Safe(opts.snippet.trim(), 0, 19_500)
+    if (!snippet) throw Error('Empty snippet')
+
+    return await enqueueMissionSave(async () => {
+      const isZh = interfaceLanguage() === 'zh-CN'
+      const stamp = todayStamp()
+      const time = clockStamp()
+      const plainTitle = sliceUtf16Safe(
+        collapseSingleLine(opts.title) || hubEntitySummaryLabel(opts.sourceRef, isZh),
+        0,
+        180,
+      )
+      const safeTitle = escapeMissionInlineText(plainTitle, 180)
+      const plainAuthor = opts.authorName ? sliceUtf16Safe(collapseSingleLine(opts.authorName), 0, 120) : ''
+      const safeAuthor = plainAuthor ? escapeMissionInlineText(plainAuthor, 120) : ''
+
+      const enrichedRef: HubEntityRef = {
+        ...opts.sourceRef,
+        title: opts.sourceRef.title || plainTitle,
+      }
+      primeHubEntityPreview(enrichedRef, {
+        title: plainTitle,
+        authorName: plainAuthor || undefined,
+        excerpt: sliceUtf16Safe(collapseSingleLine(snippet), 0, 360),
+        body: sliceUtf16Safe(snippet, 0, 4000),
+        url: sanitizeMissionHttpUrl(opts.externalUrl) ?? undefined,
+      })
+
+      const provenanceUri = formatHubEntityUri(enrichedRef)
+      const refLabel = escapeMissionInlineText(hubEntitySummaryLabel(enrichedRef, isZh), 120)
+      const urlMeta = formatMissionUrlMeta(opts.externalUrl, isZh)
+      const provenanceLine = isZh
+        ? `*摘录于 ${stamp} ${time} · 溯源：[↗ ${refLabel}](${provenanceUri})${urlMeta}*`
+        : `*Captured ${stamp} ${time} · Source: [↗ ${refLabel}](${provenanceUri})${urlMeta}*`
+
+      const heading = safeAuthor ? `### ${safeTitle} · ${safeAuthor}` : `### ${safeTitle}`
+      const noteBlock = opts.note?.trim() ? `\n\n${sliceUtf16Safe(opts.note.trim(), 0, 4000)}` : ''
+      const markdown = `${heading}\n\n${formatBlockquote(snippet)}${noteBlock}\n\n${provenanceLine}`
+
+      const targetPageId = await appendMarkdownWithRetry(opts.targetPageId, stamp, isZh, markdown)
+
+      emitAmbientFeedback({
+        source: 'mission',
+        icon: 'notebook',
+        tone: 'success',
+        label: uiText('Saved to Mission Today'),
+        detail: plainTitle,
+        action: {
+          label: uiText('Open in Mission'),
+          onClick: () => openMissionPageFromToast(targetPageId, plainTitle),
+        },
+      })
+      return targetPageId
+    })
+  } catch (error) {
+    emitAmbientFeedback({
+      source: 'error',
+      dedupeKey: 'mission-save-error',
+      tone: 'error',
+      icon: 'warning',
+      label: error instanceof Error ? error.message : String(error),
+    })
+    throw error
+  }
+}
+
+/** Decoupled Bots -> Mission helper: appends a formatted blockquote + clickable `aexus://` provenance anchor into Mission's Today Daily Brief via Core API. */
 export async function saveChatSnippetToMission(opts: SaveChatSnippetToMissionOptions): Promise<string> {
   try {
     const snippet = sliceUtf16Safe(opts.text.trim(), 0, 19_500)
@@ -117,54 +301,50 @@ export async function saveChatSnippetToMission(opts: SaveChatSnippetToMissionOpt
       const safeSourceTitle = escapeMissionInlineText(plainSourceTitle, 180)
       const safeAuthorName = escapeMissionInlineText(plainAuthorName, 120)
 
-      let targetPageId = ''
-      try {
-        const pages = await api.call<Array<{ id: string; title?: string; trashedAt?: number; database?: unknown }>>(
-          'notebook.call',
-          { method: 'page.list', params: {} },
-        )
-        const today = Array.isArray(pages)
-          ? pages.find((p) => !p.trashedAt && !p.database && typeof p.title === 'string' && p.title.includes(stamp))
-          : undefined
-        if (today?.id) targetPageId = today.id
-      } catch {
-        /* create fresh page below */
-      }
-
-      if (!targetPageId) {
-        const created = await api.call<{ id: string }>('notebook.call', {
-          method: 'page.create',
-          params: { title: `${stamp} · 今日手记`, color: 'white', icon: 'icon:Sun:yellow' },
-        })
-        targetPageId = created.id
-      }
-
       const scopeBadge = opts.conversation?.startsWith('channel:')
         ? isZh
           ? '情报频道 · '
           : 'Channel · '
         : opts.conversation?.startsWith('group:')
           ? isZh
-            ? '群组研讨 · '
+            ? '协作组 · '
             : 'Group · '
           : opts.conversation?.startsWith('employee:')
             ? isZh
-              ? '私聊对话 · '
-              : 'Direct · '
+              ? 'Bot 对话 · '
+              : 'Bot Chat · '
             : ''
-      const safeConv = opts.conversation ? sanitizeAnchorCode(opts.conversation) : ''
-      const safeMsgId = opts.messageId ? sanitizeAnchorCode(opts.messageId) : ''
-      const anchorMeta = safeConv && safeMsgId ? ` · \`${safeConv}#${safeMsgId}\`` : ''
+
+      let anchorMeta = ''
+      if (opts.conversation) {
+        const chatRef: HubEntityRef = {
+          kind: 'chat',
+          conversation: opts.conversation,
+          ...(opts.messageId ? { messageId: opts.messageId } : {}),
+          quote: sliceUtf16Safe(collapseSingleLine(snippet), 0, 200),
+          title: plainSourceTitle,
+        }
+        primeHubEntityPreview(chatRef, {
+          title: plainSourceTitle,
+          authorName: plainAuthorName,
+          excerpt: sliceUtf16Safe(collapseSingleLine(snippet), 0, 360),
+          body: sliceUtf16Safe(snippet, 0, 4000),
+          url: sanitizeMissionHttpUrl(opts.url) ?? undefined,
+        })
+        const uri = formatHubEntityUri(chatRef)
+        const linkLabel = escapeMissionInlineText(`${scopeBadge}${plainSourceTitle}`, 120)
+        anchorMeta = isZh ? `[↗ 回到原处：${linkLabel}](${uri})` : `[↗ Jump to ${linkLabel}](${uri})`
+      } else {
+        anchorMeta = `${scopeBadge}${safeSourceTitle}（${safeAuthorName}）`
+      }
+
       const urlMeta = formatMissionUrlMeta(opts.url, isZh)
       const provenanceLine = isZh
-        ? `*摘录于 ${stamp} ${time} · 来源：${scopeBadge}${safeSourceTitle}（${safeAuthorName}）${anchorMeta}${urlMeta}*`
-        : `*Captured ${stamp} ${time} · Source: ${scopeBadge}${safeSourceTitle} (${safeAuthorName})${anchorMeta}${urlMeta}*`
+        ? `*摘录于 ${stamp} ${time} · 来源：${anchorMeta}（${safeAuthorName}）${urlMeta}*`
+        : `*Captured ${stamp} ${time} · Source: ${anchorMeta} (${safeAuthorName})${urlMeta}*`
 
       const markdown = `### ${safeSourceTitle} · ${safeAuthorName}\n\n${formatBlockquote(snippet)}\n\n${provenanceLine}`
-      await api.call('notebook.call', {
-        method: 'page.write-markdown',
-        params: { pageId: targetPageId, mode: 'append', markdown },
-      })
+      const targetPageId = await appendMarkdownWithRetry(opts.targetPageId, stamp, isZh, markdown)
 
       emitAmbientFeedback({
         source: 'mission',
@@ -174,18 +354,7 @@ export async function saveChatSnippetToMission(opts: SaveChatSnippetToMissionOpt
         detail: plainSourceTitle,
         action: {
           label: uiText('Open in Mission'),
-          onClick: () => {
-            try {
-              sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY)
-              sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, targetPageId)
-            } catch {}
-            void api
-              .call('view.open', { kind: 'plan' })
-              .then(() => {
-                window.dispatchEvent(new CustomEvent(MISSION_TARGET_JUMP_EVENT, { detail: { pageId: targetPageId } }))
-              })
-              .catch(() => {})
-          },
+          onClick: () => openMissionPageFromToast(targetPageId, plainSourceTitle),
         },
       })
       return targetPageId

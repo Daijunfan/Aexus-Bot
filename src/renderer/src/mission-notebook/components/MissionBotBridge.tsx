@@ -31,6 +31,8 @@ import { api } from '../../api'
 import { emitAmbientFeedback } from '../../chat/ambientFeedback'
 import { EmployeePortrait } from '../../components/EmployeePortrait'
 import { interfaceLanguage, useI18n } from '../../i18n'
+import { openHubEntity } from '../../navigation/hubRouter'
+import { clearHubActivities, reportHubActivities, type HubLiveActivity } from '../../navigation/hubActivityStore'
 import { useWorkspace } from '../store'
 import { missionPortalRoot } from '../ui'
 import { isMissionSurfaceActive } from '../presentation'
@@ -110,16 +112,35 @@ export async function callNotebookAgent<T = any>(
   return await api.call<T>(command, args)
 }
 
-export async function openBotsConversation(target: { employeeId?: string; chatId?: string }): Promise<void> {
-  const args = target.employeeId
-    ? { kind: 'messages', employee: target.employeeId }
-    : target.chatId
-      ? { kind: 'messages', chatId: target.chatId }
-      : { kind: 'messages' }
+export async function openBotsConversation(
+  target: { employeeId?: string; chatId?: string },
+  origin?: { pageId?: string; pageTitle?: string },
+): Promise<void> {
+  if (target.employeeId || target.chatId) {
+    const conversation = target.employeeId ? `employee:${target.employeeId}` : `group:${target.chatId}`
+    const originLabel = origin?.pageTitle?.trim() || mt('Mission', 'Mission 议题')
+    await openHubEntity(
+      { kind: 'chat', conversation },
+      {
+        mode: 'jump',
+        origin: {
+          label: originLabel,
+          onReturn: () => {
+            void openHubEntity({
+              kind: 'mission',
+              ...(origin?.pageId ? { pageId: origin.pageId } : {}),
+              title: originLabel,
+            })
+          },
+        },
+      },
+    )
+    return
+  }
   if (window.native?.hostCall) {
-    await window.native.hostCall('view.open', args)
+    await window.native.hostCall('view.open', { kind: 'messages' })
   } else {
-    await api.call('view.open', args)
+    await api.call('view.open', { kind: 'messages' })
   }
 }
 
@@ -186,26 +207,17 @@ export function useMissionAgentTasks(options: {
 
   const seenCompletedRef = useRef<Set<string>>(new Set())
   const initializedRef = useRef(false)
+  const hasActiveTasksRef = useRef(false)
   const onTaskCompletedRef = useRef(onTaskCompleted)
   onTaskCompletedRef.current = onTaskCompleted
 
-  const refresh = useCallback(async () => {
+  const refreshTasksOnly = useCallback(async () => {
     try {
-      setLoading(true)
-      const [taskList, presetInfo] = await Promise.all([
-        callNotebookAgent<NotebookAgentTask[]>('notebook.agent-tasks', {
-          limit: 60,
-        }).catch(() => []),
-        callNotebookAgent<{
-          employees?: MissionBotEmployee[]
-          groups?: MissionBotGroup[]
-        }>('notebook.agent-presets', {
-          ...(pageId ? { pageId } : {}),
-          ...(databaseId ? { databaseId } : {}),
-        }).catch(() => null),
-      ])
-
+      const taskList = await callNotebookAgent<NotebookAgentTask[]>('notebook.agent-tasks', {
+        limit: 60,
+      }).catch(() => [])
       const normalized = Array.isArray(taskList) ? taskList : []
+      hasActiveTasksRef.current = normalized.some((t) => t.status === 'queued' || t.status === 'running')
       if (!initializedRef.current) {
         initializedRef.current = true
         for (const t of normalized) {
@@ -221,16 +233,37 @@ export function useMissionAgentTasks(options: {
         }
       }
       setTasks(normalized)
+    } catch {
+      /* ignore transient background refresh errors */
+    }
+  }, [])
+
+  const refreshPresetsOnly = useCallback(async () => {
+    try {
+      const presetInfo = await callNotebookAgent<{
+        employees?: MissionBotEmployee[]
+        groups?: MissionBotGroup[]
+      }>('notebook.agent-presets', {
+        ...(pageId ? { pageId } : {}),
+        ...(databaseId ? { databaseId } : {}),
+      }).catch(() => null)
       if (presetInfo) {
         if (Array.isArray(presetInfo.employees)) setEmployees(presetInfo.employees)
         if (Array.isArray(presetInfo.groups)) setGroups(presetInfo.groups)
       }
     } catch {
       /* ignore transient background refresh errors */
+    }
+  }, [pageId, databaseId])
+
+  const refresh = useCallback(async () => {
+    try {
+      setLoading(true)
+      await Promise.all([refreshTasksOnly(), refreshPresetsOnly()])
     } finally {
       setLoading(false)
     }
-  }, [pageId, databaseId])
+  }, [refreshTasksOnly, refreshPresetsOnly])
 
   useEffect(() => {
     if (!active) return
@@ -238,34 +271,45 @@ export function useMissionAgentTasks(options: {
   }, [active, refresh])
 
   useEffect(() => {
-    if (!active) return
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const schedule = () => {
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => {
-        timer = null
-        void refresh()
-      }, 90)
+    let taskTimer: ReturnType<typeof setTimeout> | null = null
+    let presetTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleTasks = (delayMs = 90) => {
+      if (taskTimer) clearTimeout(taskTimer)
+      taskTimer = setTimeout(() => {
+        taskTimer = null
+        void refreshTasksOnly()
+      }, delayMs)
+    }
+    const schedulePresets = () => {
+      if (!active) return
+      if (presetTimer) clearTimeout(presetTimer)
+      presetTimer = setTimeout(() => {
+        presetTimer = null
+        void refreshPresetsOnly()
+      }, 420)
     }
     const handler = (event: { channel: string }) => {
-      if (
-        event.channel === 'notebook:agent-changed' ||
-        event.channel === 'session:turn-start' ||
-        event.channel === 'session:turn-end' ||
-        event.channel === 'store:changed' ||
-        event.channel === 'chat:changed'
-      ) {
-        schedule()
+      if (event.channel === 'notebook:agent-changed') {
+        scheduleTasks(80)
+        return
+      }
+      if (event.channel === 'session:turn-start' || event.channel === 'session:turn-end') {
+        if (hasActiveTasksRef.current) scheduleTasks(120)
+        return
+      }
+      if (event.channel === 'store:changed') {
+        schedulePresets()
       }
     }
     const offHost = window.native?.onHostEvent?.(handler)
     const offApi = !offHost ? api.onEvent(handler) : undefined
     return () => {
-      if (timer) clearTimeout(timer)
+      if (taskTimer) clearTimeout(taskTimer)
+      if (presetTimer) clearTimeout(presetTimer)
       offHost?.()
       offApi?.()
     }
-  }, [active, refresh])
+  }, [active, refreshTasksOnly, refreshPresetsOnly])
 
   const applyTask = useCallback(
     async (taskId: string) => {
@@ -550,7 +594,7 @@ export function MissionBotComposerPopover({
                       <EmployeePortrait
                         employeeId={emp.id}
                         avatar={emp.avatar as any}
-                        color={emp.color || '#6366f1'}
+                        color={emp.color || '#2563eb'}
                       />
                       {emp.busy && <span className="mbb-busy-dot" title={mt('Busy', '执行中')} />}
                     </span>
@@ -748,6 +792,36 @@ export function MissionBotActivityDock({
   const runningCount = tasks.filter((t) => t.status === 'queued' || t.status === 'running').length
   const awaitingCount = tasks.filter((t) => t.status === 'awaiting_apply').length
 
+  useEffect(() => {
+    const liveItems: HubLiveActivity[] = []
+    for (const t of tasks) {
+      if (t.status !== 'queued' && t.status !== 'running' && t.status !== 'awaiting_apply') continue
+      const targetPageId =
+        t.appliedArtifacts?.createdPageId ??
+        t.appliedArtifacts?.pageId ??
+        t.source.pageId ??
+        t.source.databaseId
+      const rawUpdated =
+        typeof t.updatedAt === 'string' && t.updatedAt
+          ? Date.parse(t.updatedAt)
+          : typeof t.updatedAt === 'number'
+            ? t.updatedAt
+            : NaN
+      liveItems.push({
+        id: `mbb:${t.id}`,
+        domain: 'mission',
+        title: `${t.employeeTitle || t.chatName || 'Bot'} · ${t.label}`,
+        subtitle: t.source.pageTitle || t.source.databaseTitle || undefined,
+        status: t.status === 'awaiting_apply' ? 'attention' : 'running',
+        updatedAt: Number.isFinite(rawUpdated) ? rawUpdated : 0,
+        target: targetPageId ? { kind: 'mission', pageId: targetPageId, title: t.source.pageTitle || t.label } : { kind: 'mission', title: t.label },
+      })
+    }
+    reportHubActivities('mission-bot-bridge', liveItems)
+  }, [tasks])
+
+  useEffect(() => () => clearHubActivities('mission-bot-bridge'), [])
+
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
@@ -875,7 +949,7 @@ export function MissionBotActivityDock({
                               <EmployeePortrait
                                 employeeId={task.employeeId}
                                 avatar={task.employeeAvatar as any}
-                                color={task.employeeColor || '#6366f1'}
+                                color={task.employeeColor || '#2563eb'}
                               />
                             </span>
                           ) : (

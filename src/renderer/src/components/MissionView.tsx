@@ -42,9 +42,7 @@ const MissionViewInner = memo(function MissionViewInner({
   }, [active]);
 
   useEffect(() => {
-    const dispatchPageJumpOnce = (pageId: string, blockId?: string | null) => {
-      const cleanBlock = typeof blockId === 'string' && blockId.trim() ? blockId.trim() : '';
-      const cmd = cleanBlock ? `open-page:${pageId}#${cleanBlock}` : `open-page:${pageId}`;
+    const dispatchAdapterCommandOnce = (cmd: string) => {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (
         lastDispatchedJumpRef.current &&
@@ -55,6 +53,16 @@ const MissionViewInner = memo(function MissionViewInner({
       }
       lastDispatchedJumpRef.current = { cmd, at: now };
       adapter.dispatchCommand(cmd);
+    };
+
+    const dispatchPageJumpOnce = (pageId: string, blockId?: string | null) => {
+      if (pageId === 'home') {
+        dispatchAdapterCommandOnce('home');
+        return;
+      }
+      const cleanBlock = typeof blockId === 'string' && blockId.trim() ? blockId.trim() : '';
+      const cmd = cleanBlock ? `open-page:${pageId}#${cleanBlock}` : `open-page:${pageId}`;
+      dispatchAdapterCommandOnce(cmd);
     };
 
     const flushPendingNavigation = () => {
@@ -70,12 +78,12 @@ const MissionViewInner = memo(function MissionViewInner({
         const pendingScheduleId = sessionStorage.getItem('aexus.missionTargetScheduleId');
         if (pendingScheduleId) {
           sessionStorage.removeItem('aexus.missionTargetScheduleId');
-          adapter.dispatchCommand(`open-schedule:${pendingScheduleId}`);
+          dispatchAdapterCommandOnce(`open-schedule:${pendingScheduleId}`);
         }
         const pendingMissionId = sessionStorage.getItem('aexus.missionTargetMissionId');
         if (pendingMissionId) {
           sessionStorage.removeItem('aexus.missionTargetMissionId');
-          adapter.dispatchCommand(`open-mission:${pendingMissionId}`);
+          dispatchAdapterCommandOnce(`open-mission:${pendingMissionId}`);
         }
       } catch {
         /* Ignore storage errors. */
@@ -83,30 +91,50 @@ const MissionViewInner = memo(function MissionViewInner({
     };
 
     const onJumpEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ pageId?: string; blockId?: string }>).detail;
+      const detail = (
+        event as CustomEvent<{
+          pageId?: string;
+          blockId?: string;
+          scheduleId?: string;
+          missionId?: string;
+        }>
+      ).detail;
       const pageId = typeof detail?.pageId === 'string' ? detail.pageId.trim() : '';
-      if (!pageId) return;
       const blockId = typeof detail?.blockId === 'string' && detail.blockId.trim() ? detail.blockId.trim() : '';
+      const scheduleId = typeof detail?.scheduleId === 'string' ? detail.scheduleId.trim() : '';
+      const missionId = typeof detail?.missionId === 'string' ? detail.missionId.trim() : '';
+      if (!pageId && !scheduleId && !missionId) return;
+
       if (!activeRef.current || !adapter.isReady()) {
         try {
-          sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, pageId);
-          if (blockId) {
-            sessionStorage.setItem(MISSION_TARGET_BLOCK_KEY, blockId);
-          } else {
-            sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+          if (pageId) {
+            sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, pageId);
+            if (blockId) {
+              sessionStorage.setItem(MISSION_TARGET_BLOCK_KEY, blockId);
+            } else {
+              sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+            }
           }
+          if (scheduleId) sessionStorage.setItem('aexus.missionTargetScheduleId', scheduleId);
+          if (missionId) sessionStorage.setItem('aexus.missionTargetMissionId', missionId);
         } catch {
           /* Ignore storage errors. */
         }
         return;
       }
       try {
-        sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
-        sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+        if (pageId) {
+          sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
+          sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
+        }
+        if (scheduleId) sessionStorage.removeItem('aexus.missionTargetScheduleId');
+        if (missionId) sessionStorage.removeItem('aexus.missionTargetMissionId');
       } catch {
         /* Ignore storage errors. */
       }
-      dispatchPageJumpOnce(pageId, blockId || undefined);
+      if (pageId) dispatchPageJumpOnce(pageId, blockId || undefined);
+      if (scheduleId) dispatchAdapterCommandOnce(`open-schedule:${scheduleId}`);
+      if (missionId) dispatchAdapterCommandOnce(`open-mission:${missionId}`);
     };
 
     const offReady = adapter.onReady(flushPendingNavigation);

@@ -2362,7 +2362,7 @@ html[data-window-hidden='true'] .library-view .mn-node {
   }
 }
 
-@container mn-pane (max-width: 460px) {
+@container mn-pane (max-width: 640px) {
   .library-view .mn-toolbar {
     padding: 4px 5px;
     gap: 2px;
@@ -2381,7 +2381,7 @@ html[data-window-hidden='true'] .library-view .mn-node {
     height: 22px;
   }
   .library-view .mn-structure-select {
-    max-width: 80px;
+    max-width: 86px;
     padding: 0 16px 0 5px;
   }
 }
@@ -2422,12 +2422,6 @@ html[data-window-hidden='true'] .library-view .mn-node {
 @container mn-pane (max-width: 460px) {
   .library-view .mn-header {
     padding: 5px 8px; row-gap: 4px;
-  }
-  .library-view .mn-toolbar {
-    padding: 4px 8px; gap: 4px;
-  }
-  .library-view .mn-structure-select {
-    max-width: 118px; padding: 0 22px 0 7px;
   }
 }
 
@@ -4172,9 +4166,6 @@ html[data-window-hidden='true'] .library-view .mn-node {
   100% { transform: translateX(0) scale(1); }
 }
 
-html[data-window-hidden='true'] .library-view .nsp-highlight.nsp-highlight-flash,
-
-
 /* 4-Tab MarginNote Document Navigator Drawer */
 .library-view .nsp-drawer-tabs {
   display: inline-flex;
@@ -5466,7 +5457,20 @@ html[data-window-hidden='true'] .nsp-excerpt-popover {
   .mn-node.is-spotlight-focus,
   .mn-node.is-spotlight-focus::after,
   .mn-merge-target-halo,
-  .nsp-floating-panel {
+  .nsp-floating-panel,
+  .library-view .mn-batch-dot,
+  .nsp-excerpt-primary,
+  .library-view .mn-qb-dot,
+  .library-view .nsp-thumb-tile,
+  .nsp-paper-swatch,
+  .library-view .nsp-pen-dot,
+  .mn-ctx-dot,
+  .mn-pitch-dots > button,
+  .library-view .mn-spotlight-btn,
+  .library-view .mn-facet-swatch,
+  .library-view .mn-channel-trace-pill,
+  .library-view .mn-chat-trace-pill,
+  .library-view .mn-mission-trace-pill {
     transition: none !important;
     animation: none !important;
   }
@@ -6043,6 +6047,7 @@ html[data-window-hidden='true'] .nsp-excerpt-popover {
   }
 }
 
+html[data-window-hidden='true'] .library-view .nsp-highlight.nsp-highlight-flash,
 html[data-window-hidden='true'] .library-view .mn-node,
 html[data-window-hidden='true'] .library-view .mn-node.is-arriving,
 html[data-window-hidden='true'] .library-view mark.nsp-trace-mark,
@@ -6056,4 +6061,146 @@ html[data-window-hidden='true'] .library-view .mn-node.is-spotlight-focus::after
 html[data-window-hidden='true'] .library-view .mn-merge-target-halo {
   animation: none !important;
   transition: none !important;
+}
+
+/* ==========================================================================
+   M3 Commercial Polish: Compact Excerpt Pill, Overflow Menu, Push-to-Mission
+   & Saved Clips List (Zero backdrop-filter blur, strict explicit-property transitions only)
+   ========================================================================== */
+
+.nsp-excerpt-popover:has(.nsp-more-wrap),
+.nsp-excerpt-popover.is-compact-pill {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  overflow: visible;
+}
+
+.nsp-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.nsp-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1450;
+  min-width: 172px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, var(--border-soft));
+  border-radius: 11px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: 0 14px 32px -10px rgba(15, 23, 42, 0.28);
+}
+
+.nsp-more-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 520;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nsp-more-menu > button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.nsp-excerpt-mission {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border-soft));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  color: var(--hub-accent-ink, var(--accent));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.nsp-excerpt-mission:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  transform: translateY(-0.5px);
+}
+
+:root:is([data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .nsp-more-menu,
+.library-view[data-tone='dark'] .nsp-more-menu {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.62);
+}
+
+/* Inspector header actions cluster */
+.mn-inspector-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Co-Reading & Inspector Push-to-Mission button */
+.coread-mission-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border-soft));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  color: var(--hub-accent-ink, var(--accent));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.coread-mission-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
+}
+
+.coread-mission-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.coread-mission-btn.is-pushed {
+  border-color: color-mix(in srgb, var(--green, #16a34a) 42%, var(--border-soft));
+  background: color-mix(in srgb, var(--green, #22c55e) 14%, var(--bg-elev));
+  color: var(--hub-good-ink, #15803d);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nsp-excerpt-mission,
+  .coread-mission-btn {
+    transition: none !important;
+  }
 }

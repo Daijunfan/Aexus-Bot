@@ -1,14 +1,18 @@
 import { normalizeQuoteText, QUOTE_LIMIT, type MessageQuote } from '../../../shared/message-quotes'
 import { api } from '../api'
 import { interfaceLanguage } from '../i18n'
+import { recordHubHistoryLocation } from '../navigation/hubActivityStore'
+import { primeHubEntityPreview } from '../navigation/hubRouter'
 import { emitAmbientFeedback } from './ambientFeedback'
-import { READER_TARGET_JUMP_EVENT, READER_TARGET_JUMP_KEY } from './MessageVisualCard'
 import { sliceUtf16Safe } from './utf16Safe'
 
 export { sliceUtf16Safe }
 
 export const CHAT_TARGET_JUMP_KEY = 'aexus.chatTargetJump'
 export const CHAT_TARGET_JUMP_EVENT = 'aexus:jump-chat-message'
+
+const READER_TARGET_JUMP_KEY = 'aexus.readerTargetJump'
+const READER_TARGET_JUMP_EVENT = 'aexus:jump-reader-document'
 
 export type StudyMindMapColor = 'blue' | 'purple' | 'yellow' | 'green' | 'orange'
 
@@ -76,6 +80,7 @@ const DEFAULT_TRACE_FLASH_MS = 2_300
 
 let pendingTraceFlash: { conversation: string; messageId: string; expiresAt: number } | null = null
 const activeNavigators = new Map<symbol, RegisteredChatNavigator>()
+const activeTraceCleanups = new WeakMap<HTMLElement, () => void>()
 let globalBridgeBound = false
 let mindMapSaveTail: Promise<unknown> = Promise.resolve()
 
@@ -202,10 +207,23 @@ export function triggerTraceFlashOnElement(
     ? target
     : target.closest<HTMLElement>('[data-chat-item]') ?? target
 
-  delete host.dataset.traceFlash
-  // Force clean restart if re-triggered on the same bubble within an active pulse window.
-  void host.offsetWidth
+  const prevCleanup = activeTraceCleanups.get(host)
+  if (prevCleanup) prevCleanup()
+
   host.dataset.traceFlash = 'true'
+  // Restart CSS animation on repeat triggers via Web Animations API without synchronous layout reflow!
+  try {
+    if (typeof host.getAnimations === 'function') {
+      for (const anim of host.getAnimations()) {
+        if ((anim as CSSAnimation).animationName === 'trace-flash-halo') {
+          anim.currentTime = 0
+          anim.play()
+        }
+      }
+    }
+  } catch {
+    /* non-browser or reduced-motion environment */
+  }
 
   let cleaned = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -213,6 +231,9 @@ export function triggerTraceFlashOnElement(
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
+    if (activeTraceCleanups.get(host) === cleanup) {
+      activeTraceCleanups.delete(host)
+    }
     if (timer !== undefined) clearTimeout(timer)
     host.removeEventListener('animationend', onAnimationEnd)
     if (host.isConnected) {
@@ -226,6 +247,7 @@ export function triggerTraceFlashOnElement(
     }
   }
 
+  activeTraceCleanups.set(host, cleanup)
   host.addEventListener('animationend', onAnimationEnd)
   timer = setTimeout(cleanup, durationMs)
   return cleanup
@@ -597,6 +619,24 @@ export async function saveSnippetToStudyMindMap(
         }
       }
 
+      primeHubEntityPreview(
+        {
+          kind: 'reader',
+          studySetId: setId,
+          ...(cardId ? { cardId } : {}),
+          title,
+        },
+        {
+          title,
+          subtitle: sourceTitle,
+          authorName,
+          excerpt: sliceUtf16Safe(snippet.replace(/\s+/g, ' ').trim(), 0, 360),
+          body: sliceUtf16Safe(snippet, 0, 4000),
+          tags,
+          url: safeExplicitUrl,
+        },
+      )
+
       // 3. Emit Dynamic-Island ambient feedback capsule with 1-click jump into Study MindMap
       emitAmbientFeedback({
         source: 'mindmap',
@@ -615,6 +655,12 @@ export async function saveSnippetToStudyMindMap(
               .call('view.open', { kind: 'library', librarySection: 'reader' })
               .then(() => {
                 window.dispatchEvent(new CustomEvent(READER_TARGET_JUMP_EVENT, { detail: jumpDetail }))
+                recordHubHistoryLocation({
+                  kind: 'reader',
+                  studySetId: setId,
+                  ...(cardId ? { cardId } : {}),
+                  title,
+                })
               })
               .catch(() => {})
           },

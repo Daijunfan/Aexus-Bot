@@ -1,9 +1,10 @@
 import '../styles/library-modals.css';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen, RotateCcw, Save, Sparkles, WrapText } from 'lucide-react';
+import { Check, Loader2, NotebookText, PanelLeftClose, PanelLeftOpen, RotateCcw, Save, Sparkles, WrapText } from 'lucide-react';
 import type { Store } from '../../../shared/types';
 import { api } from '../api';
 import { emitAmbientFeedback } from '../chat/ambientFeedback';
+import { pushEntityToMission } from '../chat/saveToMission';
 import { Icon } from '../components/Icon';
 import { downloadFile, revealFile } from '../file-actions';
 import { translate as uiText } from '../i18n';
@@ -109,6 +110,9 @@ export function LibraryFileInspector({
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pushingMission, setPushingMission] = useState(false);
+  const [pushedMission, setPushedMission] = useState(false);
+  const pushedMissionTimerRef = useRef<number | null>(null);
   const [error, setError] = useState('');
   const [softWrap, setSoftWrap] = useState(false);
   const readSeqRef = useRef(0);
@@ -426,8 +430,57 @@ export function LibraryFileInspector({
   }, [handleBack, registerBackHandler]);
 
   const extBadge = fileExtensionBadge(target.initialFileName || target.title);
+  const fileName = target.initialFileName || target.title;
   const canEditText = Boolean(doc && !doc.binary && !doc.data);
   const showReveal = !target.remote && api.mode !== 'web';
+
+  useEffect(() => {
+    setPushedMission(false);
+    if (pushedMissionTimerRef.current !== null) {
+      window.clearTimeout(pushedMissionTimerRef.current);
+      pushedMissionTimerRef.current = null;
+    }
+  }, [target.initialFile]);
+
+  useEffect(
+    () => () => {
+      if (pushedMissionTimerRef.current !== null) {
+        window.clearTimeout(pushedMissionTimerRef.current);
+        pushedMissionTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const handlePushFileToMission = useCallback(async () => {
+    if (pushingMission) return;
+    setPushingMission(true);
+    try {
+      const rawContent = (draft || doc?.content || '').trim();
+      const excerpt = rawContent ? sliceUtf16Safe(rawContent, 1200) : fileName;
+      await pushEntityToMission({
+        title: fileName,
+        snippet: excerpt,
+        sourceRef: {
+          kind: 'reader',
+          assetPath: target.initialFile,
+          title: fileName,
+        },
+      });
+      setPushedMission(true);
+      if (pushedMissionTimerRef.current !== null) {
+        window.clearTimeout(pushedMissionTimerRef.current);
+      }
+      pushedMissionTimerRef.current = window.setTimeout(() => {
+        pushedMissionTimerRef.current = null;
+        setPushedMission(false);
+      }, 2400);
+    } catch {
+      /* pushEntityToMission emits ambient error toast */
+    } finally {
+      setPushingMission(false);
+    }
+  }, [doc?.content, draft, fileName, pushingMission, target.initialFile]);
   const parentFolderLabel =
     parentTrail && parentTrail.length > 0
       ? parentTrail[parentTrail.length - 1]?.label || target.folderName || ''
@@ -587,6 +640,29 @@ export function LibraryFileInspector({
           >
             <Sparkles size={13} />
             <span>{lt('Ask Bot', '派给 Bot')}</span>
+          </button>
+          <button
+            type="button"
+            className={`library-topbar-action coread-mission-btn${pushedMission ? ' is-pushed' : ''}`}
+            data-file-inspector-push-mission="true"
+            disabled={loading || pushingMission}
+            title={lt('Push file excerpt to Mission Today', '将当前文件摘录一键推入 Mission 今日情报手记')}
+            onClick={() => void handlePushFileToMission()}
+          >
+            {pushingMission ? (
+              <Loader2 size={13} className="lbb-spin" />
+            ) : pushedMission ? (
+              <Check size={13} />
+            ) : (
+              <NotebookText size={13} />
+            )}
+            <span>
+              {pushingMission
+                ? lt('Pushing…', '推入中…')
+                : pushedMission
+                  ? lt('Pushed', '已推入')
+                  : lt('Push to Mission', '推入 Mission')}
+            </span>
           </button>
           <LibraryBotActivityDock
             tasks={botBridge.tasks}

@@ -1,7 +1,21 @@
 import { memo, type ReactNode } from 'react';
-import { Globe, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  FolderPlus,
+  Globe,
+  LayoutGrid,
+  List,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Radio,
+  Search,
+  Settings,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { CloudHost } from '../../../shared/remote';
-import { Icon } from '../components/Icon';
 import type { LibraryViewMode } from './libraryTypes';
 import { lt, useI18n } from './libraryText';
 import type { Crumb } from './libraryViewModel';
@@ -71,6 +85,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
 
   const isReaderShelf =
     currentFolderId === 'root' || currentFolderId.startsWith('reader:library');
+  const isSavedClips = currentFolderId === 'saved-clips';
 
   return (
     <header className="library-shelf-topbar">
@@ -103,7 +118,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           disabled={!canGoBack}
           onClick={onGoBack}
         >
-          <Icon name="arrow-left" />
+          <ArrowLeft size={14} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -113,7 +128,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           disabled={!canGoForward}
           onClick={onGoForward}
         >
-          <Icon name="arrow-right" />
+          <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
 
@@ -138,16 +153,16 @@ export const LibraryTopbar = memo(function LibraryTopbar({
         })}
       </nav>
 
-      {/* Instant Super Search Omnibox */}
+      {/* Current Library Filter Omnibox */}
       <div className="library-omnibox">
-        <Icon name="search" />
+        <Search size={14} aria-hidden="true" />
         <input
           ref={searchInputRef}
           type="search"
           data-library-omnibox="true"
           value={searchQuery}
-          placeholder={lt('Super search files, books, cards, Mission pages…', '超级搜索文件、文献、脑图卡片、Mission 页面…')}
-          aria-label={lt('Super search', '超级搜索')}
+          placeholder={lt('Filter current library…', '筛选当前馆藏…')}
+          aria-label={lt('Filter current library', '筛选当前馆藏')}
           onChange={(e) => onSearchChange(e.target.value)}
           onKeyDown={onSearchKeyDown}
         />
@@ -158,7 +173,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('Clear search', '清空搜索')}
             onClick={onClearSearch}
           >
-            <Icon name="close" />
+            <X size={13} aria-hidden="true" />
           </button>
         ) : null}
       </div>
@@ -173,7 +188,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('Grid view', '网格视图')}
             onClick={() => onViewModeChange('grid')}
           >
-            <Icon name="grid" />
+            <LayoutGrid size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -182,7 +197,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('List view', '列表视图')}
             onClick={() => onViewModeChange('list')}
           >
-            <Icon name="list-unordered" />
+            <List size={14} aria-hidden="true" />
           </button>
         </div>
 
@@ -195,7 +210,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('Open Channel', '打开频道')}
             onClick={() => onOpenChannelFeed(currentFolderId.split('|')[0].slice('channel:'.length))}
           >
-            <Icon name="broadcast" />
+            <Radio size={14} aria-hidden="true" />
             <span>{lt('Open Channel', '打开频道')}</span>
           </button>
         )}
@@ -208,12 +223,12 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('Host Settings', '主机配置')}
             onClick={() => onOpenHostSettings(activeHostInFolder)}
           >
-            <Icon name="settings-gear" />
+            <Settings size={14} aria-hidden="true" />
             <span>{lt('Host Settings', '主机配置')}</span>
           </button>
         )}
 
-        {canWriteCurrentFolder && !currentFolderId.startsWith('reader:library') && (
+        {canWriteCurrentFolder && !isSavedClips && !currentFolderId.startsWith('reader:library') && (
           <button
             type="button"
             className="library-topbar-action"
@@ -222,7 +237,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={lt('New Folder', '新建文件夹')}
             onClick={onOpenMkdir}
           >
-            <Icon name="new-folder" />
+            <FolderPlus size={14} aria-hidden="true" />
             <span>{lt('New Folder', '新建文件夹')}</span>
           </button>
         )}
@@ -239,12 +254,12 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             title={lt('Import article or PDF from Web URL', '通过网页链接离线抓取文献')}
             onClick={onOpenWebImport}
           >
-            <Globe size={14} />
+            <Globe size={14} aria-hidden="true" />
             <span>{lt('Import URL', '网页导入')}</span>
           </button>
         )}
 
-        {(canWriteCurrentFolder || currentFolderId === 'root') && (
+        {(canWriteCurrentFolder || currentFolderId === 'root') && !isSavedClips && (
           <button
             type="button"
             className="library-topbar-action"
@@ -253,7 +268,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
             aria-label={isReaderShelf ? lt('Import Book', '导入文献') : lt('Upload', '上传')}
             onClick={isReaderShelf ? onTriggerReaderImport : onTriggerUpload}
           >
-            <Icon name="cloud-upload" />
+            <Upload size={14} aria-hidden="true" />
             <span>{isReaderShelf ? lt('Import Book', '导入文献') : lt('Upload', '上传')}</span>
           </button>
         )}
@@ -266,10 +281,10 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           data-topbar-new-study="true"
           onClick={onOpenPrimaryCreate}
         >
-          <Icon name="add" />
+          <Plus size={14} aria-hidden="true" />
           <span>
             {currentFolderId === 'hosts'
-              ? lt('New Host', '添加云主机')
+              ? lt('Add Cloud Host', '添加云主机')
               : lt('New Study Set', '新建学习集')}
           </span>
         </button>

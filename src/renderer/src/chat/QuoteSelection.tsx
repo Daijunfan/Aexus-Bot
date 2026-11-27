@@ -1,10 +1,11 @@
 import { useSurfaceMotion } from './surfaceMotion'
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { normalizeQuoteText, QUOTE_LIMIT, quoteText, type MessageQuote } from '../../../shared/message-quotes'
 import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { Icon } from '../components/Icon'
 import { selectedQuote } from './quoteTextRange'
+import { askBotWithContext } from './askBotWithContext'
 import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
 import { saveChatSnippetToMission } from './saveToMission'
 import { emitAmbientFeedback } from './ambientFeedback'
@@ -23,6 +24,7 @@ export type QuoteSelectionProps = {
   container: RefObject<HTMLDivElement | null>
   messages: QuoteSelectionMessage[]
   onQuote?: (id: string, quote: MessageQuote) => void
+  onAskBot?: (id: string, quote: MessageQuote) => void | Promise<unknown>
   conversation?: string
   sourceTitle?: string
   defaultAuthorName?: string
@@ -30,6 +32,33 @@ export type QuoteSelectionProps = {
   onSaveToMission?: (id: string, quote: MessageQuote) => void | Promise<unknown>
   identity?: string
   enabled?: boolean
+}
+
+const OVERLAY_MUTATION_SELECTOR =
+  '.spotlight-backdrop, .cmdk-backdrop, .message-workspace-overlay, .message-image-overlay, .voice-recorder-overlay, .messenger-menu, .app-select-menu, [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
+
+function mutationTouchesOverlay(records: MutationRecord[]): boolean {
+  for (const rec of records) {
+    if (rec.type === 'attributes') {
+      const target = rec.target
+      if (
+        target instanceof HTMLElement &&
+        (target.matches(OVERLAY_MUTATION_SELECTOR) || Boolean(target.querySelector(OVERLAY_MUTATION_SELECTOR)))
+      ) {
+        return true
+      }
+      continue
+    }
+    for (const node of rec.addedNodes) {
+      if (
+        node instanceof HTMLElement &&
+        (node.matches(OVERLAY_MUTATION_SELECTOR) || Boolean(node.querySelector(OVERLAY_MUTATION_SELECTOR)))
+      ) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 function hasBlockingOverlayForQuote(containerEl: HTMLElement | null): boolean {
@@ -170,6 +199,7 @@ export function QuoteSelection({
   container,
   messages,
   onQuote,
+  onAskBot,
   conversation,
   sourceTitle,
   defaultAuthorName,
@@ -180,18 +210,25 @@ export function QuoteSelection({
 }: QuoteSelectionProps) {
   useI18n()
   const isZh = interfaceLanguage() === 'zh-CN'
-  const data = useRef(messages)
+  const messageMap = useMemo(() => {
+    const map = new Map<string, QuoteSelectionMessage>()
+    for (const m of messages) map.set(m.id, m)
+    return map
+  }, [messages])
+  const messageMapRef = useRef(messageMap)
   const quoteCb = useRef(onQuote)
+  const askBotCb = useRef(onAskBot)
   const mindMapCb = useRef(onSaveToMindMap)
   const missionCb = useRef(onSaveToMission)
-  data.current = messages
+  messageMapRef.current = messageMap
   quoteCb.current = onQuote
+  askBotCb.current = onAskBot
   mindMapCb.current = onSaveToMindMap
   missionCb.current = onSaveToMission
 
   const cache = useRef<{ source: string; text: string } | null>(null)
   const [value, setValue] = useState<SelectionState | null>(null)
-  const [busyAction, setBusyAction] = useState<'mindmap' | 'mission' | null>(null)
+  const [busyAction, setBusyAction] = useState<'ask' | 'mindmap' | 'mission' | null>(null)
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(() => container.current)
   const activeRef = useRef(false)
   const selectionEpochRef = useRef(0)
@@ -273,7 +310,8 @@ export function QuoteSelection({
         clear()
         return
       }
-      const message = data.current.find((entry) => entry.id === row.dataset.chatItem)
+      const chatItemId = row.dataset.chatItem
+      const message = chatItemId ? messageMapRef.current.get(chatItemId) : undefined
       if (!message) {
         clear()
         return
@@ -552,15 +590,20 @@ export function QuoteSelection({
     }
     checkBlocking()
     window.addEventListener('shell:overlay-open', checkBlocking)
+    // Filtered modal observer: zero `style` attribute observation so 120Hz streaming & hover motion never trigger!
     const obs =
       typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
-        ? new MutationObserver(checkBlocking)
+        ? new MutationObserver((records) => {
+            if (mutationTouchesOverlay(records)) {
+              checkBlocking()
+            }
+          })
         : null
     obs?.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'inert', 'aria-modal', 'data-phase', 'style'],
+      attributeFilter: ['hidden', 'inert', 'aria-modal', 'data-phase', 'role'],
     })
     return () => {
       window.removeEventListener('shell:overlay-open', checkBlocking)
@@ -583,7 +626,7 @@ export function QuoteSelection({
   }
 
   const resolveContext = (id: string) => {
-    const matched = data.current.find((m) => m.id === id)
+    const matched = messageMapRef.current.get(id)
     const resolvedSourceTitle = sourceTitle?.trim() || (isZh ? '对话摘录' : 'Conversation')
     const resolvedAuthor =
       matched?.authorName?.trim() ||
@@ -605,6 +648,52 @@ export function QuoteSelection({
     const snap = value
     dismissSelection()
     quoteCb.current?.(snap.id, snap.quote)
+  }
+
+  const handleAskBot = async () => {
+    if (busyAction) return
+    const snap = value
+    const myEpoch = selectionEpochRef.current
+    setBusyAction('ask')
+    try {
+      if (askBotCb.current) {
+        await askBotCb.current(snap.id, snap.quote)
+      } else {
+        const { matched, resolvedSourceTitle, resolvedChannelId } = resolveContext(snap.id)
+        const sourceConv = conversation || (resolvedChannelId ? `channel:${resolvedChannelId}` : undefined)
+        await askBotWithContext({
+          title: matched?.title || resolvedSourceTitle,
+          text: snap.quote.text,
+          url: matched?.url,
+          ...(sourceConv
+            ? {
+                sourceRef: {
+                  kind: 'chat',
+                  conversation: sourceConv,
+                  messageId: snap.id,
+                  ...(resolvedChannelId ? { channelId: resolvedChannelId } : {}),
+                  quote: snap.quote.text,
+                  quoteOffset: snap.quote.offset,
+                  title: matched?.title || resolvedSourceTitle,
+                },
+              }
+            : {}),
+        })
+      }
+      if (myEpoch === selectionEpochRef.current) {
+        dismissSelection()
+      }
+    } catch (error) {
+      if (myEpoch === selectionEpochRef.current) {
+        setBusyAction(null)
+      }
+      emitAmbientFeedback({
+        source: 'error',
+        tone: 'error',
+        icon: 'warning',
+        label: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   const handlePinMindMap = async () => {
@@ -682,12 +771,16 @@ export function QuoteSelection({
     }
   }
 
+  const hasQuote = Boolean(onQuote)
+
   return createPortal(
     <SelectionToolbar
       state={value}
-      hasQuote={Boolean(onQuote)}
+      hasQuote={hasQuote}
+      showAskBot={!hasQuote}
       busyAction={busyAction}
       onQuote={handleQuote}
+      onAskBot={() => void handleAskBot()}
       onMindMap={() => void handlePinMindMap()}
       onMission={() => void handleSaveMission()}
     />,
@@ -698,15 +791,19 @@ export function QuoteSelection({
 function SelectionToolbar({
   state,
   hasQuote,
+  showAskBot,
   busyAction,
   onQuote,
+  onAskBot,
   onMindMap,
   onMission,
 }: {
   state: SelectionState
   hasQuote: boolean
-  busyAction: 'mindmap' | 'mission' | null
+  showAskBot: boolean
+  busyAction: 'ask' | 'mindmap' | 'mission' | null
   onQuote: () => void
+  onAskBot: () => void
   onMindMap: () => void
   onMission: () => void
 }) {
@@ -797,7 +894,21 @@ function SelectionToolbar({
           <span>{uiText('Quote selection')}</span>
         </button>
       )}
-      {hasQuote && <span className="quote-capsule-sep" aria-hidden="true" />}
+      {showAskBot && (
+        <button
+          type="button"
+          className="quote-capsule-btn is-ask-bot"
+          data-quote-action="ask-bot"
+          disabled={busyAction !== null}
+          onClick={onAskBot}
+          aria-label={isZh ? '交由 Bot 解读' : 'Ask Bot'}
+          title={isZh ? '携带选中片段交由 Bot 深度解读' : 'Send selected excerpt to Bot'}
+        >
+          <Icon name={busyAction === 'ask' ? 'loading' : 'comment-discussion'} />
+          <span>{isZh ? '问 Bot' : 'Ask Bot'}</span>
+        </button>
+      )}
+      {(hasQuote || showAskBot) && <span className="quote-capsule-sep" aria-hidden="true" />}
       <button
         type="button"
         className="quote-capsule-btn is-mindmap"

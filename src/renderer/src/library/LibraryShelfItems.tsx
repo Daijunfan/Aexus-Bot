@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
-import { Download, Eye, FolderOpen, Layers, Sparkles } from 'lucide-react';
+import { Download, Eye, FolderOpen, Layers, NotebookText, Sparkles } from 'lucide-react';
 import type { AssetNode } from '../../../shared/asset-schema';
 import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
@@ -174,6 +174,7 @@ export type EntryActionsProps = {
   entry: AssetNode;
   inline?: boolean;
   onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
+  onPushToMissionEntry?: (entry: AssetNode) => void;
   onOpenEntry: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
   onAddBookToStudy: (entry: AssetNode) => void;
@@ -186,6 +187,7 @@ export const EntryActions = memo(function EntryActions({
   entry,
   inline = false,
   onAskBotEntry,
+  onPushToMissionEntry,
   onOpenEntry,
   onQuickLookEntry,
   onAddBookToStudy,
@@ -206,6 +208,18 @@ export const EntryActions = memo(function EntryActions({
       <Sparkles size={13} />
     </button>
   ) : null;
+  const pushToMissionButton = onPushToMissionEntry ? (
+    <button
+      type="button"
+      className="is-push-mission"
+      data-push-mission-entry={entry.id}
+      title={lt('Push to Mission', '推入 Mission')}
+      aria-label={lt('Push to Mission', '推入 Mission')}
+      onClick={() => onPushToMissionEntry(entry)}
+    >
+      <NotebookText size={13} />
+    </button>
+  ) : null;
   if (entry.document && !entry.location) {
     return (
       <div
@@ -216,6 +230,7 @@ export const EntryActions = memo(function EntryActions({
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
         {askEntryButton}
+        {pushToMissionButton}
         <button
           type="button"
           title={lt('Download to channel folder', '下载到频道文件夹')}
@@ -239,6 +254,7 @@ export const EntryActions = memo(function EntryActions({
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
         {askEntryButton}
+        {pushToMissionButton}
         <button
           type="button"
           title={lt('Download', '下载')}
@@ -263,6 +279,7 @@ export const EntryActions = memo(function EntryActions({
       style={inline ? INLINE_ACTIONS_STYLE : undefined}
     >
       {askEntryButton}
+      {pushToMissionButton}
       {isReaderBook && (
         <button
           type="button"
@@ -624,6 +641,7 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
   onQuickLookEntry,
   onKeyDown,
   onAskBotEntry,
+  onPushToMissionEntry,
   onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
@@ -641,6 +659,7 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
   onQuickLookEntry: (entry: AssetNode) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>, entry: AssetNode, index: number) => void;
   onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
+  onPushToMissionEntry?: (entry: AssetNode) => void;
   onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
@@ -749,6 +768,7 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
       <EntryActions
         entry={entry}
         onAskBotEntry={onAskBotEntry}
+        onPushToMissionEntry={onPushToMissionEntry}
         onOpenEntry={onOpenEntry}
         onQuickLookEntry={onQuickLookEntry}
         onAddBookToStudy={onAddBookToStudy}
@@ -781,6 +801,7 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
   onQuickLookEntry,
   onKeyDown,
   onAskBotEntry,
+  onPushToMissionEntry,
   onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
@@ -797,6 +818,7 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
   onQuickLookEntry: (entry: AssetNode) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTableRowElement>, entry: AssetNode, index: number) => void;
   onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
+  onPushToMissionEntry?: (entry: AssetNode) => void;
   onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
@@ -892,6 +914,7 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
           entry={entry}
           inline
           onAskBotEntry={onAskBotEntry}
+          onPushToMissionEntry={onPushToMissionEntry}
           onOpenEntry={onOpenEntry}
           onQuickLookEntry={onQuickLookEntry}
           onAddBookToStudy={onAddBookToStudy}

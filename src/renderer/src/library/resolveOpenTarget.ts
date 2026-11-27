@@ -25,6 +25,14 @@ import type { StudioTarget } from './NativeStudyStudio';
 
 const ASSET_INFO_STALE_MS = 30_000;
 
+function safeDecodeComponent(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
+}
+
 export type OpenTargetDeps = {
   act: Action;
   cloudHosts: CloudHost[];
@@ -143,11 +151,12 @@ export async function openAssetNodeTarget(node: AssetNode, deps: OpenTargetDeps)
   const assetRoot = node.location?.asset || node.id.split('|')[0];
   const relPath =
     node.location?.path ||
-    (node.id.includes('|') ? decodeURIComponent(node.id.slice(node.id.indexOf('|') + 1)) : '');
+    (node.id.includes('|') ? safeDecodeComponent(node.id.slice(node.id.indexOf('|') + 1)) : '');
 
   if (isRemoteNode) {
     if (REMOTE_READER_DOC_RE.test(node.name || '')) {
       preloadNativeStudyStudio();
+      deps.setInspectTarget(null);
       deps.setStudioTarget({ path: node.id, singlePane: true });
       return;
     }
@@ -157,6 +166,7 @@ export async function openAssetNodeTarget(node: AssetNode, deps: OpenTargetDeps)
       (assetRoot.startsWith('host:')
         ? deps.cloudHosts.find((h) => h.id === assetRoot.slice(5))?.name
         : undefined);
+    deps.setStudioTarget(null);
     deps.setInspectTarget({
       title: node.name,
       assetRoot,
@@ -176,8 +186,9 @@ export async function openAssetNodeTarget(node: AssetNode, deps: OpenTargetDeps)
     // Fast zero-IPC path for files already inside MarginNote Study Library (multi-view Study Studio)
     if (node.location?.asset === 'reader:library' || node.id.startsWith('reader:library|')) {
       const relReaderPath =
-        node.location?.path || decodeURIComponent(node.id.slice('reader:library|'.length));
+        node.location?.path || safeDecodeComponent(node.id.slice('reader:library|'.length));
       if (relReaderPath) {
+        deps.setInspectTarget(null);
         deps.setStudioTarget({
           path: relReaderPath,
           editableAsset: {
@@ -307,6 +318,7 @@ export async function openAssetNodeTarget(node: AssetNode, deps: OpenTargetDeps)
   if (seq !== deps.openSeqRef.current) return;
 
   const slash = relPath.lastIndexOf('/');
+  deps.setStudioTarget(null);
   deps.setInspectTarget({
     title: node.name,
     assetRoot,
@@ -372,7 +384,7 @@ export async function openSearchHitTarget(hit: LibrarySearchItem, deps: OpenTarg
     const relPath =
       hit.assetPath ||
       (hit.assetId.includes('|')
-        ? decodeURIComponent(hit.assetId.slice(hit.assetId.indexOf('|') + 1))
+        ? safeDecodeComponent(hit.assetId.slice(hit.assetId.indexOf('|') + 1))
         : '');
     const fullAssetNodeId =
       hit.assetId.includes('|') || !relPath ? hit.assetId : `${assetRoot}|${encodeURIComponent(relPath)}`;
@@ -389,6 +401,7 @@ export async function openSearchHitTarget(hit: LibrarySearchItem, deps: OpenTarg
         : assetRoot.startsWith('host:')
           ? deps.cloudHosts.find((h) => h.id === assetRoot.slice(5))?.name
           : undefined;
+      deps.setStudioTarget(null);
       deps.setInspectTarget({
         title: hit.title,
         assetRoot,
@@ -445,6 +458,7 @@ export async function openSearchHitTarget(hit: LibrarySearchItem, deps: OpenTarg
     }
     if (seq !== deps.openSeqRef.current) return;
     const slash = relPath.lastIndexOf('/');
+    deps.setStudioTarget(null);
     deps.setInspectTarget({
       title: hit.title,
       assetRoot,

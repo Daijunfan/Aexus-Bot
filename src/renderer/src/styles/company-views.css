@@ -21,6 +21,13 @@
 .company-view-menu button:focus-visible{outline-offset:-2px}
 .nav-unread{display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--button-ink);font-size:10px;font-variant-numeric:tabular-nums}
 .company-navigation .app-view-button .nav-unread{position:static;margin-left:2px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;box-shadow:none}
+.company-navigation .app-view-button .nav-activity-dot{display:inline-block;flex-shrink:0;width:6px;height:6px;margin-left:1px;border-radius:50%;background:var(--accent);animation:nav-dot-pulse 1.8s ease-in-out infinite}
+.company-navigation .app-view-button .nav-activity-dot[data-tone="attention"]{background:#d97706}
+.company-navigation .app-view-button .nav-channel-dot{opacity:.82;animation:none}
+@keyframes nav-dot-pulse{0%,100%{opacity:.55;transform:scale(.92)}50%{opacity:1;transform:scale(1.12)}}
+.header-spotlight-hint{font-size:11.5px;font-weight:500;color:var(--fg-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px;letter-spacing:-.01em}
+@media(max-width:1040px){.header-spotlight-hint{display:none}}
+@media(prefers-reduced-motion:reduce){.company-navigation .app-view-button .nav-activity-dot{animation:none}}
 /* Menu chrome stays visible while a long saved-view list scrolls. */
 .company-view-menu{position:absolute;z-index:150;top:calc(100% + 13px);left:0;display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--company-header-height,76px) - 22px);padding:9px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--surface-border-subtle,var(--border));border-radius:17px;box-shadow:var(--shadow-popover,0 18px 55px #15213920),var(--surface-specular,none);overflow:hidden}
 .view-menu-heading{display:flex;align-items:center;justify-content:space-between;flex-shrink:0;padding:10px 10px 13px;color:var(--fg-faint);font-size:10px;letter-spacing:1.4px}

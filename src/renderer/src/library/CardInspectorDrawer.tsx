@@ -11,6 +11,7 @@ import {
   Highlighter,
   Layers,
   Link2,
+  Loader2,
   MessageSquare,
   MessageSquarePlus,
   NotebookText,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LibraryAgentAction } from '../../../shared/library-agent';
+import { pushEntityToMission } from '../chat/saveToMission';
 import { useSurfaceMotion } from '../chat/surfaceMotion';
 import { EmployeePortrait } from '../components/EmployeePortrait';
 import { Icon } from '../components/Icon';
@@ -188,6 +190,29 @@ export function CardInspectorDrawer(props: {
   // Comment thread composer
   const [commentText, setCommentText] = useState('');
   const [commentSide, setCommentSide] = useState<'back' | 'front' | 'both'>('back');
+
+  // Push to Mission state
+  const [pushingMission, setPushingMission] = useState(false);
+  const [pushedMission, setPushedMission] = useState(false);
+  const pushedMissionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setPushedMission(false);
+    if (pushedMissionTimerRef.current !== null) {
+      window.clearTimeout(pushedMissionTimerRef.current);
+      pushedMissionTimerRef.current = null;
+    }
+  }, [cardSessionKey]);
+
+  useEffect(
+    () => () => {
+      if (pushedMissionTimerRef.current !== null) {
+        window.clearTimeout(pushedMissionTimerRef.current);
+        pushedMissionTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const serverInitialBody = useMemo(
     () =>
@@ -727,6 +752,50 @@ export function CardInspectorDrawer(props: {
     });
   };
 
+  const handlePushCardToMission = async () => {
+    if (pushingMission) return;
+    setPushingMission(true);
+    try {
+      const resolvedTitle =
+        editTitle.trim() ||
+        (typeof card.title === 'string' && card.title.trim()) ||
+        lt('Study Card', '知识卡片');
+      const excerptBody = (parsedCloze.hasCloze ? parsedCloze.plain : editText).trim();
+      const noteBody = editNote.trim();
+      const combinedSnippet = [excerptBody, noteBody].filter(Boolean).join('\n\n') || resolvedTitle;
+      const docId =
+        typeof card?.source?.documentId === 'string' && card.source.documentId
+          ? card.source.documentId
+          : typeof card?.trace?.documentId === 'string' && card.trace.documentId
+            ? card.trace.documentId
+            : undefined;
+      await pushEntityToMission({
+        title: resolvedTitle,
+        snippet: combinedSnippet,
+        sourceRef: {
+          kind: 'reader',
+          ...(originSetId ? { studySetId: originSetId } : {}),
+          ...(docId ? { documentId: docId } : {}),
+          cardId: cardId,
+          ...(pageNumber !== null ? { page: pageNumber } : {}),
+          title: resolvedTitle,
+        },
+      });
+      setPushedMission(true);
+      if (pushedMissionTimerRef.current !== null) {
+        window.clearTimeout(pushedMissionTimerRef.current);
+      }
+      pushedMissionTimerRef.current = window.setTimeout(() => {
+        pushedMissionTimerRef.current = null;
+        setPushedMission(false);
+      }, 2400);
+    } catch {
+      /* pushEntityToMission emits ambient error toast */
+    } finally {
+      setPushingMission(false);
+    }
+  };
+
   return (
     <aside
       ref={drawerRef}
@@ -744,15 +813,36 @@ export function CardInspectorDrawer(props: {
             />
           )}
         </strong>
-        <button
-          type="button"
-          className="mn-icon-btn"
-          onClick={closeWithAutoSave}
-          aria-label={lt('Close', '关闭')}
-          title={lt('Close (Esc)', '关闭 (Esc)')}
-        >
-          <Icon name="close" />
-        </button>
+        <div className="mn-inspector-head-actions">
+          <button
+            type="button"
+            className={`coread-mission-btn${pushedMission ? ' is-pushed' : ''}`}
+            data-inspector-push-mission="true"
+            disabled={pushingMission}
+            title={lt('Push card excerpt & note to Mission Today', '将卡片摘录与笔记一键推入 Mission 今日情报手记')}
+            onClick={() => void handlePushCardToMission()}
+          >
+            {pushingMission ? (
+              <Loader2 size={11} className="lbb-spin" />
+            ) : pushedMission ? (
+              <Check size={11} />
+            ) : (
+              <NotebookText size={11} />
+            )}
+            <span>
+              {pushedMission ? lt('Pushed', '已推入') : lt('Push to Mission', '推入 Mission')}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="mn-icon-btn"
+            onClick={closeWithAutoSave}
+            aria-label={lt('Close', '关闭')}
+            title={lt('Close (Esc)', '关闭 (Esc)')}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </header>
 
       {/* AI Team Collaborative Strip */}

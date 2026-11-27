@@ -238,7 +238,27 @@ try{
   await until(async()=>!(await cli('session','snapshot',live.sessionId)).busy,'manual turn drained')
   await cli('session','close',live.sessionId)
 
-  console.log(`PASS=${passed} FAIL=0 — sleep catch-up, migration & busy-deferral verified`)
+  // 5. Graceful app stop/restart (SIGTERM -> stopScheduler) during an active automatic scheduled run re-arms nextAt within graceSeconds!
+  fs.writeFileSync(holdGate,'1')
+  const restartResilient=await cli('schedule','create','--spec',JSON.stringify({
+    name:'新闻简报·优雅重启续跑测试',
+    action:{type:'agent',employeeId:observer.id,prompt:'HOLD_UNTIL_GATE',model:'gpt-5.6-luna',effort:'low'},
+    rule:{kind:'once',at:new Date(Date.now()+350).toISOString()},
+    graceSeconds:120,
+    enabled:true,
+  }))
+  await until(async()=>(await history(restartResilient.id))[0]?.status==='running','scheduled run started before graceful stop')
+  await stop('SIGTERM')
+  fs.rmSync(holdGate,{force:true})
+  launch()
+  await ready()
+  const resumedRuns=await until(async()=>{
+    const list=await history(restartResilient.id)
+    return list.some(r=>r.status==='succeeded')&&list.some(r=>r.status==='cancelled'&&/Service is stopping/.test(r.message??''))?list:false
+  },'resumed scheduled run after graceful restart')
+  ok(Array.isArray(resumedRuns)&&resumedRuns.length===2,'graceful app stop/restart re-arms in-flight scheduled run within graceSeconds instead of dropping today’s slot')
+
+  console.log(`PASS=${passed} FAIL=0 — sleep catch-up, migration, busy-deferral & graceful-restart rearm verified`)
 }catch(error){
   console.error(log)
   throw error

@@ -54,14 +54,14 @@ const NODE_COLORS: Record<string, string> = {
   green: '#10b981',
   brown: '#a16207',
   gray: '#64748b',
-  white: '#6366f1',
+  white: '#0ea5e9',
 };
 
 function nodeTone(page: Page): string {
   const accent = page.appearance?.accentColor || page.color || 'white';
   if (page.database) return '#3b82f6';
   if (/^\d{4}-\d{2}-\d{2}/.test(page.title || '')) return '#f59e0b';
-  return NODE_COLORS[accent] || '#6366f1';
+  return NODE_COLORS[accent] || '#0ea5e9';
 }
 
 export const MissionKnowledgeGraph = memo(function MissionKnowledgeGraph({
@@ -722,7 +722,7 @@ export const MissionKnowledgeGraph = memo(function MissionKnowledgeGraph({
         )}
 
         <div className="mission-graph-legend" aria-hidden="true">
-          <span><i style={{ background: '#6366f1' }} />{mt('Page', '页面')}</span>
+          <span><i style={{ background: '#0ea5e9' }} />{mt('Page', '页面')}</span>
           <span><i style={{ background: '#f59e0b' }} />{mt('Daily Brief', '今日手记')}</span>
           <span><i style={{ background: '#3b82f6' }} />{mt('Database', '数据库')}</span>
           <span><b className="is-dashed" />{mt('Mention Link', '双向链接')}</span>

@@ -30,7 +30,9 @@
 .message-contact>.channel-avatar,.message-contact>.message-native-avatar{width:42px;height:42px}
 .message-contact-wrap .message-row-menu{width:26px;height:26px;top:6px;right:6px;border-radius:6px}
 .message-stage,.message-stage .group-conversation{--thread-width:940px;background:transparent}
-.message-stage .message-thread-header,.group-conversation>.message-thread-header{min-height:56px;margin:20px;padding:8px 16px;border:1px solid color-mix(in srgb,var(--message-accent,var(--accent)) 9%,var(--border-soft));border-radius:20px;background:color-mix(in srgb,var(--bg-elev) 97%,#f2ede6);box-shadow:0 2px 12px #0000000a;gap:10px}
+.message-stage .message-thread-header,.group-conversation>.message-thread-header{min-height:56px;margin:20px;padding:8px 16px;border:1px solid color-mix(in srgb,var(--message-accent,var(--accent)) 9%,var(--border-soft));border-radius:20px;background:color-mix(in srgb,var(--bg-elev) 98%,var(--bg));box-shadow:0 2px 12px #0000000a;gap:10px}
+.message-view:is(.is-sidebar-collapsed,[data-sidebar-collapsed=true]){grid-template-columns:minmax(0,1fr)}
+.message-view:is(.is-sidebar-collapsed,[data-sidebar-collapsed=true])>.message-sidebar{display:none}
 .message-thread-header .message-header-avatar,.message-thread-header>.group-avatar{width:34px;height:34px;border-radius:9px}
 .message-thread-header .message-person strong,.message-thread-header .group-title strong{font-size:14px}
 .message-thread-header :is(.message-person small,.group-title small){font-size:10px}

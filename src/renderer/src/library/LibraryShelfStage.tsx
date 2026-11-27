@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react';
+import { Bookmark, ExternalLink, NotebookText, Radio, Sparkles } from 'lucide-react';
 import type { AssetNode } from '../../../shared/asset-schema';
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
@@ -10,7 +11,7 @@ import { GroupAvatar } from '../components/GroupAvatar';
 import { Icon } from '../components/Icon';
 import { LibraryListTable, type LibraryListTableHandle } from './LibraryListTable';
 import { LibraryShelfGrid, type LibraryShelfGridHandle } from './LibraryShelfGrid';
-import { lt, useI18n } from './libraryText';
+import { formatRelativeTime, lt, useI18n } from './libraryText';
 import type { FolderSort, FolderSortDir, LibraryViewMode, PageHeaderInfo, ShowToastFn } from './libraryTypes';
 import {
   employeeMatchesFolderName,
@@ -22,6 +23,17 @@ import {
 } from './libraryViewModel';
 
 type StoredSession = Store['sessions'][number];
+
+export type SavedClipItem = {
+  id: string;
+  conversation: string;
+  title: string;
+  snippet: string;
+  author?: string;
+  time?: number;
+  url?: string;
+  channelId?: string;
+};
 
 export type LibraryShelfStageProps = {
   isRootCategory: boolean;
@@ -67,6 +79,7 @@ export type LibraryShelfStageProps = {
   onTrashStudySet: (set: StudySetSummary) => void;
   onOpenEntry: (entry: AssetNode) => void;
   onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
+  onPushToMissionEntry?: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
   onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
@@ -74,6 +87,11 @@ export type LibraryShelfStageProps = {
   onTriggerReaderImport: () => void;
   onTriggerUpload: () => void;
   showToast: ShowToastFn;
+  savedClips?: SavedClipItem[];
+  savedClipsLoading?: boolean;
+  onOpenSavedClip?: (clip: SavedClipItem) => void;
+  onPushSavedClipToMission?: (clip: SavedClipItem) => void;
+  onAskBotSavedClip?: (clip: SavedClipItem) => void;
 };
 
 export const LibraryShelfStage = memo(function LibraryShelfStage({
@@ -120,6 +138,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   onTrashStudySet,
   onOpenEntry,
   onAskBotEntry,
+  onPushToMissionEntry,
   onQuickLookEntry,
   onAddBookToStudy,
   onRenameEntry,
@@ -127,6 +146,11 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   onTriggerReaderImport,
   onTriggerUpload,
   showToast,
+  savedClips,
+  savedClipsLoading = false,
+  onOpenSavedClip,
+  onPushSavedClipToMission,
+  onAskBotSavedClip,
 }: LibraryShelfStageProps) {
   useI18n();
   const sessionStore = useMemo(
@@ -149,6 +173,212 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
       })
       .filter((item): item is { emp: StoredSession; folderEntry: AssetNode | undefined } => Boolean(item));
   }, [activeGroupInFolder, employeesById, folderEntries]);
+
+  if (currentFolderId === 'saved-clips') {
+    const clips = savedClips ?? [];
+    return (
+      <div ref={shelfScrollRef} className="library-shelf-scroll" data-saved-clips-view="true">
+        <header className="library-page-header">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', minWidth: 0 }}>
+            <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+              <h1 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px', overflowWrap: 'anywhere' }}>
+                {pageHeaderInfo.title || lt('Saved Clips', '已收藏情报')}
+              </h1>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg-dim)' }}>
+                {pageHeaderInfo.subtitle ||
+                  lt(
+                    'Bookmarked channel intel and conversation excerpts ready for AI analysis or Mission.',
+                    '来自频道与会话的收藏情报，可一键派给 AI 员工分析或推入 Mission。',
+                  )}
+              </p>
+            </div>
+          </div>
+        </header>
+
+        {savedClipsLoading && clips.length === 0 ? (
+          <div
+            className="library-skeleton-list"
+            role="status"
+            aria-label={lt('Loading saved clips…', '正在加载已收藏情报…')}
+          >
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <div key={idx} className="library-skeleton-row" aria-hidden="true">
+                <span className="library-skeleton-thumb-sm" />
+                <span className="library-skeleton-line is-name" />
+                <span className="library-skeleton-line is-meta" />
+              </div>
+            ))}
+          </div>
+        ) : clips.length === 0 ? (
+          <div className="hub-empty-state library-empty-folder library-empty-state">
+            <span className="library-empty-icon" aria-hidden="true">
+              <Bookmark size={24} />
+            </span>
+            <strong>{lt('No saved clips yet', '暂无已收藏情报')}</strong>
+            <span>
+              {lt(
+                'Bookmark valuable channel posts or conversation messages to curate them here for quick AI follow-up or Mission publishing.',
+                '在频道或会话中收藏重要情报后，它们会自动沉淀于此，方便随时问 Bot 或推入 Mission。',
+              )}
+            </span>
+          </div>
+        ) : (
+          <div
+            className="library-saved-clips-list"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+              gap: 12,
+              padding: '4px 0 28px',
+            }}
+          >
+            {clips.map((clip) => {
+              const sourceLabel = clip.channelId || clip.conversation || lt('Channel', '频道');
+              return (
+                <article
+                  key={clip.id}
+                  className="library-saved-clip-card"
+                  data-saved-clip-id={clip.id}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    padding: '14px 16px',
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-elevated, var(--surface, transparent))',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      fontSize: 11.5,
+                      color: 'var(--fg-dim)',
+                    }}
+                  >
+                    <span
+                      className="library-saved-clip-badge"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        border: '1px solid var(--border)',
+                        fontWeight: 500,
+                        maxWidth: '65%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <Radio size={11} aria-hidden="true" />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {sourceLabel}
+                      </span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      {clip.author && <span>{clip.author}</span>}
+                      {typeof clip.time === 'number' && Number.isFinite(clip.time) && (
+                        <span>{formatRelativeTime(clip.time)}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div style={{ minWidth: 0 }}>
+                    <h3
+                      style={{
+                        margin: '0 0 6px',
+                        fontSize: 14,
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                        color: 'var(--fg)',
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {clip.title || lt('Untitled clip', '未命名情报')}
+                    </h3>
+                    {clip.snippet && (
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 12.5,
+                          lineHeight: 1.55,
+                          color: 'var(--fg-dim)',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 3,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                          overflowWrap: 'anywhere',
+                        }}
+                      >
+                        {clip.snippet}
+                      </p>
+                    )}
+                  </div>
+
+                  <div
+                    className="library-saved-clip-actions"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginTop: 'auto',
+                      paddingTop: 4,
+                    }}
+                  >
+                    {onAskBotSavedClip && (
+                      <button
+                        type="button"
+                        className="library-topbar-action"
+                        data-clip-ask-bot={clip.id}
+                        onClick={() => onAskBotSavedClip(clip)}
+                      >
+                        <Sparkles size={13} aria-hidden="true" />
+                        <span>{lt('Ask Bot', '问 Bot')}</span>
+                      </button>
+                    )}
+                    {onPushSavedClipToMission && (
+                      <button
+                        type="button"
+                        className="library-topbar-action"
+                        data-clip-push-mission={clip.id}
+                        onClick={() => onPushSavedClipToMission(clip)}
+                      >
+                        <NotebookText size={13} aria-hidden="true" />
+                        <span>{lt('Push to Mission', '推入 Mission')}</span>
+                      </button>
+                    )}
+                    {(onOpenSavedClip || clip.url) && (
+                      <button
+                        type="button"
+                        className="library-topbar-action"
+                        data-clip-open-original={clip.id}
+                        onClick={() => {
+                          if (onOpenSavedClip) {
+                            onOpenSavedClip(clip);
+                          } else if (clip.url) {
+                            window.open(clip.url, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                        <span>{lt('View Original', '查看原帖')}</span>
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (isRootCategory) {
     return (
@@ -196,16 +426,6 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                 </div>
               )}
             </div>
-            {currentFolderId === 'root' && (
-              <button
-                type="button"
-                className="library-topbar-action"
-                onClick={() => onOpenHostModal(null)}
-              >
-                <Icon name="server-environment" />
-                <span>{lt('Add Cloud Host', '添加云主机')}</span>
-              </button>
-            )}
           </div>
         </header>
 
@@ -510,6 +730,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               onSelectId={onSelectId}
               onOpenEntry={onOpenEntry}
               onAskBotEntry={onAskBotEntry}
+              onPushToMissionEntry={onPushToMissionEntry}
               onQuickLookEntry={onQuickLookEntry}
               onAddBookToStudy={onAddBookToStudy}
               onRenameEntry={onRenameEntry}

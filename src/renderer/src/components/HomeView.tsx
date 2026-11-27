@@ -1,10 +1,11 @@
 import { onPluginFlush } from '../plugins'
 import { useBeforeUnloadGuard } from './useBeforeUnloadGuard'
-import { translate as uiText, useI18n } from '../i18n'
+import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { retainEqual } from '../snapshot'
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ChannelView } from '../../../shared/channels'
 import type { ChatGroupView } from '../../../shared/chat-groups'
+import { hubEntityKey, hubEntitySummaryLabel, type HubEntityRef } from '../../../shared/hub-entity'
 import { employeeReady, type Session, type Store, type StoredSession } from '../../../shared/types'
 import type { PluginDescriptor } from '../../../shared/plugins'
 import { api } from '../api'
@@ -18,6 +19,9 @@ import { GlobalActivityPill } from './GlobalActivityPill'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { motionAllowed, playViewReveal } from '../chat/surfaceMotion'
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple'
+import { HUB_HISTORY_RECORD_EVENT } from '../navigation/hubActivityStore'
+import { openHubEntity } from '../navigation/hubRouter'
+import { clientModSymbol, clientPrimaryModifierKey, isClientMac, isImeComposing } from '../utils/clientPlatform'
 import { Icon } from './Icon'
 
 const EmployeeProfile = lazy(() => import('./EmployeeProfile').then((m) => ({ default: m.EmployeeProfile })))
@@ -41,6 +45,7 @@ type NavTarget =
   | { kind: 'library'; librarySection?: 'files' | 'hosts' }
   | { kind: 'messages'; employee?: string; chatId?: string; channelId?: string; sourceId?: string }
   | { kind: 'plan'; planViewId?: string }
+  | { kind: 'hub'; ref: HubEntityRef }
 
 const MAX_NAV_HISTORY = 30
 const MODAL_EXIT_MS = 135
@@ -65,12 +70,36 @@ function extractNavTarget(view: ViewState): NavTarget | null {
 }
 
 function navTargetKey(target: NavTarget): string {
+  if (target.kind === 'hub') return `hub:${hubEntityKey(target.ref)}`
   if (target.kind === 'library') return `library:${target.librarySection ?? 'files'}`
   if (target.kind === 'plan') return `plan:${target.planViewId ?? ''}`
   if (target.employee) return `messages:emp:${target.employee}`
   if (target.chatId) return `messages:grp:${target.chatId}`
   if (target.channelId) return `messages:chn:${target.channelId}:${target.sourceId ?? ''}`
   return 'messages:root'
+}
+
+function navTargetDomain(target: NavTarget): 'library' | 'messages' | 'plan' {
+  if (target.kind === 'hub') {
+    if (target.ref.kind === 'library' || target.ref.kind === 'reader') return 'library'
+    if (target.ref.kind === 'mission') return 'plan'
+    return 'messages'
+  }
+  return target.kind
+}
+
+function sameChatLocation(
+  msgTarget: Extract<NavTarget, { kind: 'messages' }>,
+  ref: HubEntityRef,
+): boolean {
+  if (ref.kind !== 'chat') return false
+  if (msgTarget.employee) return ref.conversation === `employee:${msgTarget.employee}`
+  if (msgTarget.chatId) return ref.conversation === `group:${msgTarget.chatId}`
+  if (msgTarget.channelId) {
+    if (ref.conversation !== `channel:${msgTarget.channelId}`) return false
+    return !msgTarget.sourceId || !ref.sourceId || msgTarget.sourceId === ref.sourceId
+  }
+  return !ref.conversation
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -87,7 +116,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 export const HomeView = memo(function HomeView({
   groupUnread = 0,
   store,
-  sessions = [],
+  sessions: _sessions,
   groups = [],
   channels = [],
   view,
@@ -110,6 +139,10 @@ export const HomeView = memo(function HomeView({
   onAssetResize: (width: number | undefined) => void
 }) {
   useI18n()
+  const channelUnread = useMemo(
+    () => channels.reduce((sum, ch) => sum + Math.max(0, Number(ch.unreadCount) || 0), 0),
+    [channels],
+  )
   const [spotlightOpen, setSpotlightOpen] = useState(false)
   const [spotlightClosing, setSpotlightClosing] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -124,10 +157,16 @@ export const HomeView = memo(function HomeView({
   activeModeRef.current = activeMode
   const prevActiveModeRef = useRef(activeMode)
   const viewRevealAnimRef = useRef<Animation | undefined>(undefined)
-  const navHistoryRef = useRef<{ entries: NavTarget[]; index: number; navigating: boolean }>({
+  const navHistoryRef = useRef<{
+    entries: NavTarget[]
+    index: number
+    navigating: boolean
+    navigatingUntil: number
+  }>({
     entries: [],
     index: -1,
     navigating: false,
+    navigatingUntil: 0,
   })
   const libraryNavRef = useRef({ canBack: false, canForward: false })
   const lastNavWasLibraryRef = useRef(false)
@@ -140,7 +179,7 @@ export const HomeView = memo(function HomeView({
     }
   }, [])
   const getNavSnapshot = useCallback(() => navSnapshotRef.current, [])
-  const modKey = api.platform === 'macos' ? '⌘' : 'Ctrl+'
+  const modKey = clientModSymbol()
 
   useEffect(
     () => () => {
@@ -277,23 +316,96 @@ export const HomeView = memo(function HomeView({
     syncNavState()
   }, [activeMode, syncNavState])
 
+  // Listen for fine-grained HubEntityRef location reports from Library (documents/pages) & Mission (pages/schedules).
+  useEffect(() => {
+    const onHubRecord = (event: Event) => {
+      const ref = (event as CustomEvent<HubEntityRef>).detail
+      if (!ref || typeof ref !== 'object') return
+      const target: NavTarget = { kind: 'hub', ref }
+      const key = navTargetKey(target)
+      const state = navHistoryRef.current
+      const inSettlingWindow = state.navigating || performance.now() < state.navigatingUntil
+      if (inSettlingWindow) {
+        const expected = state.entries[state.index]
+        if (expected && navTargetKey(expected) === key) {
+          state.navigating = false
+          syncNavState()
+          return
+        }
+        if (expected && navTargetDomain(expected) === navTargetDomain(target)) {
+          state.navigating = false
+          // Preserve fine-grained fields (e.g. blockId/quote) on an existing hub entry during Back/Forward replay;
+          // only upgrade if the replayed entry was a coarse view-level target.
+          if (expected.kind !== 'hub') {
+            state.entries[state.index] = target
+          }
+          syncNavState()
+          return
+        }
+      }
+      state.navigating = false
+      state.navigatingUntil = 0
+      const current = state.entries[state.index]
+      if (current && navTargetKey(current) === key) {
+        state.entries[state.index] = target
+        syncNavState()
+        return
+      }
+      lastNavWasLibraryRef.current = false
+      // Upgrade a coarse view-only entry at the top of the stack to its fine-grained entity ref
+      // when they belong to the same view domain, avoiding redundant double-back steps.
+      const sameCoarseDomain =
+        current &&
+        ((current.kind === 'library' && (ref.kind === 'library' || ref.kind === 'reader')) ||
+          (current.kind === 'plan' && ref.kind === 'mission') ||
+          (current.kind === 'messages' && sameChatLocation(current, ref)))
+      if (sameCoarseDomain) {
+        state.entries[state.index] = target
+        syncNavState()
+        return
+      }
+      const nextEntries = state.entries.slice(0, state.index + 1)
+      nextEntries.push(target)
+      if (nextEntries.length > MAX_NAV_HISTORY) {
+        nextEntries.splice(0, nextEntries.length - MAX_NAV_HISTORY)
+      }
+      state.entries = nextEntries
+      state.index = nextEntries.length - 1
+      syncNavState()
+    }
+    window.addEventListener(HUB_HISTORY_RECORD_EVENT, onHubRecord)
+    return () => window.removeEventListener(HUB_HISTORY_RECORD_EVENT, onHubRecord)
+  }, [syncNavState])
+
   // Record navigable Library / Message / Mission destinations for Arc/Linear back-forward fluency.
   useLayoutEffect(() => {
     const target = extractNavTarget(view)
     if (!target) return
     const key = navTargetKey(target)
     const state = navHistoryRef.current
-    if (state.navigating) {
+    const inSettlingWindow = state.navigating || performance.now() < state.navigatingUntil
+    if (inSettlingWindow) {
       const expected = state.entries[state.index]
       state.navigating = false
-      if (expected && navTargetKey(expected) === key) {
+      if (expected && (navTargetKey(expected) === key || navTargetDomain(expected) === navTargetDomain(target))) {
         syncNavState()
         return
       }
     }
+    state.navigatingUntil = 0
     const current = state.entries[state.index]
     if (current && navTargetKey(current) === key) {
       state.entries[state.index] = target
+      syncNavState()
+      return
+    }
+    // Don't clobber a fine-grained hub entry when view.revision ticks in the same view.
+    if (
+      current?.kind === 'hub' &&
+      ((target.kind === 'library' && (current.ref.kind === 'library' || current.ref.kind === 'reader')) ||
+        (target.kind === 'plan' && current.ref.kind === 'mission') ||
+        (target.kind === 'messages' && sameChatLocation(target, current.ref)))
+    ) {
       syncNavState()
       return
     }
@@ -319,6 +431,9 @@ export const HomeView = memo(function HomeView({
 
   const describeNavTarget = useCallback(
     (target: NavTarget): string => {
+      if (target.kind === 'hub') {
+        return hubEntitySummaryLabel(target.ref, interfaceLanguage() === 'zh-CN')
+      }
       if (target.kind === 'library') {
         return target.librarySection === 'hosts' ? uiText('Cloud Hosts') : uiText('Library')
       }
@@ -361,9 +476,12 @@ export const HomeView = memo(function HomeView({
       if (!target) return
       state.index = nextIndex
       state.navigating = true
+      state.navigatingUntil = performance.now() + 800
       syncNavState()
 
-      if (target.kind === 'library') {
+      if (target.kind === 'hub') {
+        void openHubEntity(target.ref, { mode: 'jump', recordHistory: false })
+      } else if (target.kind === 'library') {
         if (target.librarySection === 'hosts') {
           void act('view.open', { kind: 'library', librarySection: 'hosts' })
         } else {
@@ -425,7 +543,8 @@ export const HomeView = memo(function HomeView({
   // Whisper keycap hints on 420ms Meta/Control hold (disabled inside inputs or open modals).
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const primaryKey = api.platform === 'macos' ? 'Meta' : 'Control'
+    const primaryKey = clientPrimaryModifierKey()
+    const isMacClient = isClientMac()
     const cancel = () => {
       if (timer !== undefined) {
         clearTimeout(timer)
@@ -438,7 +557,7 @@ export const HomeView = memo(function HomeView({
         cancel()
         return
       }
-      if (event.repeat || event.altKey || event.shiftKey || (api.platform === 'macos' ? event.ctrlKey : event.metaKey)) {
+      if (event.repeat || event.altKey || event.shiftKey || (isMacClient ? event.ctrlKey : event.metaKey)) {
         cancel()
         return
       }
@@ -469,7 +588,7 @@ export const HomeView = memo(function HomeView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.defaultPrevented || isImeComposing(event)) return
       const mod = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
 
@@ -680,13 +799,13 @@ export const HomeView = memo(function HomeView({
           onShortcuts={handleOpenShortcuts}
           act={act}
         />
-        <TeamViews store={store} view={view} act={act} groupUnread={groupUnread} />
+        <TeamViews store={store} view={view} act={act} groupUnread={groupUnread} channelUnread={channelUnread} />
         <div
           className="company-header-right"
           onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.header-spotlight-trigger, .header-focus-exit')}
           onClickCapture={(e) => handleTelegramRippleClick(e, '.header-spotlight-trigger, .header-focus-exit')}
         >
-          <GlobalActivityPill store={store} sessions={sessions} view={view} act={act} />
+          <GlobalActivityPill store={store} view={view} act={act} />
           {focusMode && (
             <button
               type="button"
@@ -713,6 +832,7 @@ export const HomeView = memo(function HomeView({
             }}
           >
             <Icon name="search" />
+            <span className="header-spotlight-hint" aria-hidden="true">{uiText('Search…')}</span>
             <kbd>{modKey}K</kbd>
           </button>
         </div>
@@ -724,7 +844,6 @@ export const HomeView = memo(function HomeView({
             closing={spotlightClosing}
             onClose={handleCloseSpotlight}
             store={store}
-            sessions={sessions}
             groups={groups}
             channels={channels}
             view={view}
@@ -897,4 +1016,15 @@ export const HomeView = memo(function HomeView({
       )}
     </div>
   )
-})
+}, (prev, next) => (
+  prev.groupUnread === next.groupUnread &&
+  prev.store === next.store &&
+  prev.groups === next.groups &&
+  prev.channels === next.channels &&
+  prev.view === next.view &&
+  prev.act === next.act &&
+  prev.assetWidth === next.assetWidth &&
+  prev.onAssetResize === next.onAssetResize &&
+  prev.children === next.children &&
+  prev.underHeader === next.underHeader
+))

@@ -1,13 +1,15 @@
 import { useContext, useState } from 'react';
 import { createReactBlockSpec } from '@blocknote/react';
 import { defaultProps } from '@blocknote/core';
-import { ChevronRight, Globe, Link, Pencil } from 'lucide-react';
+import { ArrowUpRight, BookOpen, ChevronRight, FileText, Globe, Link, MessageSquare, Pencil } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { ancestors } from '../../../../shared/mission-notebook/model';
-import { pageReference } from '../../../../shared/mission-notebook/core/links';
+import { isSupportedBookmarkUrl, pageReference } from '../../../../shared/mission-notebook/core/links';
+import { hubEntityDomain, hubEntitySummaryLabel, parseHubEntityUri } from '../../../../shared/hub-entity';
+import { openHubEntity, primeHubEntityPreview } from '../../navigation/hubRouter';
 import { PageIcon, Popover } from '../ui';
 import { EditorPageContext } from './SyncedBlock';
-import { mt, useI18n } from '../i18nCatalog';
+import { isZh, mt, useI18n } from '../i18nCatalog';
 
 export const Breadcrumb = createReactBlockSpec(
   { type: 'breadcrumb', propSchema: { ...defaultProps }, content: 'none' },
@@ -36,6 +38,7 @@ export const Breadcrumb = createReactBlockSpec(
     toExternalHTML: () => <p>{mt('Page path', '页面路径')}</p>,
   },
 );
+
 export const Bookmark = createReactBlockSpec(
   {
     type: 'bookmark',
@@ -54,7 +57,13 @@ export const Bookmark = createReactBlockSpec(
       const [popup, setPopup] = useState<{ x: number; y: number } | null>(null);
       const [draft, setDraft] = useState(block.props);
       const [error, setError] = useState('');
-      const { navigate } = useWorkspace();
+      const { pageId: hostPageId } = useContext(EditorPageContext);
+      const { workspace, navigate } = useWorkspace();
+      const hostPage = workspace?.pages.find((p) => p.id === hostPageId);
+      const parsedHubRef = block.props.url ? parseHubEntityUri(block.props.url) : null;
+      const hubDomain = parsedHubRef ? hubEntityDomain(parsedHubRef) : null;
+      const zh = isZh();
+
       const edit = (element: HTMLElement) => {
         const rect = element.getBoundingClientRect();
         setDraft(block.props);
@@ -62,40 +71,102 @@ export const Bookmark = createReactBlockSpec(
         setPopup({ x: rect.left, y: rect.bottom + 4 });
       };
       const save = () => {
-        if (draft.url && !/^(https?:\/\/|mission:\/\/page\/|mininotion:\/\/page\/)/i.test(draft.url)) {
-          setError(mt('Enter an http, https, mission, or local page link', '请输入 http、https、mission 或本地页面链接'));
+        if (draft.url && !isSupportedBookmarkUrl(draft.url)) {
+          setError(mt('Enter an http, https, aexus://, or local page link', '请输入 http、https、aexus:// 或本地页面链接'));
           return;
         }
         editor.updateBlock(block, {
-          props: { url: draft.url, title: draft.title, description: draft.description },
+          props: { url: draft.url.trim(), title: draft.title, description: draft.description },
         });
         setPopup(null);
       };
+
+      const DomainIcon =
+        hubDomain === 'bots'
+          ? MessageSquare
+          : hubDomain === 'library'
+            ? BookOpen
+            : hubDomain === 'mission'
+              ? FileText
+              : Globe;
+
+      const resolvedTitle =
+        block.props.title ||
+        (parsedHubRef ? hubEntitySummaryLabel(parsedHubRef, zh) : '') ||
+        block.props.url ||
+        mt('Add a web or Hub provenance bookmark', '添加网页或跨视图溯源书签');
+
+      const resolvedUrlBadge = parsedHubRef
+        ? hubDomain === 'bots'
+          ? mt('Bots Provenance · Click to Peek, ⌘+Click to Jump', 'Bots 溯源 · 单击速览，⌘+单击直达原帖')
+          : hubDomain === 'library'
+            ? mt('Library Provenance · Click to Peek, ⌘+Click to Jump', 'Library 溯源 · 单击速览，⌘+单击定位原文')
+            : mt('Mission Page Link', 'Mission 议题引用')
+        : block.props.url || mt('Save a link, title, and description', '保存链接、标题和说明');
+
       return (
-        <div onMouseDownCapture={event => event.stopPropagation()} className="bookmark-block" contentEditable={false}>
+        <div
+          onMouseDownCapture={event => event.stopPropagation()}
+          className="bookmark-block"
+          data-source-view={hubDomain || undefined}
+          data-aexus-uri={parsedHubRef ? block.props.url : undefined}
+          contentEditable={false}
+        >
           <button
             className="bookmark-card"
+            onMouseEnter={() => {
+              if (parsedHubRef && (block.props.title || block.props.description)) {
+                primeHubEntityPreview(parsedHubRef, {
+                  title: resolvedTitle,
+                  excerpt: block.props.description || undefined,
+                });
+              }
+            }}
             onClick={(event) => {
               if (!block.props.url) {
                 if (editor.isEditable) edit(event.currentTarget);
                 return;
               }
-              if (/^(mission|mininotion):\/\/page\//i.test(block.props.url)) {
+              const wantJump = event.metaKey || event.ctrlKey;
+              if (/^(?:mission|mininotion):\/\/page\//i.test(block.props.url)) {
                 const reference = pageReference(block.props.url);
-                navigate(reference.pageId, reference.blockId);
-              } else if (window.native) void window.native.openExternal(block.props.url);
+                navigate(reference.pageId, reference.blockId, wantJump ? 'new' : undefined);
+                return;
+              }
+              if (parsedHubRef) {
+                if (parsedHubRef.kind === 'mission' && parsedHubRef.pageId) {
+                  navigate(parsedHubRef.pageId, parsedHubRef.blockId, wantJump ? 'new' : undefined);
+                  return;
+                }
+                const originLabel = hostPage?.title?.trim() || mt('Mission', 'Mission 议题');
+                void openHubEntity(parsedHubRef, {
+                  mode: wantJump ? 'jump' : 'peek',
+                  origin: {
+                    label: originLabel,
+                    onReturn: () => {
+                      void openHubEntity({
+                        kind: 'mission',
+                        pageId: hostPageId || undefined,
+                        title: originLabel,
+                      });
+                    },
+                  },
+                });
+                return;
+              }
+              if (window.native) void window.native.openExternal(block.props.url);
               else window.open(block.props.url, '_blank', 'noopener,noreferrer');
             }}
           >
             <span className="bookmark-copy">
-              <strong>{block.props.title || block.props.url || mt('Add a web bookmark', '添加网页书签')}</strong>
+              <strong>{resolvedTitle}</strong>
               {block.props.description && <small>{block.props.description}</small>}
               <span className="bookmark-url">
-                <Globe size={13} />
-                {block.props.url || mt('Save a link, title, and description', '保存链接、标题和说明')}
+                <DomainIcon size={13} />
+                {resolvedUrlBadge}
               </span>
             </span>
-            <Link size={24} />
+            {parsedHubRef ? <ArrowUpRight size={20} /> : <Link size={24} />}
           </button>
           {editor.isEditable && (
             <button
@@ -115,13 +186,13 @@ export const Bookmark = createReactBlockSpec(
               className="bookmark-popover"
               onClose={() => setPopup(null)}
             >
-              <div className="picker-heading">{mt('Web bookmark', '网页书签')}</div>
+              <div className="picker-heading">{mt('Bookmark & Provenance Link', '网页或跨视图溯源书签')}</div>
               <label>
                 {mt('Link', '链接')}
                 <input
                   autoFocus
                   aria-label={mt('Bookmark link', '书签链接')}
-                  placeholder="https://…"
+                  placeholder="https://… or aexus://…"
                   value={draft.url}
                   onChange={(event) => setDraft({ ...draft, url: event.target.value })}
                 />

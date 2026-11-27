@@ -7,6 +7,7 @@ import {
   Database as DatabaseIcon,
   FilePlus2,
   FileText,
+  MessageSquare,
   Pause,
   Plus,
   Repeat,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { Mission } from '../../../../shared/missions';
 import type { ScheduledJob } from '../../../../shared/scheduler';
+import { openBotsConversation } from '../components/MissionBotBridge';
 import { useWorkspace } from '../store';
 import { Modal } from '../ui';
 import {
@@ -94,16 +96,20 @@ export function AgentTasksHubModal({
   }, [loadAll]);
 
   useEffect(() => {
+    let timer: number | undefined;
     const off = window.native?.onHostEvent?.((event) => {
-      if (
-        ['schedule:changed', 'schedule:run', 'mission:changed', 'store:changed'].includes(
-          event.channel,
-        )
-      ) {
-        void loadAll();
+      if (['schedule:changed', 'schedule:run', 'mission:changed'].includes(event.channel)) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void loadAll();
+        }, 240);
       }
     });
-    return () => off?.();
+    return () => {
+      off?.();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [loadAll]);
 
   const backedRefs = useMemo(() => {
@@ -406,6 +412,23 @@ export function AgentTasksHubModal({
                     </div>
                   </div>
                   <div className="planner-hub-row-actions">
+                    {(mission.employeeIds[0] || mission.secretaryId) && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        data-hub-open-bot="true"
+                        onClick={() => {
+                          onClose();
+                          void openBotsConversation(
+                            { employeeId: mission.employeeIds[0] || mission.secretaryId },
+                            { pageId: linked?.id || initialPageId, pageTitle: linked?.title || mission.name },
+                          );
+                        }}
+                      >
+                        <MessageSquare size={12} />
+                        <span>{mt('Chat', '去对话')}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="secondary-button"
@@ -476,6 +499,23 @@ export function AgentTasksHubModal({
                   </div>
                 </div>
                 <div className="planner-hub-row-actions">
+                  {job.action.employeeId && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      data-hub-open-bot="true"
+                      onClick={() => {
+                        onClose();
+                        void openBotsConversation(
+                          { employeeId: job.action.employeeId },
+                          { pageId: linked?.id || initialPageId, pageTitle: linked?.title || job.name },
+                        );
+                      }}
+                    >
+                      <MessageSquare size={12} />
+                      <span>{mt('Chat', '去对话')}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="secondary-button"

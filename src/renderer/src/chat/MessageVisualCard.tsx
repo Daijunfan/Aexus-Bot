@@ -1,11 +1,18 @@
-import { useState } from 'react'
+import '../styles/hub-bridge.css'
+import { useMemo, useRef, useState } from 'react'
 import { formatBytes as formatCardBytes } from '../../../shared/format/bytes'
+import type { HubEntityRef } from '../../../shared/hub-entity'
 import type { MessageVisualCard as VisualCardData, VisualCardBlock, VisualCardJumpTarget } from '../../../shared/visual-cards'
 import { api } from '../api'
 import { Icon } from '../components/Icon'
 import { useMessenger } from '../components/useMessenger'
-import { translate as uiText, useI18n } from '../i18n'
+import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
+import { recordHubHistoryLocation } from '../navigation/hubActivityStore'
+import { openHubEntity, prefetchHubEntityPreview } from '../navigation/hubRouter'
+import { emitAmbientFeedback } from './ambientFeedback'
 import { MessageImage } from './MessageImage'
+import { pushEntityToMission } from './saveToMission'
+import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
 
 export const READER_TARGET_JUMP_KEY = 'aexus.readerTargetJump'
 export const READER_TARGET_JUMP_EVENT = 'aexus:jump-reader-document'
@@ -13,7 +20,111 @@ export const MISSION_TARGET_JUMP_KEY = 'aexus.missionTargetPageId'
 export const MISSION_TARGET_BLOCK_KEY = 'aexus.missionTargetBlockId'
 export const MISSION_TARGET_JUMP_EVENT = 'aexus:jump-mission-page'
 
-async function performCardJump(jump: VisualCardJumpTarget, messenger: ReturnType<typeof useMessenger>) {
+function jumpTargetToHubRef(jump: VisualCardJumpTarget | undefined, fallbackTitle?: string): HubEntityRef | null {
+  if (!jump) return null
+  switch (jump.kind) {
+    case 'channel-post':
+      return {
+        kind: 'chat',
+        conversation: `channel:${jump.channelId}`,
+        channelId: jump.channelId,
+        ...(jump.postId ? { messageId: jump.postId } : {}),
+        title: jump.label || fallbackTitle,
+      }
+    case 'notebook-page':
+      return {
+        kind: 'mission',
+        pageId: jump.pageId,
+        ...(jump.blockId ? { blockId: jump.blockId } : {}),
+        title: jump.label || fallbackTitle,
+      }
+    case 'reader-document':
+      return {
+        kind: 'reader',
+        ...(jump.documentId ? { documentId: jump.documentId } : {}),
+        ...(jump.studySetId ? { studySetId: jump.studySetId } : {}),
+        ...(jump.page ? { page: jump.page } : {}),
+        title: jump.label || fallbackTitle,
+      }
+    case 'employee-chat':
+      return {
+        kind: 'chat',
+        conversation: `employee:${jump.employeeId}`,
+        title: jump.label || fallbackTitle,
+      }
+    case 'group-chat':
+      return {
+        kind: 'chat',
+        conversation: `group:${jump.groupId}`,
+        title: jump.label || fallbackTitle,
+      }
+    case 'library-section':
+      return {
+        kind: 'library',
+        section: jump.section === 'reader' ? 'reader' : jump.section === 'hosts' ? 'hosts' : 'files',
+        title: jump.label || fallbackTitle,
+      }
+    default:
+      return null
+  }
+}
+
+function isPeekableJump(jump: VisualCardJumpTarget | undefined): boolean {
+  if (!jump) return false
+  if (jump.kind === 'channel-post') return Boolean(jump.postId)
+  return jump.kind === 'notebook-page' || jump.kind === 'reader-document'
+}
+
+function summarizeCardDigest(card: VisualCardData): string {
+  const parts: string[] = []
+  if (card.summary?.trim()) parts.push(card.summary.trim())
+  if (card.metrics?.length) {
+    parts.push(
+      card.metrics
+        .slice(0, 6)
+        .map((m) => `${m.label}: ${m.value}${m.hint ? ` (${m.hint})` : ''}`)
+        .join(' · '),
+    )
+  }
+  for (const block of (card.blocks ?? []).slice(0, 8)) {
+    if (block.kind === 'heading' || block.kind === 'paragraph' || block.kind === 'callout' || block.kind === 'quote') {
+      if (block.text.trim()) parts.push(block.text.trim())
+    } else if (block.kind === 'checklist') {
+      const items = block.items
+        .slice(0, 6)
+        .map((it) => `${it.checked ? '[x]' : '[ ]'} ${it.text}`)
+        .join('\n')
+      if (items) parts.push(items)
+    }
+  }
+  return parts.join('\n\n').trim()
+}
+
+async function performCardJump(
+  jump: VisualCardJumpTarget,
+  messenger: ReturnType<typeof useMessenger>,
+  originRef?: HubEntityRef | null,
+) {
+  const targetRef = jumpTargetToHubRef(jump)
+  const recordAfterOpen = () => {
+    if (targetRef) recordHubHistoryLocation(targetRef)
+  }
+  const isZh = interfaceLanguage() === 'zh-CN'
+  const emitReturnToast = () => {
+    if (!originRef || originRef.kind !== 'chat') return
+    emitAmbientFeedback({
+      icon: 'arrow-left',
+      tone: 'info',
+      dedupeKey: 'hub-origin-return',
+      label: jump.label || (isZh ? '已打开关联视图' : 'Opened linked view'),
+      durationMs: 6500,
+      action: {
+        label: isZh ? '← 返回对话' : '← Back to Chat',
+        onClick: () => void openHubEntity(originRef, { mode: 'jump' }),
+      },
+    })
+  }
+
   switch (jump.kind) {
     case 'channel-post':
       if (messenger) {
@@ -21,6 +132,7 @@ async function performCardJump(jump: VisualCardJumpTarget, messenger: ReturnType
       } else {
         await api.call('view.open', { kind: 'messages', channelId: jump.channelId })
       }
+      recordAfterOpen()
       return
     case 'notebook-page': {
       const detail = { pageId: jump.pageId, ...(jump.blockId ? { blockId: jump.blockId } : {}) }
@@ -31,6 +143,8 @@ async function performCardJump(jump: VisualCardJumpTarget, messenger: ReturnType
       } catch {}
       await api.call('view.open', { kind: 'plan' })
       window.dispatchEvent(new CustomEvent(MISSION_TARGET_JUMP_EVENT, { detail }))
+      recordAfterOpen()
+      emitReturnToast()
       return
     }
     case 'external-notion':
@@ -47,16 +161,22 @@ async function performCardJump(jump: VisualCardJumpTarget, messenger: ReturnType
         ...(jump.documentId ? { readerDocumentId: jump.documentId } : {}),
       })
       window.dispatchEvent(new CustomEvent(READER_TARGET_JUMP_EVENT, { detail }))
+      recordAfterOpen()
+      emitReturnToast()
       return
     }
     case 'employee-chat':
       await api.call('view.open', { kind: jump.workbench ? 'conversation' : 'messages', employee: jump.employeeId })
+      recordAfterOpen()
       return
     case 'group-chat':
       await api.call('view.open', { kind: 'messages', chatId: jump.groupId })
+      recordAfterOpen()
       return
     case 'library-section':
       await api.call('view.open', { kind: 'library', librarySection: jump.section })
+      recordAfterOpen()
+      emitReturnToast()
       return
   }
 }
@@ -194,16 +314,35 @@ function VisualCardItem({
   messageId?: string
 }) {
   useI18n()
+  const isZh = interfaceLanguage() === 'zh-CN'
   const messenger = useMessenger()
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [flowBusy, setFlowBusy] = useState<'study' | 'mission' | null>(null)
+  const [flowDone, setFlowDone] = useState<{ study?: boolean; mission?: boolean }>({})
   const [error, setError] = useState('')
   const [localApproval, setLocalApproval] = useState(card.approval)
+  const hoverPeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const approval = card.approval?.status && card.approval.status !== 'pending' ? card.approval : localApproval ?? card.approval
   const blocks = card.blocks ?? []
   const collapsible = blocks.length > 3
   const visibleBlocks = collapsible && !expanded ? blocks.slice(0, 3) : blocks
+
+  const originRef = useMemo<HubEntityRef | null>(() => {
+    const conv = group ? `group:${group}` : employee ? `employee:${employee}` : ''
+    if (!conv) return null
+    return {
+      kind: 'chat',
+      conversation: conv,
+      ...(messageId ? { messageId } : {}),
+      title: card.title,
+    }
+  }, [employee, group, messageId, card.title])
+
+  const peekRef = useMemo(() => (isPeekableJump(card.jump) ? jumpTargetToHubRef(card.jump, card.title) : null), [card.jump, card.title])
+  const digestText = useMemo(() => (!approval && card.kind !== 'storage-approval' ? summarizeCardDigest(card) : ''), [approval, card])
+  const canFlowToHub = Boolean(digestText && !approval && card.kind !== 'storage-approval')
 
   const handleApproval = async (decision: 'approve' | 'deny', executeNow = false) => {
     if (!approval || busy) return
@@ -229,6 +368,67 @@ function VisualCardItem({
       setBusy(false)
     }
   }
+
+  const handleQuickPeek = () => {
+    if (!peekRef) return
+    if (hoverPeekTimerRef.current) {
+      clearTimeout(hoverPeekTimerRef.current)
+      hoverPeekTimerRef.current = null
+    }
+    void openHubEntity(peekRef, {
+      mode: 'peek',
+      ...(originRef
+        ? {
+            origin: {
+              label: isZh ? 'Bot 对话' : 'Bot Chat',
+              onReturn: () => void openHubEntity(originRef, { mode: 'jump' }),
+            },
+          }
+        : {}),
+    })
+  }
+
+  const handlePinCardToStudy = async () => {
+    if (!digestText || flowBusy || flowDone.study) return
+    setFlowBusy('study')
+    try {
+      const conv = group ? `group:${group}` : employee ? `employee:${employee}` : undefined
+      await saveSnippetToStudyMindMap({
+        text: digestText,
+        title: card.title,
+        sourceTitle: card.subtitle || card.title,
+        authorName: employee || 'Bot',
+        conversation: conv,
+        messageId,
+        tags: card.tags,
+      })
+      setFlowDone((prev) => ({ ...prev, study: true }))
+    } catch {
+      /* toast handled */
+    } finally {
+      setFlowBusy(null)
+    }
+  }
+
+  const handlePinCardToMission = async () => {
+    if (!digestText || flowBusy || flowDone.mission) return
+    setFlowBusy('mission')
+    try {
+      const source = originRef ?? jumpTargetToHubRef(card.jump, card.title) ?? { kind: 'chat', conversation: 'employee:bot', title: card.title }
+      await pushEntityToMission({
+        title: card.title,
+        snippet: digestText,
+        sourceRef: source,
+      })
+      setFlowDone((prev) => ({ ...prev, mission: true }))
+    } catch {
+      /* toast handled */
+    } finally {
+      setFlowBusy(null)
+    }
+  }
+
+  const showFooter = Boolean(card.jump || card.secondaryJump || card.tags?.length || canFlowToHub)
 
   return (
     <section
@@ -288,7 +488,7 @@ function VisualCardItem({
                   <button
                     type="button"
                     className="vc-snapshot-jump"
-                    onClick={() => void performCardJump(img.jump!, messenger)}
+                    onClick={() => void performCardJump(img.jump!, messenger, originRef)}
                   >
                     <Icon name="link-external" />
                     <span>{img.jump.label || uiText('Open source')}</span>
@@ -376,7 +576,7 @@ function VisualCardItem({
           </div>
         )}
 
-        {(card.jump || card.secondaryJump || card.tags?.length) && (
+        {showFooter && (
           <footer className="vc-footer">
             {!!card.tags?.length && (
               <div className="vc-tags">
@@ -388,11 +588,68 @@ function VisualCardItem({
               </div>
             )}
             <div className="vc-footer-actions">
+              {canFlowToHub && (
+                <div className="vc-hub-flow-group">
+                  {card.jump?.kind !== 'reader-document' && (
+                    <button
+                      type="button"
+                      className="hub-flow-btn"
+                      data-vc-flow="mindmap"
+                      data-done={flowDone.study ? 'true' : undefined}
+                      disabled={flowBusy !== null || Boolean(flowDone.study)}
+                      title={isZh ? '摘录卡片摘要至 Library 精读脑图' : 'Pin card digest to Study MindMap'}
+                      onClick={() => void handlePinCardToStudy()}
+                    >
+                      <Icon name={flowDone.study ? 'check' : flowBusy === 'study' ? 'loading' : 'git-merge'} />
+                      <span>{flowDone.study ? (isZh ? '已入精读' : 'In Study') : isZh ? '入精读' : 'To Study'}</span>
+                    </button>
+                  )}
+                  {card.jump?.kind !== 'notebook-page' && (
+                    <button
+                      type="button"
+                      className="hub-flow-btn"
+                      data-vc-flow="mission"
+                      data-done={flowDone.mission ? 'true' : undefined}
+                      disabled={flowBusy !== null || Boolean(flowDone.mission)}
+                      title={isZh ? '推入 Mission 今日情报手记' : 'Push card digest to Mission Today'}
+                      onClick={() => void handlePinCardToMission()}
+                    >
+                      <Icon name={flowDone.mission ? 'check' : flowBusy === 'mission' ? 'loading' : 'notebook'} />
+                      <span>{flowDone.mission ? (isZh ? '已推议题' : 'In Mission') : isZh ? '推议题' : 'To Mission'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {peekRef && (
+                <button
+                  type="button"
+                  className="vc-peek-btn"
+                  data-vc-peek="true"
+                  title={isZh ? '原位速览上下文（不离开当前会话）' : 'Quick Peek in drawer without leaving chat'}
+                  onPointerEnter={() => {
+                    if (hoverPeekTimerRef.current) clearTimeout(hoverPeekTimerRef.current)
+                    hoverPeekTimerRef.current = setTimeout(() => {
+                      hoverPeekTimerRef.current = null
+                      prefetchHubEntityPreview(peekRef)
+                    }, 120)
+                  }}
+                  onPointerLeave={() => {
+                    if (hoverPeekTimerRef.current) {
+                      clearTimeout(hoverPeekTimerRef.current)
+                      hoverPeekTimerRef.current = null
+                    }
+                  }}
+                  onClick={handleQuickPeek}
+                >
+                  <Icon name="open-preview" />
+                  <span>{isZh ? '速览' : 'Peek'}</span>
+                </button>
+              )}
               {card.secondaryJump && (
                 <button
                   type="button"
                   className="vc-jump-btn secondary"
-                  onClick={() => void performCardJump(card.secondaryJump!, messenger)}
+                  onClick={() => void performCardJump(card.secondaryJump!, messenger, originRef)}
                 >
                   <span>{card.secondaryJump.label || uiText('Open related view')}</span>
                 </button>
@@ -401,7 +658,7 @@ function VisualCardItem({
                 <button
                   type="button"
                   className="vc-jump-btn primary"
-                  onClick={() => void performCardJump(card.jump!, messenger)}
+                  onClick={() => void performCardJump(card.jump!, messenger, originRef)}
                 >
                   <span>{card.jump.label || uiText('Open source')}</span>
                   <Icon name="arrow-right" />

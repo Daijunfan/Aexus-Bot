@@ -42,7 +42,7 @@ async function getEditor() {
             inlineContentSpecs: { ...defaultInlineContentSpecs, customEmoji: CustomEmojiSpec as any },
           }),
         ),
-        links: { isValidLink: (href) => /^(https?:|mailto:|asset:|mission:|mininotion:|file:|#)/i.test(href) },
+        links: { isValidLink: (href) => /^(https?:|mailto:|asset:|aexus:|mission:|mininotion:|file:|#)/i.test(href) },
       });
     })();
   }

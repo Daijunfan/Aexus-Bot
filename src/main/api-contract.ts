@@ -8,6 +8,7 @@ const ajv=new Ajv2020({strict:false,allErrors:true,validateFormats:false}),valid
 const alternatives:Record<string,string[]>={
  'employee.list':['session.status','card.profile'],'card.list':['session.status','card.profile'],
  'company.employees':['session.status'],
+ 'team.list':['chat.list','session.status'],
  'employee.create':['card.create'],
  conversation:['conversation.entry','conversation.workspaces'],describe:['api.describe'],document:['api.docs']
 }
@@ -49,7 +50,7 @@ export function apiFailure(cause:unknown,command:string){
  else if(/already used with different content/i.test(message))recovery={command:command.startsWith('direct.')?'direct.send-status':'api.describe',guidance:'Inspect the original request before sending again. Reuse an ID only with identical arguments; a changed request needs a new ID.'}
  else if(/future occurrence|window.*end|max.*occurrence/i.test(message))recovery={command:'schedule.get',guidance:'Read the saved rule, until, window and occurrence count. Preview an explicitly revised future rule before resuming.'}
  else if(/unknown.*(?:host|CloudHost)/i.test(message))recovery={command:'host.list',guidance:'Use the registered host ID returned by host.list, not a hostname or a retired ID.'}
- else if(/workspace|outside.*(?:path|root)/i.test(message))recovery={command:'workspace.catalog',guidance:'Use your authorized execution workspace. Download or stage attachments there before publishing; Core paths are not automatically paths on a remote execution host.'}
+ else if(/workspace|outside.*(?:path|root)|超出工作目录/i.test(message))recovery={command:'workspace.catalog',guidance:'Use your authorized execution workspace. Download or stage attachments there before publishing; Core paths are not automatically paths on a remote execution host.'}
  else if(/storage server|channel storage|storage connection/i.test(message))recovery={command:'channel.subscription-status',guidance:'Check channel.settings and collector connectivity. This is a storage transport failure, not a schema or reading permission failure. Do not loop identical requests or create a local news cache.'}
  return apiError(code,command,message,{recovery})
 }

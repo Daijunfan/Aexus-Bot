@@ -17,7 +17,7 @@ import {conversationKey} from '../../../shared/messenger'
 import {MessageActions} from './MessageActions'
 import {MessageReceipt} from './MessageReceipt'
 import {MessageBubbleTail} from './MessageBubbleTail'
-import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react'
+import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,type RefObject} from 'react'
 import {RichMessageText} from './RichMessageText'
 import {useMessageRowState} from './MessageViewport'
 import {Icon} from '../components/Icon'
@@ -25,6 +25,7 @@ import {EngineData,RawData} from '../components/EngineData'
 import type { Block, Item } from '../../../shared/types'
 import { format, summarize, truncate } from '../../../shared/transcript'
 import { emitAmbientFeedback } from './ambientFeedback'
+import { saveChatSnippetToMission } from './saveToMission'
 import {
   CHAT_TARGET_JUMP_EVENT,
   CHAT_TARGET_JUMP_KEY,
@@ -242,27 +243,34 @@ export const Turn=memo(function Turn({ item,worker,replyId,messageEmployee,messa
           if (onSaveToMindMap) {
             onSaveToMindMap(content, userAuthorLabel, item.id)
           } else {
-            void saveSnippetToStudyMindMap({
+            return saveSnippetToStudyMindMap({
               text: content,
               sourceTitle: messageAuthor ?? uiText('Conversation'),
               authorName: userAuthorLabel,
               conversation,
               messageId: item.id,
-            }).catch((cause) => {
-              emitAmbientFeedback({
-                source: 'error',
-                dedupeKey: 'mindmap-save-error',
-                tone: 'error',
-                icon: 'warning',
-                label: cause instanceof Error ? cause.message : String(cause),
-              })
             })
           }
         }
       : undefined
+    const pushUserToMission = messageEmployee
+      ? (excerpt?: string) => {
+          const content = excerpt?.trim() || item.text
+          if (onSaveToMission) {
+            return onSaveToMission(content, userAuthorLabel, item.id)
+          }
+          return saveChatSnippetToMission({
+            sourceTitle: messageAuthor ?? uiText('Conversation'),
+            authorName: userAuthorLabel,
+            text: content,
+            conversation,
+            messageId: item.id,
+          })
+        }
+      : undefined
     return (
       <div className="turn user" data-message-layout={messageEmployee?messageLayout(item.text):undefined} data-source-view={item.sourceView} title={item.sourceView?uiText('Sent from {0} view',[uiText(SOURCE_VIEW_LABELS[item.sourceView])]):undefined} data-emoji-count={messageEmployee&&!item.reply&&!item.images?.length&&!item.files?.length&&!item.visualCards?.length?emojiCount(item.text):undefined} data-bubble-group={bubbleGroup} data-selecting={selecting||undefined} data-selected={selected||undefined} onClickCapture={select} data-chat-item={item.id}>
-        <div className="bubble">{messageEmployee&&<MessageBubbleTail/>}{messageEmployee&&!requestAuthor&&<div className="message-row-heading">{uiText('You')}</div>}{!messageEmployee&&item.context&&<NativeMessageContext context={item.context} text={item.text}/>}<MessageCheckbox conversation={conversation} id={item.id}/>{requestAuthor&&<span className="message-request-author">{uiText('From {0}',[requestAuthor])}</span>}{item.reply&&<ReplyPreview reply={item.reply} author={replyAuthor??uiText('Original message')} onNavigate={()=>conversationEmployee&&actions?.navigate?.({conversation:item.reply!.conversation??conversationKey('employee',conversationEmployee),id:item.reply!.id,quote:item.reply!.quote},{conversation:conversationKey('employee',conversationEmployee),id:item.id})}/>}{messageEmployee?<MessageRichBody employee={messageEmployee} text={item.text} paths={looseImages} messageId={item.id}/>:<NativeInputBody text={item.text} context={item.context}/>}{messageEmployee&&item.visualCards?.length?<MessageVisualCards cards={item.visualCards} employee={messageEmployee} messageId={item.id}/>:null}{worker?<MessageImages worker={worker} paths={item.images??[]} messageId={item.id} caption={item.text}/>:messageEmployee?null:item.images?.map(path=><div className="message-image-label" key={path}>🖼 {path}</div>)}{worker&&item.files?.map(file=><MessageFile key={file.path} conversation={'worker:'+worker} messageId={item.id} file={file}/>)}{conversationEmployee&&item.files?.map(file=><MessageFile messageId={item.id} key={file.path} conversation={conversationKey('employee',conversationEmployee)} file={file}/>)}{messageEmployee&&item.delivery&&['preparing','queued','failed','interrupted'].includes(item.delivery.state)&&<small className="direct-delivery" data-state={item.delivery.state} role={['failed','interrupted'].includes(item.delivery.state)?'alert':undefined}>{uiText(item.delivery.state==='preparing'?'Sending…':item.delivery.state==='queued'?'Queued':item.delivery.state==='failed'?'Send failed':'Interrupted')}{item.delivery.error&&<span>{item.delivery.error}</span>}</small>}{messageEmployee&&item.outbound?<span className="message-time message-time-with-receipt">{clock&&<time dateTime={clock.dateTime} title={clock.title}>{clock.label}</time>}<MessageReceipt outbound={item.outbound}/></span>:time}{messageEmployee&&<MessageActions conversation={conversation} id={item.id} images={(item.images?.length??0)+(item.files?.length??0)} text={item.text} onReply={onReply?handleReply:undefined} onTrackMission={onTrackMission&&item.text.trim()&&!item.text.startsWith('/')?()=>onTrackMission(item):undefined} onSaveToMindMap={pinUserToMindMap} onSaveToMission={onSaveToMission?excerpt=>onSaveToMission(excerpt?.trim()||item.text,userAuthorLabel,item.id):undefined}/>}</div>
+        <div className="bubble">{messageEmployee&&<MessageBubbleTail/>}{messageEmployee&&!requestAuthor&&<div className="message-row-heading">{uiText('You')}</div>}{!messageEmployee&&item.context&&<NativeMessageContext context={item.context} text={item.text}/>}<MessageCheckbox conversation={conversation} id={item.id}/>{requestAuthor&&<span className="message-request-author">{uiText('From {0}',[requestAuthor])}</span>}{item.reply&&<ReplyPreview reply={item.reply} author={replyAuthor??uiText('Original message')} onNavigate={()=>conversationEmployee&&actions?.navigate?.({conversation:item.reply!.conversation??conversationKey('employee',conversationEmployee),id:item.reply!.id,quote:item.reply!.quote},{conversation:conversationKey('employee',conversationEmployee),id:item.id})}/>}{messageEmployee?<MessageRichBody employee={messageEmployee} text={item.text} paths={looseImages} messageId={item.id}/>:<NativeInputBody text={item.text} context={item.context}/>}{messageEmployee&&item.visualCards?.length?<MessageVisualCards cards={item.visualCards} employee={messageEmployee} messageId={item.id}/>:null}{worker?<MessageImages worker={worker} paths={item.images??[]} messageId={item.id} caption={item.text}/>:messageEmployee?null:item.images?.map(path=><div className="message-image-label" key={path}>🖼 {path}</div>)}{worker&&item.files?.map(file=><MessageFile key={file.path} conversation={'worker:'+worker} messageId={item.id} file={file}/>)}{conversationEmployee&&item.files?.map(file=><MessageFile messageId={item.id} key={file.path} conversation={conversationKey('employee',conversationEmployee)} file={file}/>)}{messageEmployee&&item.delivery&&['preparing','queued','failed','interrupted'].includes(item.delivery.state)&&<small className="direct-delivery" data-state={item.delivery.state} role={['failed','interrupted'].includes(item.delivery.state)?'alert':undefined}>{uiText(item.delivery.state==='preparing'?'Sending…':item.delivery.state==='queued'?'Queued':item.delivery.state==='failed'?'Send failed':'Interrupted')}{item.delivery.error&&<span>{item.delivery.error}</span>}</small>}{messageEmployee&&item.outbound?<span className="message-time message-time-with-receipt">{clock&&<time dateTime={clock.dateTime} title={clock.title}>{clock.label}</time>}<MessageReceipt outbound={item.outbound}/></span>:time}{messageEmployee&&<MessageActions conversation={conversation} id={item.id} images={(item.images?.length??0)+(item.files?.length??0)} text={item.text} onReply={onReply?handleReply:undefined} onTrackMission={onTrackMission&&item.text.trim()&&!item.text.startsWith('/')?()=>onTrackMission(item):undefined} onSaveToMindMap={pinUserToMindMap} onSaveToMission={pushUserToMission}/>}</div>
       </div>
     )
   }
@@ -279,24 +287,30 @@ export const Turn=memo(function Turn({ item,worker,replyId,messageEmployee,messa
     ? (excerpt?:string) => {
         const content=excerpt?.trim()||assistantText
         if(onSaveToMindMap){
-          onSaveToMindMap(content,assistantAuthorLabel,item.id)
-        }else{
-          void saveSnippetToStudyMindMap({
-            text:content,
-            sourceTitle:assistantAuthorLabel,
-            authorName:assistantAuthorLabel,
-            conversation,
-            messageId:item.id,
-          }).catch(cause=>{
-            emitAmbientFeedback({
-              source:'error',
-              dedupeKey:'mindmap-save-error',
-              tone:'error',
-              icon:'warning',
-              label:cause instanceof Error?cause.message:String(cause),
-            })
-          })
+          return onSaveToMindMap(content,assistantAuthorLabel,item.id)
         }
+        return saveSnippetToStudyMindMap({
+          text:content,
+          sourceTitle:assistantAuthorLabel,
+          authorName:assistantAuthorLabel,
+          conversation,
+          messageId:item.id,
+        })
+      }
+    : undefined
+  const pushAssistantToMission=messageEmployee
+    ? (excerpt?:string) => {
+        const content=excerpt?.trim()||assistantText
+        if(onSaveToMission){
+          return onSaveToMission(content,assistantAuthorLabel,item.id)
+        }
+        return saveChatSnippetToMission({
+          sourceTitle:assistantAuthorLabel,
+          authorName:assistantAuthorLabel,
+          text:content,
+          conversation,
+          messageId:item.id,
+        })
       }
     : undefined
   return (
@@ -308,7 +322,7 @@ export const Turn=memo(function Turn({ item,worker,replyId,messageEmployee,messa
       {messageEmployee&&item.questionId&&<MessageImages employee={messageEmployee} paths={item.images??[]} messageId={item.id} caption={item.blocks.filter(b=>b.kind==='text').map(b=>b.text).join('\n')}/>}
       {messageEmployee&&item.files?.map(file=><MessageFile key={file.path} messageId={item.id} conversation={conversationKey('employee',messageEmployee)} file={file}/>)}
       {replyId&&<span className="reply-seen-marker" data-reply-id={replyId} aria-hidden="true"/>}{time}
-      {messageEmployee&&<MessageActions conversation={conversation} id={item.id} images={(item.images?.length??0)+(item.files?.length??0)} text={assistantText} onReply={onReply&&(item.blocks.some(block=>block.kind==='text'&&block.text.trim())||!!item.images?.length||!!item.files?.length)?handleReply:undefined} onSaveToMindMap={pinAssistantToMindMap} onSaveToMission={onSaveToMission?excerpt=>onSaveToMission(excerpt?.trim()||assistantText,assistantAuthorLabel,item.id):undefined}/>}
+      {messageEmployee&&<MessageActions conversation={conversation} id={item.id} images={(item.images?.length??0)+(item.files?.length??0)} text={assistantText} onReply={onReply&&(item.blocks.some(block=>block.kind==='text'&&block.text.trim())||!!item.images?.length||!!item.files?.length)?handleReply:undefined} onSaveToMindMap={pinAssistantToMindMap} onSaveToMission={pushAssistantToMission}/>}
     </div>
   )
 })

@@ -51,10 +51,12 @@ export function useSelectionMotion(root:RefObject<HTMLElement|null>,selector:str
    warmChildren()
   })
   const syncObserved=()=>{
+   const skipChildren=element.childElementCount>12
    for(const node of observed){
-    if(node!==element&&node.parentElement!==element){observer.unobserve(node);observed.delete(node)}
+    if(node!==element&&(skipChildren||node.parentElement!==element)){observer.unobserve(node);observed.delete(node)}
    }
    if(!observed.has(element)){observer.observe(element);observed.add(element)}
+   if(skipChildren)return
    for(const child of element.children){
     if(child!==highlight&&!observed.has(child)){observer.observe(child);observed.add(child)}
    }

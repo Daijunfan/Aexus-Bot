@@ -9,6 +9,7 @@ import {isBuiltinMessageCategory} from '../../../shared/message-categories'
 import {useSortableList} from '../chat/useSortableList'
 import {useSelectionMotion} from '../chat/useSelectionMotion'
 import {handleTelegramRippleClick,handleTelegramRipplePointerDown} from '../chat/telegramRipple'
+import {isImeComposing} from '../utils/clientPlatform'
 
 const compactBadge=(count:number)=>count>=1000?`${(count/1000).toFixed(count>=10000?0:1).replace(/\.0$/,'')}K`:String(count)
 const EMPTY_CATEGORY_ORDER:string[]=[]
@@ -29,27 +30,32 @@ export const ConversationFolders=memo(function ConversationFolders({folders,sele
  useEffect(()=>{
   const el=tabs.current
   if(!el)return
-  const syncOverflow=()=>{
+  let raf=0
+  const applyOverflow=()=>{
+   raf=0
    const maxScroll=Math.max(0,el.scrollWidth-el.clientWidth)
-   el.dataset.overflowLeft=el.scrollLeft>2?'true':'false'
-   el.dataset.overflowRight=maxScroll-el.scrollLeft>2?'true':'false'
+   const left=el.scrollLeft>2?'true':'false'
+   const right=maxScroll-el.scrollLeft>2?'true':'false'
+   if(el.dataset.overflowLeft!==left)el.dataset.overflowLeft=left
+   if(el.dataset.overflowRight!==right)el.dataset.overflowRight=right
   }
-  syncOverflow()
-  el.addEventListener('scroll',syncOverflow,{passive:true})
-  const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(syncOverflow):null
+  const schedule=()=>{if(!raf)raf=requestAnimationFrame(applyOverflow)}
+  applyOverflow()
+  el.addEventListener('scroll',schedule,{passive:true})
+  const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(schedule):null
   ro?.observe(el)
-  return()=>{el.removeEventListener('scroll',syncOverflow);ro?.disconnect()}
+  return()=>{if(raf)cancelAnimationFrame(raf);el.removeEventListener('scroll',schedule);ro?.disconnect()}
  },[tabs,sorting.keys.length,language])
  useEffect(()=>{if(!selectedId||sorting.phase==='dragging')return;const frame=requestAnimationFrame(()=>document.getElementById('message-folder-'+selectedId)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'}));return()=>cancelAnimationFrame(frame)},[selectedId,folders.length])
  const current=folders.find(folder=>folder.id===menu?.id)
  const open=(folder:ConversationFolder,button:HTMLElement)=>{const box=button.getBoundingClientRect();setError('');setMenu({id:folder.id,x:box.left,y:box.bottom+6})}
  const remove=async()=>{if(!current||deleting)return;setDeleting(true);setError('');try{await actions.deleteFolder(current.id,current.revision);setMenu(null);document.getElementById('message-folder-add')?.focus()}catch(cause){setError((cause as Error).message)}finally{setDeleting(false)}}
- const move=(event:React.KeyboardEvent,index:number)=>{if(event.altKey||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const ids=sorting.keys,next=event.key==='Home'?0:event.key==='End'?ids.length-1:(index+(event.key==='ArrowRight'?1:-1)+ids.length)%ids.length;const button=tabs.current?.querySelectorAll<HTMLButtonElement>('.message-category-select')[next];button?.focus();button?.scrollIntoView({block:'nearest',inline:'nearest'})}
+ const move=(event:React.KeyboardEvent,index:number)=>{if(isImeComposing(event)||event.altKey||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const ids=sorting.keys,next=event.key==='Home'?0:event.key==='End'?ids.length-1:(index+(event.key==='ArrowRight'?1:-1)+ids.length)%ids.length;const button=tabs.current?.querySelectorAll<HTMLButtonElement>('.message-category-select')[next];button?.focus();button?.scrollIntoView({block:'nearest',inline:'nearest'})}
  return <div className="message-category-bar" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-category-all, .message-category-select')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-category-all, .message-category-select')}>
  <button className="message-category-all" type="button" aria-label={uiText('All conversations')} title={uiText('All conversations')} aria-pressed={allSelected} onClick={onAll}><span>{uiText('All')}</span>{allUnread>0&&<i className="message-category-badge" aria-hidden="true">{compactBadge(allUnread)}</i>}</button>
  <div ref={tabs} {...sorting.bindings} className="message-category-tabs message-sortable" role="group" aria-label={uiText('Conversation categories')} aria-busy={sorting.phase==='saving'}>
   {sorting.keys.map((id,index)=>{const folder=byId.get(id)!,builtin=isBuiltinMessageCategory(id),title=builtin?uiText(folder.name):folder.name,count=unreadCounts?.[id]??0;return <div className="message-category-chip" data-sort-key={id} data-builtin={builtin||undefined} key={id} data-selected={selectedId===id} onContextMenu={event=>{event.preventDefault();if(!builtin)open(folder,event.currentTarget)}}>
-   <button type="button" className="message-category-select" data-sort-start id={'message-folder-'+id} aria-pressed={selectedId===id} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-description={uiText('Drag to reorder. On touch screens, hold before dragging.')} title={title} onClick={()=>onSelect(id)} onKeyDown={event=>{if(!builtin&&event.key==='ArrowDown'&&!event.altKey){event.preventDefault();if(!builtin)open(folder,event.currentTarget)}else move(event,index)}}><span>{title}</span>{count>0&&<i className="message-category-badge" aria-hidden="true">{compactBadge(count)}</i>}</button>
+   <button type="button" className="message-category-select" data-sort-start id={'message-folder-'+id} aria-pressed={selectedId===id} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-description={uiText('Drag to reorder. On touch screens, hold before dragging.')} title={title} onClick={()=>onSelect(id)} onKeyDown={event=>{if(isImeComposing(event))return;if(!builtin&&event.key==='ArrowDown'&&!event.altKey){event.preventDefault();open(folder,event.currentTarget)}else move(event,index)}}><span>{title}</span>{count>0&&<i className="message-category-badge" aria-hidden="true">{compactBadge(count)}</i>}</button>
    {!builtin&&<button type="button" className="message-category-options" aria-label={uiText('Category options for {0}',[folder.name])} title={uiText('Category options for {0}',[folder.name])} aria-haspopup="menu" onClick={event=>open(folder,event.currentTarget)}><Icon name="ellipsis"/></button>}
   </div>})}
  </div><span className="message-sort-status" role="status" aria-live="polite">{sorting.announcement}</span><button id="message-folder-add" className="message-category-add" aria-label={uiText('Create category')} title={uiText('Create category')} onClick={onCreate}><Icon name="add"/></button>

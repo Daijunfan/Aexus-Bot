@@ -18,6 +18,10 @@ import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
+import { askBotWithContext } from '../chat/askBotWithContext';
+import { pushEntityToMission } from '../chat/saveToMission';
+import { recordHubHistoryLocation, registerHubContextActions } from '../navigation/hubActivityStore';
+import { openHubEntity } from '../navigation/hubRouter';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { interfaceLanguage } from '../i18n';
 import { LibraryDropOverlay } from '../library/LibraryDropOverlay';
@@ -107,21 +111,48 @@ export function parseReaderJumpTarget(
     typeof rec.studySetId === 'string' && rec.studySetId.trim() ? rec.studySetId.trim() : undefined;
   const cardId =
     typeof rec.cardId === 'string' && rec.cardId.trim() ? rec.cardId.trim() : undefined;
+  const rawPath =
+    typeof rec.path === 'string' && rec.path.trim()
+      ? rec.path.trim()
+      : typeof rec.assetPath === 'string' && rec.assetPath.trim()
+        ? rec.assetPath.trim()
+        : undefined;
   const page =
     typeof rec.page === 'number' && Number.isFinite(rec.page) && rec.page >= 1
       ? Math.floor(rec.page)
       : undefined;
   const quote =
     typeof rec.quote === 'string' && rec.quote.trim() ? rec.quote.trim() : undefined;
-  if (!documentId && !studySetId && !cardId) return null;
+  const openCoRead = rec.openCoRead === true;
+  if (!documentId && !studySetId && !cardId && !rawPath) return null;
   return {
     ...(documentId ? { documentId } : {}),
     ...(studySetId ? { studySetId } : {}),
     ...(cardId ? { cardId } : {}),
+    ...(rawPath ? { path: rawPath } : {}),
     ...(page !== undefined ? { page } : {}),
     ...(quote ? { quote } : {}),
+    ...(openCoRead ? { openCoRead: true } : {}),
     jumpSeq,
   };
+}
+
+export function isAssetNodeJump(target: StudioTarget | null | undefined): boolean {
+  return Boolean(
+    target?.path &&
+      target.path.includes('|') &&
+      !target.documentId &&
+      !target.studySetId &&
+      !target.cardId,
+  );
+}
+
+function safeDecodeAssetRelPath(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
 }
 import {
   consumePendingLibrarySearchHit,
@@ -309,8 +340,12 @@ const LibraryViewInner = memo(function LibraryViewInner({
     try {
       const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
       if (rawJump) {
-        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
         const parsedJump = parseReaderJumpTarget(JSON.parse(rawJump), 1);
+        if (isAssetNodeJump(parsedJump)) {
+          // Leave in sessionStorage so flushReaderJump routes through openAssetNodeTarget after mount.
+          return null;
+        }
+        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
         if (parsedJump) {
           readerJumpSeqRef.current = 1;
           return parsedJump;
@@ -340,6 +375,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const [assetsTree, setAssetsTree] = useState<AssetTree | null>(() => peekLibraryCatalogCache()?.tree ?? null);
   const [studySets, setStudySets] = useState<StudySetSummary[]>(() => peekLibraryCatalogCache()?.studySets ?? []);
   const [cloudHosts, setCloudHosts] = useState<CloudHost[]>(() => peekLibraryCatalogCache()?.cloudHosts ?? []);
+  const hostsRequestedRef = useRef<boolean>(false);
+  const [savedClips, setSavedClips] = useState<Array<{ id: string; conversation: string; title: string; snippet: string; author?: string; time?: number; url?: string; channelId?: string }>>([]);
+  const [savedClipsLoading, setSavedClipsLoading] = useState(false);
   const [chatGroups, setChatGroups] = useState<ChatGroupView[]>(() => peekLibraryCatalogCache()?.chatGroups ?? []);
   const [channels, setChannels] = useState<ChannelView[]>(() => peekLibraryCatalogCache()?.channels ?? []);
   const [localItemOrder, setLocalItemOrder] = useState<LibraryItemOrder | null>(null);
@@ -555,8 +593,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
     const wantsHosts =
       eventChannels.has('hosts:changed') ||
       eventChannels.has('host:health') ||
-      eventChannels.has('store:changed') ||
-      eventChannels.has('access:changed');
+      ((hostsRequestedRef.current || currentFolderId === 'hosts' || currentFolderId.startsWith('host:')) &&
+        (eventChannels.has('store:changed') || eventChannels.has('access:changed')));
     const wantsGroups =
       eventChannels.has('chat:changed') ||
       eventChannels.has('store:changed') ||
@@ -713,10 +751,148 @@ const LibraryViewInner = memo(function LibraryViewInner({
     if (storageModalOpen) void loadOverview();
   }, [storageModalOpen, loadOverview]);
 
+  const handleExpandHosts = useCallback(() => {
+    if (hostsRequestedRef.current) return;
+    hostsRequestedRef.current = true;
+    void api
+      .call<CloudHost[]>('host.list', {})
+      .then((hosts) => {
+        const nextHosts = Array.isArray(hosts) ? hosts : [];
+        setCloudHosts((prev) => (cloudHostsEqual(prev, nextHosts) ? prev : nextHosts));
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadSavedClips = useCallback(async () => {
+    setSavedClipsLoading(true);
+    try {
+      const res = await api.call<any>('messenger.search', { filter: 'saved', limit: 120 });
+      const rawItems: any[] = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : Array.isArray(res?.results) ? res.results : [];
+      const mapped = rawItems
+        .filter((item) => item && typeof item === 'object')
+        .map((item, idx) => {
+          const conversation = String(item.conversation ?? (item.channelId ? `channel:${item.channelId}` : item.chatId ? `group:${item.chatId}` : item.employeeId ? `employee:${item.employeeId}` : 'inbox'));
+          const title = String(item.title || item.conversationTitle || item.channelName || item.sender || lt('Saved Clip', '收藏情报'));
+          const snippet = String(item.text || item.snippet || item.body || item.preview || '').trim();
+          const channelId = typeof item.channelId === 'string' ? item.channelId : conversation.startsWith('channel:') ? conversation.slice(8) : undefined;
+          return {
+            id: String(item.id ?? item.messageId ?? `clip-${idx}`),
+            conversation,
+            title,
+            snippet: snippet || title,
+            author: typeof item.author === 'string' ? item.author : typeof item.sender === 'string' ? item.sender : undefined,
+            time: typeof item.time === 'number' ? item.time : typeof item.createdAt === 'number' ? item.createdAt : undefined,
+            url: typeof item.url === 'string' ? item.url : undefined,
+            channelId,
+          };
+        });
+      setSavedClips(mapped);
+    } catch {
+      setSavedClips([]);
+    } finally {
+      setSavedClipsLoading(false);
+    }
+  }, []);
+
+  const handleOpenSavedClip = useCallback((clip: { id: string; conversation: string; title: string; channelId?: string }) => {
+    void openHubEntity({
+      kind: 'chat',
+      conversation: clip.conversation,
+      messageId: clip.id,
+      ...(clip.channelId ? { channelId: clip.channelId } : {}),
+      title: clip.title,
+    });
+  }, []);
+
+  const handlePushSavedClipToMission = useCallback((clip: { id: string; conversation: string; title: string; snippet: string; author?: string; url?: string; channelId?: string }) => {
+    void pushEntityToMission({
+      title: clip.title,
+      authorName: clip.author,
+      snippet: clip.snippet,
+      externalUrl: clip.url,
+      sourceRef: {
+        kind: 'chat',
+        conversation: clip.conversation,
+        messageId: clip.id,
+        ...(clip.channelId ? { channelId: clip.channelId } : {}),
+        title: clip.title,
+      },
+    }).catch(() => {});
+  }, []);
+
+  const handleAskBotSavedClip = useCallback((clip: { id: string; conversation: string; title: string; snippet: string; url?: string; channelId?: string }) => {
+    void askBotWithContext({
+      title: clip.title,
+      text: clip.snippet,
+      url: clip.url,
+      sessions: storeRef.current.sessions,
+      sourceRef: {
+        kind: 'chat',
+        conversation: clip.conversation,
+        messageId: clip.id,
+        ...(clip.channelId ? { channelId: clip.channelId } : {}),
+        title: clip.title,
+      },
+    }).catch(() => {});
+  }, []);
+
+  const handlePushToMissionEntry = useCallback((entry: AssetNode) => {
+    const anyEntry = entry as AssetNode & { relativePath?: string; path?: string; preview?: string };
+    const title = entry.label || entry.name || entry.id || lt('Library Item', '馆藏条目');
+    if (entry.directory) {
+      void pushEntityToMission({
+        title,
+        snippet: anyEntry.preview || entry.location?.path || title,
+        sourceRef: {
+          kind: 'library',
+          section: 'files',
+          folderId: entry.id,
+          title,
+        },
+      }).catch(() => {});
+      return;
+    }
+    const isReaderLib =
+      entry.location?.asset === 'reader:library' || entry.id.startsWith('reader:library|');
+    const assetPath = isReaderLib
+      ? entry.location?.path || decodeURIComponent(entry.id.slice('reader:library|'.length))
+      : entry.id || entry.location?.path || anyEntry.relativePath || anyEntry.path || title;
+    void pushEntityToMission({
+      title,
+      snippet: anyEntry.preview || entry.location?.path || assetPath || title,
+      sourceRef: {
+        kind: 'reader',
+        assetPath,
+        title,
+      },
+    }).catch(() => {});
+  }, []);
+
+  const handlePushSelectionTargetToMission = useCallback((target: any) => {
+    const title = String(target?.title || target?.name || lt('Library Item', '馆藏条目'));
+    const snippet = String(target?.subtitle || target?.path || title);
+    void pushEntityToMission({
+      title,
+      snippet,
+      sourceRef:
+        target?.kind === 'study-set'
+          ? { kind: 'reader', studySetId: String(target.studySetId || target.id), title }
+          : { kind: 'reader', assetPath: String(target?.path || target?.id || title), title },
+    }).catch(() => {});
+  }, []);
+
   const loadCurrentFolder = useCallback(async () => {
     const seq = ++folderReqSeqRef.current;
     const cacheKey = folderCacheKey(currentFolderId, folderSort, showHidden);
+    if (currentFolderId === 'saved-clips') {
+      setFolderError('');
+      setFolderLoading(false);
+      setFolderLoadingMore(false);
+      void loadSavedClips();
+      return;
+    }
     if (currentFolderId === 'root' || currentFolderId === 'study-sets' || currentFolderId === 'hosts') {
+      if (currentFolderId === 'hosts') handleExpandHosts();
       setFolderError('');
       setFolderLoading(false);
       setFolderLoadingMore(false);
@@ -935,6 +1111,39 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [pushTrail],
   );
 
+  useEffect(() => {
+    if (!active || studioTarget || inspectTarget) return;
+    recordHubHistoryLocation({
+      kind: 'library',
+      section:
+        currentFolderId === 'saved-clips'
+          ? 'saved-clips'
+          : currentFolderId === 'hosts'
+            ? 'hosts'
+            : 'files',
+      folderId: currentFolderId,
+      title: currentCrumb.label,
+    });
+    return registerHubContextActions('library-shelf', [
+      {
+        id: 'library-shelf:saved-clips',
+        title: lt('Open Saved Clips from Bots & Channels', '打开 Bots/频道已收藏情报'),
+        subtitle: lt('Library · Saved Clips', '知识库 · 已收藏情报'),
+        keywords: 'saved clips bookmark 收藏 情报',
+        icon: 'bookmark',
+        run: () => navigateToFolder('saved-clips', lt('Saved Clips', '已收藏情报')),
+      },
+      {
+        id: 'library-shelf:new-study',
+        title: lt('Create new Study Set', '新建精读学习集'),
+        subtitle: lt('Library · Study Sets', '知识库 · 学习集'),
+        keywords: 'study set mindmap 学习集 脑图',
+        icon: 'layers',
+        run: () => setStudySetCreateOpen(true),
+      },
+    ]);
+  }, [active, currentCrumb.label, currentFolderId, inspectTarget, navigateToFolder, studioTarget]);
+
   const prevActiveRef = useRef(active);
   useEffect(() => {
     const becameActive = active && !prevActiveRef.current;
@@ -955,20 +1164,32 @@ const LibraryViewInner = memo(function LibraryViewInner({
       navigateToFolder(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
     } else if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
       let pendingJump: StudioTarget | null = null;
+      let deferAssetJump = false;
       try {
         const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
         if (rawJump) {
-          sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
-          pendingJump = parseReaderJumpTarget(
+          const candidate = parseReaderJumpTarget(
             JSON.parse(rawJump),
-            (readerJumpSeqRef.current += 1),
+            readerJumpSeqRef.current + 1,
           );
+          if (isAssetNodeJump(candidate)) {
+            deferAssetJump = true;
+          } else {
+            sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
+            if (candidate) {
+              readerJumpSeqRef.current += 1;
+              pendingJump = candidate;
+            }
+          }
         }
       } catch {
         /* ignore malformed storage */
       }
-      if (pendingJump) {
+      if (deferAssetJump) {
+        // Handled by flushReaderJump -> openAssetNodeTarget so non-reader & host: files open properly.
+      } else if (pendingJump) {
         setStudioTarget(pendingJump);
+        setInspectTarget(null);
       } else {
         setStudioTarget((prev) => {
           if (
@@ -985,8 +1206,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
             ...(view.readerWorkspace ? { singlePane: true } : {}),
           };
         });
+        setInspectTarget(null);
       }
-      setInspectTarget(null);
     } else if (view.libraryHostId) {
       setStudioTarget(null);
       setInspectTarget(null);
@@ -1021,8 +1242,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
       documentId?: string;
       studySetId?: string;
       cardId?: string;
+      path?: string;
+      assetPath?: string;
       page?: number;
       quote?: string;
+      openCoRead?: boolean;
     }) => {
       let rawTarget: unknown = detail;
       if (!rawTarget) {
@@ -1036,13 +1260,36 @@ const LibraryViewInner = memo(function LibraryViewInner({
       }
       const nextJump = parseReaderJumpTarget(rawTarget, (readerJumpSeqRef.current += 1));
       if (nextJump) {
+        if (isAssetNodeJump(nextJump) && nextJump.path) {
+          const pipeIdx = nextJump.path.indexOf('|');
+          const assetRoot = nextJump.path.slice(0, pipeIdx);
+          const relDecoded = safeDecodeAssetRelPath(nextJump.path.slice(pipeIdx + 1));
+          const fileName = relDecoded.split('/').pop() || relDecoded;
+          setStudioTarget(null);
+          setInspectTarget(null);
+          void openAssetNodeTarget(
+            {
+              id: nextJump.path,
+              name: fileName,
+              directory: false,
+              locked: false,
+              location: {
+                asset: assetRoot,
+                path: relDecoded,
+              },
+            },
+            openDepsRef.current,
+          );
+          return;
+        }
         setInspectTarget(null);
         setStudioTarget((prev) => {
           if (
             prev &&
             ((nextJump.studySetId && prev.studySetId === nextJump.studySetId) ||
               (nextJump.documentId && prev.documentId === nextJump.documentId) ||
-              (!nextJump.studySetId && !nextJump.documentId))
+              (nextJump.path && prev.path === nextJump.path) ||
+              (!nextJump.studySetId && !nextJump.documentId && !nextJump.path))
           ) {
             return {
               ...prev,
@@ -1483,8 +1730,14 @@ const LibraryViewInner = memo(function LibraryViewInner({
     loadCurrentFolder,
     refreshCatalogs: () => refreshCatalogs(true),
     loadOverview,
-    setStudioTarget,
-    setInspectTarget,
+    setStudioTarget: (target) => {
+      if (target) setInspectTarget(null);
+      setStudioTarget(target);
+    },
+    setInspectTarget: (target) => {
+      if (target) setStudioTarget(null);
+      setInspectTarget(target);
+    },
     clearSearch: () => {
       setSearchQuery('');
       setSearchResult(null);
@@ -2201,6 +2454,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
         messageCards={messageCards}
         studySetCount={studySets.length}
         readerDocCount={readerDocCount}
+        savedClipCount={savedClips.length || undefined}
+        onExpandHosts={handleExpandHosts}
         cloudHosts={cloudHosts}
         employeesById={employeesById}
         overview={overview}
@@ -2374,6 +2629,12 @@ const LibraryViewInner = memo(function LibraryViewInner({
                 onTrashStudySet={onTrashStudySet}
                 onOpenEntry={onOpenEntry}
                 onAskBotEntry={onAskBotEntry}
+                onPushToMissionEntry={handlePushToMissionEntry}
+                savedClips={savedClips}
+                savedClipsLoading={savedClipsLoading}
+                onOpenSavedClip={handleOpenSavedClip}
+                onPushSavedClipToMission={handlePushSavedClipToMission}
+                onAskBotSavedClip={handleAskBotSavedClip}
                 onQuickLookEntry={openQuickLookForEntry}
                 onAddBookToStudy={onAddBookToStudy}
                 onRenameEntry={onRenameEntry}
@@ -2439,6 +2700,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
             openBotComposerForTarget(target, action, empId, rect)
           }
           onOpenBotChat={onOpenBotChat}
+          onPushToMission={handlePushSelectionTargetToMission}
           onDismiss={() => setSelectedId(null)}
         />
       )}

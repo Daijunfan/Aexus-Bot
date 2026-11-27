@@ -98,6 +98,9 @@ import { revealContent } from '../../../../shared/mission-notebook/content/navig
 import { NotionShortcuts, rememberColor } from '../content/shortcuts';
 import { isEmptyRootParagraph, isFullDocumentClipboard, unwrapEmptyPasteParents } from '../../../../shared/mission-notebook/content/clipboardBlocks';
 import { flattenBlocks, normalizeBlocks } from '../../../../shared/mission-notebook/core/blocks';
+import { isSupportedMissionLink, pageReference } from '../../../../shared/mission-notebook/core/links';
+import { hubEntityDomain, parseHubEntityUri } from '../../../../shared/hub-entity';
+import { openHubEntity } from '../../navigation/hubRouter';
 import { mergeChanges } from '../../../../shared/mission-notebook/core/patch';
 import { Bookmark, Breadcrumb } from '../content/ReferenceBlocks';
 import { Equation, InlineMath } from '../content/Math';
@@ -197,7 +200,7 @@ function SelectionLinkButton() {
       if (selection.url) unlink();
       return;
     }
-    const href = /^(https?:|mailto:|asset:|mission:|mininotion:|#)/i.test(value) ? value : `https://${value}`;
+    const href = isSupportedMissionLink(value) ? value : `https://${value}`;
     editor.createLink(href);
     setOpen(false);
     editor.focus();
@@ -574,7 +577,7 @@ export function createExportEditor() {
   return BlockNoteEditor.create({
     schema,
     dictionary: editorDictionary(),
-    links: { isValidLink: (href) => /^(https?:|mailto:|asset:|mission:|mininotion:|#)/i.test(href) },
+    links: { isValidLink: isSupportedMissionLink },
   });
 }
 
@@ -625,6 +628,8 @@ export function Editor({
   useEffect(() => () => {
     if (codeCopyTimerRef.current !== undefined) window.clearTimeout(codeCopyTimerRef.current);
   }, []);
+  const lastLinkActionRef = useRef<{ url: string; at: number } | null>(null);
+  const activateEditorLinkRef = useRef<(url: string, metaOrCtrl: boolean) => void>(() => {});
   const editor = useCreateBlockNote({
     schema,
     dropCursor: multiColumnDropCursor,
@@ -693,14 +698,11 @@ export function Editor({
       }
     },
     links: {
-      isValidLink: (href) => /^(https?:|mailto:|asset:|mission:|mininotion:|#)/i.test(href),
+      isValidLink: isSupportedMissionLink,
       onClick: (event) => {
         const url = (event.target as HTMLElement).closest('a')?.getAttribute('href');
         if (!url) return;
-        if (url.startsWith('mission://page/')) navigate(url.slice('mission://page/'.length));
-        else if (url.startsWith('mininotion://page/')) navigate(url.slice('mininotion://page/'.length));
-        else if (window.native) void window.native.openExternal(url);
-        else window.open(url, '_blank', 'noopener,noreferrer');
+        activateEditorLinkRef.current(url, Boolean(event.metaKey || event.ctrlKey));
       },
     },
   });
@@ -781,6 +783,83 @@ export function Editor({
     }
   };
   const committedPageIdRef = useRef(page.id);
+  activateEditorLinkRef.current = (rawUrl: string, metaOrCtrl: boolean) => {
+    const url = rawUrl.trim();
+    if (!url) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (
+      lastLinkActionRef.current &&
+      lastLinkActionRef.current.url === url &&
+      now - lastLinkActionRef.current.at < 120
+    ) {
+      return;
+    }
+    lastLinkActionRef.current = { url, at: now };
+
+    if (/^(?:mission|mininotion):\/\/page\//i.test(url)) {
+      const ref = pageReference(url);
+      navigate(ref.pageId, ref.blockId, metaOrCtrl ? 'new' : undefined);
+      return;
+    }
+    const parsedHub = parseHubEntityUri(url);
+    if (parsedHub) {
+      if (parsedHub.kind === 'mission' && parsedHub.pageId) {
+        navigate(parsedHub.pageId, parsedHub.blockId, metaOrCtrl ? 'new' : undefined);
+        return;
+      }
+      const hostPageId = committedPageIdRef.current;
+      const originLabel =
+        getCurrentPage(hostPageId)?.title?.trim() || page.title?.trim() || mt('Mission', 'Mission 议题');
+      void openHubEntity(parsedHub, {
+        mode: metaOrCtrl ? 'jump' : 'peek',
+        origin: {
+          label: originLabel,
+          onReturn: () => {
+            void openHubEntity({ kind: 'mission', pageId: hostPageId, title: originLabel });
+          },
+        },
+      });
+      return;
+    }
+    if (window.native) void window.native.openExternal(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const decorateProvenanceRafRef = useRef(0);
+  const scheduleDecorateProvenanceLinks = () => {
+    if (decorateProvenanceRafRef.current) return;
+    decorateProvenanceRafRef.current = requestAnimationFrame(() => {
+      decorateProvenanceRafRef.current = 0;
+      const root = editorContainer.current;
+      if (!root) return;
+      const anchors = root.querySelectorAll<HTMLAnchorElement>('a[href^="aexus://"]');
+      anchors.forEach((anchor) => {
+        const href = anchor.getAttribute('href') || '';
+        if (anchor.dataset.aexusUri === href) return;
+        const parsed = parseHubEntityUri(href);
+        if (!parsed) return;
+        const domain = hubEntityDomain(parsed);
+        anchor.classList.add('aexus-provenance-link', 'hub-provenance-pill');
+        anchor.dataset.aexusUri = href;
+        anchor.dataset.sourceView = domain;
+        if (!anchor.title) {
+          anchor.title = mt(
+            'Click for Quick Peek · ⌘+Click to Jump to Source',
+            '单击侧滑速览 · ⌘+单击直达原处',
+          );
+        }
+      });
+    });
+  };
+  useEffect(() => {
+    scheduleDecorateProvenanceLinks();
+    return () => {
+      if (decorateProvenanceRafRef.current) {
+        cancelAnimationFrame(decorateProvenanceRafRef.current);
+        decorateProvenanceRafRef.current = 0;
+      }
+    };
+  }, [page.id, page.blocks, language]);
   const onChangeRef = useRef<(blocks: JsonBlock[], pageId?: string) => boolean>(() => true);
   onChangeRef.current = (blocks, targetPageId = committedPageIdRef.current) => {
     if (!patch(targetPageId, { blocks })) {
@@ -1558,6 +1637,20 @@ export function Editor({
       <EditorToolbarContext.Provider value={{ commentSelection, sendSelectionToAgent }}>
       {/* Align blur/context flushes to committedPageIdRef.current rather than closure flushPendingRef.current(page.id) */}
       <div ref={editorContainer} className="note-editor" data-editor-page={page.id} data-block-target={blockTarget?.pageId === page.id ? blockTarget.blockId : undefined} spellCheck={workspace!.settings.spellcheck}
+        onClickCapture={(event) => {
+          if (event.button !== 0) return;
+          const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+          if (!anchor) return;
+          const href = anchor.getAttribute('href')?.trim() || '';
+          if (!href) return;
+          const isInternalOrHub = /^(?:aexus:\/\/|(?:mission|mininotion):\/\/page\/)/i.test(href);
+          if (!isInternalOrHub && !(event.metaKey || event.ctrlKey)) return;
+          const domSel = anchor.ownerDocument?.getSelection?.();
+          if (domSel && !domSel.isCollapsed) return;
+          event.preventDefault();
+          event.stopPropagation();
+          activateEditorLinkRef.current(href, Boolean(event.metaKey || event.ctrlKey));
+        }}
         onCompositionStart={() => { composingRef.current = true; }}
         onCompositionEnd={() => {
           composingRef.current = false;
@@ -1591,6 +1684,7 @@ export function Editor({
             if (applyingExternal.current) return;
             markDirty();
             scheduleFlush();
+            scheduleDecorateProvenanceLinks();
           }}
         >
           <SideMenuController sideMenu={EditorSideMenu} />

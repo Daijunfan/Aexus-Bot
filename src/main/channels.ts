@@ -13,7 +13,7 @@ import {channelDocuments,channelFileStatus,downloadChannelFile} from './channel-
 import {notifyNewsArrived,reconcileSchedules} from './scheduler/service'
 import {validatedChannelImage,putSourceAvatar,sourceAvatar,readSourceAvatar} from './channel-avatars'
 import {channelEngine,validateChannelEngine,storeChannelEngine,syncEmployeeSources,createProcessSource,employeePublishingSource,sourceEmployee,collectorAllowsSource,authorizeSourcePublisher,assertExternalChannel,recordCollectorActivity,channelConnection,putChannelAvatar,customChannelAvatar,readChannelAvatar} from './channel-engines'
-import {readStore} from './store'
+import {readStoreReadOnly} from './store'
 import type {ChannelEngineInput} from '../shared/channels'
 import {updateChannelAdmins,channelAdminIds,freezeChannelNews,deliverChannelNews,channelHistory,channelContext,sendChannelMessage,postChannelMessage,getChannelMessage} from './channel-discussion'
 import {channelTimeline} from './channel-timeline'
@@ -53,8 +53,23 @@ function settings(patch?:Record<string,unknown>){
 function channelRow(id:unknown){const row=one('SELECT * FROM channels WHERE id=?',canonicalChannelId(text(id,'channel ID')));if(!row)throw fail('Unknown news channel','CHANNEL_NOT_FOUND',404);return row}
 function sourceRow(id:unknown){const row=one('SELECT * FROM sources WHERE id=?',text(id,'source ID'));if(!row)throw fail('Unknown news source','SOURCE_NOT_FOUND',404);return row}
 const record=(row:Row):ChannelRecord=>({...channelOffices(row.id),readerIds:channelReaderIds(row.id),id:row.id,name:row.name,kind:row.kind,createdAt:row.created_at,updatedAt:row.updated_at,adminIds:channelAdminIds(row.id),revision:row.revision,engine:channelEngine(row.id)})
+const cmpBin=(a:string,b:string)=>a<b?-1:a>b?1:0
 const unreadEntries="SELECT p.id,'news' AS kind,p.published_at AS time FROM posts p JOIN sources s ON s.id=p.source_id LEFT JOIN channel_user_reads r ON r.entry_id=p.id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND r.entry_id IS NULL UNION ALL SELECT m.id,'message' AS kind,m.created_at AS time FROM channel_messages m LEFT JOIN channel_user_reads r ON r.entry_id=m.id WHERE m.channel_id=? AND json_extract(m.author,'$.kind')='agent' AND r.entry_id IS NULL"
-function readSummary(id:string,now=Date.now()):ChannelReadSummary{if(archiveSources.size){const summaries=all('SELECT id FROM sources WHERE channel_id=?',id).flatMap(row=>archiveSources.has(row.id)?[archiveSources.get(row.id)!]:[]),first=summaries.flatMap(row=>row.firstUnread?[row.firstUnread]:[]).sort((a,b)=>a.published_at-b.published_at||a.id.localeCompare(b.id))[0];return {unreadCount:summaries.reduce((n,row)=>n+row.unread,0),...(first?{firstUnread:{id:first.id,kind:'news' as const}}:{})}}const first=one('SELECT id,kind,COUNT(*) OVER() AS count FROM ('+unreadEntries+') ORDER BY time,id COLLATE BINARY LIMIT 1',id,now,id);return {unreadCount:Number(first?.count??0),...(first?{firstUnread:{id:first.id,kind:first.kind}}:{})}}
+function readSummary(id:string,now=Date.now()):ChannelReadSummary{
+ if(archiveSources.size){
+  const archIds=all('SELECT id FROM sources WHERE channel_id=?',id).map(row=>String(row.id)).filter(sid=>archiveSources.has(sid))
+  if(archIds.length){
+   const archJson=JSON.stringify(archIds)
+   const localFirst=one("SELECT id,kind,time,COUNT(*) OVER() AS count FROM (SELECT p.id,'news' AS kind,p.published_at AS time FROM posts p JOIN sources s ON s.id=p.source_id LEFT JOIN channel_user_reads r ON r.entry_id=p.id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND p.source_id NOT IN (SELECT value FROM json_each(?)) AND r.entry_id IS NULL UNION ALL SELECT m.id,'message' AS kind,m.created_at AS time FROM channel_messages m LEFT JOIN channel_user_reads r ON r.entry_id=m.id WHERE m.channel_id=? AND json_extract(m.author,'$.kind')='agent' AND r.entry_id IS NULL) ORDER BY time ASC,id COLLATE BINARY ASC LIMIT 1",id,now,archJson,id)
+   const summaries=archIds.map(sid=>archiveSources.get(sid)!)
+   const firstArch=summaries.flatMap(row=>row.firstUnread?[row.firstUnread]:[]).sort((a,b)=>a.published_at-b.published_at||cmpBin(String(a.id),String(b.id)))[0]
+   const cands=[...(localFirst?[{id:String(localFirst.id),kind:localFirst.kind as 'news'|'message',time:Number(localFirst.time)}]:[]),...(firstArch?[{id:String(firstArch.id),kind:'news' as const,time:Number(firstArch.published_at)}]:[])].sort((a,b)=>a.time-b.time||cmpBin(a.id,b.id))
+   return {unreadCount:Number(localFirst?.count??0)+summaries.reduce((n,row)=>n+row.unread,0),...(cands[0]?{firstUnread:{id:cands[0].id,kind:cands[0].kind}}:{})}
+  }
+ }
+ const first=one('SELECT id,kind,COUNT(*) OVER() AS count FROM ('+unreadEntries+') ORDER BY time,id COLLATE BINARY LIMIT 1',id,now,id)
+ return {unreadCount:Number(first?.count??0),...(first?{firstUnread:{id:first.id,kind:first.kind}}:{})}
+}
 function readEntryIds(input:unknown){if(!Array.isArray(input)||input.length>200||input.some(id=>typeof id!=='string'||!id||id!==id.trim()))throw fail('Choose up to 200 channel entry IDs');return [...new Set(input)] as string[]}
 /** Resolve current routing and retention without reading bodies or touching Agent receipts. */
 function userReadEntries(channelId:string,ids:string[],now:number):Row[]{
@@ -116,16 +131,43 @@ function source(row:Row):ChannelSource{
  const native=sourceAvatar(row.id)
  return {...(sourceProfileUrl(row)?{authorUrl:sourceProfileUrl(row)}:{}),...(native?{sourceAvatar:{sourceId:row.id,sha256:native.sha256}}:{}),id:row.id,plugin:row.plugin,targetId:row.target_id,locator:row.locator,name:row.name,enabled:!!row.enabled,pollSeconds:row.poll_seconds,channelId:row.channel_id,createdAt:row.created_at,updatedAt:row.updated_at,...(avatar?{avatar:{postId:avatar.id,mediaId:avatar.avatar_media_id},...(avatar.author_url?{authorUrl:avatar.author_url}:{})}:{})}
 }
+function sourcesBatch(rows:Row[]):ChannelSource[]{
+ if(!rows.length)return []
+ if(rows.length===1)return [source(rows[0])]
+ const now=Date.now(),idsJson=JSON.stringify(rows.map(row=>String(row.id)))
+ const postAvatarBySource=new Map<string,Row>()
+ for(const item of all("SELECT source_id,id,avatar_media_id,author_url FROM (SELECT source_id,id,avatar_media_id,author_url,ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY published_at DESC,id DESC) AS rn FROM posts WHERE source_id IN (SELECT value FROM json_each(?)) AND state='active' AND (saved_at IS NOT NULL OR expires_at>?) AND avatar_media_id IS NOT NULL) WHERE rn=1",idsJson,now)){
+  postAvatarBySource.set(String(item.source_id),item)
+ }
+ const nativeShaBySource=new Map<string,string>()
+ for(const item of all('SELECT source_id,sha256 FROM source_avatars WHERE source_id IN (SELECT value FROM json_each(?))',idsJson)){
+  nativeShaBySource.set(String(item.source_id),String(item.sha256))
+ }
+ return rows.map(row=>{
+  const profileUrl=sourceProfileUrl(row)
+  const avatar=postAvatarBySource.get(String(row.id))
+  const nativeSha=nativeShaBySource.get(String(row.id))??archiveAvatars.get(row.id)?.sha256
+  return {...(profileUrl?{authorUrl:profileUrl}:{}),...(nativeSha?{sourceAvatar:{sourceId:row.id,sha256:nativeSha}}:{}),id:row.id,plugin:row.plugin,targetId:row.target_id,locator:row.locator,name:row.name,enabled:!!row.enabled,pollSeconds:row.poll_seconds,channelId:row.channel_id,createdAt:row.created_at,updatedAt:row.updated_at,...(avatar?{avatar:{postId:avatar.id,mediaId:avatar.avatar_media_id},...(avatar.author_url?{authorUrl:avatar.author_url}:{})}:{})}
+ })
+}
 function channelView(row:Row):ChannelView{
- const counts=one("SELECT COUNT(*) AS count,SUM(p.saved_at IS NOT NULL) AS saved FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?)",row.id,Date.now())!
- const last=one("SELECT p.id,p.title,p.published_at,p.telegram,s.name FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) ORDER BY p.published_at DESC,p.id DESC LIMIT 1",row.id,Date.now())
+ const now=Date.now()
+ const chSources=all('SELECT id,name FROM sources WHERE channel_id=?',row.id)
+ const remote:Row[]=archiveSources.size?chSources.flatMap(src=>{const value=archiveSources.get(src.id);return value?[{...value,name:src.name}]:[]}):[]
+ const archJson=remote.length?JSON.stringify(chSources.map(s=>String(s.id)).filter(sid=>archiveSources.has(sid))):null
+ const counts=one("SELECT COUNT(*) AS count,SUM(p.saved_at IS NOT NULL) AS saved FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND (? IS NULL OR p.source_id NOT IN (SELECT value FROM json_each(?)))",row.id,now,archJson,archJson)!
+ const last=one("SELECT p.id,p.title,p.published_at,p.telegram,s.name FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND (? IS NULL OR p.source_id NOT IN (SELECT value FROM json_each(?))) ORDER BY p.published_at DESC,p.id DESC LIMIT 1",row.id,now,archJson,archJson)
  const customAvatar=customChannelAvatar(row.id)
  const avatarSource=row.kind==='telegram'&&Number(one('SELECT COUNT(*) n FROM sources WHERE channel_id=?',row.id)!.n)===1?one("SELECT id FROM sources WHERE channel_id=? AND plugin='telegram' ORDER BY created_at LIMIT 1",row.id):undefined;const nativeAvatar=avatarSource?sourceAvatar(avatarSource.id):undefined;const avatar=avatarSource&&nativeAvatar?{id:avatarSource.id,sha256:nativeAvatar.sha256}:undefined
  const lastMessage=one('SELECT id,text,created_at,author_name,author FROM channel_messages WHERE channel_id=? ORDER BY sequence DESC LIMIT 1',row.id)
- const subscriberCount=last?.telegram?JSON.parse(last.telegram).subscriberCount:undefined
- const remote:Row[]=all('SELECT id,name FROM sources WHERE channel_id=?',row.id).flatMap(src=>{const value=archiveSources.get(src.id);return value?[{...value,name:src.name}]:[]}),latest=remote.filter(value=>value.last).sort((a,b)=>b.last.published_at-a.last.published_at||b.last.id.localeCompare(a.last.id))[0];if(remote.length){counts.count=remote.reduce((n,value)=>n+value.total,0);counts.saved=remote.reduce((n,value)=>n+value.saved,0)}
- const remoteSubscribers=latest?.last.telegram?JSON.parse(latest.last.telegram).subscriberCount:subscriberCount
- return {...(remoteSubscribers!==undefined?{subscriberCount:remoteSubscribers}:{}),...record(row),...readSummary(row.id),...(lastMessage?{lastMessage:{id:lastMessage.id,text:lastMessage.text,createdAt:lastMessage.created_at,authorName:lastMessage.author_name,author:JSON.parse(lastMessage.author)}}:{}),...(customAvatar?{avatar:customAvatar}:avatar?{avatar:{sourceId:avatar.id,sha256:avatar.sha256}}:{}),sourceCount:Number(one('SELECT COUNT(*) AS count FROM sources WHERE channel_id=? AND enabled=1',row.id)!.count),postCount:Number(counts.count),savedCount:Number(counts.saved??0),...(latest?{lastPost:{id:latest.last.id,title:latest.last.title,publishedAt:latest.last.published_at,sourceName:latest.name}}:last?{lastPost:{id:last.id,title:last.title,publishedAt:last.published_at,sourceName:last.name}}:{})}
+ const latest=remote.filter(value=>value.last).sort((a,b)=>b.last.published_at-a.last.published_at||cmpBin(String(b.last.id),String(a.last.id)))[0]
+ const postCount=Number(counts.count??0)+remote.reduce((n,value)=>n+value.total,0)
+ const savedCount=Number(counts.saved??0)+remote.reduce((n,value)=>n+value.saved,0)
+ const useRemoteLast=Boolean(latest&&(!last||latest.last.published_at>last.published_at||(latest.last.published_at===last.published_at&&cmpBin(String(latest.last.id),String(last.id))>0)))
+ const localSub=last?.telegram?JSON.parse(last.telegram).subscriberCount:undefined
+ const archSub=latest?.last.telegram?JSON.parse(latest.last.telegram).subscriberCount:undefined
+ const remoteSubscribers=useRemoteLast?(archSub??localSub):(localSub??archSub)
+ return {...(remoteSubscribers!==undefined?{subscriberCount:remoteSubscribers}:{}),...record(row),...readSummary(row.id,now),...(lastMessage?{lastMessage:{id:lastMessage.id,text:lastMessage.text,createdAt:lastMessage.created_at,authorName:lastMessage.author_name,author:JSON.parse(lastMessage.author)}}:{}),...(customAvatar?{avatar:customAvatar}:avatar?{avatar:{sourceId:avatar.id,sha256:avatar.sha256}}:{}),sourceCount:Number(one('SELECT COUNT(*) AS count FROM sources WHERE channel_id=? AND enabled=1',row.id)!.count),postCount,savedCount,...(useRemoteLast?{lastPost:{id:latest.last.id,title:latest.last.title,publishedAt:latest.last.published_at,sourceName:latest.name}}:last?{lastPost:{id:last.id,title:last.title,publishedAt:last.published_at,sourceName:last.name}}:{})}
 }
 function createChannel(name:string,kind:ChannelRecord['kind']='custom'){
  const now=Date.now(),id='nc_'+randomUUID();run('INSERT INTO channels(id,name,kind,created_at,updated_at) VALUES(?,?,?,?,?)',id,name,kind,now,now);return channelRow(id)
@@ -245,7 +287,81 @@ export function getChannelPost(id:unknown):ChannelPost{
 }
 function memberRecord(row:Row):ChannelRecord{const value=record(row);if(value.engine?.kind==='external')value.engine={kind:'external',location:value.engine.location};return value}
 export function getChannel(id:unknown):ChannelRecord{const row=channelRow(id);requireChannelReader(row.id);return isAppAdministrator()?channelView(row):memberRecord(row)}
-export function listChannels():ChannelRecord[]{const rows=all('SELECT * FROM channels WHERE id NOT IN (SELECT alias FROM channel_aliases) ORDER BY created_at,id'),principal=requestContext().principal;return rows.filter(row=>canReadChannel(row.id,principal)).map(row=>isAppAdministrator(principal)?channelView(row):memberRecord(row))}
+export function listChannels():ChannelRecord[]{
+ const rows=all('SELECT * FROM channels WHERE id NOT IN (SELECT alias FROM channel_aliases) ORDER BY created_at,id')
+ if(!rows.length)return []
+ const principal=requestContext().principal,adminPrincipal=isAppAdministrator(principal)
+ const existing=new Set(readStoreReadOnly().sessions.filter(card=>!card.deleting).map(card=>card.id))
+ const membershipByChannel=new Map<string,Row>(all('SELECT channel_id,owner_id,member_ids FROM channel_membership').map(r=>[String(r.channel_id),r]))
+ const readAccessByChannel=new Map<string,Row>(all('SELECT channel_id,employee_ids FROM channel_read_access').map(r=>[String(r.channel_id),r]))
+ const engineByChannel=new Map<string,string>(all('SELECT channel_id,config FROM channel_engines').map(r=>[String(r.channel_id),String(r.config)]))
+ const visible:{row:Row;base:ChannelRecord}[]=[]
+ for(const row of rows){
+  const rawAdmins=(JSON.parse(row.admin_ids) as string[]).filter(id=>existing.has(id))
+  const savedMem=membershipByChannel.get(String(row.id))
+  const memberIds=[...new Set<string>([...(savedMem?JSON.parse(savedMem.member_ids):[]),...rawAdmins])].filter(id=>existing.has(id))
+  const ownerId=savedMem?.owner_id&&memberIds.includes(savedMem.owner_id)?String(savedMem.owner_id):null
+  const adminIds=[...new Set([...rawAdmins,...(ownerId?[ownerId]:[])])]
+  const accessRow=readAccessByChannel.get(String(row.id))
+  const readerIds=(accessRow?(JSON.parse(accessRow.employee_ids) as string[]):memberIds).filter(id=>existing.has(id))
+  if(!adminPrincipal&&(principal.kind!=='agent'||!readerIds.includes(principal.employeeId)))continue
+  const storedCfg=engineByChannel.get(String(row.id))
+  const parsedEngine=storedCfg?JSON.parse(storedCfg):{kind:'external',location:'unconfigured'}
+  const fullEngine=parsedEngine.kind==='employees'?{kind:'employees' as const,employeeIds:rawAdmins}:parsedEngine
+  visible.push({row,base:{memberIds,adminIds,ownerId,readerIds,id:row.id,name:row.name,kind:row.kind,createdAt:row.created_at,updatedAt:row.updated_at,revision:row.revision,engine:fullEngine}})
+ }
+ if(!visible.length)return []
+ if(!adminPrincipal){
+  return visible.map(({base})=>({...base,engine:base.engine?.kind==='external'?{kind:'external',location:base.engine.location}:base.engine}))
+ }
+ const now=Date.now()
+ const sourcesByChannel=new Map<string,Row[]>()
+ for(const src of all('SELECT id,channel_id,plugin,name,enabled FROM sources ORDER BY created_at,id')){
+  const key=String(src.channel_id)
+  let list=sourcesByChannel.get(key)
+  if(!list){list=[];sourcesByChannel.set(key,list)}
+  list.push(src)
+ }
+ const customAvatarByChannel=new Map<string,string>(all('SELECT channel_id,sha256 FROM channel_avatars').map(r=>[String(r.channel_id),String(r.sha256)]))
+ const sourceAvatarBySource=new Map<string,string>(all('SELECT source_id,sha256 FROM source_avatars').map(r=>[String(r.source_id),String(r.sha256)]))
+ const lastMessageByChannel=new Map<string,Row>(all('SELECT channel_id,id,text,created_at,author_name,author FROM (SELECT channel_id,id,text,created_at,author_name,author,ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY sequence DESC) AS rn FROM channel_messages) WHERE rn=1').map(r=>[String(r.channel_id),r]))
+ const archJson=archiveSources.size?JSON.stringify([...archiveSources.keys()].map(String)):null
+ const postStatsByChannel=new Map<string,Row>(all("SELECT channel_id,count,saved,id,title,published_at,telegram,name FROM (SELECT s.channel_id,COUNT(*) OVER (PARTITION BY s.channel_id) AS count,SUM(p.saved_at IS NOT NULL) OVER (PARTITION BY s.channel_id) AS saved,ROW_NUMBER() OVER (PARTITION BY s.channel_id ORDER BY p.published_at DESC,p.id DESC) AS rn,p.id,p.title,p.published_at,p.telegram,s.name FROM posts p JOIN sources s ON s.id=p.source_id WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND (? IS NULL OR p.source_id NOT IN (SELECT value FROM json_each(?)))) WHERE rn=1",now,archJson,archJson).map(r=>[String(r.channel_id),r]))
+ const unreadByChannel=new Map<string,Row>(all("SELECT channel_id,id,kind,time,count FROM (SELECT channel_id,id,kind,time,COUNT(*) OVER (PARTITION BY channel_id) AS count,ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY time ASC,id COLLATE BINARY ASC) AS rn FROM (SELECT s.channel_id,p.id,'news' AS kind,p.published_at AS time FROM posts p JOIN sources s ON s.id=p.source_id LEFT JOIN channel_user_reads r ON r.entry_id=p.id WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND (? IS NULL OR p.source_id NOT IN (SELECT value FROM json_each(?))) AND r.entry_id IS NULL UNION ALL SELECT m.channel_id,m.id,'message' AS kind,m.created_at AS time FROM channel_messages m LEFT JOIN channel_user_reads r ON r.entry_id=m.id WHERE json_extract(m.author,'$.kind')='agent' AND r.entry_id IS NULL)) WHERE rn=1",now,archJson,archJson).map(r=>[String(r.channel_id),r]))
+ return visible.map(({row,base}):ChannelView=>{
+  const chId=String(row.id)
+  const chSources=sourcesByChannel.get(chId)??[]
+  const postStat=postStatsByChannel.get(chId)
+  const lastMsg=lastMessageByChannel.get(chId)
+  const customSha=customAvatarByChannel.get(chId)
+  const customAvatar=customSha?{channelId:chId,sourceId:chId,sha256:customSha}:undefined
+  const singleTgSrc=row.kind==='telegram'&&chSources.length===1&&chSources[0].plugin==='telegram'?chSources[0]:undefined
+  const nativeSha=singleTgSrc?(sourceAvatarBySource.get(String(singleTgSrc.id))??archiveAvatars.get(String(singleTgSrc.id))?.sha256):undefined
+  const remote:Row[]=archiveSources.size?chSources.flatMap(src=>{const value=archiveSources.get(src.id);return value?[{...value,name:src.name}]:[]}):[]
+  const latest=remote.filter(value=>value.last).sort((a,b)=>b.last.published_at-a.last.published_at||cmpBin(String(b.last.id),String(a.last.id)))[0]
+  const postCount=Number(postStat?.count??0)+remote.reduce((n,value)=>n+value.total,0)
+  const savedCount=Number(postStat?.saved??0)+remote.reduce((n,value)=>n+value.saved,0)
+  const useRemoteLast=Boolean(latest&&(!postStat||latest.last.published_at>postStat.published_at||(latest.last.published_at===postStat.published_at&&cmpBin(String(latest.last.id),String(postStat.id))>0)))
+  const localSub=postStat?.telegram?JSON.parse(postStat.telegram).subscriberCount:undefined
+  const archSub=latest?.last.telegram?JSON.parse(latest.last.telegram).subscriberCount:undefined
+  const remoteSubscribers=useRemoteLast?(archSub??localSub):(localSub??archSub)
+  const u=unreadByChannel.get(chId)
+  const firstArch=remote.flatMap(s=>s.firstUnread?[s.firstUnread]:[]).sort((a,b)=>a.published_at-b.published_at||cmpBin(String(a.id),String(b.id)))[0]
+  const firstCand=[...(u?[{id:String(u.id),kind:u.kind as 'news'|'message',time:Number(u.time)}]:[]),...(firstArch?[{id:String(firstArch.id),kind:'news' as const,time:Number(firstArch.published_at)}]:[])].sort((a,b)=>a.time-b.time||cmpBin(a.id,b.id))[0]
+  const readSum:ChannelReadSummary={unreadCount:Number(u?.count??0)+remote.reduce((n,s)=>n+s.unread,0),...(firstCand?{firstUnread:{id:firstCand.id,kind:firstCand.kind}}:{})}
+  return {
+   ...(remoteSubscribers!==undefined?{subscriberCount:remoteSubscribers}:{}),
+   ...base,
+   ...readSum,
+   ...(lastMsg?{lastMessage:{id:lastMsg.id,text:lastMsg.text,createdAt:lastMsg.created_at,authorName:lastMsg.author_name,author:JSON.parse(lastMsg.author)}}:{}),
+   ...(customAvatar?{avatar:customAvatar}:singleTgSrc&&nativeSha?{avatar:{sourceId:String(singleTgSrc.id),sha256:nativeSha}}:{}),
+   sourceCount:chSources.reduce((n,s)=>n+(s.enabled?1:0),0),
+   postCount,
+   savedCount,
+   ...(useRemoteLast?{lastPost:{id:latest.last.id,title:latest.last.title,publishedAt:latest.last.published_at,sourceName:latest.name}}:postStat?{lastPost:{id:postStat.id,title:postStat.title,publishedAt:postStat.published_at,sourceName:postStat.name}}:{}),
+  }
+ })
+}
 function channelReadingContext(args:Record<string,any>){
  fields(args,['id','entryId']);const channel=getChannel(args.id)
  const sources=listChannelSources({channelId:channel.id}).map(row=>({id:row.id,name:row.name,platform:row.plugin,locator:row.locator,authorUrl:row.authorUrl}))
@@ -258,7 +374,7 @@ export function listChannelSources(args:{channelId?:string;plugin?:string;includ
  if(args.plugin){where.push('plugin=?');values.push(args.plugin)}if(!args.includeDisabled)where.push('enabled=1')
  const rows=all('SELECT * FROM sources'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY created_at,id',...values).filter(row=>canReadChannel(row.channel_id))
  const orders=new Map([...new Set(rows.map(row=>String(row.channel_id)))].map(id=>[id,orderedChannelSources(id).sourceIds]))
- return rows.filter(row=>!args.query||[row.name,row.locator,row.target_id,row.plugin].join(' ').toLowerCase().includes(args.query.trim().toLowerCase())).sort((a,b)=>a.channel_id.localeCompare(b.channel_id)||orders.get(a.channel_id)!.indexOf(a.id)-orders.get(b.channel_id)!.indexOf(b.id)).map(source)
+ return sourcesBatch(rows.filter(row=>!args.query||[row.name,row.locator,row.target_id,row.plugin].join(' ').toLowerCase().includes(args.query.trim().toLowerCase())).sort((a,b)=>a.channel_id.localeCompare(b.channel_id)||orders.get(a.channel_id)!.indexOf(a.id)-orders.get(b.channel_id)!.indexOf(b.id)))
 }
 function sourceInfo(args:Record<string,any>){
  fields(args,['id']);const row=sourceRow(args.id);requireChannelReader(row.channel_id)
@@ -322,7 +438,7 @@ function publish(args:ChannelPublishInput,collector?:ChannelCollector,batchChang
  const telegram=telegramInfo(args.telegram,src.plugin);
  const files=channelDocuments(args.files),engine=channelEngine(src.channel_id);if(files.length&&!channelStorageSettings()&&(engine.kind!=='external'||!engine.fileStorage))throw fail('Configure cloud file storage before publishing document metadata');
  const ids=args.mediaIds??[];if(!Array.isArray(ids)||ids.length>16||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)throw fail('Choose up to 16 unique uploaded images')
- const employeeId=sourceEmployee(src.id),employeeName=employeeId?readStore().sessions.find(card=>card.id===employeeId)?.title:undefined
+ const employeeId=sourceEmployee(src.id),employeeName=employeeId?readStoreReadOnly().sessions.find(card=>card.id===employeeId)?.title:undefined
  if(employeeId&&args.authorName!==undefined&&args.authorName!==employeeName)throw fail('Cannot publish as another author','CHANNEL_PUBLISH_FORBIDDEN',403)
  const title=args.title.trim(),body=args.body,url=webUrl(args.url),authorName=employeeName??optionalText(args.authorName,'author name'),authorUrl=webUrl(args.authorUrl),avatar=optionalText(args.avatarMediaId,'avatar media ID'),payloadHash=hash(JSON.stringify([title,body,url??null,authorName??null,authorUrl??null,avatar??null,ids,...(files.length?[files]:[]),...(telegram?[telegram]:[])])),contentHash=optionalText(args.contentHash,'content hash',128)??payloadHash
  if(!title&&!body.trim()&&!ids.some(id=>id!==avatar)&&!files.length&&!url)throw fail('News requires text, a body image or a source URL')
@@ -460,7 +576,9 @@ function collectorConfig(args:Record<string,any>,collector?:ChannelCollector):Co
  fields(args,['sinceRevision']);const current=revision('config_revision');if(args.sinceRevision!==undefined&&!Number.isSafeInteger(args.sinceRevision))throw fail('Invalid configuration revision')
  if(args.sinceRevision===current&&(!collector||(collectorDelivery(collector.id)??-1)>=current))return {revision:current,changed:false}
  if(collector)collectorReceived(collector.id,current)
- return {revision:current,changed:true,targets:all('SELECT * FROM sources ORDER BY created_at,id').filter(row=>row.plugin!=='employee'&&(!collector||collectorAllowsSource(row,collector))).map(row=>({...(channelEngine(row.channel_id).kind==='external'&&(channelEngine(row.channel_id) as import('../shared/channels').ChannelEngineInput&{fileStorage?:unknown}).fileStorage?{collectFiles:true}:{}),sourceId:row.id,targetId:row.target_id,plugin:row.plugin,locator:row.locator,name:row.name,enabled:!!row.enabled,pollSeconds:row.poll_seconds}))}
+ const engineCache=new Map<string,ReturnType<typeof channelEngine>>()
+ const cachedEngine=(channelId:string)=>{let hit=engineCache.get(channelId);if(!hit){hit=channelEngine(channelId);engineCache.set(channelId,hit)}return hit}
+ return {revision:current,changed:true,targets:all('SELECT * FROM sources ORDER BY created_at,id').filter(row=>row.plugin!=='employee'&&(!collector||collectorAllowsSource(row,collector))).map(row=>{const eng=cachedEngine(String(row.channel_id));return {...(eng.kind==='external'&&(eng as import('../shared/channels').ChannelEngineInput&{fileStorage?:unknown}).fileStorage?{collectFiles:true}:{}),sourceId:row.id,targetId:row.target_id,plugin:row.plugin,locator:row.locator,name:row.name,enabled:!!row.enabled,pollSeconds:row.poll_seconds}})}
 }
 function loadAndProjectPosts(ids:string[]):ChannelPost[]{
  if(!ids.length)return []

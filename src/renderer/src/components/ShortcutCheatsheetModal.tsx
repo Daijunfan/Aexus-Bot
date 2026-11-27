@@ -1,107 +1,207 @@
-import { useEffect, useRef } from 'react';
-import { api } from '../api';
-import { translate as uiText, useI18n } from '../i18n';
-import { useDialogFocus } from '../office/useDialogFocus';
-import { Icon } from './Icon';
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { translate as uiText, useI18n } from '../i18n'
+import { useDialogFocus } from '../office/useDialogFocus'
+import { isClientMac, isImeComposing } from '../utils/clientPlatform'
+import { Icon } from './Icon'
+
+type ActiveHubPresentation = 'library' | 'messages' | 'plan'
 
 type ShortcutRow = {
-  label: string;
-  keys: string[];
-};
+  id: string
+  label: string
+  keys: string[]
+  keywords?: string
+}
+
+type ShortcutGroup = {
+  id: 'global' | 'triage' | 'messages' | 'library-mission'
+  title: string
+  icon: string
+  matchesViews: readonly ActiveHubPresentation[]
+  rows: ShortcutRow[]
+}
+
+function detectPresentation(explicit?: ActiveHubPresentation): ActiveHubPresentation {
+  if (explicit) return explicit
+  if (typeof document !== 'undefined') {
+    const raw = document.documentElement.dataset.presentation
+    if (raw === 'library' || raw === 'messages' || raw === 'plan') return raw
+  }
+  return 'messages'
+}
 
 export function ShortcutCheatsheetModal({
   open,
   closing = false,
   onClose,
+  activeView,
 }: {
-  open: boolean;
-  closing?: boolean;
-  onClose: () => void;
+  open: boolean
+  closing?: boolean
+  onClose: () => void
+  activeView?: ActiveHubPresentation
 }) {
-  useI18n();
-  const mod = api.platform === 'macos' ? '⌘' : 'Ctrl';
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const { language } = useI18n()
+  const isZh = language === 'zh-CN'
+  const bi = (en: string, zh: string) => (isZh ? zh : en)
+  const mod = isClientMac() ? '⌘' : 'Ctrl'
 
-  useDialogFocus('.shortcuts-dialog', open && !closing);
+  const [query, setQuery] = useState('')
+  const filterInputRef = useRef<HTMLInputElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+
+  useDialogFocus('.shortcuts-dialog', open && !closing, undefined, '[data-shortcuts-filter="true"]')
 
   useEffect(() => {
-    if (!open || closing) return;
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
+    if (open && !closing) {
+      setQuery('')
+    }
+  }, [open, closing])
+
+  useEffect(() => {
+    if (!open || closing) return
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const frame = requestAnimationFrame(() => filterInputRef.current?.focus({ preventScroll: true }))
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
+      if (isImeComposing(event)) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+        return
       }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
+      if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        document.activeElement !== filterInputRef.current
+      ) {
+        event.preventDefault()
+        filterInputRef.current?.focus({ preventScroll: true })
+        filterInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('keydown', onKeyDown, true);
-      const prev = previousFocusRef.current;
-      if (prev?.isConnected) prev.focus({ preventScroll: true });
-    };
-  }, [open, closing, onClose]);
+      cancelAnimationFrame(frame)
+      window.removeEventListener('keydown', onKeyDown, true)
+      const prev = previousFocusRef.current
+      if (prev?.isConnected) prev.focus({ preventScroll: true })
+    }
+  }, [open, closing, onClose])
 
-  if (!open) return null;
+  const presentation = open ? detectPresentation(activeView) : 'messages'
 
-  const groups: Array<{ title: string; icon: string; rows: ShortcutRow[] }> = [
-    {
-      title: uiText('Global & Navigation'),
-      icon: 'globe',
-      rows: [
-        { label: uiText('Global search & commands'), keys: [mod, 'K'] },
-        { label: uiText('Switch to Library'), keys: [mod, '1'] },
-        { label: uiText('Switch to Bots'), keys: [mod, '2'] },
-        { label: uiText('Switch to Mission'), keys: [mod, '3'] },
-        { label: uiText('Navigate back'), keys: [mod, '['] },
-        { label: uiText('Navigate forward'), keys: [mod, ']'] },
-        { label: uiText('Toggle focus mode'), keys: [mod, '⇧', '\\'] },
-        { label: uiText('Keyboard shortcuts'), keys: [mod, '/'] },
-      ],
-    },
-    {
-      title: uiText('Messaging'),
-      icon: 'comment-discussion',
-      rows: [
-        { label: uiText('Find in conversation'), keys: [mod, 'F'] },
-        { label: uiText('Quick reply to bubble'), keys: [uiText('Double-click')] },
-        { label: uiText('Edit last group message'), keys: ['↑'] },
-        { label: uiText('Mention teammate'), keys: ['@'] },
-        { label: uiText('Slash commands'), keys: ['/'] },
-      ],
-    },
-    {
-      title: uiText('Library & Mission'),
-      icon: 'library',
-      rows: [
-        { label: uiText('Quick Look selected file'), keys: ['Space'] },
-        { label: uiText('Quick find Mission pages'), keys: [mod, 'P'] },
-        { label: uiText('Toggle sidebar'), keys: [mod, '\\'] },
-        { label: uiText('Zoom in / out / reset'), keys: [mod, '+ / - / 0'] },
-        { label: uiText('Close panel or dialog'), keys: ['Esc'] },
-      ],
-    },
-  ];
+  const orderedGroups = useMemo<ShortcutGroup[]>(() => {
+    const baseGroups: ShortcutGroup[] = [
+      {
+        id: 'global',
+        title: uiText('Global & Navigation'),
+        icon: 'globe',
+        matchesViews: [],
+        rows: [
+          { id: 'cmdk', label: uiText('Global search & commands'), keys: [mod, 'K'], keywords: 'spotlight omni search find jump' },
+          { id: 'view-lib', label: uiText('Switch to Library'), keys: [mod, '1'], keywords: 'reader study files' },
+          { id: 'view-bots', label: uiText('Switch to Bots'), keys: [mod, '2'], keywords: 'chat channels messages' },
+          { id: 'view-mission', label: uiText('Switch to Mission'), keys: [mod, '3'], keywords: 'plan tasks notebook' },
+          { id: 'nav-back', label: uiText('Navigate back'), keys: [mod, '['], keywords: 'history previous alt left' },
+          { id: 'nav-fwd', label: uiText('Navigate forward'), keys: [mod, ']'], keywords: 'history next alt right' },
+          { id: 'zen', label: uiText('Toggle focus mode'), keys: [mod, '⇧', '\\'], keywords: 'zen distraction free fullscreen' },
+          { id: 'help', label: uiText('Keyboard shortcuts'), keys: [mod, '/'], keywords: 'help cheatsheet ?' },
+        ],
+      },
+      {
+        id: 'triage',
+        title: bi('Information Triage & Hub Flow', '情报分拣与跨视图流转'),
+        icon: 'git-merge',
+        matchesViews: ['messages'],
+        rows: [
+          { id: 'jk', label: bi('Next / previous channel card', '下一张 / 上一张频道卡片'), keys: ['J', 'K'], keywords: 'feed scroll post news' },
+          { id: 'open-post', label: bi('Open or expand focused post', '打开详情或展开全文'), keys: ['Enter', 'O'], keywords: 'detail read more' },
+          { id: 'peek-post', label: bi('Quick Peek focused post', '原位侧滑速览情报'), keys: ['Space'], keywords: 'drawer preview peek' },
+          { id: 'save-post', label: bi('Bookmark channel article', '收藏 / 取消收藏频道文章'), keys: ['S'], keywords: 'star saved clips' },
+          { id: 'to-study', label: bi('Pin post to Study MindMap', '一键摘录至精读脑图'), keys: ['L'], keywords: 'library study mindmap excerpt' },
+          { id: 'to-mission', label: bi('Push post to Mission Today', '一键推入今日议题手记'), keys: ['M'], keywords: 'mission daily brief todo' },
+          { id: 'ask-bot', label: bi('Ask Bot to analyze post', '交由 Bot 深度解读'), keys: ['B'], keywords: 'ai assistant quote analyze' },
+        ],
+      },
+      {
+        id: 'messages',
+        title: uiText('Messaging'),
+        icon: 'comment-discussion',
+        matchesViews: ['messages'],
+        rows: [
+          { id: 'conv-find', label: uiText('Find in conversation'), keys: [mod, 'F'], keywords: 'search chat channel' },
+          { id: 'msg-sidebar', label: uiText('Toggle sidebar'), keys: [mod, '\\'], keywords: 'collapse contacts list' },
+          { id: 'dbl-reply', label: uiText('Quick reply to bubble'), keys: [uiText('Double-click')], keywords: 'quote reply message' },
+          { id: 'edit-last', label: uiText('Edit last group message'), keys: ['↑'], keywords: 'arrow up revise' },
+          { id: 'mention', label: uiText('Mention teammate'), keys: ['@'], keywords: 'bot agent group' },
+          { id: 'slash', label: uiText('Slash commands'), keys: ['/'], keywords: 'skills prompt template' },
+        ],
+      },
+      {
+        id: 'library-mission',
+        title: uiText('Library & Mission'),
+        icon: 'library',
+        matchesViews: ['library', 'plan'],
+        rows: [
+          { id: 'quick-look', label: uiText('Quick Look selected file'), keys: ['Space'], keywords: 'preview pdf image asset' },
+          { id: 'mission-find', label: uiText('Quick find Mission pages'), keys: [mod, 'P'], keywords: 'notebook page jump' },
+          { id: 'prov-peek', label: bi('Peek or jump provenance pill', '速览或跳转双向溯源胶囊'), keys: [bi('Click', '单击'), `${mod}+Click`], keywords: 'aexus trace source backlink' },
+          { id: 'lib-sidebar', label: uiText('Toggle sidebar'), keys: [mod, '\\'], keywords: 'collapse tree shelf' },
+          { id: 'zoom', label: uiText('Zoom in / out / reset'), keys: [mod, '+ / - / 0'], keywords: 'scale font size' },
+          { id: 'esc', label: uiText('Close panel or dialog'), keys: ['Esc'], keywords: 'dismiss cancel modal' },
+        ],
+      },
+    ]
+
+    if (presentation === 'library' || presentation === 'plan') {
+      return [baseGroups[3], baseGroups[0], baseGroups[1], baseGroups[2]]
+    }
+    return [baseGroups[1], baseGroups[2], baseGroups[0], baseGroups[3]]
+  }, [isZh, mod, presentation])
+
+  const normalizedQuery = query.trim().toLowerCase()
+
+  const filteredGroups = useMemo(() => {
+    if (!normalizedQuery) return orderedGroups
+    const tokens = normalizedQuery.split(/\s+/).filter(Boolean)
+    return orderedGroups
+      .map((group) => {
+        const groupTitleHay = group.title.toLowerCase()
+        const rows = group.rows.filter((row) => {
+          const hay = `${groupTitleHay} ${row.label} ${row.keys.join(' ')} ${row.keywords ?? ''}`.toLowerCase()
+          return tokens.every((token) => hay.includes(token))
+        })
+        return { ...group, rows }
+      })
+      .filter((group) => group.rows.length > 0)
+  }, [normalizedQuery, orderedGroups])
+
+  if (!open) return null
+
+  const activeViewLabel =
+    presentation === 'library' ? 'Library' : presentation === 'plan' ? 'Mission' : 'Bots'
 
   return (
     <div
       className="spotlight-backdrop"
       data-phase={closing ? 'exit' : undefined}
       onMouseDown={(event) => {
-        if (!closing && event.target === event.currentTarget) onClose();
+        if (!closing && event.target === event.currentTarget) onClose()
       }}
     >
       <section
         className="shortcuts-dialog"
         data-phase={closing ? 'exit' : undefined}
+        data-active-presentation={presentation}
         role="dialog"
         aria-modal={closing ? undefined : true}
         aria-label={uiText('Keyboard shortcuts')}
+        style={{ width: 'min(740px, 100%)', maxHeight: 'min(640px, calc(100vh - 72px))' }}
       >
-        <header className="shortcuts-header">
+        <header className="shortcuts-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <span className="shortcuts-title">
             <span className="spotlight-icon-badge" aria-hidden="true">
               <Icon name="zap" />
@@ -111,38 +211,148 @@ export function ShortcutCheatsheetModal({
               <small>{uiText('Navigate Aexus Bot at the speed of thought')}</small>
             </span>
           </span>
-          <button
-            ref={closeRef}
-            type="button"
-            className="shortcuts-close"
-            aria-label={uiText('Close panel')}
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 30,
+                padding: '0 9px',
+                borderRadius: 8,
+                border: '1px solid color-mix(in srgb, var(--fg) 12%, var(--border-soft))',
+                background: 'color-mix(in srgb, var(--bg-alt) 72%, transparent)',
+                color: 'var(--fg-dim)',
+                fontSize: 12.5,
+              }}
+            >
+              <Icon name="search" />
+              <input
+                ref={filterInputRef}
+                data-shortcuts-filter="true"
+                type="text"
+                value={query}
+                aria-label={bi('Filter keyboard shortcuts', '筛选快捷键')}
+                placeholder={bi('Filter shortcuts…', '筛选快捷键…')}
+                onChange={(event) => setQuery(event.target.value)}
+                style={{
+                  width: 156,
+                  border: 0,
+                  outline: 'none',
+                  background: 'transparent',
+                  color: 'var(--fg)',
+                  fontSize: 12.5,
+                  fontFamily: 'inherit',
+                }}
+              />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={bi('Clear filter', '清空筛选')}
+                  onClick={() => {
+                    setQuery('')
+                    filterInputRef.current?.focus({ preventScroll: true })
+                  }}
+                  style={{
+                    display: 'grid',
+                    placeItems: 'center',
+                    width: 18,
+                    height: 18,
+                    padding: 0,
+                    border: 0,
+                    borderRadius: '50%',
+                    background: 'transparent',
+                    color: 'var(--fg-dim)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              )}
+            </label>
+
+            <button
+              type="button"
+              className="shortcuts-close"
+              aria-label={uiText('Close panel')}
+              onClick={onClose}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
         </header>
 
         <div className="shortcuts-grid">
-          {groups.map((group) => (
-            <section key={group.title} className="shortcuts-section">
-              <h3>
-                <Icon name={group.icon} />
-                {group.title}
-              </h3>
-              <dl>
-                {group.rows.map((row) => (
-                  <div key={row.label} className="shortcuts-row">
-                    <dt>{row.label}</dt>
-                    <dd>
-                      {row.keys.map((key) => (
-                        <kbd key={key}>{key}</kbd>
-                      ))}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
+          {filteredGroups.length === 0 ? (
+            <div
+              data-shortcuts-empty="true"
+              style={{
+                gridColumn: '1 / -1',
+                padding: '28px 16px',
+                textAlign: 'center',
+                color: 'var(--fg-dim)',
+                fontSize: 13,
+              }}
+            >
+              {bi('No matching shortcuts found.', '未找到匹配的快捷键。')}
+            </div>
+          ) : (
+            filteredGroups.map((group) => {
+              const isContextual = group.matchesViews.includes(presentation)
+              return (
+                <section
+                  key={group.id}
+                  className="shortcuts-section"
+                  data-shortcut-group={group.id}
+                  data-contextual-active={isContextual ? 'true' : undefined}
+                  style={
+                    isContextual
+                      ? {
+                          borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--border-soft))',
+                        }
+                      : undefined
+                  }
+                >
+                  <h3 style={{ justifyContent: 'space-between' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <Icon name={group.icon} />
+                      {group.title}
+                    </span>
+                    {isContextual && (
+                      <span
+                        data-active-view-badge={activeViewLabel}
+                        style={{
+                          padding: '1px 6px',
+                          borderRadius: 999,
+                          fontSize: 10,
+                          fontWeight: 620,
+                          letterSpacing: '0.02em',
+                          textTransform: 'none',
+                          background: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        {bi(`${activeViewLabel} · Active`, `${activeViewLabel} · 当前视图`)}
+                      </span>
+                    )}
+                  </h3>
+                  <dl>
+                    {group.rows.map((row) => (
+                      <div key={row.id} className="shortcuts-row">
+                        <dt>{row.label}</dt>
+                        <dd>
+                          {row.keys.map((key) => (
+                            <kbd key={key}>{key}</kbd>
+                          ))}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )
+            })
+          )}
         </div>
 
         <footer className="shortcuts-footer" aria-hidden="true">
@@ -152,11 +362,13 @@ export function ShortcutCheatsheetModal({
             {uiText('Toggle anytime')}
           </span>
           <span>
-            <kbd>Esc</kbd>
+            <kbd>/</kbd>
+            {bi('Filter', '筛选')}
+            <kbd style={{ marginLeft: 8 }}>Esc</kbd>
             {uiText('Close')}
           </span>
         </footer>
       </section>
     </div>
-  );
+  )
 }

@@ -5,7 +5,7 @@ import {APP_HOME} from '../shared/protocol'
 import type {ChatQuestion,QuestionSpec} from '../shared/chat-questions'
 import type {Delegation,PrincipalRef,RequestContext} from '../shared/management'
 import {atomicJson,readJson} from './atomic-file'
-import {readStore} from './store'
+import {onStoreChange,readStoreReadOnly} from './store'
 import {requestContext,authorize,canReadEmployee,withCaller,validateDelegation,registerDelegationValidator} from './authorization'
 import {credentialActive} from './agent-access'
 import {requireConversation} from './conversation-policy'
@@ -17,11 +17,66 @@ import {apiReadOnly} from '../shared/api-effects'
 
 type Saved=ChatQuestion&{credentialHash?:string;originTaskId?:string;fingerprint:string;resume?:'claimed'|'queued'|'waiter'|'not-needed'}
 const file=join(APP_HOME,'chat-questions.json'),creating=new Set<string>(),waiters=new Map<string,Set<()=>void>>()
-let state:{version:1;questions:Saved[]}|undefined,timer:ReturnType<typeof setInterval>|undefined,emit:(channel:string,payload:unknown)=>void=()=>{},running=false,serviceError=''
+let state:{version:1;questions:Saved[]}|undefined,timer:ReturnType<typeof setTimeout>|undefined,unsubscribeStore:(()=>void)|undefined,emit:(channel:string,payload:unknown)=>void=()=>{},running=false,serviceError=''
 const questionFingerprint=(value:Record<string,any>,scope=true)=>createHash('sha256').update(JSON.stringify([value.conversation,value.question,value.options.map((option:any)=>[option.id,option.label]),value.timeoutSeconds,value.fallback?[value.fallback.optionId,value.fallback.text??null]:null,...(scope?[value.missionId??null]:[])])).digest('hex')
-const person=(id:string)=>readStore().sessions.find(card=>card.id===id&&!card.deleting)
+const person=(id:string)=>readStoreReadOnly().sessions.find(card=>card.id===id&&!card.deleting)
 function data(){if(serviceError)throw Error(serviceError);return state??=readJson(file,()=>({version:1 as const,questions:[] as Saved[]}),value=>(value as any)?.version===1&&Array.isArray((value as any)?.questions)&&(value as {questions:Saved[]}).questions.every(item=>typeof item.id==='string'&&item.id.startsWith('question_')&&typeof item.authorId==='string'&&typeof item.conversation==='string'&&typeof item.question==='string'&&Array.isArray(item.options)&&item.options.every(option=>typeof option.id==='string'&&typeof option.label==='string')&&['pending','answered','decided','cancelled'].includes(item.status)&&Number.isSafeInteger(item.revision)&&(item.deadline===null||Number.isFinite(item.deadline))))}
-function save(item:Saved){try{atomicJson(file,data(),true)}catch(error){serviceError='Saved question storage is unavailable: '+(error as Error).message;running=false;clearInterval(timer);throw Error(serviceError)}emit('question:changed',{id:item.id,conversation:item.conversation,employee:item.authorId,status:item.status});for(const resolve of waiters.get(item.id)??[])resolve()}
+
+function clearQuestionTimer(){
+ if(timer){
+  clearTimeout(timer)
+  timer=undefined
+ }
+}
+
+function scheduleQuestionTimer(){
+ clearQuestionTimer()
+ if(!running||serviceError)return
+ let hasPending=false
+ let hasMissionBoundPending=false
+ let earliestDeadline=Infinity
+ for(const item of data().questions){
+  if(item.status!=='pending')continue
+  hasPending=true
+  if(item.missionId)hasMissionBoundPending=true
+  if(typeof item.deadline==='number'&&item.deadline>0&&item.deadline<earliestDeadline)earliestDeadline=item.deadline
+ }
+ // Zero idle CPU when no questions are pending.
+ if(!hasPending)return
+ const now=Date.now()
+ let delayMs=60_000
+ if(Number.isFinite(earliestDeadline)){
+  delayMs=Math.max(10,Math.min(delayMs,earliestDeadline-now))
+ }
+ if(hasMissionBoundPending){
+  delayMs=Math.min(delayMs,1000)
+ }
+ timer=setTimeout(reconcilePendingQuestions,delayMs)
+ timer.unref()
+}
+
+function reconcilePendingQuestions(){
+ timer=undefined
+ if(!running||serviceError)return
+ try{
+  const activeAuthors=new Set(readStoreReadOnly().sessions.filter(card=>!card.deleting).map(card=>card.id))
+  const now=Date.now()
+  for(const item of data().questions){
+   if(item.status!=='pending')continue
+   if(item.missionId&&['succeeded','cancelled','missing'].includes(missionTaskState(item.missionId))){item.status='cancelled';item.closedReason='mission-completed';item.revision++;save(item);continue}
+   if(!activeAuthors.has(item.authorId)){item.status='cancelled';item.revision++;item.deliveryError='Question author was removed';save(item);continue}
+   if(item.deadline!==null&&item.deadline<=now){try{validateAuthor(item);const answer=choice(item,item.fallback?.optionId,item.fallback?.text);settle(item,{...answer,at:Date.now(),by:'timeout'})}catch(error){item.deliveryError=(error as Error).message;item.deadline=null;item.revision++;save(item)}}
+  }
+  scheduleQuestionTimer()
+ }catch(error){
+  serviceError='Saved question timer stopped: '+(error as Error).message
+  running=false
+  clearQuestionTimer()
+  console.error(serviceError)
+ }
+}
+
+function save(item:Saved){try{atomicJson(file,data(),true)}catch(error){serviceError='Saved question storage is unavailable: '+(error as Error).message;running=false;clearQuestionTimer();throw Error(serviceError)}emit('question:changed',{id:item.id,conversation:item.conversation,employee:item.authorId,status:item.status});for(const resolve of waiters.get(item.id)??[])resolve();scheduleQuestionTimer()}
 function readable(item:ChatQuestion,principal=requestContext().principal){
  if(item.conversation==='employee:'+item.authorId){if(canReadEmployee(principal,item.authorId))return;throw Error('Private questions are visible only to their author and the real user')}
  requireConversation(item.conversation,'read',principal)
@@ -65,15 +120,13 @@ function settle(item:Saved,answer:NonNullable<ChatQuestion['answer']>){
  save(item);void resume(item).catch(error=>console.error('[Question continuation]',error.message))
 }
 export function startQuestions(broadcast:typeof emit){
- emit=broadcast;try{data()}catch(error){serviceError='Cannot start saved questions: '+(error as Error).message;console.error(serviceError);return}running=true
+ emit=broadcast;serviceError='';try{data()}catch(error){serviceError='Cannot start saved questions: '+(error as Error).message;console.error(serviceError);return}running=true
  for(const item of data().questions)if(item.resume==='claimed'&&!item.deliveryError){item.deliveryError='Service stopped during continuation delivery. The saved answer is retained; it was not replayed.';save(item)}
- timer=setInterval(()=>{try{for(const item of data().questions)if(item.status==='pending'){
-  if(item.missionId&&['succeeded','cancelled','missing'].includes(missionTaskState(item.missionId))){item.status='cancelled';item.closedReason='mission-completed';item.revision++;save(item);continue}
-  if(!person(item.authorId)){item.status='cancelled';item.revision++;item.deliveryError='Question author was removed';save(item);continue}
-  if(item.deadline!==null&&item.deadline<=Date.now()){try{validateAuthor(item);const answer=choice(item,item.fallback?.optionId,item.fallback?.text);settle(item,{...answer,at:Date.now(),by:'timeout'})}catch(error){item.deliveryError=(error as Error).message;item.deadline=null;item.revision++;save(item)}}
- }}catch(error){serviceError='Saved question timer stopped: '+(error as Error).message;running=false;clearInterval(timer);console.error(serviceError)}},250);timer.unref()
+ unsubscribeStore?.()
+ unsubscribeStore=onStoreChange(()=>{if(running&&!serviceError&&data().questions.some(q=>q.status==='pending'))reconcilePendingQuestions()})
+ reconcilePendingQuestions()
 }
-export function stopQuestions(){running=false;clearInterval(timer);for(const listeners of waiters.values())for(const resolve of listeners)resolve()}
+export function stopQuestions(){running=false;unsubscribeStore?.();unsubscribeStore=undefined;clearQuestionTimer();for(const listeners of waiters.values())for(const resolve of listeners)resolve()}
 export function missionPendingQuestions(id:string){return data().questions.filter(item=>item.status==='pending'&&item.missionId===id).map(item=>({id:item.id,authorId:item.authorId}))}
 /** A different incoming task remains free to run; only the asking turn is gated. */
 export function assertQuestionGate(command:string,context:RequestContext){

@@ -11587,11 +11587,52 @@ header.topbar {
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  animation: peek-in 0.16s ease-out;
+  animation: peek-in 0.16s cubic-bezier(.22, 1, .36, 1);
   pointer-events: auto;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+@keyframes peek-out {
+  from { transform: translate3d(0, 0, 0); opacity: 1; }
+  to { transform: translate3d(28px, 0, 0); opacity: 0; }
+}
+.peek-overlay.is-closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(.4, 0, 1, 1);
+}
+.peek-overlay.is-closing .peek-panel,
+.peek-panel.is-closing {
+  animation: peek-out 150ms cubic-bezier(.4, 0, 1, 1) forwards;
+}
+.center-peek.is-closing .peek-panel {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(.985);
+  transition: transform 150ms cubic-bezier(.4, 0, 1, 1), opacity 150ms cubic-bezier(.4, 0, 1, 1);
+}
+.mission-workspace a[href^="aexus://"]:not(.page-link-block):not(.bookmark-card) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 21px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: color-mix(in srgb, var(--blue) 11%, var(--bg));
+  color: var(--hub-accent-ink, var(--blue));
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-decoration: none;
+  vertical-align: middle;
+  transition: transform 130ms cubic-bezier(.22, 1, .36, 1), background-color 130ms ease, border-color 130ms ease;
+}
+.mission-workspace a[href^="aexus://"]:not(.page-link-block):not(.bookmark-card):hover {
+  background: color-mix(in srgb, var(--blue) 18%, var(--bg));
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--strong-line));
+  transform: translate3d(0, -0.5px, 0);
 }
 .center-peek .peek-panel {
   width: min(900px,90vw);
@@ -13307,8 +13348,8 @@ html[data-window-hidden="true"] .mission-workspace *, html[data-window-hidden="t
   padding: 0 12px;
   border: 0;
   border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent), #7c3aed);
-  color: #fff;
+  background: var(--accent);
+  color: var(--button-ink, #fff);
   font: inherit;
   font-size: 12px;
   font-weight: 620;
@@ -13677,8 +13718,8 @@ html[data-window-hidden="true"] .mission-workspace *, html[data-window-hidden="t
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent), #6366f1);
-  color: #fff;
+  background: var(--accent);
+  color: var(--button-ink, #fff);
   font: inherit;
   font-size: 11.5px;
   font-weight: 620;

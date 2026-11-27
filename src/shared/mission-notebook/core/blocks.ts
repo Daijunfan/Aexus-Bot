@@ -120,7 +120,7 @@ export function validateBlocks(blocks: JsonBlock[], parent?: string, ids = new S
       (!block.content || !Array.isArray(block.content.rows) || block.content.type !== 'tableContent')
     )
       throw new CommandError('INVALID_TABLE',  '表格需要 content:{type:"tableContent",rows:[{cells:["列名","值"]}]}；执行 mininotion schema block.validate --compact 查看示例' );
-    if (block.type === 'bookmark' && block.props?.url && (typeof block.props.url !== 'string' || !/^(https?:\/\/|(?:mission|mininotion):\/\/page\/)/i.test(block.props.url))) throw new CommandError('INVALID_BOOKMARK', '书签需要网页或本地页面链接');
+    if (block.type === 'bookmark' && block.props?.url && (typeof block.props.url !== 'string' || !/^(https?:\/\/|aexus:\/\/|(?:mission|mininotion):\/\/page\/)/i.test(block.props.url))) throw new CommandError('INVALID_BOOKMARK', '书签需要网页或本地页面链接');
     if (block.type === 'equation' && block.props?.expression !== undefined && typeof block.props.expression !== 'string') throw new CommandError('INVALID_EQUATION', 'expression 需要 LaTeX 字符串');
     if (block.type === 'mermaid' && block.props?.code !== undefined && typeof block.props.code !== 'string') throw new CommandError('INVALID_MERMAID', 'code 需要 Mermaid 语法字符串');
     if (block.content !== undefined && block.type !== 'table') validateInline(block.content);

@@ -20,6 +20,8 @@ import {
   LayoutGrid,
   ListTree,
   MessageSquareText,
+  MoreHorizontal,
+  NotebookText,
   Palette,
   PenTool,
   Pin,
@@ -35,6 +37,7 @@ import {
 } from 'lucide-react'
 import type { LibraryAgentAction, LibraryAgentWriteBackTarget } from '../../../shared/library-agent'
 import { api } from '../api'
+import { pushEntityToMission } from '../chat/saveToMission'
 import { motionAllowed } from '../chat/surfaceMotion'
 import { getRootZoomScale, sliceUtf16Safe } from './mindmapLayout'
 import { Icon } from '../components/Icon'
@@ -970,9 +973,10 @@ const PdfThumbnailGrid = memo(function PdfThumbnailGrid({
   )
 })
 
-export function NativeStudyDocumentPane(props: {
+export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(props: {
   active?: boolean
   workspace?: string
+  studySetId?: string
   document: any
   highlights?: HighlightOverlayItem[]
   activeCardId?: string | null
@@ -1014,6 +1018,7 @@ export function NativeStudyDocumentPane(props: {
   const {
     active = true,
     workspace,
+    studySetId,
     document: doc,
     highlights,
     activeCardId,
@@ -1325,6 +1330,8 @@ export function NativeStudyDocumentPane(props: {
   const [excerptStyle, setExcerptStyle] = useState<AnnotationStyleKind>(initialDisplayPrefs.excerptStyle)
   const [captureAsChild, setCaptureAsChild] = useState(false)
   const [copiedSelection, setCopiedSelection] = useState(false)
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false)
+  const [pushingMission, setPushingMission] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
   const [askAgentOpen, setAskAgentOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
@@ -1338,6 +1345,7 @@ export function NativeStudyDocumentPane(props: {
     setPendingSelection(null)
     setNoteOpen(false)
     setAskAgentOpen(false)
+    setMoreActionsOpen(false)
     setActiveHlPopover(null)
     setMarginPopover(null)
   }, [])
@@ -2347,6 +2355,7 @@ export function NativeStudyDocumentPane(props: {
         const viewport = page.getViewport({ scale: zoom, rotation })
         const ratio = Math.min(window.devicePixelRatio || 1, 2)
         const canvas = document.createElement('canvas')
+        canvas.className = 'nsp-page-canvas'
         canvas.width = Math.max(1, Math.floor(viewport.width * ratio))
         canvas.height = Math.max(1, Math.floor(viewport.height * ratio))
         canvas.style.width = '100%'
@@ -5560,103 +5569,68 @@ export function NativeStudyDocumentPane(props: {
                           <Sparkles size={11} />
                           <span>{lt('Co-Read', 'AI 伴读')}</span>
                         </button>
-                        <button
-                          type="button"
-                          data-excerpt-reproduce="true"
-                          className="nsp-excerpt-note"
-                          disabled={submittingExcerpt}
-                          title={lt(
-                            'Open Co-Reading Stage to launch a GPU Cloud Host code reproduction experiment for this formula/diagram',
-                            '唤出研发员工在关联 GPU 云主机中拉起该公式/架构图的代码复现实验',
-                          )}
-                          onClick={() => {
-                            onOpenCoReading(
-                              {
-                                documentId,
-                                documentTitle: typeof doc?.title === 'string' ? doc.title : undefined,
-                                page: pendingSelection.locator?.page,
-                                locator: pendingSelection.locator,
-                                selection: pendingSelection.selection,
-                                excerpt: pendingSelection.text || pendingSelection.aiContextText || '',
-                                snapshotDataUrl: pendingSelection.snapshotDataUrl,
-                                color: 'orange',
-                              },
-                              'pdf.reproduce',
-                            )
-                            clearSelection()
-                          }}
-                        >
-                          <FlaskConical size={11} />
-                          <span>{lt('GPU Repro', 'GPU 复现')}</span>
-                        </button>
                       </>
+                    )}
+                    {pendingSelection.text && (
+                      <button
+                        type="button"
+                        data-excerpt-push-mission="true"
+                        className="nsp-excerpt-note nsp-excerpt-mission"
+                        disabled={submittingExcerpt || pushingMission}
+                        title={lt('Push selection to Mission Today Brief with provenance link', '一键推入 Mission 今日简报（保留页码溯源）')}
+                        onClick={() => {
+                          const text = pendingSelection.text.trim()
+                          if (!text) return
+                          setPushingMission(true)
+                          const docTitle = typeof doc?.title === 'string' && doc.title ? doc.title : lt('Document', '精读文献')
+                          void pushEntityToMission({
+                            title: docTitle,
+                            snippet: text,
+                            sourceRef: {
+                              kind: 'reader',
+                              ...(documentId ? { documentId } : {}),
+                              ...(studySetId ? { studySetId } : {}),
+                              ...(typeof pendingSelection.locator?.page === 'number' ? { page: pendingSelection.locator.page } : {}),
+                              quote: sliceUtf16Safe(text, 0, 220),
+                              title: docTitle,
+                            },
+                          })
+                            .then(() => clearSelection())
+                            .catch(() => {})
+                            .finally(() => setPushingMission(false))
+                        }}
+                      >
+                        <NotebookText size={11} />
+                        <span>{pushingMission ? lt('Pushing…', '推入中…') : lt('Mission', '推入议题')}</span>
+                      </button>
                     )}
                     {onAskAgentOnSelection && (pendingSelection.text || pendingSelection.selection?.rects?.length) && (
                       <button
                         type="button"
                         data-excerpt-ask-agent="true"
-                        className="nsp-excerpt-note"
+                        className="nsp-style-btn nsp-pop-compact"
                         disabled={submittingExcerpt}
+                        aria-label={lt('Ask Agent', '快速派发')}
                         title={lt('Quick dispatch to an AI employee & write back to MindMap', '快速派发给 AI 员工并自动回写脑图')}
                         onClick={() => setAskAgentOpen(true)}
                       >
-                        <Sparkles size={11} />
-                        <span>{lt('Ask Agent', '快速派发')}</span>
+                        <Sparkles size={12} />
                       </button>
                     )}
                     {pendingSelection.text && (
                       <button
                         type="button"
                         data-excerpt-cloze="true"
-                        className="nsp-excerpt-note is-cloze"
+                        className="nsp-style-btn nsp-pop-compact is-cloze"
                         disabled={submittingExcerpt}
+                        aria-label={lt('Cloze', '挖空')}
                         title={lt('Turn selection into an FSRS Cloze flashcard & add to MindMap', '一键制成 FSRS 挖空记忆闪卡并加入脑图')}
                         onClick={() => {
                           const mode = captureAsChild && selectedCardForMerge?.id ? 'child' : 'new'
                           void submitExcerpt(undefined, mode, undefined, true)
                         }}
                       >
-                        <Sparkles size={11} />
-                        <span>{lt('Cloze', '挖空')}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="nsp-excerpt-note"
-                      disabled={submittingExcerpt}
-                      title={lt('Excerpt with Note', '添加批注并摘录')}
-                      onClick={() => setNoteOpen(true)}
-                    >
-                      <MessageSquareText size={11} />
-                      <span>{lt('Note', '批注')}</span>
-                    </button>
-                    {selectedCardForMerge?.id && (
-                      <button
-                        type="button"
-                        data-excerpt-child="true"
-                        className={`nsp-excerpt-note${captureAsChild ? ' is-active' : ''}`}
-                        disabled={submittingExcerpt}
-                        title={lt(`Add as child of "${selectedCardForMerge.title}"`, `作为「${selectedCardForMerge.title}」的子节点`)}
-                        onClick={() => {
-                          setCaptureAsChild(true)
-                          void submitExcerpt(undefined, 'child')
-                        }}
-                      >
-                        <Plus size={11} />
-                        <span>{lt('Child', '子卡')}</span>
-                      </button>
-                    )}
-                    {selectedCardForMerge?.canAppendExcerpt && onAppendExcerpt && (
-                      <button
-                        type="button"
-                        data-excerpt-merge="true"
-                        className="nsp-excerpt-note"
-                        disabled={submittingExcerpt}
-                        title={lt(`Merge into "${selectedCardForMerge.title}"`, `并入卡片「${selectedCardForMerge.title}」`)}
-                        onClick={() => void submitExcerpt(undefined, 'merge')}
-                      >
-                        <GitMerge size={11} />
-                        <span>{lt('Merge', '并入')}</span>
+                        <Zap size={12} />
                       </button>
                     )}
                     {pendingSelection.text && (
@@ -5674,6 +5648,98 @@ export function NativeStudyDocumentPane(props: {
                         {copiedSelection ? <Check size={12} /> : <Copy size={12} />}
                       </button>
                     )}
+                    <div className="nsp-more-wrap">
+                      <button
+                        type="button"
+                        className={`nsp-style-btn nsp-pop-more${moreActionsOpen ? ' is-active' : ''}`}
+                        data-excerpt-more="true"
+                        aria-label={lt('More actions', '更多操作')}
+                        aria-expanded={moreActionsOpen}
+                        title={lt('More actions (Note, Merge, GPU Repro)', '更多操作（批注、并入、GPU 复现）')}
+                        onClick={() => setMoreActionsOpen((v) => !v)}
+                      >
+                        <MoreHorizontal size={13} />
+                      </button>
+                      {moreActionsOpen && (
+                        <div className="nsp-more-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="nsp-more-item"
+                            disabled={submittingExcerpt}
+                            onClick={() => {
+                              setMoreActionsOpen(false)
+                              setNoteOpen(true)
+                            }}
+                          >
+                            <MessageSquareText size={12} />
+                            <span>{lt('Excerpt with Note', '添加批注并摘录')}</span>
+                          </button>
+                          {selectedCardForMerge?.id && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-excerpt-child="true"
+                              className="nsp-more-item"
+                              disabled={submittingExcerpt}
+                              onClick={() => {
+                                setMoreActionsOpen(false)
+                                setCaptureAsChild(true)
+                                void submitExcerpt(undefined, 'child')
+                              }}
+                            >
+                              <Plus size={12} />
+                              <span>{lt('Add as Child Card', '作为子卡片加入')}</span>
+                            </button>
+                          )}
+                          {selectedCardForMerge?.canAppendExcerpt && onAppendExcerpt && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-excerpt-merge="true"
+                              className="nsp-more-item"
+                              disabled={submittingExcerpt}
+                              onClick={() => {
+                                setMoreActionsOpen(false)
+                                void submitExcerpt(undefined, 'merge')
+                              }}
+                            >
+                              <GitMerge size={12} />
+                              <span>{lt('Merge into Selected Card', '并入当前卡片')}</span>
+                            </button>
+                          )}
+                          {onOpenCoReading && (pendingSelection.text || pendingSelection.selection?.rects?.length) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-excerpt-reproduce="true"
+                              className="nsp-more-item"
+                              disabled={submittingExcerpt}
+                              onClick={() => {
+                                setMoreActionsOpen(false)
+                                onOpenCoReading(
+                                  {
+                                    documentId,
+                                    documentTitle: typeof doc?.title === 'string' ? doc.title : undefined,
+                                    page: pendingSelection.locator?.page,
+                                    locator: pendingSelection.locator,
+                                    selection: pendingSelection.selection,
+                                    excerpt: pendingSelection.text || pendingSelection.aiContextText || '',
+                                    snapshotDataUrl: pendingSelection.snapshotDataUrl,
+                                    color: 'orange',
+                                  },
+                                  'pdf.reproduce',
+                                )
+                                clearSelection()
+                              }}
+                            >
+                              <FlaskConical size={12} />
+                              <span>{lt('GPU Code Repro', 'GPU 代码复现')}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -5837,4 +5903,4 @@ export function NativeStudyDocumentPane(props: {
         : null}
     </div>
   )
-}
+})

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, CheckCircle2, Edit3, OctagonX, Pause, Play, Sparkles, Trash2, Zap } from 'lucide-react';
+import { BellRing, CheckCircle2, Edit3, MessageSquare, OctagonX, Pause, Play, Sparkles, Trash2, Zap } from 'lucide-react';
 import type { Mission } from '../../../../shared/missions';
-import type { ScheduledJob } from '../../../../shared/scheduler';
+import type { ScheduledJob, ScheduleRun } from '../../../../shared/scheduler';
 import { extractPageTaskRefs } from '../../../../shared/mission-notebook/taskRefs';
 import type { Page } from '../../../../shared/mission-notebook/types';
+import { clearHubActivities, reportHubActivities, type HubLiveActivity } from '../../navigation/hubActivityStore';
+import { openBotsConversation } from '../components/MissionBotBridge';
 import { useWorkspace } from '../store';
 import {
+  extractBoundPageId,
   formatMissionRule,
   formatScheduleRule,
   formatShortDate,
@@ -17,6 +20,8 @@ import { getPageTaskRef, syncWorkspaceTaskRecords, TASK_COL } from './taskDataba
 import { mt, useI18n } from '../i18nCatalog';
 
 let cachedHostTimezone: string | undefined;
+let cachedEmployeesEntry: { at: number; items: TaskEmployee[] } | null = null;
+const EMPLOYEE_CACHE_TTL_MS = 15_000;
 
 export function useAgentTaskLiveSync(active = true) {
   const { workspace, update } = useWorkspace();
@@ -32,12 +37,16 @@ export function useAgentTaskLiveSync(active = true) {
   hasTaskRowsRef.current = hasTaskRows;
   const pendingWhileHiddenRef = useRef(false);
 
-  const runSync = useCallback(async () => {
+  const runSync = useCallback(async (bustEmployees = false) => {
     const hostCall = window.native?.hostCall;
     if (!hostCall) return;
     try {
       let jobsLoaded = true;
       let missionsLoaded = true;
+      const now = Date.now();
+      const useCachedEmployees =
+        !bustEmployees && cachedEmployeesEntry && now - cachedEmployeesEntry.at < EMPLOYEE_CACHE_TTL_MS;
+
       const [jobList, missionList, sessionRes, sysRes] = await Promise.all([
         hostCall('schedule.list').catch(() => {
           jobsLoaded = false;
@@ -47,7 +56,9 @@ export function useAgentTaskLiveSync(active = true) {
           missionsLoaded = false;
           return [];
         }),
-        hostCall('session.list').catch(() => ({ sessions: [] })),
+        useCachedEmployees
+          ? Promise.resolve({ sessions: cachedEmployeesEntry!.items })
+          : hostCall('session.list').catch(() => ({ sessions: [] })),
         cachedHostTimezone
           ? Promise.resolve({ timezone: cachedHostTimezone })
           : hostCall('system.info').catch(() => ({})),
@@ -57,6 +68,9 @@ export function useAgentTaskLiveSync(active = true) {
       const employees: TaskEmployee[] = Array.isArray(sessionRes?.sessions)
         ? sessionRes.sessions.filter((s: TaskEmployee) => !s.deleting)
         : [];
+      if (!useCachedEmployees && employees.length > 0) {
+        cachedEmployeesEntry = { at: now, items: employees };
+      }
       const resolvedTimezone = (sysRes as { timezone?: string })?.timezone;
       if (resolvedTimezone) cachedHostTimezone = resolvedTimezone;
       const hostTimezone =
@@ -64,6 +78,24 @@ export function useAgentTaskLiveSync(active = true) {
         Intl.DateTimeFormat().resolvedOptions().timeZone ||
         'Asia/Shanghai';
 
+      // Report attention-needed missions to cross-view activity store
+      const attentionPulses: HubLiveActivity[] = [];
+      for (const m of missions) {
+        if (m.archivedAt || m.status !== 'failed') continue;
+        const boundPageId = extractBoundPageId(m);
+        attentionPulses.push({
+          id: `mission:${m.id}`,
+          domain: 'mission',
+          title: m.name,
+          subtitle: m.result || undefined,
+          status: 'attention',
+          updatedAt: Date.parse(m.updatedAt) || 0,
+          target: { kind: 'mission', ...(boundPageId ? { pageId: boundPageId } : {}), missionId: m.id, title: m.name },
+        });
+      }
+      reportHubActivities('mission-task-sync', attentionPulses);
+
+      if (!hasTaskRowsRef.current) return;
       update((state) => {
         const next = syncWorkspaceTaskRecords(state, {
           jobs,
@@ -81,6 +113,8 @@ export function useAgentTaskLiveSync(active = true) {
       /* Ignore transient offline sync in browser-only preview. */
     }
   }, [update]);
+
+  useEffect(() => () => clearHubActivities('mission-task-sync'), []);
 
   useEffect(() => {
     if (!active || !workspaceLoaded || !hasTaskRows || hasSyncedOnce.current) return;
@@ -110,29 +144,29 @@ export function useAgentTaskLiveSync(active = true) {
 
   useEffect(() => {
     let timer: number | undefined;
-    const scheduleSync = () => {
+    const scheduleSync = (bustEmployees = false) => {
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = undefined;
-        void runSync();
+        void runSync(bustEmployees);
       }, 350);
     };
     const off = window.native?.onHostEvent?.((event) => {
       if (
-        !['schedule:changed', 'schedule:run', 'mission:changed', 'store:changed', 'client:connected'].includes(
+        !['schedule:changed', 'schedule:run', 'mission:changed', 'client:connected'].includes(
           event.channel,
         )
       ) {
         return;
       }
-      if (!hasTaskRowsRef.current) return;
+      if (!hasTaskRowsRef.current && event.channel !== 'mission:changed') return;
       // Inactive or hidden Mission view defers sync until Mission becomes active & visible again.
       if (!activeRef.current || (typeof document !== 'undefined' && document.hidden)) {
         pendingWhileHiddenRef.current = true;
         return;
       }
       pendingWhileHiddenRef.current = false;
-      scheduleSync();
+      scheduleSync(event.channel === 'client:connected');
     });
     return () => {
       off?.();
@@ -185,6 +219,7 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
   const { setModal, notify, trash } = useWorkspace();
   const taskRef = getPageTaskRef(page);
   const [job, setJob] = useState<ScheduledJob | null>(null);
+  const [lastRun, setLastRun] = useState<ScheduleRun | null>(null);
   const [mission, setMission] = useState<Mission | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -194,13 +229,25 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
     if (!taskRef || !window.native?.hostCall) return;
     try {
       if (taskRef.kind === 'schedule') {
-        const res = (await window.native.hostCall('schedule.get', { id: taskRef.id })) as ScheduledJob;
+        const [res, historyRes] = await Promise.all([
+          window.native.hostCall('schedule.get', { id: taskRef.id }) as Promise<ScheduledJob>,
+          window.native
+            .hostCall('schedule.history', { jobId: taskRef.id, limit: 1 })
+            .catch(() => []) as Promise<ScheduleRun[] | { runs?: ScheduleRun[] }>,
+        ]);
+        const runs = Array.isArray(historyRes)
+          ? historyRes
+          : Array.isArray(historyRes?.runs)
+            ? historyRes.runs
+            : [];
         setJob(res);
+        setLastRun(runs[0] ?? null);
         setMission(null);
       } else {
         const res = (await window.native.hostCall('mission.get', { id: taskRef.id })) as Mission;
         setMission(res);
         setJob(null);
+        setLastRun(null);
       }
       setLoadError(null);
     } catch (error) {
@@ -237,6 +284,7 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
 
   if (taskRef.kind === 'schedule') {
     const badge = job ? scheduleStatusBadge(job) : null;
+    const assignedEmployeeId = job?.action?.employeeId;
     return (
       <div className="task-record-control-bar" data-task-record-bar={taskRef.id}>
         <div className="task-record-bar-info">
@@ -249,6 +297,12 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
           {badge && <span className={`planner-status-badge tone-${badge.tone}`}>{badge.label}</span>}
           {job && <small>{formatScheduleRule(job)}</small>}
           {job?.nextAt && <small>{mt('Next: ', '下次：')}{formatShortDate(job.nextAt)}</small>}
+          {lastRun?.finishedAt && (
+            <small title={lastRun.message || undefined}>
+              {mt('Last run: ', '最近执行：')}
+              {formatShortDate(lastRun.finishedAt)} ({lastRun.status})
+            </small>
+          )}
           {loadError && (
             <button type="button" className="secondary-button" title={loadError}
               onClick={() => void loadTarget()}>
@@ -258,6 +312,22 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
         </div>
         {job && (
           <div className="task-record-bar-actions">
+            {assignedEmployeeId && (
+              <button
+                type="button"
+                className="secondary-button"
+                data-task-open-bot="true"
+                onClick={() =>
+                  void openBotsConversation(
+                    { employeeId: assignedEmployeeId },
+                    { pageId: page.id, pageTitle: page.title || job.name },
+                  )
+                }
+              >
+                <MessageSquare size={13} />
+                <span>{mt('Open Bot Chat', '去 Bot 会话')}</span>
+              </button>
+            )}
             <button
               type="button"
               className="secondary-button"
@@ -332,6 +402,7 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
   }
 
   const badge = mission ? missionStatusBadge(mission) : null;
+  const missionEmployeeId = mission?.employeeIds?.[0] || mission?.secretaryId;
   return (
     <div className="task-record-control-bar" data-task-record-bar={taskRef.id}>
       <div className="task-record-bar-info">
@@ -352,6 +423,22 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
       </div>
       {mission && (
         <div className="task-record-bar-actions">
+          {missionEmployeeId && (
+            <button
+              type="button"
+              className="secondary-button"
+              data-task-open-bot="true"
+              onClick={() =>
+                void openBotsConversation(
+                  { employeeId: missionEmployeeId },
+                  { pageId: page.id, pageTitle: page.title || mission.name },
+                )
+              }
+            >
+              <MessageSquare size={13} />
+              <span>{mt('Open Bot Chat', '去 Bot 会话')}</span>
+            </button>
+          )}
           {(mission.status === 'open' || mission.status === 'failed') && !mission.archivedAt && (
             <button
               type="button"

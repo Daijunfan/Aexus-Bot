@@ -1,8 +1,23 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
-import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { APP_HOME } from '../../shared/protocol'
+
+type NapiCanvasModule = typeof import('@napi-rs/canvas')
+let cachedNapiCanvas: NapiCanvasModule | null = null
+function resolveEsmRequireAnchor(): string {
+  const stackUrl = new Error().stack?.match(/file:\/\/[^\s)]+?(?=:\d+:\d+\)?$)/m)?.[0]
+  return stackUrl ?? path.join(process.cwd(), 'package.json')
+}
+
+function loadNapiCanvas(): NapiCanvasModule {
+  if (!cachedNapiCanvas) {
+    const req = typeof require === 'function' ? require : createRequire(resolveEsmRequireAnchor())
+    cachedNapiCanvas = req(['@napi-rs', 'canvas'].join('/')) as NapiCanvasModule
+  }
+  return cachedNapiCanvas
+}
 import type { MessageVisualCard, VisualCardJumpTarget } from '../../shared/visual-cards'
 import type { CaptureHighlight, CaptureRecord, CaptureRegion } from '../../shared/visual-capture'
 import { atomicJson, readJson } from '../atomic-file'
@@ -71,6 +86,7 @@ export type FallbackSpec = {
 }
 
 export async function renderFallbackPng(spec: FallbackSpec): Promise<VisualHtmlRenderResult> {
+  const { createCanvas, loadImage } = loadNapiCanvas()
   const dark = spec.theme === 'dark'
   const width = Math.max(360, Math.min(1600, spec.width))
   const pad = 24

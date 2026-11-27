@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Bookmark } from 'lucide-react';
 import '../styles/message-sorting.css';
 import type { LibraryOverview as OverviewData } from '../../../shared/library-api';
 import type { CloudHost } from '../../../shared/remote';
@@ -30,6 +31,7 @@ export type LibrarySidebarProps = {
   messageCards: ShelfFolderCard[];
   studySetCount: number;
   readerDocCount?: number;
+  savedClipCount?: number;
   cloudHosts: CloudHost[];
   employeesById: Map<string, StoredSession>;
   overview: OverviewData | null;
@@ -37,6 +39,7 @@ export type LibrarySidebarProps = {
   messagesSectionSignal: number;
   onBackToConversation: () => void;
   onCollapseSidebar?: () => void;
+  onExpandHosts?: () => void;
   onNavigateToFolder: (folderId: string, label: string) => void;
   onOpenAccess: (target: 'reader' | 'host') => void;
   onOpenCreateStudySet: () => void;
@@ -57,6 +60,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   messageCards,
   studySetCount,
   readerDocCount,
+  savedClipCount,
   cloudHosts,
   employeesById,
   overview,
@@ -64,6 +68,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   messagesSectionSignal,
   onBackToConversation,
   onCollapseSidebar,
+  onExpandHosts,
   onNavigateToFolder,
   onOpenAccess,
   onOpenCreateStudySet,
@@ -213,6 +218,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
             <div className="library-section-actions">
               <button
                 type="button"
+                className="library-section-perm-btn"
                 data-reader-access="true"
                 title={lt('Aexus Study Permissions', 'Aexus 精读权限授权')}
                 aria-label={lt('Aexus Study Permissions', 'Aexus 精读权限授权')}
@@ -254,6 +260,18 @@ export const LibrarySidebar = memo(function LibrarySidebar({
                 <Icon name="layers" />
                 <span className="library-nav-label">{lt('Study Sets', '学习集')}</span>
                 <small className="library-nav-count">{studySetCount}</small>
+              </button>
+              <button
+                type="button"
+                data-tree-id="saved-clips"
+                className={`library-nav-row library-nav-leaf${!hasActiveSubView && currentFolderId === 'saved-clips' ? ' is-active' : ''}`}
+                onClick={() => onNavigateToFolder('saved-clips', lt('Saved Clips', '已收藏情报'))}
+              >
+                <Bookmark size={14} aria-hidden="true" />
+                <span className="library-nav-label">{lt('Saved Clips', '已收藏情报')}</span>
+                {savedClipCount !== undefined && (
+                  <small className="library-nav-count">{savedClipCount}</small>
+                )}
               </button>
             </div>
           )}
@@ -412,7 +430,12 @@ export const LibrarySidebar = memo(function LibrarySidebar({
             <button
               type="button"
               className="library-section-toggle"
-              onClick={() => setSectionOpen((s) => ({ ...s, hosts: !s.hosts }))}
+              aria-expanded={sectionOpen.hosts}
+              onClick={() => {
+                const nextOpen = !sectionOpen.hosts;
+                setSectionOpen((s) => ({ ...s, hosts: nextOpen }));
+                if (nextOpen) onExpandHosts?.();
+              }}
             >
               <Icon name={sectionOpen.hosts ? 'chevron-down' : 'chevron-right'} />
               <span>{lt('Cloud Hosts', '云主机')}</span>
@@ -421,6 +444,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
             <div className="library-section-actions">
               <button
                 type="button"
+                className="library-section-perm-btn"
                 data-host-access="true"
                 title={lt('Cloud Host Permissions', '云主机访问授权')}
                 aria-label={lt('Cloud Host Permissions', '云主机访问授权')}

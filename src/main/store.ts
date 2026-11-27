@@ -638,10 +638,15 @@ export function patchSession(
         accessMode: previous.accessMode,
         deleting: previous.deleting,
       }
-      next.nativeSessions = nativeSessionRefs({
+      const computedNativeRefs = nativeSessionRefs({
         ...next,
         nativeSessions: [...nativeSessionRefs(previous), ...(patch.nativeSessions ?? [])],
       })
+      if (computedNativeRefs.length > 0 || previous.nativeSessions !== undefined || patch.nativeSessions !== undefined) {
+        next.nativeSessions = computedNativeRefs
+      } else {
+        delete next.nativeSessions
+      }
       store.sessions[at] = next
     }
     if (creation) store.employeeCreations = { ...store.employeeCreations, [id]: creation }

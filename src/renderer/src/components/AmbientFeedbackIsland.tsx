@@ -87,28 +87,24 @@ export function AmbientFeedbackIsland() {
   }, []);
 
   useEffect(() => {
-    if (!item || phase === 'exit') return;
-    if (hovered) {
-      if (timerRef.current !== undefined) {
-        clearTimeout(timerRef.current);
-        timerRef.current = undefined;
-        const elapsed = Date.now() - startedAtRef.current;
-        remainingRef.current = Math.max(600, remainingRef.current - elapsed);
-      }
-      return;
-    }
+    if (!item || phase === 'exit' || hovered) return;
+    const trackedId = item.id;
     startedAtRef.current = Date.now();
     timerRef.current = setTimeout(() => {
       timerRef.current = undefined;
-      dismissAmbientFeedback(item.id);
+      dismissAmbientFeedback(trackedId);
     }, remainingRef.current);
     return () => {
       if (timerRef.current !== undefined) {
         clearTimeout(timerRef.current);
         timerRef.current = undefined;
+        if (activeIdRef.current === trackedId) {
+          const elapsed = Date.now() - startedAtRef.current;
+          remainingRef.current = Math.max(600, remainingRef.current - elapsed);
+        }
       }
     };
-  }, [item, phase, hovered]);
+  }, [item?.id, phase, hovered]);
 
   useEffect(() => () => clearTimers(), []);
 
@@ -137,11 +133,25 @@ export function AmbientFeedbackIsland() {
     const host = hostRef.current;
     if (!item || !host) return;
 
-    const updatePosition = () => {
+    let observedStage: HTMLElement | null = null;
+    let rafId = 0;
+    const ro = new ResizeObserver(() => updatePosition());
+
+    function syncStageObserver(nextStage: HTMLElement | null) {
+      if (observedStage === nextStage) return;
+      if (observedStage) ro.unobserve(observedStage);
+      observedStage = nextStage;
+      if (observedStage) ro.observe(observedStage);
+    }
+
+    function updatePosition() {
+      const currentHost = hostRef.current;
+      if (!currentHost) return;
       const stage = resolveActiveStage();
+      syncStageObserver(stage);
       if (!stage) {
-        host.style.removeProperty('left');
-        host.style.removeProperty('max-width');
+        currentHost.style.removeProperty('left');
+        currentHost.style.removeProperty('max-width');
         return;
       }
       const rect = stage.getBoundingClientRect();
@@ -152,18 +162,30 @@ export function AmbientFeedbackIsland() {
           : 1;
       const center = (rect.left + rect.width / 2) / zoom;
       const maxWidth = Math.max(200, Math.min(520, rect.width / zoom - 28));
-      host.style.left = `${center}px`;
-      host.style.maxWidth = `${maxWidth}px`;
-    };
+      currentHost.style.left = `${center}px`;
+      currentHost.style.maxWidth = `${maxWidth}px`;
+    }
 
     updatePosition();
-    const ro = new ResizeObserver(updatePosition);
-    const stage = resolveActiveStage();
     const layout = document.querySelector<HTMLElement>('.office-layout');
-    if (stage) ro.observe(stage);
     if (layout) ro.observe(layout);
+    const mo = layout
+      ? new MutationObserver(() => {
+          updatePosition();
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            updatePosition();
+          });
+        })
+      : null;
+    if (layout && mo) {
+      mo.observe(layout, { attributes: true, attributeFilter: ['data-active-view', 'class'] });
+    }
     window.addEventListener('resize', updatePosition);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      mo?.disconnect();
       ro.disconnect();
       window.removeEventListener('resize', updatePosition);
     };

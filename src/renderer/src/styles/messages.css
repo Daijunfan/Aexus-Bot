@@ -1,6 +1,6 @@
 /* Direct messages use the same Core conversation in a quiet two-pane shell. */
 .message-view{--message-accent:var(--accent,#7560c9);display:grid;grid-template-columns:344px minmax(0,1fr);flex:1;min-width:0;min-height:0;position:relative;background:var(--theme-wash,#d8c9ee);color:var(--fg);font-size:14px;overflow:hidden;--message-sage:var(--message-accent)}
-.message-sidebar{display:flex;flex-direction:column;min-height:0;z-index:2;padding-top:6px;margin:20px 6px 20px 20px;box-sizing:border-box;overflow:hidden;border-radius:20px;background:color-mix(in srgb,var(--bg-elev) 97%,#f2ede6);border:1px solid color-mix(in srgb,var(--message-accent) 9%,var(--border-soft));box-shadow:0 2px 12px #0000000a}
+.message-sidebar{display:flex;flex-direction:column;min-height:0;z-index:2;padding-top:6px;margin:20px 6px 20px 20px;box-sizing:border-box;overflow:hidden;border-radius:20px;background:color-mix(in srgb,var(--bg-elev) 97%,var(--bg));border:1px solid color-mix(in srgb,var(--message-accent) 9%,var(--border-soft));box-shadow:0 2px 12px #0000000a}
 .message-list-heading{display:flex;justify-content:space-between;align-items:center;flex:none;padding:22px 22px 16px}
 .message-list-heading h1{display:flex;align-items:center;gap:10px;font-size:26px;letter-spacing:-.8px;font-weight:680;margin:0}
 .message-list-heading>button{display:grid;place-items:center;width:34px;height:34px;border:0;background:transparent;color:var(--message-accent);border-radius:11px}
@@ -317,3 +317,36 @@ html[data-web-connection="true"] .app.in-messages{padding-bottom:20px}
 .messenger-menu.message-list-menu{width:260px}
 
 .message-category-chip[data-builtin=true]>.message-category-select{padding:0 4px;font-size:10.5px}
+
+/* Intelligence Hub M2 upgrades: 120Hz zero-reflow sidebar collapse, inline unread filter & cross-view actions */
+.message-sidebar-expand{position:absolute;left:10px;top:50%;transform:translate3d(0,-50%,0);z-index:12;display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:6px 9px;border:1px solid color-mix(in srgb,var(--message-accent) 24%,var(--border-soft));border-radius:12px;background:color-mix(in srgb,var(--bg-elev) 96%,var(--bg));color:var(--fg-dim);box-shadow:0 4px 16px #00000014;cursor:pointer;transition:transform .16s var(--spring-glide,cubic-bezier(.22,1,.36,1)),color .15s ease,border-color .15s ease}
+.message-view:not(.has-conversation) .message-sidebar-expand{top:22px;left:22px;transform:translate3d(0,0,0)}
+.message-sidebar-expand:hover{color:var(--message-accent);border-color:color-mix(in srgb,var(--message-accent) 52%,var(--border))}
+.message-sidebar-expand-badge{padding:1px 6px;border-radius:999px;background:var(--message-accent);color:var(--button-ink,#fff);font-size:10px;font-weight:650;line-height:1.4;font-variant-numeric:tabular-nums}
+.message-search .message-unread-filter{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:1px solid color-mix(in srgb,var(--message-accent) 22%,var(--border-soft));border-radius:999px;background:color-mix(in srgb,var(--message-accent) 7%,var(--bg-elev));color:var(--fg-dim);font-size:11px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;cursor:pointer;flex:none;transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+.message-search .message-unread-filter:hover{border-color:color-mix(in srgb,var(--message-accent) 48%,var(--border));color:var(--message-accent)}
+.message-search .message-unread-filter[aria-pressed="true"]{background:var(--message-accent);border-color:var(--message-accent);color:var(--button-ink,#fff)}
+.message-unread-filter-dot{width:6px;height:6px;border-radius:50%;background:var(--message-accent);flex:none}
+.message-search .message-unread-filter[aria-pressed="true"] .message-unread-filter-dot{background:currentColor}
+.message-welcome-stats{display:inline-flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.message-welcome-stat{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--border-soft);border-radius:999px;background:color-mix(in srgb,var(--bg-elev) 88%,transparent);color:var(--fg-dim);font-size:11.5px;font-variant-numeric:tabular-nums}
+.message-welcome-stat b{color:var(--fg);font-weight:650}
+.message-welcome-stat.is-accent{border-color:color-mix(in srgb,var(--message-accent) 32%,var(--border-soft));color:var(--message-accent);background:color-mix(in srgb,var(--message-accent) 9%,var(--bg-elev))}
+.message-welcome-stat.is-accent b{color:inherit}
+.message-welcome-hub-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:min(540px,100%);margin-top:22px;text-align:left}
+.message-welcome-hub-card{display:flex;align-items:center;gap:11px;padding:12px 14px;border:1px solid var(--border-soft);border-radius:14px;background:color-mix(in srgb,var(--bg-elev) 94%,transparent);color:var(--fg);cursor:pointer;text-align:left;transition:transform .16s var(--spring-glide,cubic-bezier(.22,1,.36,1)),border-color .15s ease,background-color .15s ease}
+.message-welcome-hub-card:hover{transform:translate3d(0,-1px,0);border-color:color-mix(in srgb,var(--message-accent) 44%,var(--border));background:var(--bg-elev)}
+.message-welcome-hub-card.is-highlight{border-color:color-mix(in srgb,var(--message-accent) 38%,var(--border-soft));background:color-mix(in srgb,var(--message-accent) 7%,var(--bg-elev))}
+.message-welcome-hub-card>.codicon:first-child{font-size:18px;color:var(--message-accent);flex:none}
+.message-welcome-hub-card>.codicon:last-child{font-size:14px;color:var(--fg-faint);margin-left:auto;flex:none}
+.message-welcome-hub-card>span{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.message-welcome-hub-card strong{font-size:12.5px;font-weight:650;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message-welcome-hub-card small{font-size:11px;color:var(--fg-dim);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message-welcome .message-welcome-actions{margin-top:12px;min-width:0;width:min(540px,100%)}
+@media (max-width:920px){.message-welcome-hub-grid{grid-template-columns:minmax(0,1fr)}}
+.channel-header-trigger-slot{display:inline-flex;align-items:center;flex:none}
+.channel-conversation .channel-header-trigger-slot>button{width:34px;height:34px;min-height:34px;border-radius:11px;flex:none;transition:background-color .15s ease,color .15s ease,transform .15s ease}
+.channel-conversation .channel-header-trigger-slot>button:enabled:active{transform:scale(.93)}
+.message-quick-btn[data-done="true"]{color:var(--green,#2da44e)}
+.message-selection-bar [data-selection-action]{color:var(--message-accent);font-weight:600}
+.message-result-hub-actions{display:flex;align-items:center;gap:6px;padding:0 14px 11px;flex-wrap:wrap}

@@ -57,8 +57,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 80%, var(--fg)) 100%);
+  color: var(--button-ink, #ffffff);
   flex-shrink: 0;
 }
 
@@ -73,8 +73,8 @@
   margin: 10px 12px 0;
   padding: 9px 11px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent, #6366f1) 30%, var(--border, rgba(0, 0, 0, 0.1)));
-  background: color-mix(in srgb, var(--accent, #6366f1) 8%, var(--bg-alt, #f8fafc));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border, rgba(0, 0, 0, 0.1)));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-alt, #f8fafc));
   flex-shrink: 0;
 }
 
@@ -92,9 +92,9 @@
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent, #6366f1) 36%, transparent);
-  background: color-mix(in srgb, var(--accent, #6366f1) 14%, transparent);
-  color: var(--accent, #6366f1);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -198,8 +198,8 @@
 }
 
 .coread-bot-pill.is-selected {
-  border-color: var(--accent, #6366f1);
-  background: color-mix(in srgb, var(--accent, #6366f1) 14%, var(--bg-elev, #ffffff));
+  border-color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev, #ffffff));
   font-weight: 600;
 }
 
@@ -292,7 +292,7 @@
 }
 
 .coread-repro-btn.is-primary {
-  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 80%, var(--fg)) 100%);
 }
 
 .coread-repro-btn:disabled {
@@ -323,8 +323,8 @@
 }
 
 .coread-preset-chip:hover:not(:disabled) {
-  border-color: var(--accent, #6366f1);
-  color: var(--accent, #6366f1);
+  border-color: var(--hub-accent-ink, var(--accent));
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .coread-preset-chip:disabled {
@@ -408,7 +408,7 @@
 }
 
 .coread-turn.is-running {
-  border-color: color-mix(in srgb, var(--accent, #6366f1) 48%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
 }
 
 .coread-turn-head {
@@ -474,8 +474,8 @@
   padding: 2px 7px;
   border-radius: 6px;
   border: 0;
-  background: color-mix(in srgb, var(--accent, #6366f1) 12%, transparent);
-  color: var(--accent, #4f46e5);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 11px;
   cursor: pointer;
   overflow: hidden;
@@ -556,9 +556,9 @@
   gap: 4px;
   padding: 4px 9px;
   border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--accent, #6366f1) 42%, transparent);
-  background: color-mix(in srgb, var(--accent, #6366f1) 14%, transparent);
-  color: var(--accent, #4f46e5);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -588,8 +588,8 @@
 }
 
 .coread-mini-btn.is-accent {
-  border-color: var(--accent, #6366f1);
-  color: var(--accent, #6366f1);
+  border-color: var(--hub-accent-ink, var(--accent));
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .coread-mini-btn.is-danger {
@@ -622,7 +622,7 @@
 }
 
 .coread-composer textarea:focus {
-  border-color: var(--accent, #6366f1);
+  border-color: var(--hub-accent-ink, var(--accent));
 }
 
 .coread-send-btn {
@@ -630,7 +630,7 @@
   height: 34px;
   border-radius: 9px;
   border: 0;
-  background: var(--accent, #6366f1);
+  background: var(--accent);
   color: var(--button-ink, #ffffff);
   display: inline-flex;
   align-items: center;
@@ -646,27 +646,27 @@
 
 /* Dynamic MindMap -> PDF Trace Paragraph Highlight */
 mark.nsp-trace-mark {
-  background: rgba(139, 92, 246, 0.34);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
   color: inherit;
   border-radius: 3px;
-  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.35);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   animation: nsp-trace-pulse 1.2s ease-out 2;
 }
 
 @keyframes nsp-trace-pulse {
   0% {
     background: rgba(250, 204, 21, 0.62);
-    box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.55);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent);
   }
   100% {
-    background: rgba(139, 92, 246, 0.34);
-    box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.35);
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 }
 
 .nsp-margin-note-pill.is-ai-pinned {
   border-left-width: 3px;
-  background: color-mix(in srgb, var(--accent, #7c3aed) 14%, var(--bg-elev, #ffffff));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev, #ffffff));
 }
 
 .nsp-margin-note-popover {
@@ -789,9 +789,9 @@ mark.nsp-trace-mark {
 }
 
 .mmgen-tab.is-active {
-  border-color: var(--accent, #6366f1);
-  background: color-mix(in srgb, var(--accent, #6366f1) 14%, var(--bg-elev, #ffffff));
-  color: var(--accent, #4f46e5);
+  border-color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev, #ffffff));
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .mmgen-body {
@@ -913,9 +913,9 @@ mark.nsp-trace-mark {
 }
 
 .mmgen-pill.is-active {
-  border-color: var(--accent, #6366f1);
-  background: color-mix(in srgb, var(--accent, #6366f1) 14%, transparent);
-  color: var(--accent, #4f46e5);
+  border-color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-weight: 600;
 }
 
@@ -968,4 +968,14 @@ mark.nsp-trace-mark {
   mark.nsp-trace-mark {
     animation: none;
   }
+}
+
+.coread-mission-btn {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border-soft));
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-elev));
+  color: var(--hub-accent-ink, var(--accent));
+}
+.coread-mission-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
 }

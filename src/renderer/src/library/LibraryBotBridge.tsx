@@ -12,6 +12,7 @@ import {
   Layers,
   Loader2,
   MessageSquare,
+  NotebookText,
   Send,
   Sparkles,
   Square,
@@ -33,6 +34,11 @@ import { api } from '../api'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { EmployeePortrait } from '../components/EmployeePortrait'
 import { interfaceLanguage } from '../i18n'
+import {
+  clearHubActivities,
+  reportHubActivities,
+  type HubLiveActivity,
+} from '../navigation/hubActivityStore'
 import { lt, useI18n } from './libraryText'
 import {
   isLibrarySurfaceActive,
@@ -332,6 +338,55 @@ export function useLibraryAgentTasks(options: {
     () => tasks.filter((t) => t.status === 'awaiting_apply').length,
     [tasks],
   )
+
+  useEffect(() => {
+    const isZh = interfaceLanguage() === 'zh-CN'
+    const liveTasks = tasks.filter(
+      (t) => t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_apply',
+    )
+    if (liveTasks.length === 0) {
+      clearHubActivities('library')
+      return
+    }
+    const items: HubLiveActivity[] = liveTasks.map((task) => {
+      const botName = task.employeeTitle || task.chatName || 'Bot'
+      const actionLabel = presetActionLabel(task.action, isZh)
+      const sourceLabel =
+        task.source.documentTitle ||
+        task.source.studySetTitle ||
+        task.source.fileName ||
+        task.source.hostName ||
+        undefined
+      const hasReaderTarget = Boolean(
+        task.source.documentId ||
+          task.source.studySetId ||
+          task.source.cardId ||
+          task.source.assetPath,
+      )
+      return {
+        id: task.id,
+        domain: 'library',
+        title: `${botName} · ${actionLabel}`,
+        ...(sourceLabel ? { subtitle: sourceLabel } : {}),
+        status: task.status === 'awaiting_apply' ? 'attention' : 'running',
+        updatedAt: task.updatedAt || task.createdAt || Date.now(),
+        target: hasReaderTarget
+          ? {
+              kind: 'reader',
+              ...(task.source.documentId ? { documentId: task.source.documentId } : {}),
+              ...(task.source.studySetId ? { studySetId: task.source.studySetId } : {}),
+              ...(task.source.cardId ? { cardId: task.source.cardId } : {}),
+              ...(task.source.assetPath ? { assetPath: task.source.assetPath } : {}),
+              ...(task.source.page ? { page: task.source.page } : {}),
+              ...(sourceLabel ? { title: sourceLabel } : {}),
+            }
+          : { kind: 'library', section: 'files' },
+      }
+    })
+    reportHubActivities('library', items)
+  }, [tasks])
+
+  useEffect(() => () => clearHubActivities('library'), [])
 
   return {
     tasks,
@@ -1038,6 +1093,8 @@ export function LibraryBotActivityDock(props: {
 
   const totalBadge = activeCount + awaitingCount
 
+  if (activeCount === 0 && awaitingCount === 0) return null
+
   return (
     <>
       <button
@@ -1302,6 +1359,8 @@ export type LibrarySelectionTarget = {
   employeeId?: string
 }
 
+export type LibrarySelectionBotTarget = LibrarySelectionTarget
+
 /** Floating contextual Bot dock at the bottom of Library Shelf when an item is selected. */
 export function LibrarySelectionBotBar(props: {
   target: LibrarySelectionTarget
@@ -1314,9 +1373,10 @@ export function LibrarySelectionBotBar(props: {
     anchorRect?: DOMRect,
   ) => void
   onOpenBotChat: (target: { employeeId?: string; chatId?: string }) => void
+  onPushToMission?: (target: LibrarySelectionBotTarget) => void
   onDismiss: () => void
 }) {
-  const { target, employees, busyEmployeeIds, onInvokeAction, onOpenBotChat, onDismiss } = props
+  const { target, employees, busyEmployeeIds, onInvokeAction, onOpenBotChat, onPushToMission, onDismiss } = props
   useI18n()
   const readyEmployees = useMemo(() => sortReadyEmployees(employees), [employees])
   const barRef = useRef<HTMLDivElement | null>(null)
@@ -1428,6 +1488,19 @@ export function LibrarySelectionBotBar(props: {
           >
             <MessageSquare size={12} />
             <span>{lt('Open Chat', '去 Bots 对话')}</span>
+          </button>
+        )}
+
+        {onPushToMission && (
+          <button
+            type="button"
+            className="lbb-sel-action-btn coread-mission-btn"
+            data-sel-push-mission="true"
+            title={lt('Push selected item to Mission Today', '将选中条目一键推入 Mission 今日情报手记')}
+            onClick={() => onPushToMission(target)}
+          >
+            <NotebookText size={12} />
+            <span>{lt('Push to Mission', '推入 Mission')}</span>
           </button>
         )}
       </div>

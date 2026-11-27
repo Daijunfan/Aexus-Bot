@@ -19,6 +19,7 @@ import {
 import { nonHierarchyPageIds } from '../../../../shared/mission-notebook/model';
 import type { Page } from '../../../../shared/mission-notebook/types';
 import { interfaceLanguage, useI18n } from '../../i18n';
+import { clientModSymbol } from '../../utils/clientPlatform';
 import { useWorkspace } from '../store';
 import { EmojiPicker } from './LazyPickers';
 import { IconButton, PageIcon } from '../ui';
@@ -378,8 +379,8 @@ export const Sidebar = memo(function Sidebar({
         }}
       >
         <Search size={14} />
-        <span>{mt('Search pages…', '搜索页面…')}</span>
-        <kbd>⌘P</kbd>
+        <span>{mt('Search pages…', '搜索议题页面…')}</span>
+        <kbd>{`${clientModSymbol()}P`}</kbd>
       </button>
 
       <nav className="sidebar-nav">

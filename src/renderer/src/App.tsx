@@ -4,6 +4,7 @@ import type { MessageAvatarState } from './components/MessageListAvatar'
 import { ConversationNoticeToast } from './components/ConversationNotice'
 import { AmbientFeedbackIsland } from './components/AmbientFeedbackIsland'
 import { dismissAmbientFeedbackByKey, emitAmbientFeedback } from './chat/ambientFeedback'
+import { useHubQuickPeek } from './navigation/hubActivityStore'
 import { AudioPlaybackProvider, useAudioPlayback } from './chat/AudioPlayback'
 import { AudioDock } from './chat/AudioDock'
 import { translate as uiText, useI18n, setInterfaceLanguage } from './i18n'
@@ -59,6 +60,21 @@ const LazyLibraryView = lazy(loadLibraryView)
 const LazyMissionView = lazy(loadMissionView)
 const LazyChannelConversation = lazy(loadChannelConversation)
 const LazyGroupConversation = lazy(loadGroupConversation)
+const LazyHubQuickPeekDrawer = lazy(() => import('./components/HubQuickPeekDrawer'))
+
+function DeferredHubQuickPeekHost() {
+  const activePeek = useHubQuickPeek()
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    if (activePeek) setMounted(true)
+  }, [activePeek])
+  if (!mounted && !activePeek) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyHubQuickPeekDrawer />
+    </Suspense>
+  )
+}
 
 const EMPTY_DRAFTS: Record<string, string> = {}
 
@@ -78,7 +94,14 @@ function sameViewExceptRevision(a: ViewState, b: ViewState): boolean {
 
 function hasPendingMissionTarget(): boolean {
   try {
-    return typeof sessionStorage !== 'undefined' && !!sessionStorage.getItem('aexus.missionTargetPageId')
+    return (
+      typeof sessionStorage !== 'undefined' &&
+      Boolean(
+        sessionStorage.getItem('aexus.missionTargetPageId') ||
+          sessionStorage.getItem('aexus.missionTargetScheduleId') ||
+          sessionStorage.getItem('aexus.missionTargetMissionId'),
+      )
+    )
   } catch {
     return false
   }
@@ -994,7 +1017,6 @@ function AppContent() {
               underHeader={audioDockElement}
               groupUnread={groupUnread}
               store={store}
-              sessions={sessions}
               groups={chatCatalog.groups}
               channels={channelCatalog.channels}
               view={view}
@@ -1037,6 +1059,7 @@ function AppContent() {
             </HomeView>
             {standaloneAgentConversation && conversationNode}
             <AmbientFeedbackIsland />
+            <DeferredHubQuickPeekHost />
             <ConversationNoticeToast currentConversation={currentNoticeConversation} />
           </div>
         </AudioPlaybackProvider>

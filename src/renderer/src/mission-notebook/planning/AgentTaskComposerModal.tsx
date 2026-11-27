@@ -9,6 +9,7 @@ import {
   FilePlus2,
   History,
   LayoutGrid,
+  MessageSquare,
   Play,
   Repeat,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { openBotsConversation } from '../components/MissionBotBridge';
 import type { ChannelRecord, ChannelSource } from '../../../../shared/channels';
 import type { ChatGroupView } from '../../../../shared/chat-groups';
 import type { Mission, MissionSpec } from '../../../../shared/missions';
@@ -1910,6 +1912,27 @@ export function AgentTaskComposerModal({
                   onClick={() => void previewSchedule()}
                 >
                   <Sparkles size={14} /> {mt('Preview times', '预览时间')}
+                </button>
+              )}
+
+              {(editingJob?.action?.employeeId || editingMission?.employeeIds?.[0] || editingMission?.secretaryId) && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() => {
+                    const empId =
+                      editingJob?.action?.employeeId ||
+                      editingMission?.employeeIds?.[0] ||
+                      editingMission?.secretaryId;
+                    onClose();
+                    void openBotsConversation(
+                      { employeeId: empId },
+                      { pageId: targetPageId || pageId, pageTitle: boundPage?.title || editingJob?.name || editingMission?.name },
+                    );
+                  }}
+                >
+                  <MessageSquare size={14} /> {mt('Open Bot Chat', '去 Bot 会话')}
                 </button>
               )}
 

@@ -43,9 +43,23 @@ const PageMenu = lazy(() => import('./components/PageMenu').then((m) => ({ defau
 import { AppearanceTheme, appAppearanceStyle, contentColorStyle } from './appearance';
 import { hasVisibleOverlay, isMissionSurfaceActive } from './presentation';
 import { FindBar } from './components/FindBar';
-import { MissionBotActivityDock, MissionBotGlobalHost } from './components/MissionBotBridge';
+import { MissionBotActivityDock, MissionBotGlobalHost, openMissionBotComposer } from './components/MissionBotBridge';
 import { useAgentTaskLiveSync } from './planning/TaskRecordControlBar';
-import { useSurfaceMotion } from '../chat/surfaceMotion';
+import { useSurfaceMotion, playMessageMotion } from '../chat/surfaceMotion';
+import { emitAmbientFeedback } from '../chat/ambientFeedback';
+import { openHubEntity } from '../navigation/hubRouter';
+import {
+  recordHubHistoryLocation,
+  registerHubContextActions,
+  type HubContextAction,
+} from '../navigation/hubActivityStore';
+import { clientModSymbol } from '../utils/clientPlatform';
+import { buildDailyBriefPageData, findTodayDailyPage } from './missionInnovations';
+import {
+  jumpToStudyMindMap,
+  materializePageToStudyMindMap,
+  sendMissionPageToStudyLibrary,
+} from './sendToStudyLibrary';
 
 const Automations = lazy(() => import('./actions/Automations').then((m) => ({ default: m.Automations })));
 const ButtonEditor = lazy(() => import('./actions/Buttons').then((m) => ({ default: m.ButtonEditor })));
@@ -81,6 +95,7 @@ const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : e
 function PeekOverlay({
   peekPage,
   peekMode,
+  closing = false,
   pageMap,
   untitledLabel,
   theme,
@@ -90,6 +105,7 @@ function PeekOverlay({
 }: {
   peekPage: Page;
   peekMode: string;
+  closing?: boolean;
   pageMap?: Map<string, Page> | null;
   untitledLabel: string;
   theme: 'light' | 'dark';
@@ -98,15 +114,47 @@ function PeekOverlay({
   onMore: (element: HTMLElement) => void;
 }) {
   const overlayRef = useSurfaceMotion<HTMLDivElement>(peekMode === 'center' ? 'dialog' : 'panel');
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!closing) return;
+    const overlayEl = overlayRef.current;
+    const panelEl = panelRef.current;
+    const a1 = overlayEl
+      ? playMessageMotion(overlayEl, [{ opacity: 1 }, { opacity: 0 }], 150)
+      : null;
+    const a2 = panelEl
+      ? playMessageMotion(
+          panelEl,
+          peekMode === 'center'
+            ? [
+                { opacity: 1, transform: 'scale(1)' },
+                { opacity: 0, transform: 'scale(0.975)' },
+              ]
+            : [
+                { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+                { opacity: 0, transform: 'translate3d(24px, 0, 0)' },
+              ],
+          150,
+        )
+      : null;
+    return () => {
+      a1?.cancel();
+      a2?.cancel();
+    };
+  }, [closing, peekMode, overlayRef]);
+
   return (
     <div
       ref={overlayRef}
+      data-message-exit={closing ? 'true' : undefined}
+      style={closing ? { pointerEvents: 'none' } : undefined}
       className={`peek-overlay ${peekMode === 'center' ? 'center-peek' : ''}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!closing && e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="peek-panel" role="dialog" aria-label={peekPage.title || untitledLabel}>
+      <div ref={panelRef} className="peek-panel" role="dialog" aria-label={peekPage.title || untitledLabel}>
         <div className="peek-toolbar">
           <IconButton label={mt('Close peek', '关闭预览')} onClick={onClose}>
             <ChevronsRight size={18} />
@@ -170,14 +218,20 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: s
   static getDerivedStateFromError(error: Error) {
     return { error: error.message };
   }
+  handleSoftRecover = () => {
+    this.setState({ error: '' });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('aexus:mission-soft-recover'));
+    }
+  };
   render() {
     return this.state.error ? (
       <div className="startup-state">
         <CircleAlert size={32} />
         <h2>{mt('Unable to display page', '页面暂时无法显示')}</h2>
         <p>{this.state.error}</p>
-        <button className="primary-button" onClick={() => location.reload()}>
-          {mt('Reload', '重新加载')}
+        <button className="primary-button" onClick={this.handleSoftRecover}>
+          {mt('Reload workspace', '恢复加载')}
         </button>
       </div>
     ) : (
@@ -465,6 +519,168 @@ export default function App({
   };
   const peekedPage = peekId ? pageMap?.get(peekId) : undefined;
   const peekPage = peekedPage && !peekedPage.trashedAt ? peekedPage : undefined;
+  const [renderedPeek, setRenderedPeek] = useState<{ page: Page; mode: string } | null>(() =>
+    peekPage ? { page: peekPage, mode: peekMode } : null,
+  );
+  const [peekClosing, setPeekClosing] = useState(false);
+
+  useEffect(() => {
+    if (peekPage) {
+      setRenderedPeek({ page: peekPage, mode: peekMode });
+      setPeekClosing(false);
+      return;
+    }
+    if (!renderedPeek) return;
+    const reduceMotion =
+      !active ||
+      (typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (reduceMotion) {
+      setRenderedPeek(null);
+      setPeekClosing(false);
+      return;
+    }
+    setPeekClosing(true);
+    const timer = window.setTimeout(() => {
+      setRenderedPeek(null);
+      setPeekClosing(false);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [peekPage, peekMode, active]);
+
+  useEffect(() => {
+    const onSoftRecover = () => {
+      void load();
+    };
+    window.addEventListener('aexus:mission-soft-recover', onSoftRecover);
+    return () => window.removeEventListener('aexus:mission-soft-recover', onSoftRecover);
+  }, [load]);
+
+  useEffect(() => {
+    if (!active || !ws) return;
+    recordHubHistoryLocation({
+      kind: 'mission',
+      pageId: page ? page.id : 'home',
+      title: page ? page.title || mt('Untitled', '无标题') : mt('Mission Overview', 'Mission 概览'),
+    });
+  }, [active, !!ws, page?.id, page?.title]);
+
+  useEffect(() => {
+    if (!active || !ws) return;
+    const mod = clientModSymbol();
+    const actions: HubContextAction[] = [];
+    const targetPage = peekPage || page;
+    if (targetPage) {
+      const pageLabel = targetPage.title?.trim() || mt('Untitled', '无标题');
+      actions.push({
+        id: `mission:ai-cowrite:${targetPage.id}`,
+        title: mt(`Ask AI Bot to Collaborate on "${pageLabel}"`, `派 AI 员工协写「${pageLabel}」`),
+        subtitle: mt('Summarize, expand, review, or generate subpage', '总结、扩写、审阅或生成汇报子页'),
+        keywords: 'ai bot collaborate summarize mission cowrite 协写 总结',
+        badge: 'Mission',
+        run: () => {
+          openMissionBotComposer({
+            title: mt('AI Co-Write & Collaborate', 'AI 员工协写与协作'),
+            subtitle: pageLabel,
+            source: targetPage.database
+              ? {
+                  kind: 'database',
+                  databaseId: targetPage.id,
+                  databaseTitle: pageLabel,
+                  pageId: targetPage.id,
+                  pageTitle: pageLabel,
+                }
+              : {
+                  kind: 'page',
+                  pageId: targetPage.id,
+                  pageTitle: pageLabel,
+                },
+            defaultAction: targetPage.database ? 'db.plan-rows' : 'page.summarize',
+            defaultTarget: targetPage.database ? 'database-rows' : 'page-append',
+          });
+        },
+      });
+      actions.push({
+        id: `mission:schedule:${targetPage.id}`,
+        title: mt(`Deploy Scheduled / Event Bot on "${pageLabel}"`, `为「${pageLabel}」布置定时/事件巡检 Bot`),
+        subtitle: mt('Auto-writes Bot briefings back to this Mission page', '执行完成后自动将简报与溯源回写至当前议题页'),
+        keywords: 'schedule watch monitor recurring cron event 定时 巡检 督办',
+        badge: 'Mission',
+        run: () => setModal({ type: 'page-task-composer', pageId: targetPage.id }),
+      });
+      actions.push({
+        id: `mission:archive-library:${targetPage.id}`,
+        title: mt(`Archive "${pageLabel}" to Library Reader`, `将「${pageLabel}」归档沉淀至 Library 阅读器`),
+        subtitle: mt('Export clean Markdown directly into Library Study Shelf', '一键导出并沉淀为 Library 可伴读文献'),
+        keywords: 'library reader archive export study 归档 沉淀 阅读器',
+        badge: 'Mission → Library',
+        run: async () => {
+          const { title, documentId } = await sendMissionPageToStudyLibrary(targetPage, ws);
+          emitAmbientFeedback({
+            icon: 'check',
+            tone: 'success',
+            label: mt(`Archived "${title}" to Library`, `已将「${title}」归档沉淀至 Library`),
+            action: {
+              label: mt('Open in Library', '在 Library 打开'),
+              onClick: () => {
+                if (documentId) void openHubEntity({ kind: 'reader', documentId, title });
+                else void openHubEntity({ kind: 'library', section: 'files', query: title });
+              },
+            },
+          });
+        },
+      });
+      if (!targetPage.database) {
+        actions.push({
+          id: `mission:mindmap:${targetPage.id}`,
+          title: mt(`Materialize "${pageLabel}" into Study MindMap`, `将「${pageLabel}」转化为 Library 思维导图`),
+          subtitle: mt('Preserves mission:// / aexus:// block provenance on every card', '所有导图节点自动保留双向溯源锚点'),
+          keywords: 'mindmap study cards library 思维导图 脑图',
+          badge: 'Mission → Library',
+          run: async () => {
+            const { studySetId, rootCardId, title } = await materializePageToStudyMindMap(targetPage);
+            emitAmbientFeedback({
+              icon: 'sparkles',
+              tone: 'success',
+              label: mt(`Created Study MindMap "${title}"`, `已转化为思维导图「${title}」`),
+              action: {
+                label: mt('Open MindMap', '打开思维导图'),
+                onClick: () => void jumpToStudyMindMap(studySetId, rootCardId),
+              },
+            });
+          },
+        });
+      }
+    }
+    actions.push({
+      id: 'mission:open-today',
+      title: mt("Open Today's Intelligence Brief", '打开今日情报手记'),
+      subtitle: mt('Jump to or create today’s cross-view brief page', '直达或创建今日跨视图情报汇总页'),
+      keywords: 'today daily brief 今日 手记 简报',
+      badge: 'Mission',
+      run: () => {
+        const existing = findTodayDailyPage(ws.pages);
+        if (existing) navigate(existing.id);
+        else {
+          const created = create(buildDailyBriefPageData(), true);
+          navigate(created.id);
+        }
+      },
+    });
+    actions.push({
+      id: 'mission:new-page',
+      title: mt('New Mission Topic Page', '新建 Mission 议题页面'),
+      shortcut: `${mod}N`,
+      keywords: 'new page create mission 新建 议题 页面',
+      badge: 'Mission',
+      run: () => {
+        create();
+      },
+    });
+    return registerHubContextActions('mission-active', actions);
+  }, [active, ws, page?.id, page?.title, peekPage?.id, peekPage?.title, create, navigate, setModal]);
+
   const canBack = navigation.index > 0;
   const canForward = navigation.index < navigation.items.length - 1;
 
@@ -935,22 +1151,24 @@ export default function App({
                   <PanelLeft size={17} />
                 </IconButton>
               )}
-              <div className="navigation-buttons">
-                <IconButton
-                  label={mt('Back ⌘[', '后退 ⌘[')}
-                  disabled={navigation.index === 0}
-                  onClick={() => go(-1)}
-                >
-                  <ArrowLeft size={15} />
-                </IconButton>
-                <IconButton
-                  label={mt('Forward ⌘]', '前进 ⌘]')}
-                  disabled={navigation.index >= navigation.items.length - 1}
-                  onClick={() => go(1)}
-                >
-                  <ArrowRight size={15} />
-                </IconButton>
-              </div>
+              {!embeddedHost && (
+                <div className="navigation-buttons">
+                  <IconButton
+                    label={mt('Back ⌘[', '后退 ⌘[')}
+                    disabled={navigation.index === 0}
+                    onClick={() => go(-1)}
+                  >
+                    <ArrowLeft size={15} />
+                  </IconButton>
+                  <IconButton
+                    label={mt('Forward ⌘]', '前进 ⌘]')}
+                    disabled={navigation.index >= navigation.items.length - 1}
+                    onClick={() => go(1)}
+                  >
+                    <ArrowRight size={15} />
+                  </IconButton>
+                </div>
+              )}
               <div className="breadcrumbs">
                 {page ? (
                   <>
@@ -984,31 +1202,28 @@ export default function App({
               </div>
             </div>
             <div className="topbar-right">
-              <span
-                className={`save-status ${saveError ? 'error' : ''}`}
-                role="status"
-                aria-live="polite"
-                title={saveError || mt('Saved locally', '修改已自动保存在本机')}
-              >
-                {saveError ? (
-                  <button onClick={() => (store.conflictId ? setModal({ type: 'conflicts' }) : retrySave())}>
-                    <CircleAlert size={13} />
-                    {store.conflictId
-                      ? mt('Resolve conflict', '处理并发冲突')
-                      : mt('Retry save', '重试保存')}
-                  </button>
-                ) : saving ? (
-                  <>
-                    <LoaderCircle size={12} className="spin" />
-                    {mt('Saving…', '保存中')}
-                  </>
-                ) : (
-                  <>
-                    <Check size={12} />
-                    {mt('Saved', '已保存')}
-                  </>
-                )}
-              </span>
+              {(saveError || saving) && (
+                <span
+                  className={`save-status ${saveError ? 'error' : ''}`}
+                  role="status"
+                  aria-live="polite"
+                  title={saveError || mt('Saving…', '保存中')}
+                >
+                  {saveError ? (
+                    <button onClick={() => (store.conflictId ? setModal({ type: 'conflicts' }) : retrySave())}>
+                      <CircleAlert size={13} />
+                      {store.conflictId
+                        ? mt('Resolve conflict', '处理并发冲突')
+                        : mt('Retry save', '重试保存')}
+                    </button>
+                  ) : (
+                    <>
+                      <LoaderCircle size={12} className="spin" />
+                      {mt('Saving…', '保存中')}
+                    </>
+                  )}
+                </span>
+              )}
 
               <MissionBotActivityDock active={active} currentPageId={(peekPage || page)?.id} />
 
@@ -1188,16 +1403,17 @@ export default function App({
             )}
           </Suspense>
         </main>
-        {peekPage && (
+        {renderedPeek && (
           <PeekOverlay
-            peekPage={peekPage}
-            peekMode={peekMode}
+            peekPage={renderedPeek.page}
+            peekMode={renderedPeek.mode}
+            closing={peekClosing}
             pageMap={pageMap}
             untitledLabel={untitledLabel}
             theme={theme}
             onClose={() => setPeekId(null)}
-            onExpand={() => navigate(peekPage.id)}
-            onMore={(el) => openMenu(peekPage.id, el)}
+            onExpand={() => navigate(renderedPeek.page.id)}
+            onMore={(el) => openMenu(renderedPeek.page.id, el)}
           />
         )}
         {find && <FindBar pageId={peekId || page?.id} onClose={() => setFind(false)} />}

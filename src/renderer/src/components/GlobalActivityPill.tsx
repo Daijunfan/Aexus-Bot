@@ -5,7 +5,11 @@ import { dismissAmbientFeedbackForConversation, emitAmbientFeedback } from '../c
 import { resolveSessionPresence, type PresencePhase } from '../chat/LivePresenceBar';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { translate as uiText, useI18n } from '../i18n';
+import { useHubActivities, type HubLiveActivity } from '../navigation/hubActivityStore';
+import { openHubEntity } from '../navigation/hubRouter';
 import { CanvasMotion } from '../office/motion';
+import { useSessionSummaries } from '../state/sessionStore';
+import { isImeComposing } from '../utils/clientPlatform';
 import { Icon } from './Icon';
 import { hasVisibleModalDialog } from './TeamViews';
 import { MessageListAvatar, useMessageAvatarMotion } from './MessageListAvatar';
@@ -40,16 +44,19 @@ function phaseLabel(entry: ActiveEntry): string {
 
 export const GlobalActivityPill = memo(function GlobalActivityPill({
   store,
-  sessions,
+  sessions: propSessions,
   view,
   act,
 }: {
   store: Store;
-  sessions: Session[];
+  sessions?: Session[];
   view: ViewState;
   act: Action;
 }) {
   useI18n();
+  const liveSessions = useSessionSummaries();
+  const sessions = propSessions ?? liveSessions;
+  const hubActivities = useHubActivities();
   const animate = useMessageAvatarMotion();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -58,6 +65,11 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
   const popoverId = useId();
   const prevBusyRef = useRef<Map<string, ActiveEntry> | null>(null);
   const prevApprovalRef = useRef<Map<string, boolean>>(new Map());
+
+  const activeHubItems = useMemo<HubLiveActivity[]>(
+    () => hubActivities.filter((item) => item.status !== 'completed'),
+    [hubActivities],
+  );
 
   const entries = useMemo<ActiveEntry[]>(() => {
     const byId = new Map(store.sessions.filter((c) => !c.deleting).map((c) => [c.id, c]));
@@ -168,9 +180,11 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
     }
   }, [entries, store.sessions, activeConversation, act]);
 
+  const totalActiveCount = entries.length + activeHubItems.length;
+
   useEffect(() => {
-    if (!entries.length) setOpen(false);
-  }, [entries.length]);
+    if (!totalActiveCount) setOpen(false);
+  }, [totalActiveCount]);
 
   useEffect(() => {
     if (!open) return;
@@ -179,7 +193,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isImeComposing(event)) return;
       if (hasVisibleModalDialog()) return;
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -209,16 +223,21 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
     };
   }, [open]);
 
-  if (!entries.length) return null;
+  if (!totalActiveCount) return null;
 
-  const approvalCount = entries.filter((e) => e.needsApproval).length;
+  const approvalCount =
+    entries.filter((e) => e.needsApproval).length +
+    activeHubItems.filter((item) => item.status === 'attention').length;
   const primary = entries[0];
+  const primaryHub = activeHubItems[0];
   const pillSummary =
     approvalCount > 0
       ? uiText('{0} needs approval', [approvalCount])
-      : entries.length === 1
-        ? `${primary.employee.title} · ${primary.detail ?? phaseLabel(primary)}`
-        : uiText('{0} working', [entries.length]);
+      : totalActiveCount === 1
+        ? primary
+          ? `${primary.employee.title} · ${primary.detail ?? phaseLabel(primary)}`
+          : `${primaryHub.title}${primaryHub.subtitle ? ` · ${primaryHub.subtitle}` : ''}`
+        : uiText('{0} working', [totalActiveCount]);
 
   const jumpTo = (entry: ActiveEntry) => {
     setOpen(false);
@@ -226,6 +245,16 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       'view.open',
       entry.groupId ? { kind: 'messages', chatId: entry.groupId } : { kind: 'messages', employee: entry.id },
     );
+  };
+
+  const jumpToHubActivity = (item: HubLiveActivity) => {
+    setOpen(false);
+    if (item.target) {
+      void openHubEntity(item.target, { mode: 'jump' });
+      return;
+    }
+    const targetView = item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'plan' : 'messages';
+    void act('view.select', { id: targetView });
   };
 
   return (
@@ -262,17 +291,19 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
             setOpen((v) => !v);
           }}
         >
-          <span className="global-activity-avatars" aria-hidden="true">
-            {entries.slice(0, 3).map((entry) => (
-              <span key={entry.id} className="global-activity-avatar">
-                <MessageListAvatar
-                  avatar={entry.employee.avatar ?? (entry.employee.engine === 'codex' ? 'robot' : 'cat')}
-                  color={entry.employee.color}
-                  state={entry.needsApproval ? 'attention' : entry.phase === 'replying' ? 'responding' : 'working'}
-                />
-              </span>
-            ))}
-          </span>
+          {entries.length > 0 && (
+            <span className="global-activity-avatars" aria-hidden="true">
+              {entries.slice(0, 3).map((entry) => (
+                <span key={entry.id} className="global-activity-avatar">
+                  <MessageListAvatar
+                    avatar={entry.employee.avatar ?? (entry.employee.engine === 'codex' ? 'robot' : 'cat')}
+                    color={entry.employee.color}
+                    state={entry.needsApproval ? 'attention' : entry.phase === 'replying' ? 'responding' : 'working'}
+                  />
+                </span>
+              ))}
+            </span>
+          )}
           {approvalCount > 0 ? (
             <span className="global-activity-alert-dot" aria-hidden="true" />
           ) : (
@@ -297,7 +328,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
           >
             <header className="global-activity-popover-head">
               <strong>{uiText('Active employees')}</strong>
-              <span>{entries.length}</span>
+              <span>{totalActiveCount}</span>
             </header>
             <div className="global-activity-list">
               {entries.map((entry) => (
@@ -318,6 +349,24 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
                   <span className="global-activity-row-copy">
                     <strong>{entry.employee.title}</strong>
                     <small>{phaseLabel(entry)}</small>
+                  </span>
+                  <Icon name="chevron-right" />
+                </button>
+              ))}
+              {activeHubItems.map((item) => (
+                <button
+                  key={`hub:${item.id}`}
+                  type="button"
+                  className="global-activity-row"
+                  data-approval={item.status === 'attention' ? 'true' : undefined}
+                  onClick={() => jumpToHubActivity(item)}
+                >
+                  <span className="global-activity-row-avatar" aria-hidden="true">
+                    <Icon name={item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'calendar' : 'comment-discussion'} />
+                  </span>
+                  <span className="global-activity-row-copy">
+                    <strong>{item.title}</strong>
+                    <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Mission'))}</small>
                   </span>
                   <Icon name="chevron-right" />
                 </button>

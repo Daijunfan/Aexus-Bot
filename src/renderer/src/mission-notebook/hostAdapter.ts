@@ -2,7 +2,9 @@ const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5
 import type { BacklinkEntry, NativeAPI, PrewarmedMissionSnapshot } from '../../../shared/mission-notebook/types';
 import type { ApiResponse } from '../../../shared/mission-notebook/core/protocol';
 import { applyWorkspaceDelta } from '../../../shared/mission-notebook/core/stateDelta';
+import { isHubEntityUri, parseHubEntityUri } from '../../../shared/hub-entity';
 import { api as coreApi } from '../api';
+import { openHubEntity } from '../navigation/hubRouter';
 import { onPluginFlush } from '../plugins';
 
 const ALLOWED_HOST_COMMANDS = new Set([
@@ -54,7 +56,11 @@ const ALLOWED_HOST_COMMANDS = new Set([
   'plan.query',
   'channel.list',
   'channel.sources',
+  'channel.post',
+  'channel.save',
   'chat.list',
+  'messenger.search',
+  'messenger.draft',
   'monitor.list',
   'reader.call',
   'assets.children',
@@ -534,6 +540,13 @@ export function ensureNativeMissionAdapter(): NativeMissionAdapterHandle {
       /* Host document owns root data-theme; never mutate documentElement from Mission. */
     },
     openExternal: async (url) => {
+      if (isHubEntityUri(url)) {
+        const ref = parseHubEntityUri(url);
+        if (ref) {
+          await openHubEntity(ref, { mode: ref.kind === 'mission' ? 'jump' : 'peek' });
+          return;
+        }
+      }
       await coreApi.call('external.open', { url }).catch(() => {});
     },
   };

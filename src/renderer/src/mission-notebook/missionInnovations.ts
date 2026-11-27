@@ -21,7 +21,7 @@ export function isoWeekNumber(now = new Date()): number {
 
 export function timeAwareGreeting(now = new Date()): string {
   const h = now.getHours();
-  if (h < 6) return mt('Late night focus', '深夜专注');
+  if (h < 6) return mt('Late night signal watch', '深夜研判');
   if (h < 12) return mt('Good morning', '早安');
   if (h < 18) return mt('Good afternoon', '下午好');
   return mt('Good evening', '晚上好');
@@ -42,7 +42,7 @@ export function formattedTodaySubtitle(now = new Date()): string {
 }
 
 export function dailyBriefTitle(dateKey = todayDateKey()): string {
-  return mt(`${dateKey} · Daily Brief`, `${dateKey} · 今日手记`);
+  return mt(`${dateKey} · Daily Intelligence Brief`, `${dateKey} · 今日情报手记`);
 }
 
 export function findTodayDailyPage(pages: Page[], dateKey = todayDateKey()): Page | undefined {
@@ -69,49 +69,38 @@ export function buildDailyBriefPageData(dateKey = todayDateKey()): Partial<Page>
         type: 'callout',
         props: { emoji: 'icon:Sparkles:orange', backgroundColor: 'orange' },
         content: mt(
-          'Capture quick ideas, check off today’s Top 3 priorities, and hand repeatable work to your AI Agents.',
-          '快速记录闪念、推进今日最重要的 3 件事，把重复工作一键交给 AI 员工。',
+          'High-signal clips from Bots & Library land here with clickable aexus:// provenance. Track today’s key decisions and delegate monitoring to your AI team.',
+          '来自 Bots 频道与 Library 阅读器的精选情报会自动带可点击溯源汇入此处；在此跟进关键研判并交由 AI 员工巡检。',
         ),
       },
       {
         id: crypto.randomUUID(),
         type: 'heading',
         props: { level: 2 },
-        content: mt('Top 3 Priorities', '今日核心三件事'),
+        content: mt('Key Signals & Action Items', '今日关键线索与行动项'),
       },
       {
         id: crypto.randomUUID(),
         type: 'checkListItem',
         props: { checked: false },
-        content: mt('Ship the most impactful milestone today', '推进今天最具价值的一件事'),
+        content: mt('Synthesize top high-signal posts & verify primary sources', '汇总高价值频道动态并核验一手信源'),
       },
       {
         id: crypto.randomUUID(),
         type: 'checkListItem',
         props: { checked: false },
-        content: mt('Review AI Agent updates & follow-ups', '查看 AI 员工进展与待办跟进'),
+        content: mt('Review scheduled Bot briefings & archive conclusions to Library', '审阅定时 Bot 巡检简报并将结论归档至 Library'),
       },
       {
         id: crypto.randomUUID(),
         type: 'heading',
         props: { level: 2 },
-        content: mt('Quick Capture & Notes', '闪念速记与随手记'),
+        content: mt('Captured Clips & Provenance', '跨视图摘录与溯源记录'),
       },
       {
         id: crypto.randomUUID(),
         type: 'paragraph',
         content: '',
-      },
-      {
-        id: crypto.randomUUID(),
-        type: 'heading',
-        props: { level: 2 },
-        content: mt('Evening Reflection', '今日复盘'),
-      },
-      {
-        id: crypto.randomUUID(),
-        type: 'bulletListItem',
-        content: mt('One win worth keeping:', '今天最值得记录的一个小进展：'),
       },
     ],
   };
@@ -173,27 +162,91 @@ function collectTodosInBlocks(
   }
 }
 
+type CachedPageTodos = {
+  blocksRef: JsonBlock[] | undefined;
+  deferredTodosRef: Page['_todos'];
+  title: string;
+  icon: string;
+  updatedAt: number;
+  lang: string;
+  items: WorkspaceTodoItem[];
+};
+
+const perPageTodoCache = new Map<string, CachedPageTodos>();
+const MAX_PAGE_TODO_CACHE = 800;
+
+function extractSinglePageTodosMemoized(page: Page, lang: string): WorkspaceTodoItem[] {
+  const hasBlocks = Array.isArray(page.blocks) && page.blocks.length > 0;
+  const blocksRef = hasBlocks ? page.blocks : undefined;
+  const deferredTodosRef = !hasBlocks && Array.isArray(page._todos) && page._todos.length > 0 ? page._todos : undefined;
+  const title = page.title || '';
+  const icon = page.icon || '';
+  const updatedAt = page.updatedAt || 0;
+
+  const hit = perPageTodoCache.get(page.id);
+  if (
+    hit &&
+    hit.blocksRef === blocksRef &&
+    hit.deferredTodosRef === deferredTodosRef &&
+    hit.title === title &&
+    hit.icon === icon &&
+    hit.updatedAt === updatedAt &&
+    hit.lang === lang
+  ) {
+    return hit.items;
+  }
+
+  const items: WorkspaceTodoItem[] = [];
+  if (blocksRef) {
+    collectTodosInBlocks(blocksRef, page, items);
+  } else if (deferredTodosRef) {
+    for (const item of deferredTodosRef) {
+      if (!item?.blockId || !item.text) continue;
+      items.push({
+        id: `${page.id}:${item.blockId}`,
+        pageId: page.id,
+        pageTitle: title || mt('Untitled', '无标题'),
+        pageIcon: icon,
+        blockId: item.blockId,
+        text: item.text,
+        checked: Boolean(item.checked),
+        updatedAt,
+      });
+    }
+  }
+
+  if (perPageTodoCache.size >= MAX_PAGE_TODO_CACHE && !perPageTodoCache.has(page.id)) {
+    const oldestKey = perPageTodoCache.keys().next().value;
+    if (oldestKey !== undefined) perPageTodoCache.delete(oldestKey);
+  }
+  perPageTodoCache.set(page.id, {
+    blocksRef,
+    deferredTodosRef,
+    title,
+    icon,
+    updatedAt,
+    lang,
+    items,
+  });
+  return items;
+}
+
 export function extractWorkspaceTodos(pages: Page[]): WorkspaceTodoItem[] {
+  const lang = interfaceLanguage();
   const nonHierarchy = nonHierarchyPageIds(pages);
   const out: WorkspaceTodoItem[] = [];
+  const activeIds = new Set<string>();
   for (const page of pages) {
+    activeIds.add(page.id);
     if (page.trashedAt || page.templateFor || nonHierarchy.has(page.id)) continue;
-    if (Array.isArray(page.blocks) && page.blocks.length > 0) {
-      collectTodosInBlocks(page.blocks, page, out);
-    } else if (Array.isArray(page._todos) && page._todos.length > 0) {
-      for (const item of page._todos) {
-        if (!item?.blockId || !item.text) continue;
-        out.push({
-          id: `${page.id}:${item.blockId}`,
-          pageId: page.id,
-          pageTitle: page.title || mt('Untitled', '无标题'),
-          pageIcon: page.icon || '',
-          blockId: item.blockId,
-          text: item.text,
-          checked: Boolean(item.checked),
-          updatedAt: page.updatedAt || 0,
-        });
-      }
+    const pageTodos = extractSinglePageTodosMemoized(page, lang);
+    for (let i = 0; i < pageTodos.length; i += 1) {
+      out.push(pageTodos[i]);
+    }
+  }
+  if (perPageTodoCache.size > activeIds.size + 64) {
+    for (const cachedId of perPageTodoCache.keys()) {
+      if (!activeIds.has(cachedId)) perPageTodoCache.delete(cachedId);
     }
   }
   out.sort((a, b) => {
@@ -203,6 +256,8 @@ export function extractWorkspaceTodos(pages: Page[]): WorkspaceTodoItem[] {
   return out;
 }
 
+const checklistProgressCache = new WeakMap<JsonBlock[], { done: number; total: number; pct: number }>();
+
 export function countPageChecklistProgress(
   blocks: JsonBlock[] | undefined,
   deferredTodos?: Page['_todos'],
@@ -211,9 +266,9 @@ export function countPageChecklistProgress(
   total: number;
   pct: number;
 } {
-  let done = 0;
-  let total = 0;
   if ((!Array.isArray(blocks) || blocks.length === 0) && Array.isArray(deferredTodos) && deferredTodos.length > 0) {
+    let done = 0;
+    let total = 0;
     for (const item of deferredTodos) {
       if (!item?.text) continue;
       total += 1;
@@ -221,6 +276,14 @@ export function countPageChecklistProgress(
     }
     return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
   }
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    return { done: 0, total: 0, pct: 0 };
+  }
+  const cached = checklistProgressCache.get(blocks);
+  if (cached) return cached;
+
+  let done = 0;
+  let total = 0;
   const visited = new Set<string>();
   const visitedRefs = new WeakSet<object>();
   const walk = (list: JsonBlock[] | undefined, depth: number) => {
@@ -246,7 +309,9 @@ export function countPageChecklistProgress(
     }
   };
   walk(blocks, 0);
-  return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
+  const computed = { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
+  checklistProgressCache.set(blocks, computed);
+  return computed;
 }
 
 export function toggleChecklistBlockInTree(
@@ -308,7 +373,7 @@ export function buildQuickCaptureBlock(kind: 'todo' | 'note', text: string): Jso
 }
 
 export type StarterBlueprint = {
-  id: 'daily' | 'okr' | 'meeting' | 'spec' | 'weekly' | 'kanban';
+  id: 'daily' | 'intel' | 'spec' | 'kanban';
   title: string;
   subtitle: string;
   tag: string;
@@ -322,81 +387,52 @@ export function getStarterBlueprints(): StarterBlueprint[] {
   return [
     {
       id: 'daily',
-      title: mt("Today's Daily Brief", '今日手记'),
-      subtitle: mt('Top 3 focus, quick inbox & evening reflection', '核心三件事 · 闪念速记 · 每日复盘'),
+      title: mt("Today's Intelligence Brief", '今日情报手记'),
+      subtitle: mt('Cross-channel clips, Bot verification & key actions', '跨频道情报汇总 · Bot 核验 · 关键行动'),
       tag: mt('Daily', '每日'),
       accent: '#f59e0b',
       icon: 'icon:Sun:orange',
       pageData: () => buildDailyBriefPageData(),
     },
     {
-      id: 'okr',
-      title: mt('Goal & OKR Tracker', '目标与 OKR 追踪'),
-      subtitle: mt('Objective callout, measurable KRs & milestones', '目标锚定 · 量化关键结果 · 里程碑清单'),
-      tag: mt('Strategy', '目标'),
-      accent: '#6366f1',
-      icon: 'icon:Target:purple',
+      id: 'intel',
+      title: mt('Topic Intelligence Dossier', '专题情报研判档案'),
+      subtitle: mt('Multi-source evidence matrix, counter-signals & Bot watch', '多源证据对比表 · 反向信号 · 持续追踪'),
+      tag: mt('Research', '研判'),
+      accent: '#0ea5e9',
+      icon: 'icon:Radar:blue',
       pageData: () => ({
-        title: mt('Q4 Goal & OKR Tracker', '季度目标与 OKR 追踪'),
-        icon: 'icon:Target:purple',
-        cover: 'dusk',
+        title: mt('Topic Intelligence Dossier', '专题情报研判档案'),
+        icon: 'icon:Radar:blue',
+        cover: 'blue',
         color: 'white',
-        appearance: { accentColor: 'purple', surface: 'paper', coverSize: 'compact' },
+        appearance: { accentColor: 'blue', surface: 'paper', coverSize: 'compact' },
         blocks: [
           {
             id: crypto.randomUUID(),
             type: 'callout',
-            props: { emoji: 'icon:Target:purple', backgroundColor: 'purple' },
+            props: { emoji: 'icon:Radar:blue', backgroundColor: 'blue' },
             content: mt(
-              'North Star Objective: What single outcome will make this quarter unforgettable?',
-              '北极星目标：哪一个核心结果，能让这个阶段真正跃升？',
+              'Core Thesis & Watch Scope: Aggregate primary signals from Channels & Library papers, then assign a scheduled Bot to write updates back here.',
+              '核心命题与追踪边界：汇聚频道一手动态与 Library 深度文献，可点击右上角「布置任务」让 Bot 定期巡检回写。',
             ),
           },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Key Results', '关键结果 (KR)') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('KR1: Define measurable target & baseline', 'KR1：明确可量化指标与当前基线') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('KR2: Deliver core milestone ahead of schedule', 'KR2：按期交付核心里程碑并验收') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('KR3: Validate real user impact & iterate', 'KR3：验证真实效果并完成复盘迭代') },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Scorecard', '进展评分表') },
+          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Multi-Source Signal Matrix', '多源情报对照矩阵') },
           {
             id: crypto.randomUUID(),
             type: 'table',
             content: {
               type: 'tableContent',
               rows: [
-                { cells: [mt('Milestone', '里程碑'), mt('Owner', '负责人'), mt('Confidence', '信心指数')] },
-                { cells: [mt('Phase 1 · Discovery', '阶段一 · 验证'), '', '80%'] },
-                { cells: [mt('Phase 2 · Launch', '阶段二 · 发布'), '', '60%'] },
+                { cells: [mt('Source / Channel', '来源渠道'), mt('Key Claim & Evidence', '核心论点与事实'), mt('Confidence', '可信度')] },
+                { cells: [mt('Primary Paper / Official', '一手论文 / 官方发布'), '', mt('High', '高')] },
+                { cells: [mt('Community / Field Signal', '社区与一线实测反馈'), '', mt('Medium', '中')] },
               ],
             },
           },
-        ],
-      }),
-    },
-    {
-      id: 'meeting',
-      title: mt('Meeting → Action', '高效会议纪要'),
-      subtitle: mt('Zero-fluff agenda, decisions & owner checklist', '议程 · 关键决策 · 可勾选行动项'),
-      tag: mt('Team', '协作'),
-      accent: '#0ea5e9',
-      icon: 'icon:CalendarDays:blue',
-      pageData: () => ({
-        title: mt(`${todayDateKey()} · Meeting Notes`, `${todayDateKey()} · 会议纪要`),
-        icon: 'icon:CalendarDays:blue',
-        cover: 'blue',
-        color: 'white',
-        appearance: { accentColor: 'blue', coverSize: 'compact' },
-        blocks: [
-          {
-            id: crypto.randomUUID(),
-            type: 'callout',
-            props: { emoji: 'icon:CalendarDays:blue', backgroundColor: 'blue' },
-            content: mt('Date: Today · Attendees: · Goal: Align & decide next actions', '时间：今日 · 参与人： · 会议目标：对齐方案并明确下一步行动'),
-          },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Key Decisions', '关键决策') },
-          { id: crypto.randomUUID(), type: 'bulletListItem', content: mt('Decision 1 — rationale & trade-offs', '决策一：结论与取舍依据') },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Action Items', '待办行动项') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Owner: Follow up on concrete deliverable', '负责人：跟进具体交付并同步进度') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Schedule next checkpoint', '确认下一次同步检查点') },
+          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Verification & Next Actions', '待核验问题与行动清单') },
+          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Cross-check claims with Library primary PDFs', '结合 Library 原始文献交叉核验核心数据') },
+          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Deploy recurring Bot monitor on this page', '为当前专题配置定时或新闻触发巡检 Bot') },
         ],
       }),
     },
@@ -404,7 +440,7 @@ export function getStarterBlueprints(): StarterBlueprint[] {
       id: 'spec',
       title: mt('Deep Spec & Diagram', '深度方案 + 架构图'),
       subtitle: mt('Problem brief, interactive Mermaid diagram & trade-offs', '问题定义 · 实时 Mermaid 流程图 · 方案对比'),
-      tag: mt('Build', '方案'),
+      tag: mt('Spec', '方案'),
       accent: '#10b981',
       icon: 'icon:Compass:green',
       pageData: () => ({
@@ -425,7 +461,7 @@ export function getStarterBlueprints(): StarterBlueprint[] {
             id: crypto.randomUUID(),
             type: 'mermaid',
             props: {
-              code: 'flowchart LR\n  Input["User Intent"] --> Core["Mission Engine"]\n  Core --> Agent["AI Execution"]\n  Agent --> Result["Verified Outcome"]',
+              code: 'flowchart LR\n  Channels["Bots & Channels"] --> Library["Library Deep Read"]\n  Library --> Mission["Mission Topic Hub"]\n  Mission --> Scheduler["24/7 Bot Write-Back"]',
             },
           },
           { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Trade-offs & Options', '方案对比') },
@@ -441,50 +477,21 @@ export function getStarterBlueprints(): StarterBlueprint[] {
               ],
             },
           },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Launch Checklist', '上线验收清单') },
+          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Verification Checklist', '验收清单') },
           { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Core implementation & edge cases verified', '核心实现与边界用例验证通过') },
         ],
       }),
     },
     {
-      id: 'weekly',
-      title: mt('Weekly Review & Habits', '周复盘与习惯'),
-      subtitle: mt('Wins, energy audit & next week’s 3 commitments', '本周高光 · 精力审计 · 下周三承诺'),
-      tag: mt('Reflect', '复盘'),
-      accent: '#ec4899',
-      icon: 'icon:Leaf:pink',
-      pageData: () => ({
-        title: mt(`Week ${isoWeekNumber()} · Weekly Review`, `第 ${isoWeekNumber()} 周 · 周复盘`),
-        icon: 'icon:Leaf:pink',
-        cover: 'pink',
-        color: 'white',
-        appearance: { accentColor: 'pink', surface: 'paper', coverSize: 'compact' },
-        blocks: [
-          {
-            id: crypto.randomUUID(),
-            type: 'callout',
-            props: { emoji: 'icon:Leaf:pink', backgroundColor: 'pink' },
-            content: mt('Close the week calmly — keep what gave you energy, drop what created friction.', '给本周一个清爽的收尾：留下带来能量的事，删掉无意义的阻力。'),
-          },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('3 Highlights This Week', '本周三个高光时刻') },
-          { id: crypto.randomUUID(), type: 'bulletListItem', content: '' },
-          { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Next Week Commitments', '下周只抓三件事') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Priority #1:', '核心事项 1：') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Priority #2:', '核心事项 2：') },
-          { id: crypto.randomUUID(), type: 'checkListItem', props: { checked: false }, content: mt('Habit to protect:', '坚持一个小习惯：') },
-        ],
-      }),
-    },
-    {
       id: 'kanban',
-      title: mt('Smart Multi-View Board', '智能多视图看板'),
-      subtitle: mt('Table + Kanban + Calendar + Timeline ready out of the box', '开箱即用：表格 + 看板 + 日历 + 时间线'),
-      tag: mt('Database', '看板'),
+      title: mt('Smart Multi-View Board', '智能多视图追踪看板'),
+      subtitle: mt('Table + Board + Calendar + Timeline linked to Bot schedules', '表格 + 看板 + 日历 + 时间线，实时联动 Bot 任务'),
+      tag: mt('Tracker', '看板'),
       accent: '#3b82f6',
       icon: 'icon:Database:blue',
       withTaskDatabase: true,
       pageData: () => ({
-        title: mt('Mission Execution Board', 'Mission 执行看板'),
+        title: mt('Mission Execution Board', 'Mission 议题追踪看板'),
         icon: 'icon:Database:blue',
         color: 'white',
         fullWidth: true,

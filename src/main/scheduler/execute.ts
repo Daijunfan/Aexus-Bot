@@ -1,21 +1,76 @@
 import {validateDelegation} from '../authorization'
 import type {Delegation} from '../../shared/management'
 import type { ScheduledAction } from '../../shared/scheduler'
+import { ensureChannelContent, refreshChannelSummaries } from '../channel-content'
+import { channelStorageSettings, waitForChannelStorageCollectorOnline } from '../channel-storage-transport'
 import { dispatchPool } from '../dispatch-pool'
-import { readStore } from '../store'
+import { readStoreReadOnly } from '../store'
+import { conversation } from '../transcripts'
 import { startSession, getLive, sessionInfo, reserveEmployee, onSessionEvent, sendMessage, setPlanMode, setFastMode, setModel, setEffort, setThinking, closeSession } from '../sessions'
+
+const REFERENCES_CHANNEL_RE = /\bnc_[0-9a-z_-]{4,}\b|\bchannel(?:\.|\s+)(?:fetch-text|fetch-images|search|sources|context|posts|timeline|post|save)\b|\bfetch(?:img)?_cst\.py\b/i
+
+async function warmChannelStorageForScheduledAction(action: ScheduledAction, signal: AbortSignal): Promise<void> {
+  if (!channelStorageSettings()) return
+  if (!action.channelId && !REFERENCES_CHANNEL_RE.test(action.prompt)) return
+  const online = await waitForChannelStorageCollectorOnline(signal, 35000)
+  signal.throwIfAborted()
+  if (!online) return
+  await ensureChannelContent().catch(() => {})
+  signal.throwIfAborted()
+  await refreshChannelSummaries(true).catch(() => {})
+}
+
+export type ScheduledTaskOutcome = {
+  sessionId?: string
+  messageId?: string
+  digest?: string
+}
+
+function extractTurnDigest(employeeId: string, previousAssistantId?: string): { messageId?: string; digest?: string } {
+  try {
+    const items = conversation(employeeId).items
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (item.role === 'user') break
+      if (item.role !== 'assistant') continue
+      if (previousAssistantId && item.id === previousAssistantId) break
+      const rawText = item.blocks
+        .filter((b): b is Extract<import('../../shared/types').Block, { kind: 'text' }> => b.kind === 'text' && Boolean(b.text.trim()))
+        .map((b) => b.text.trim())
+        .join('\n\n')
+        .trim()
+      if (!rawText) continue
+      const chars = Array.from(rawText)
+      const digest = chars.length > 1600 ? chars.slice(0, 1600).join('').trimEnd() + '…' : rawText
+      return { messageId: item.id, digest }
+    }
+  } catch {
+    /* ignore transcript inspection failure */
+  }
+  return {}
+}
 
 /** A scheduled turn uses the employee's one conversation and inherited scope.
  * Overrides are live-only: persisted/manual model preferences survive crashes.
  * Concurrency, 429 cooldowns and same-engine fallback model failover are coordinated by `dispatchPool`. */
-export async function executeTask(action: ScheduledAction, owner: string, signal: AbortSignal, opened: (id: string) => void,delegation?:Delegation) {
-  delegation??={requestedBy:{kind:'operator'},requestId:owner}
-  validateDelegation(delegation,action.employeeId)
+export async function executeTask(
+  action: ScheduledAction,
+  owner: string,
+  signal: AbortSignal,
+  opened: (id: string) => void,
+  delegation?: Delegation,
+): Promise<ScheduledTaskOutcome> {
+  delegation ??= { requestedBy: { kind: 'operator' }, requestId: owner }
+  validateDelegation(delegation, action.employeeId)
   const release = reserveEmployee(action.employeeId, owner)
   let id: string | undefined, restore: (() => Promise<void>) | undefined
+  let outcome: ScheduledTaskOutcome = {}
   try {
-    const card = readStore().sessions.find(c => c.id === action.employeeId)
+    const card = readStoreReadOnly().sessions.find(c => c.id === action.employeeId)
     if (card?.engine !== action.engine) throw new Error('Employee engine changed; update this schedule before running it')
+    signal.throwIfAborted()
+    await warmChannelStorageForScheduledAction(action, signal)
     signal.throwIfAborted()
     await dispatchPool.runWithResilience({
       engine: action.engine,
@@ -47,6 +102,13 @@ export async function executeTask(action: ScheduledAction, owner: string, signal
           if (action.effort !== undefined) await setEffort(id, action.effort, owner)
           if (action.thinking !== undefined && !await setThinking(id, action.thinking, owner)) throw new Error('Codex uses effort; thinking is a Claude-only setting')
           signal.throwIfAborted()
+          let previousAssistantId: string | undefined
+          try {
+            const items = conversation(action.employeeId).items
+            for (let i = items.length - 1; i >= 0; i--) {
+              if (items[i].role === 'assistant') { previousAssistantId = items[i].id; break }
+            }
+          } catch {}
           await new Promise<void>((resolve, reject) => {
             let failure: string | undefined
             unsubscribe = onSessionEvent((channel, raw) => {
@@ -60,6 +122,7 @@ export async function executeTask(action: ScheduledAction, owner: string, signal
             signal.addEventListener('abort', abort, { once: true })
             try { signal.throwIfAborted(); void sendMessage(id!, action.prompt, owner, [], delegation, undefined, undefined, undefined, undefined, [], undefined, 'plan').catch(reject) } catch (error) { reject(error) }
           })
+          outcome = { sessionId: id, ...extractTurnDigest(action.employeeId, previousAssistantId) }
         } catch (error) {
           if (id && getLive(id)?.running) await closeSession(id)
           throw error
@@ -69,6 +132,7 @@ export async function executeTask(action: ScheduledAction, owner: string, signal
         }
       },
     })
+    return outcome
   } catch (error) {
     if (id && getLive(id)?.running) await closeSession(id)
     throw error

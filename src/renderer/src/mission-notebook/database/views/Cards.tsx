@@ -200,10 +200,19 @@ function personAwareGroupValue(rows: Page[], workspace: Workspace) {
   };
 }
 
+function useScopedDbPages(page: Page, rows: Page[], workspacePages: Page[]): Page[] {
+  const hasLinkedColumns = useMemo(
+    () => page.database!.columns.some((c) => c.type === 'relation' || c.type === 'rollup' || c.type === 'formula'),
+    [page.database],
+  );
+  return hasLinkedColumns ? workspacePages : rows;
+}
+
 export function BoardView(props: ViewProps) {
   useI18n();
   const { workspace, patch, notify } = useWorkspace();
   const { rows, view, page, updateView, addRow } = props;
+  const scopedPages = useScopedDbPages(page, rows, workspace!.pages);
   const readOnly = page.locked;
   const dragPointer = useRef<{ x: number; y: number; horizontal: HTMLElement; vertical: HTMLElement | null } | null>(null);
   const dragFrame = useRef<number | null>(null);
@@ -254,8 +263,8 @@ export function BoardView(props: ViewProps) {
     ),
   );
   const { groups, subgroups, cardsBySubgroup } = useMemo(() => {
-    const groups = groupRows(rows, groupBy, page.database!, workspace!.pages, view);
-    const subgroups = groupRows(rows, view.subGroupBy, page.database!, workspace!.pages);
+    const groups = groupRows(rows, groupBy, page.database!, scopedPages, view);
+    const subgroups = groupRows(rows, view.subGroupBy, page.database!, scopedPages);
     if (!view.subGroupBy) return { groups, subgroups, cardsBySubgroup: null };
 
     const memberships = new Map<Page, Set<string>>();
@@ -277,7 +286,7 @@ export function BoardView(props: ViewProps) {
       }
     }
     return { groups, subgroups, cardsBySubgroup };
-  }, [rows, groupBy, view, page.database, workspace!.pages]);
+  }, [rows, groupBy, view, page.database, scopedPages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const orderedRowIds = useMemo(() => rows.map(row => row.id), [rows]);
   const groupValue = personAwareGroupValue(rows, workspace!);
@@ -410,13 +419,14 @@ export function BoardView(props: ViewProps) {
 export function GalleryView(props: ViewProps) {
   useI18n();
   const { workspace, patch, notify } = useWorkspace();
+  const scopedPages = useScopedDbPages(props.page, props.rows, workspace!.pages);
   const groups = useMemo(() => groupRows(
     props.rows,
     props.view.groupBy,
     props.page.database!,
-    workspace!.pages,
+    scopedPages,
     props.view,
-  ), [props.rows, props.view, props.page.database, workspace!.pages]);
+  ), [props.rows, props.view, props.page.database, scopedPages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const orderedRowIds = useMemo(() => props.rows.map(row => row.id), [props.rows]);
   const groupProperty = props.page.database!.columns.find(column => column.id === props.view.groupBy);
@@ -487,8 +497,9 @@ export function ListView(props: ViewProps) {
   const theme = useContext(AppearanceTheme);
   const { rows, view, page, columns, openRow, updateOptions, addRow, updateView } = props;
   const readOnly = page.locked;
-  const groups = useMemo(() => groupRows(rows, view.groupBy, page.database!, workspace!.pages, view),
-    [rows, view, page.database, workspace!.pages]);
+  const scopedPages = useScopedDbPages(page, rows, workspace!.pages);
+  const groups = useMemo(() => groupRows(rows, view.groupBy, page.database!, scopedPages, view),
+    [rows, view, page.database, scopedPages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const groupValue = personAwareGroupValue(rows, workspace!);
   const groupedRows = useMemo(() => groups.map(group => {
@@ -549,9 +560,10 @@ export function FeedView(props: ViewProps) {
   useI18n();
   const { patch, workspace } = useWorkspace();
   const theme = useContext(AppearanceTheme);
+  const scopedPages = useScopedDbPages(props.page, props.rows, workspace!.pages);
   const groups = useMemo(() => groupRows(
-    props.rows, props.view.groupBy, props.page.database!, workspace!.pages, props.view,
-  ), [props.rows, props.view, props.page.database, workspace!.pages]);
+    props.rows, props.view.groupBy, props.page.database!, scopedPages, props.view,
+  ), [props.rows, props.view, props.page.database, scopedPages]);
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const layoutKey = JSON.stringify([props.columns.map(column => column.id), props.view.appearance]);
   const rawWorkspaceName = workspace?.name?.trim();

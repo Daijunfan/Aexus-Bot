@@ -19,10 +19,10 @@
 
 @keyframes mbb-pulse-ring {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.35);
+    opacity: 1;
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(99, 102, 241, 0);
+    opacity: 0.72;
   }
 }
 
@@ -132,8 +132,8 @@
 
 .mission-workspace[data-tone="dark"] .mbb-composer,
 .mission-workspace[data-tone="dark"] .mbb-dock-panel {
-  background: #171a21;
-  color: #eef2ff;
+  background: var(--bg-elev, #202126);
+  color: var(--fg, #eeeeF3);
   border-color: rgba(148, 163, 184, 0.2);
   box-shadow:
     0 24px 54px rgba(0, 0, 0, 0.52),
@@ -162,9 +162,9 @@
   height: 28px;
   border-radius: 8px;
   flex: none;
-  color: #ffffff;
-  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.32);
+  color: var(--button-ink, #ffffff);
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 80%, var(--fg)) 100%);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 .mission-workspace .mbb-composer-title-text {
@@ -194,8 +194,8 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--fg-dim, #475569);
-  background: rgba(99, 102, 241, 0.06);
-  border-left: 2.5px solid #6366f1;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border-left: 2.5px solid var(--accent);
   border-radius: 0 8px 8px 0;
   padding: 6px 10px;
   max-height: 76px;
@@ -204,7 +204,7 @@
 }
 
 .mission-workspace[data-tone="dark"] .mbb-context-quote {
-  background: rgba(99, 102, 241, 0.14);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: #cbd5e1;
 }
 
@@ -283,14 +283,14 @@
 }
 
 .mission-workspace button.mbb-bot-chip:hover {
-  border-color: rgba(99, 102, 241, 0.45);
-  background: rgba(99, 102, 241, 0.07);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 .mission-workspace button.mbb-bot-chip.is-selected {
-  border-color: #6366f1;
-  background: rgba(99, 102, 241, 0.13);
-  color: #4f46e5;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-weight: 600;
 }
 
@@ -301,9 +301,9 @@
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-bot-chip.is-selected {
-  color: #c7d2fe;
-  background: rgba(99, 102, 241, 0.26);
-  border-color: #818cf8;
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-color: var(--accent);
 }
 
 .mission-workspace button.mbb-pill {
@@ -323,14 +323,14 @@
 }
 
 .mission-workspace button.mbb-pill:hover {
-  border-color: rgba(99, 102, 241, 0.45);
-  background: rgba(99, 102, 241, 0.07);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 .mission-workspace button.mbb-pill.is-selected {
-  border-color: #6366f1;
-  background: rgba(99, 102, 241, 0.13);
-  color: #4f46e5;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-weight: 600;
 }
 
@@ -341,9 +341,9 @@
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-pill.is-selected {
-  color: #c7d2fe;
-  background: rgba(99, 102, 241, 0.26);
-  border-color: #818cf8;
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-color: var(--accent);
 }
 
 .mission-workspace .mbb-prompt-input {
@@ -364,8 +364,8 @@
 
 .mission-workspace .mbb-prompt-input:focus {
   outline: none;
-  border-color: #6366f1;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 .mission-workspace[data-tone="dark"] .mbb-prompt-input {
@@ -439,12 +439,12 @@
   padding: 0 14px;
   border: 0;
   border-radius: 8px;
-  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 80%, var(--fg)) 100%);
+  color: var(--button-ink, #ffffff);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.32);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
   transition: filter 0.14s ease, opacity 0.14s ease;
 }
 
@@ -479,9 +479,9 @@
   height: 27px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  background: rgba(99, 102, 241, 0.09);
-  color: #4f46e5;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -490,8 +490,8 @@
 }
 
 .mission-workspace button.mbb-dock-trigger:hover {
-  background: rgba(99, 102, 241, 0.16);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 .mission-workspace button.mbb-dock-trigger.has-running {
@@ -499,9 +499,9 @@
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-dock-trigger {
-  color: #c7d2fe;
-  background: rgba(99, 102, 241, 0.2);
-  border-color: rgba(129, 140, 248, 0.38);
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 
 .mission-workspace .mbb-dock-badge {
@@ -514,8 +514,8 @@
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
-  background: #6366f1;
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--button-ink, #ffffff);
 }
 
 .mission-workspace .mbb-dock-badge.is-warn {
@@ -629,8 +629,8 @@
 
 .mission-workspace .mbb-status-pill.is-running,
 .mission-workspace .mbb-status-pill.is-queued {
-  background: rgba(99, 102, 241, 0.14);
-  color: #4f46e5;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .mission-workspace .mbb-status-pill.is-awaiting_apply {
@@ -655,7 +655,7 @@
 
 .mission-workspace[data-tone="dark"] .mbb-status-pill.is-running,
 .mission-workspace[data-tone="dark"] .mbb-status-pill.is-queued {
-  color: #c7d2fe;
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .mission-workspace[data-tone="dark"] .mbb-status-pill.is-completed {
@@ -681,7 +681,7 @@
   line-height: 1.4;
   padding: 6px 8px;
   border-radius: 7px;
-  background: rgba(99, 102, 241, 0.06);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
   color: var(--fg, #334155);
   max-height: 68px;
   overflow: hidden;
@@ -689,7 +689,7 @@
 }
 
 .mission-workspace[data-tone="dark"] .mbb-task-preview {
-  background: rgba(99, 102, 241, 0.14);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: #e2e8f0;
 }
 
@@ -717,20 +717,20 @@
 }
 
 .mission-workspace button.mbb-task-btn:hover {
-  border-color: rgba(99, 102, 241, 0.4);
-  background: rgba(99, 102, 241, 0.07);
-  color: #4f46e5;
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .mission-workspace button.mbb-task-btn.is-primary {
-  border-color: #6366f1;
-  background: #6366f1;
-  color: #ffffff;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--button-ink, #ffffff);
 }
 
 .mission-workspace button.mbb-task-btn.is-primary:hover {
-  background: #4f46e5;
-  color: #ffffff;
+  background: color-mix(in srgb, var(--accent) 86%, var(--fg));
+  color: var(--button-ink, #ffffff);
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-task-btn {
@@ -747,9 +747,9 @@
   height: 25px;
   padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid rgba(99, 102, 241, 0.32);
-  background: rgba(99, 102, 241, 0.09);
-  color: #4f46e5;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -758,14 +758,14 @@
 }
 
 .mission-workspace button.mbb-inline-ai-btn:hover {
-  background: rgba(99, 102, 241, 0.17);
-  border-color: rgba(99, 102, 241, 0.55);
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-inline-ai-btn {
-  color: #c7d2fe;
-  background: rgba(99, 102, 241, 0.22);
-  border-color: rgba(129, 140, 248, 0.4);
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .mission-workspace .mbb-home-bot-bar {
@@ -797,9 +797,9 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  background: rgba(99, 102, 241, 0.09);
-  color: #4f46e5;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -808,12 +808,12 @@
 }
 
 .mission-workspace button.mbb-todo-bot-btn:hover {
-  background: rgba(99, 102, 241, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-todo-bot-btn {
-  color: #c7d2fe;
-  background: rgba(99, 102, 241, 0.22);
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* Home Agent Radar Horizontal Live Bot Row */
@@ -829,8 +829,8 @@
 }
 
 .mission-workspace .mbb-radar-row:hover {
-  border-color: rgba(99, 102, 241, 0.32);
-  background: rgba(99, 102, 241, 0.04);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
 .mission-workspace[data-tone="dark"] .mbb-radar-row {
@@ -890,13 +890,40 @@
 }
 
 .mission-workspace button.mbb-radar-chat-btn:hover {
-  border-color: #6366f1;
-  color: #4f46e5;
-  background: rgba(99, 102, 241, 0.08);
+  border-color: var(--accent);
+  color: var(--hub-accent-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .mission-workspace[data-tone="dark"] button.mbb-radar-chat-btn {
   background: rgba(255, 255, 255, 0.06);
   color: #cbd5e1;
   border-color: rgba(148, 163, 184, 0.24);
+}
+
+html[data-window-hidden='true'] .mission-workspace .mbb-spin,
+html[data-window-hidden='true'] .mission-workspace button.mbb-dock-trigger.has-running,
+.mission-workspace[hidden] .mbb-spin,
+.mission-workspace[hidden] button.mbb-dock-trigger.has-running,
+[hidden] .mission-workspace .mbb-spin,
+[hidden] .mission-workspace button.mbb-dock-trigger.has-running {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mission-workspace .mbb-spin,
+  .mission-workspace .mbb-composer,
+  .mission-workspace .mbb-dock-panel,
+  .mission-workspace button.mbb-dock-trigger,
+  .mission-workspace button.mbb-dock-trigger.has-running,
+  .mission-workspace button.mbb-icon-btn,
+  .mission-workspace button.mbb-bot-chip,
+  .mission-workspace button.mbb-pill,
+  .mission-workspace button.mbb-submit-btn,
+  .mission-workspace button.mbb-inline-ai-btn,
+  .mission-workspace button.mbb-todo-bot-btn,
+  .mission-workspace .mbb-radar-row {
+    animation: none !important;
+    transition: none !important;
+  }
 }

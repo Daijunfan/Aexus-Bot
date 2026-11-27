@@ -2,6 +2,7 @@ import { WorkspaceLocation } from './WorkspaceLocation';
 import {
   BookOpen,
   Copy,
+  Network,
   Star,
   Trash2,
   ArrowRight,
@@ -16,13 +17,16 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
+import { formatHubEntityUri } from '../../../../shared/hub-entity';
+import { emitAmbientFeedback } from '../../chat/ambientFeedback';
+import { openHubEntity } from '../../navigation/hubRouter';
 import { openMissionBotComposer } from './MissionBotBridge';
 import { useWorkspace } from '../store';
 import { MenuItem, Popover, formatDate } from '../ui';
 import { plainText } from '../../../../shared/mission-notebook/model';
 import { collectTaskRefsForPages } from '../../../../shared/mission-notebook/taskRefs';
 import { interfaceLanguage, useI18n } from '../../i18n';
-import { sendMissionPageToStudyLibrary } from '../sendToStudyLibrary';
+import { jumpToStudyMindMap, materializePageToStudyMindMap, sendMissionPageToStudyLibrary } from '../sendToStudyLibrary';
 
 const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
@@ -198,13 +202,18 @@ export function PageMenu() {
       <MenuItem
         icon={<Link size={16} />}
         onClick={() => {
+          const uri = formatHubEntityUri({
+            kind: 'mission',
+            pageId: page.id,
+            title: page.title?.trim() || undefined,
+          });
           void navigator.clipboard
-            .writeText(`mission://page/${page.id}`)
-            .then(() => notify(mt('Page link copied', '已复制页面链接')));
+            .writeText(uri)
+            .then(() => notify(mt('Copied Hub provenance link', '已复制跨视图溯源链接')));
           close();
         }}
       >
-        {mt('Copy link', '复制链接')}
+        {mt('Copy provenance link', '复制跨视图溯源链接')}
       </MenuItem>
       <div className="menu-divider" />
       <MenuItem
@@ -239,26 +248,58 @@ export function PageMenu() {
         onClick={() => {
           close();
           void sendMissionPageToStudyLibrary(page, workspace!)
-            .then(({ title }) =>
-              notify(
-                mt(
-                  `Sent "${title}" to Study Library`,
-                  `已将「${title}」发送到阅读学习资料库`,
-                ),
-              ),
-            )
+            .then(({ title, documentId }) => {
+              emitAmbientFeedback({
+                icon: 'check',
+                tone: 'success',
+                label: mt(`Archived "${title}" to Library`, `已将「${title}」归档沉淀至 Library`),
+                action: {
+                  label: mt('Open in Library', '在 Library 打开'),
+                  onClick: () => {
+                    if (documentId) {
+                      void openHubEntity({ kind: 'reader', documentId, title });
+                    } else {
+                      void openHubEntity({ kind: 'library', section: 'files', query: title });
+                    }
+                  },
+                },
+              });
+            })
             .catch((error) =>
               notify(
                 mt(
-                  `Failed to send to Study Library: ${String(error)}`,
-                  `发送到阅读资料库失败：${String(error)}`,
+                  `Failed to archive to Library: ${String(error)}`,
+                  `归档至 Library 失败：${String(error)}`,
                 ),
               ),
             );
         }}
       >
-        {mt('Send to Study Library', '发送到阅读学习库')}
+        {mt('Archive to Library Reader', '归档沉淀至 Library')}
       </MenuItem>
+      {!page.database && (
+        <MenuItem
+          icon={<Network size={16} />}
+          onClick={() => {
+            close();
+            void materializePageToStudyMindMap(page)
+              .then(({ studySetId, rootCardId, title }) => {
+                emitAmbientFeedback({
+                  icon: 'sparkles',
+                  tone: 'success',
+                  label: mt(`Created Study MindMap "${title}"`, `已转化为思维导图「${title}」`),
+                  action: {
+                    label: mt('Open MindMap', '打开思维导图'),
+                    onClick: () => void jumpToStudyMindMap(studySetId, rootCardId),
+                  },
+                });
+              })
+              .catch((error) => notify(error instanceof Error ? error.message : String(error)));
+          }}
+        >
+          {mt('Materialize as Study MindMap', '转化为 Library 思维导图')}
+        </MenuItem>
+      )}
       <MenuItem
         icon={<Upload size={16} />}
         onClick={() => {

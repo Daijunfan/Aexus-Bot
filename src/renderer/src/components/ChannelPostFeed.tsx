@@ -20,38 +20,84 @@ export function ChannelViewSwitch({value,onChange}:{value:ChannelFeedView;onChan
 export function ChannelPostFeed({posts,sourceAvatar,onOpen,onAuthor,onChanged}:{posts:readonly ChannelPost[];sourceAvatar?:ChannelView['avatar'];onOpen:(post:ChannelPost)=>void;onAuthor:(id:string)=>void;onChanged:(id:string,post:ChannelPost|null)=>void}){
  useI18n()
  const shown=useMemo(()=>newestPosts(posts),[posts]),grid=useRef<HTMLDivElement>(null),spanCache=useRef(new WeakMap<HTMLElement,number>())
+ const observerRef=useRef<ResizeObserver|null>(null),observedCardsRef=useRef<Set<HTMLElement>>(new Set())
  const callbacksRef=useRef({onOpen,onAuthor,onChanged});callbacksRef.current={onOpen,onAuthor,onChanged}
  const handleOpen=useCallback((post:ChannelPost)=>callbacksRef.current.onOpen(post),[])
  const handleAuthor=useCallback((sourceId:string)=>callbacksRef.current.onAuthor(sourceId),[])
  const handleChanged=useCallback((id:string,post:ChannelPost|null)=>callbacksRef.current.onChanged(id,post),[])
- // Row-first masonry keeps chronological DOM/keyboard order, unlike CSS columns.
+
+ // Persistent single ResizeObserver + rAF-coalesced DOM writes across the feed's lifetime.
  useLayoutEffect(()=>{
-  const root=grid.current;if(!root)return
   const cache=spanCache.current
-  const cards=[...root.querySelectorAll<HTMLElement>('.channel-post-content')]
+  const observed=observedCardsRef.current
+  const pendingSpans=new Map<HTMLElement,number>()
+  let rafId=0
+  const flush=()=>{
+   rafId=0
+   for(const [card,span] of pendingSpans){
+    if(!card.isConnected)continue
+    const row=card.parentElement
+    if(!row||cache.get(card)===span)continue
+    cache.set(card,span)
+    row.style.gridRowEnd='span '+span
+   }
+   pendingSpans.clear()
+  }
+  const observer=new ResizeObserver(entries=>{
+   for(const entry of entries){
+    const card=entry.target as HTMLElement
+    const height=entry.borderBoxSize?.[0]?.blockSize??entry.contentRect.height
+    const span=Math.ceil(height+16)
+    if(cache.get(card)!==span)pendingSpans.set(card,span)
+   }
+   if(pendingSpans.size>0&&rafId===0){
+    rafId=requestAnimationFrame(flush)
+   }
+  })
+  observerRef.current=observer
+  return()=>{
+   if(rafId!==0)cancelAnimationFrame(rafId)
+   pendingSpans.clear()
+   observer.disconnect()
+   observed.clear()
+   observerRef.current=null
+  }
+ },[])
+
+ // Row-first masonry keeps chronological DOM/keyboard order; only measure newly mounted cards synchronously.
+ useLayoutEffect(()=>{
+  const root=grid.current,observer=observerRef.current
+  if(!root||!observer)return
+  const cache=spanCache.current,observed=observedCardsRef.current
+  for(const prev of observed){
+   if(!prev.isConnected){
+    observer.unobserve(prev)
+    observed.delete(prev)
+   }
+  }
+  const newCards:HTMLElement[]=[]
+  for(const card of root.querySelectorAll<HTMLElement>('.channel-post-content')){
+   if(!observed.has(card)){
+    observed.add(card)
+    observer.observe(card)
+    if(!cache.has(card))newCards.push(card)
+   }
+  }
+  if(!newCards.length)return
   const updates:{row:HTMLElement;card:HTMLElement;span:number}[]=[]
-  // Single read-pass before any DOM writes to avoid N× interleaved layout reflows.
-  for(const card of cards){
+  // Single read-pass on newly mounted cards only; existing cards trigger 0 getBoundingClientRect() reflows.
+  for(const card of newCards){
    const row=card.parentElement
    if(!row)continue
    const span=Math.ceil(card.getBoundingClientRect().height+16)
-   if(cache.get(card)!==span)updates.push({row,card,span})
+   updates.push({row,card,span})
   }
-  for(const {row,card,span} of updates){cache.set(card,span);row.style.gridRowEnd='span '+span}
-  const observer=new ResizeObserver(entries=>{
-   const writes:{row:HTMLElement;card:HTMLElement;span:number}[]=[]
-   for(const entry of entries){
-    const card=entry.target as HTMLElement,row=card.parentElement
-    if(!row)continue
-    const height=entry.borderBoxSize?.[0]?.blockSize??entry.contentRect.height
-    const span=Math.ceil(height+16)
-    if(cache.get(card)!==span)writes.push({row,card,span})
-   }
-   for(const {row,card,span} of writes){cache.set(card,span);row.style.gridRowEnd='span '+span}
-  })
-  for(const card of cards)observer.observe(card)
-  return()=>observer.disconnect()
+  for(const {row,card,span} of updates){
+   cache.set(card,span)
+   row.style.gridRowEnd='span '+span
+  }
  },[shown])
+
  return <div className="channel-post-browser">
   <div ref={grid} className="channel-post-grid" role="list" aria-label={uiText('Board')}>
    {shown.map(post=><ChannelPostCard key={post.id} post={post} sourceAvatar={sourceAvatar} onOpenPost={handleOpen} onAuthor={handleAuthor} onChangedPost={handleChanged}/>)}
@@ -76,4 +122,4 @@ const ChannelPostCard=memo(function ChannelPostCard({post,sourceAvatar,onOpenPos
   <div className="channel-post-meta"><span>{channelPlatform(post.plugin)}</span><time dateTime={date.toISOString()} title={formatMessageDateTime(post.publishedAt,true)}>{formatShortMonthDay(date)}</time></div><span className="reply-seen-marker" data-channel-read={post.id} aria-hidden="true"/><ChannelPostActions post={post} onChanged={handleChanged} onAuthor={onAuthor}/>
   </div>
  </article>
-})
+},(prev,next)=>prev.post===next.post&&prev.sourceAvatar?.sourceId===next.sourceAvatar?.sourceId&&prev.sourceAvatar?.sha256===next.sourceAvatar?.sha256&&prev.onOpenPost===next.onOpenPost&&prev.onAuthor===next.onAuthor&&prev.onChangedPost===next.onChangedPost)

@@ -8,12 +8,15 @@ import {reserveEmployee,getLive} from '../sessions'
 import {scheduleAccess} from './access'
 import {beginManagementInteraction} from '../management-activity'
 import {assertEmployeeReady,EmployeeInitializationError} from '../initialization-state'
-import {authorize,requestContext,delegationFor,validateDelegation} from '../authorization'
+import {authorize,operatorContext,requestContext,delegationFor,validateDelegation} from '../authorization'
+import { dispatchCoreRequest } from '../core/dispatch/port'
+import { formatHubEntityUri } from '../../shared/hub-entity'
+import { extractPageTaskRefs } from '../../shared/mission-notebook/taskRefs'
 import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { appendFile, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID,createHash } from 'node:crypto'
-import { atomicJson } from '../atomic-file'
+import { atomicJson, clearBackgroundSync } from '../atomic-file'
 import {SCHEDULE_SPEC_SCHEMA} from '../../shared/schedule-schema'
 import {PLAN_PRIORITIES} from '../../shared/plan'
 import { APP_HOME } from '../../shared/protocol'
@@ -21,7 +24,7 @@ import type { ScheduleSpec, ScheduledJob, ScheduleRun, ScheduledAction,ScheduleE
 import {DEFAULT_CALENDAR_GRACE_SECONDS,DEFAULT_TIMER_GRACE_SECONDS,defaultGraceSeconds,isCalendarScheduleRule,scheduleEventPrompt} from '../../shared/scheduler'
 import {filterNewBucketsAgainstPending,isNewsEventRule,matchNewsRule,prunePendingEventsFairly,ruleHasBatchingOrFilters,selectReadyNewsBatch,type NewsArrivalFact} from '../../shared/news-events'
 import { readStoreReadOnly } from '../store'
-import { executeTask } from './execute'
+import { executeTask, type ScheduledTaskOutcome } from './execute'
 import { instant, validateRule, validateWindow, nextOccurrence, preview, forecastSchedule, inWindow, windowEnd } from './time'
 
 const file = join(APP_HOME, 'schedules.json')
@@ -331,6 +334,65 @@ function finish(run: ScheduleRun, status: ScheduleRun['status'], message?: strin
   Object.assign(run, { status, message, finishedAt: stamp() })
   saveRun(run); emit('schedule:run', { ...run })
 }
+function parseBoundMissionPageId(source?: string): string | undefined {
+  if (!source) return undefined
+  const m = /^(?:p:|page:|notebook:|mission-page:)(.+)$/.exec(source.trim())
+  return m?.[1]?.trim() || undefined
+}
+async function writeScheduleDigestToBoundMissionPages(
+  item: ScheduledJob,
+  run: ScheduleRun,
+  outcome: ScheduledTaskOutcome,
+): Promise<void> {
+  if (!ready || loadError) return
+  const digest = outcome.digest?.trim()
+  if (!digest) return
+  const sourcePageId = parseBoundMissionPageId(item.source)
+  const ctx = operatorContext()
+  const pages = await dispatchCoreRequest(
+    { cmd: 'notebook.call', args: { method: 'page.list', params: {} } },
+    ctx,
+  )
+  if (!Array.isArray(pages) || !pages.length || !ready || loadError) return
+  const targetIds = new Set<string>()
+  for (const p of pages) {
+    if (!p || typeof p.id !== 'string' || p.trashedAt) continue
+    if (sourcePageId && p.id === sourcePageId) targetIds.add(p.id)
+    if (extractPageTaskRefs(p).some((ref) => ref.kind === 'schedule' && ref.id === item.id)) {
+      targetIds.add(p.id)
+    }
+  }
+  if (!targetIds.size) return
+  const employeeTitle =
+    readStoreReadOnly().sessions.find((c) => c.id === run.action.employeeId)?.title || run.action.employeeId
+  const chatUri = formatHubEntityUri({
+    kind: 'chat',
+    conversation: `employee:${run.action.employeeId}`,
+    ...(outcome.messageId ? { messageId: outcome.messageId } : {}),
+    title: employeeTitle,
+  })
+  const finishedIso = (run.finishedAt ?? stamp()).replace('T', ' ').slice(0, 16)
+  const quoted = digest
+    .split(/\r\n|\r|\n/)
+    .map((line) => (line.trim() ? `> ${line}` : '>'))
+    .join('\n')
+  const markdown = [
+    '',
+    `### ⚡ ${item.name} · ${finishedIso}`,
+    quoted,
+    `- 溯源：[@${employeeTitle} · 查看完整分析](${chatUri})${run.triggerSummary ? ` · 触发：${run.triggerSummary}` : ''}`,
+  ].join('\n')
+  for (const pageId of targetIds) {
+    if (!ready || loadError) return
+    await dispatchCoreRequest(
+      {
+        cmd: 'notebook.call',
+        args: { method: 'page.write-markdown', params: { pageId, mode: 'append', markdown } },
+      },
+      ctx,
+    ).catch(() => {})
+  }
+}
 function launch(item: ScheduledJob, run: ScheduleRun) {
   const controller = new AbortController()
   let timedOut = false
@@ -343,8 +405,11 @@ function launch(item: ScheduledJob, run: ScheduleRun) {
   const done = Promise.resolve().then(async () => {
     try {
       validateDelegation(run.delegation,run.action.employeeId)
-      await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; saveRun(run) },run.delegation)
-      finish(run, controller.signal.aborted ? timedOut ? 'timed_out' : 'cancelled' : 'succeeded', controller.signal.aborted ? errorText(controller.signal.reason) : undefined)
+      const outcome = await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; saveRun(run) },run.delegation)
+      finish(run, 'succeeded')
+      if (outcome.digest) {
+        void writeScheduleDigestToBoundMissionPages(item, run, outcome).catch(() => {})
+      }
     } catch (error) {
       finish(run, controller.signal.aborted ? timedOut ? 'timed_out' : 'cancelled' : /Employee is (busy|reserved)/.test(errorText(error)) ? 'skipped' : 'failed', errorText(controller.signal.aborted ? controller.signal.reason : error))
     } finally { clearTimeout(timeout); active.delete(run.id); if (ready && !loadError) queueMicrotask(tick) }
@@ -588,8 +653,43 @@ export function notifySessionSchedule(employeeId:string,messageId:string,session
 export async function stopScheduler() {
   ready = false; if (timer) { clearInterval(timer); timer = undefined }
   deferredBusyReason.clear()
+  const now = Date.now()
+  const rearmOnGracefulStop = new Map<string, { jobId: string; scheduledAt: string }>()
+  for (const runId of active.keys()) {
+    const run = state.runs.find(r => r.id === runId && r.status === 'running')
+    if (!run || run.trigger !== 'scheduled' || deletingJobs.has(run.jobId)) continue
+    const item = state.jobs.find(j => j.id === run.jobId)
+    if (!item || !item.enabled || item.rule.kind === 'event') continue
+    const dueMs = Date.parse(run.scheduledAt)
+    if (!Number.isFinite(dueMs) || now - dueMs > item.graceSeconds * 1000) continue
+    if (item.until && now >= Date.parse(item.until)) continue
+    rearmOnGracefulStop.set(run.id, { jobId: item.id, scheduledAt: run.scheduledAt })
+  }
   for (const item of active.values()) { clearTimeout(item.timeout); item.controller.abort(new Error('Service is stopping')) }
   await Promise.all([...active.values()].map(item => item.done))
+  clearBackgroundSync(file)
+  if (rearmOnGracefulStop.size) {
+    let jobsRequeued = false
+    const settledNow = Date.now()
+    for (const [runId, { jobId, scheduledAt }] of rearmOnGracefulStop) {
+      const item = state.jobs.find(j => j.id === jobId)
+      if (!item || !item.enabled || item.rule.kind === 'event' || deletingJobs.has(jobId)) continue
+      const dueMs = Date.parse(scheduledAt)
+      if (!Number.isFinite(dueMs) || settledNow - dueMs > item.graceSeconds * 1000) continue
+      if (item.until && settledNow >= Date.parse(item.until)) continue
+      const finishedRun = state.runs.find(r => r.id === runId)
+      if (finishedRun?.status === 'cancelled' && finishedRun.message === 'Service is stopping') {
+        item.nextAt = scheduledAt
+        item.occurrences = Math.max(0, (item.occurrences ?? 1) - 1)
+        bump(item)
+        jobsRequeued = true
+      }
+    }
+    if (jobsRequeued) {
+      pruneRunsInMemory()
+      atomicJson(file, { version: 1, jobs: state.jobs, runs: [] }, false, true)
+    }
+  }
   if (runFlushTimer) { clearTimeout(runFlushTimer); runFlushTimer = undefined }
   let settledChain: Promise<void> | undefined
   while (settledChain !== runWriteChain) {

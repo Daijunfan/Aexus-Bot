@@ -29,7 +29,8 @@ import { CoverImage } from './CoverImage';
 import { coverPresentation } from '../presentation';
 import { useWorkspace } from '../store';
 import { PageIcon, relativeDate, EmptyState } from '../ui';
-import { insertAdditionalTaskDatabaseOnPage } from '../planning/taskDatabase';
+import { extractBoundPageId } from '../planning/planningTypes';
+import { findExistingHostForTask, insertAdditionalTaskDatabaseOnPage } from '../planning/taskDatabase';
 import {
   buildDailyBriefPageData,
   buildQuickCaptureBlock,
@@ -57,10 +58,13 @@ const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : e
 
 type LiveAgentPulse = {
   id: string;
+  rawId: string;
   kind: 'schedule' | 'mission';
   title: string;
   status: string;
   meta: string;
+  boundPageId: string | null;
+  employeeId?: string;
 };
 
 function firstDatabaseIdInBlocks(blocks: JsonBlock[]): string | null {
@@ -197,27 +201,41 @@ export const Home = memo(function Home({
         if (cancelled) return;
         const pulses: LiveAgentPulse[] = [];
         for (const m of Array.isArray(missionsRes) ? missionsRes : []) {
-          if (!m?.id || m.status === 'archived') continue;
+          if (!m?.id || m.status === 'archived' || m.archivedAt) continue;
+          const loc = findExistingHostForTask(ws, `mission:${m.id}`);
+          const boundPageId = loc?.hostPageId || extractBoundPageId(m);
+          const empId = Array.isArray(m.employeeIds) && m.employeeIds.length > 0 ? m.employeeIds[0] : m.secretaryId;
           pulses.push({
             id: `mission:${m.id}`,
+            rawId: String(m.id),
             kind: 'mission',
-            title: String(m.title || m.goal || mt('Supervised Mission', '持续督办目标')),
+            title: String(m.name || m.title || m.goal || mt('Supervised Mission', '持续督办目标')),
             status: String(m.status || 'active'),
             meta: mt('Persistent Mission', '持续督办'),
+            boundPageId,
+            ...(empId ? { employeeId: String(empId) } : {}),
           });
         }
         for (const j of Array.isArray(jobsRes) ? jobsRes : []) {
           if (!j?.id) continue;
+          const loc = findExistingHostForTask(ws, `schedule:${j.id}`);
+          const boundPageId = loc?.hostPageId || extractBoundPageId(j);
+          const empId = j.action?.employeeId;
           pulses.push({
             id: `schedule:${j.id}`,
+            rawId: String(j.id),
             kind: 'schedule',
             title: String(j.name || j.title || j.prompt?.slice(0, 48) || mt('Scheduled Job', '定时任务')),
             status: j.enabled === false ? 'paused' : String(j.lastStatus || 'scheduled'),
             meta: j.cron
               ? mt(`Recurring · ${j.cron}`, `循环 · ${j.cron}`)
-              : j.runAt
-                ? mt('One-time schedule', '定时单次')
-                : mt('Automated job', '自动化任务'),
+              : j.rule?.kind === 'event'
+                ? mt(`Event · ${j.rule.event}`, `事件触发 · ${j.rule.event}`)
+                : j.runAt || j.rule?.kind === 'once'
+                  ? mt('One-time schedule', '定时单次')
+                  : mt('Recurring schedule', '自动巡检'),
+            boundPageId,
+            ...(empId ? { employeeId: String(empId) } : {}),
           });
         }
         setAgentPulses(pulses.slice(0, 6));
@@ -441,11 +459,11 @@ export const Home = memo(function Home({
         <header className="mission-home-hero">
           <div className="mission-hero-main">
             <span className="mission-hero-date">{formattedTodaySubtitle()}</span>
-            <h1>{`${timeAwareGreeting()} · ${mt('Mission Command', 'Mission 规划空间')}`}</h1>
+            <h1>{`${timeAwareGreeting()} · ${mt('Mission Hub', 'Mission 议题中枢')}`}</h1>
             <p>
               {mt(
-                'Zero-friction capture, cross-page to-dos, visual knowledge graph, and autonomous AI Agent orchestration.',
-                '1 秒闪念速记、全空间待办聚合、可视化知识星图与 AI 员工自动化编排。',
+                'Synthesize high-signal clips from Bots & Library with clickable provenance, track topics, and run 24/7 Bot monitors.',
+                '承接 Bots 与 Library 高价值情报溯源，推进结构化议题并驱动 24/7 Bot 自动巡检回写。',
               )}
             </p>
             <div className="mission-hero-pulse" aria-label={mt('Workspace stats', '空间实时概览')}>
@@ -579,7 +597,7 @@ export const Home = memo(function Home({
                     <EmployeePortrait
                       employeeId={bot.id}
                       avatar={bot.avatar as any}
-                      color={bot.color || '#6366f1'}
+                      color={bot.color || '#2563eb'}
                     />
                     {bot.busy && <span className="mbb-busy-dot" />}
                   </span>
@@ -667,46 +685,32 @@ export const Home = memo(function Home({
                     </button>
                     <span className="mission-todo-text">{item.text}</span>
                     {!item.checked && (
-                      <>
-                        <button
-                          type="button"
-                          className="mbb-todo-bot-btn"
-                          data-home-todo-bot={item.blockId}
-                          title={mt('Delegate this to-do to a Bot (auto-checks off when done)', '派给 AI 员工执行，完成后自动勾选并回写结果')}
-                          onClick={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            openMissionBotComposer({
-                              title: mt('Delegate To-Do to Bot', '把待办派给 AI 员工'),
-                              subtitle: item.pageTitle,
-                              source: {
-                                kind: 'todo',
-                                pageId: item.pageId,
-                                pageTitle: item.pageTitle,
-                                blockId: item.blockId,
-                                todoText: item.text,
-                              },
-                              defaultAction: 'todo.execute',
-                              defaultTarget: 'checklist-sync',
-                              anchorRect: rect,
-                            });
-                          }}
-                        >
-                          <Sparkles size={11} />
-                          <span>{mt('Ask Bot', '派给 AI')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="mission-todo-focus-btn"
-                          data-home-todo-focus={item.blockId}
-                          title={mt('Open page in Zen Focus + Pomodoro', '进入沉浸专注 + 番茄钟处理此待办')}
-                          onClick={() =>
-                            window.dispatchEvent(new CustomEvent('mini:focus-page', { detail: { pageId: item.pageId } }))
-                          }
-                        >
-                          <PlayCircle size={12} />
-                          <span>{mt('Focus', '专注')}</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className="mbb-todo-bot-btn"
+                        data-home-todo-bot={item.blockId}
+                        title={mt('Delegate this to-do to a Bot (auto-checks off when done)', '派给 AI 员工执行，完成后自动勾选并回写结果')}
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openMissionBotComposer({
+                            title: mt('Delegate To-Do to Bot', '把待办派给 AI 员工'),
+                            subtitle: item.pageTitle,
+                            source: {
+                              kind: 'todo',
+                              pageId: item.pageId,
+                              pageTitle: item.pageTitle,
+                              blockId: item.blockId,
+                              todoText: item.text,
+                            },
+                            defaultAction: 'todo.execute',
+                            defaultTarget: 'checklist-sync',
+                            anchorRect: rect,
+                          });
+                        }}
+                      >
+                        <Sparkles size={11} />
+                        <span>{mt('Ask Bot', '派给 AI')}</span>
+                      </button>
                     )}
                     <button
                       type="button"
@@ -816,31 +820,55 @@ export const Home = memo(function Home({
                 </div>
               ) : (
                 agentPulses.map((pulse) => (
-                  <button
-                    key={pulse.id}
-                    type="button"
-                    className="mission-radar-row"
-                    onClick={() => setModal({ type: 'agent-tasks' })}
-                  >
+                  <div key={pulse.id} className="mbb-radar-row" data-home-pulse={pulse.id}>
                     <span className={`mission-radar-dot is-${pulse.status === 'paused' ? 'paused' : 'live'}`} />
-                    <div className="mission-radar-copy">
+                    <button
+                      type="button"
+                      className="mbb-radar-copy"
+                      onClick={() => {
+                        if (pulse.boundPageId && ws?.pages.some((p) => p.id === pulse.boundPageId && !p.trashedAt)) {
+                          navigate(pulse.boundPageId);
+                          return;
+                        }
+                        setModal(
+                          pulse.kind === 'mission'
+                            ? { type: 'page-task-composer', missionId: pulse.rawId }
+                            : { type: 'page-task-composer', jobId: pulse.rawId },
+                        );
+                      }}
+                    >
                       <strong>{pulse.title}</strong>
                       <small>{pulse.meta}</small>
-                    </div>
-                    <span className="mission-radar-badge">
-                      {pulse.kind === 'mission' ? mt('Mission', '督办') : mt('Schedule', '定时')}
-                    </span>
-                  </button>
+                    </button>
+                    {pulse.employeeId ? (
+                      <button
+                        type="button"
+                        className="mbb-radar-chat-btn"
+                        onClick={() =>
+                          void openBotsConversation(
+                            { employeeId: pulse.employeeId },
+                            { pageId: pulse.boundPageId || undefined, pageTitle: pulse.title },
+                          )
+                        }
+                      >
+                        <span>{mt('Chat', '去对话')}</span>
+                      </button>
+                    ) : (
+                      <span className="mission-radar-badge">
+                        {pulse.kind === 'mission' ? mt('Mission', '督办') : mt('Schedule', '定时')}
+                      </span>
+                    )}
+                  </div>
                 ))
               )}
             </div>
           </div>
         </section>
 
-        {/* Zero-Friction 1-Click Starter Blueprints (Kills Notion Setup Tax) */}
+        {/* Zero-Friction 1-Click Starter Blueprints */}
         <div className="home-section-title">
           <Sparkles size={15} />
-          <span>{mt('One-Click Blueprints · Zero Setup', '一键即用场景 · 零配置开始')}</span>
+          <span>{mt('Intelligence Blueprints · 1-Click Start', '精选议题蓝图 · 一键开启')}</span>
           <div className="home-section-actions">
             <button type="button" onClick={() => setModal({ type: 'templates' })}>
               {mt('All Templates', '全部模板')}
@@ -869,54 +897,49 @@ export const Home = memo(function Home({
           ))}
         </div>
 
-        {/* Core Quick Actions (Preserved cleanly for muscle memory & API parity) */}
-        <div className="mission-quick-actions">
-          <button type="button" className="mission-quick-card" onClick={() => create()}>
-            <span className="mission-quick-icon">
-              <FileText size={17} />
-            </span>
-            <span className="mission-quick-copy">
-              <strong>{mt('New Blank Page', '新建空白页面')}</strong>
-              <small>{mt('Rich blocks, tables, code & visual dock', '富文本块、表格、代码与可视化插入条')}</small>
-            </span>
-          </button>
-
-          <button type="button" className="mission-quick-card" onClick={createTaskDatabasePage}>
-            <span className="mission-quick-icon">
-              <DatabaseIcon size={17} />
-            </span>
-            <span className="mission-quick-copy">
-              <strong>{mt('New Multi-View Task Page', '新建多视图任务页')}</strong>
-              <small>{mt('Table, Board, Calendar & Timeline views', '自带表格、看板、日历与时间线视图')}</small>
-            </span>
+        {/* Sleek single-row quick utility strip (replaces 4 oversized duplicate cards while preserving muscle memory & E2E contracts) */}
+        <div
+          className="mission-quick-actions"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '10px 0 20px' }}
+        >
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5 }}
+            onClick={() => create()}
+          >
+            <FileText size={13} />
+            <span>{mt('New Blank Page', '新建空白页面')}</span>
           </button>
 
           <button
             type="button"
-            className="mission-quick-card"
+            className="secondary-button"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5 }}
+            onClick={createTaskDatabasePage}
+          >
+            <DatabaseIcon size={13} />
+            <span>{mt('New Multi-View Task Page', '新建多视图任务页')}</span>
+          </button>
+
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5 }}
             onClick={() => setModal({ type: 'page-task-composer' })}
           >
-            <span className="mission-quick-icon">
-              <CalendarClock size={17} />
-            </span>
-            <span className="mission-quick-copy">
-              <strong>{mt('Schedule Agent Task', '布置 Agent 任务')}</strong>
-              <small>{mt('Once, recurring, event-driven or supervised', '单次定时、重复循环、事件触发或督办')}</small>
-            </span>
+            <CalendarClock size={13} />
+            <span>{mt('Schedule Agent Task', '布置 Agent 任务')}</span>
           </button>
 
           <button
             type="button"
-            className="mission-quick-card"
+            className="secondary-button"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5 }}
             onClick={() => setModal({ type: 'agent-tasks' })}
           >
-            <span className="mission-quick-icon">
-              <ListTodo size={17} />
-            </span>
-            <span className="mission-quick-copy">
-              <strong>{mt('All Tasks & Import', '任务总览与导入')}</strong>
-              <small>{mt('Inspect active jobs or save them into a page', '管理现有定时任务或一键归档进页面')}</small>
-            </span>
+            <ListTodo size={13} />
+            <span>{mt('All Tasks & Import', '任务总览与导入')}</span>
           </button>
         </div>
 

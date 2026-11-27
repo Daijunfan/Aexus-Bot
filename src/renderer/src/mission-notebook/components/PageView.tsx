@@ -11,6 +11,7 @@ import {
   LockKeyhole,
   Link2,
   ArrowUpRight,
+  BookOpen,
   ListTodo,
   Database as DatabaseIcon,
   History,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import { emitAmbientFeedback } from '../../chat/ambientFeedback';
+import { openHubEntity } from '../../navigation/hubRouter';
 import { loadDatabase, loadEditor, loadedContent } from './loadContent';
 const DeferredEditor = lazy(loadEditor);
 const DeferredDatabase = lazy(loadDatabase);
@@ -54,6 +56,7 @@ import {
 import {
   resolveReaderHostCall,
   sanitizeBlocksForTraversal,
+  sendMissionPageToStudyLibrary,
 } from '../sendToStudyLibrary';
 import { PageMindMapLens, type MindMapLensLayoutMode } from './PageMindMapLens';
 import { interfaceLanguage, useI18n } from '../../i18n';
@@ -187,16 +190,40 @@ export const PageView = memo(function PageView({
     return () => window.removeEventListener('mousedown', onDown);
   }, [styleOpen]);
 
+  const [archivingLibrary, setArchivingLibrary] = useState(false);
+
+  const archiveCurrentPageToLibrary = async () => {
+    if (archivingLibrary || !workspace) return;
+    setArchivingLibrary(true);
+    try {
+      const { title, documentId } = await sendMissionPageToStudyLibrary(page, workspace);
+      emitAmbientFeedback({
+        icon: 'check',
+        tone: 'success',
+        label: mt(`Archived "${title}" to Library`, `已将「${title}」归档沉淀至 Library`),
+        action: {
+          label: mt('Open in Library', '在 Library 打开'),
+          onClick: () => {
+            if (documentId) {
+              void openHubEntity({ kind: 'reader', documentId, title });
+            } else {
+              void openHubEntity({ kind: 'library', section: 'files', query: title });
+            }
+          },
+        },
+      });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    } finally {
+      setArchivingLibrary(false);
+    }
+  };
+
   const applyMagicPolish = () => {
     if (page.locked) return;
-    const curatedCovers = [
-      'gradient:linear-gradient(135deg,#0f172a 0%,#1d4ed8 55%,#38bdf8 100%)',
-      'gradient:linear-gradient(135deg,#312e81 0%,#7c3aed 55%,#ec4899 100%)',
-      'gradient:linear-gradient(135deg,#064e3b 0%,#059669 55%,#34d399 100%)',
-      'gradient:linear-gradient(135deg,#7c2d12 0%,#ea580c 55%,#f59e0b 100%)',
-    ];
-    const curatedIcons = ['icon:Sparkles:purple', 'icon:Rocket:blue', 'icon:Compass:green', 'icon:Flame:orange'];
-    const curatedAccents = ['blue', 'purple', 'green', 'orange'] as const;
+    const curatedCovers = ['paper', 'blue', 'sage', 'dusk'];
+    const curatedIcons = ['icon:Radar:blue', 'icon:Compass:green', 'icon:BookOpen:purple', 'icon:Sun:orange'];
+    const curatedAccents = ['blue', 'green', 'purple', 'orange'] as const;
     const idx = Math.abs(page.id.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0)) % curatedCovers.length;
     patch(page.id, {
       cover: page.cover || curatedCovers[idx],
@@ -206,13 +233,14 @@ export const PageView = memo(function PageView({
         ...(page.appearance || {}),
         accentColor: curatedAccents[idx],
         surface: page.appearance?.surface || 'paper',
+        coverSize: page.appearance?.coverSize || 'compact',
       },
     });
     setStyleOpen(false);
     emitAmbientFeedback({
       icon: 'check',
       tone: 'success',
-      label: mt('Magic Polish applied', '已一键美化页面视觉排版'),
+      label: mt('Editorial style applied', '已应用雅致研判排版风格'),
     });
   };
 
@@ -629,8 +657,6 @@ export const PageView = memo(function PageView({
             </span>
             <i>·</i>
             <span>{mt(`${pageStats.readingMinutes} min read`, `约 ${pageStats.readingMinutes} 分钟阅读`)}</span>
-            <i>·</i>
-            <span>{mt(`${pageStats.blockCount} blocks`, `${pageStats.blockCount} 个块`)}</span>
             {checklistStats.total > 0 && (
               <span
                 className={`page-todo-progress${checklistStats.pct === 100 ? ' is-complete' : ''}`}
@@ -681,13 +707,26 @@ export const PageView = memo(function PageView({
                   mindmapLensOpen
                     ? mt('Close Live MindMap Lens', '关闭实时思维导图透视窗')
                     : mt(
-                        'Live XMind MindMap Lens: visualize headings & checklists as an interactive MindMap',
-                        '脑图透视：将当前页面标题与待办实时映射为交互式思维导图，支持双向勾选与一键沉淀',
+                        'Live MindMap Lens: visualize headings & checklists as an interactive MindMap',
+                        '脑图透视：将当前议题标题与待办实时映射为交互式思维导图',
                       )
                 }
               >
                 <Network size={12} />
-                <span>{mt('MindMap Lens', '脑图透视')}</span>
+                <span>{mt('MindMap', '脑图')}</span>
+              </button>
+            )}
+            {!peek && !page.database && (
+              <button
+                type="button"
+                className="page-stats-focus-btn"
+                data-page-send-library="true"
+                disabled={archivingLibrary}
+                onClick={() => void archiveCurrentPageToLibrary()}
+                title={mt('Archive this Mission page to Library Reader', '将当前议题归档沉淀至 Library 阅读器')}
+              >
+                <BookOpen size={12} />
+                <span>{mt('To Library', '入库 Library')}</span>
               </button>
             )}
             {!peek && (
@@ -696,13 +735,13 @@ export const PageView = memo(function PageView({
                 className={`page-stats-focus-btn${splitActive ? ' is-active' : ''}`}
                 data-mission-split-btn="true"
                 aria-pressed={splitActive}
+                aria-label={splitActive ? mt('Close split view', '退出分屏') : mt('Split view', '双栏分屏')}
                 onClick={() =>
                   window.dispatchEvent(new CustomEvent('mini:split-toggle', { detail: { currentPageId: page.id } }))
                 }
-                title={splitActive ? mt('Close split view', '关闭双栏分屏') : mt('Side-by-Side Split View (Edit 2 pages at once)', '双栏分屏对照（同屏编辑两篇页面）')}
+                title={splitActive ? mt('Close split view', '关闭双栏分屏') : mt('Side-by-Side Split View', '双栏分屏对照')}
               >
                 <Columns2 size={12} />
-                <span>{splitActive ? mt('Unsplit', '退出分屏') : mt('Split', '分屏')}</span>
               </button>
             )}
             {!peek && !page.locked && (
@@ -712,11 +751,11 @@ export const PageView = memo(function PageView({
                   className={`page-stats-focus-btn${styleOpen ? ' is-active' : ''}`}
                   data-page-style-btn="true"
                   aria-expanded={styleOpen}
+                  aria-label={mt('Page style', '页面风格')}
                   onClick={() => setStyleOpen((v) => !v)}
-                  title={mt('Visual Page Style Studio & Magic Polish', '页面美学风格与一键美化')}
+                  title={mt('Page Style & Typography', '页面排版与风格')}
                 >
                   <Palette size={12} />
-                  <span>{mt('Style', '风格')}</span>
                 </button>
                 {styleOpen && (
                   <div
@@ -810,7 +849,7 @@ export const PageView = memo(function PageView({
                       onClick={applyMagicPolish}
                     >
                       <Sparkles size={13} />
-                      <span>{mt('1-Click Magic Polish', '一键美化封面与配色')}</span>
+                      <span>{mt('Apply Editorial Cover & Mood', '一键配置研判封面与配色')}</span>
                     </button>
                   </div>
                 )}
@@ -822,31 +861,31 @@ export const PageView = memo(function PageView({
                 className={`page-stats-focus-btn${zenActive ? ' is-active' : ''}`}
                 data-mission-focus-toggle="true"
                 aria-pressed={zenActive}
+                aria-label={zenActive ? mt('Exit Zen Focus', '退出专注') : mt('Zen Focus Mode', '沉浸专注')}
                 onClick={toggleZenFocus}
-                title={zenActive ? mt('Exit Zen Focus (Esc)', '退出沉浸专注模式 (Esc)') : mt('Zen Focus Mode & Pomodoro Timer', '沉浸专注写作 + 番茄钟')}
+                title={zenActive ? mt('Exit Zen Focus (Esc)', '退出沉浸专注模式 (Esc)') : mt('Zen Focus Mode', '沉浸专注模式')}
               >
                 <Focus size={12} />
-                <span>{zenActive ? mt('Exit', '退出') : mt('Focus', '专注')}</span>
               </button>
             )}
             <button
               type="button"
               className="page-stats-history-btn"
+              aria-label={mt('Page history', '历史版本')}
               onClick={() => setModal({ type: 'history', pageId: page.id })}
               title={mt('View snapshots & version diff', '查看历史版本与差异对比')}
             >
               <History size={12} />
-              <span>{mt('History', '历史')}</span>
             </button>
             <button
               type="button"
               className="page-stats-copy-btn"
               data-copied={copiedMarkdown ? 'true' : undefined}
+              aria-label={mt('Copy page as Markdown', '复制整页为 Markdown')}
               onClick={() => void copyPageMarkdown()}
               title={mt('Copy page as Markdown', '复制整页为 Markdown')}
             >
               {copiedMarkdown ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedMarkdown ? mt('Copied', '已复制') : mt('Copy MD', '复制 MD')}</span>
             </button>
           </div>
         )}

@@ -1,5 +1,6 @@
 import type { LibrarySearchItem } from '../../../shared/library-api';
 import { api } from '../api';
+import { recordHubHistoryLocation } from '../navigation/hubActivityStore';
 
 export const LIBRARY_TARGET_FOLDER_KEY = 'aexus.libraryTargetFolderId';
 export const LIBRARY_TARGET_LABEL_KEY = 'aexus.libraryTargetFolderLabel';
@@ -17,6 +18,11 @@ export type LibraryFolderJumpDetail = {
  * document/set/card, or Cloud Host) whether Library is already mounted or not.
  */
 export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<void> {
+  const hitAny = hit as Record<string, unknown>;
+  const docId = typeof hitAny.documentId === 'string' ? hitAny.documentId : undefined;
+  const setId = typeof hitAny.studySetId === 'string' ? hitAny.studySetId : undefined;
+  const title = typeof hitAny.title === 'string' ? hitAny.title : typeof hitAny.name === 'string' ? hitAny.name : undefined;
+
   try {
     sessionStorage.setItem(LIBRARY_TARGET_HIT_KEY, JSON.stringify(hit));
   } catch {
@@ -26,6 +32,21 @@ export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<vo
     window.dispatchEvent(new CustomEvent<LibrarySearchItem>(LIBRARY_OPEN_HIT_EVENT, { detail: hit }));
   }
   await api.call('view.select', { id: 'library' });
+
+  if (docId || setId) {
+    recordHubHistoryLocation({
+      kind: 'reader',
+      ...(docId ? { documentId: docId } : {}),
+      ...(setId ? { studySetId: setId } : {}),
+      ...(title ? { title } : {}),
+    });
+  } else {
+    recordHubHistoryLocation({
+      kind: 'library',
+      section: 'files',
+      ...(title ? { title } : {}),
+    });
+  }
 }
 
 export function consumePendingLibrarySearchHit(): LibrarySearchItem | null {
@@ -64,4 +85,10 @@ export async function openChannelFolderInLibrary(channelId: string, channelName?
     );
   }
   await api.call('view.open', { kind: 'library', librarySection: 'files' });
+  recordHubHistoryLocation({
+    kind: 'library',
+    section: 'files',
+    folderId,
+    ...(channelName ? { title: channelName } : {}),
+  });
 }

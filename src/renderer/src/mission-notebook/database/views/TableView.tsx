@@ -56,8 +56,15 @@ export function TableView(props: ViewProps) {
   const [headerMenu, setHeaderMenu] = useState<{ columnId: string; x: number; y: number } | null>(null);
   const layout = useMemo(() => tableLayout(view, columns), [view, columns]);
   const hasConditionalColors = Boolean(view.conditionalColors?.length);
-  const groups = useMemo(() => groupRows(rows, view.groupBy, page.database!, workspace!.pages, view),
-    [rows, view, page.database, workspace!.pages]);
+  const hasLinkedColumns = useMemo(
+    () => page.database!.columns.some((c) => c.type === 'relation' || c.type === 'rollup' || c.type === 'formula'),
+    [page.database],
+  );
+  const scopedWorkspacePages = hasLinkedColumns ? workspace!.pages : rows;
+  const groups = useMemo(
+    () => groupRows(rows, view.groupBy, page.database!, scopedWorkspacePages, view),
+    [rows, view, page.database, scopedWorkspacePages],
+  );
   const groupKeys = useMemo(() => groups.map(group => group.key), [groups]);
   const groupedColumn = page.database!.columns.find(column => column.id === view.groupBy);
   // Selection and popover state should not rebuild thousands of hierarchy rows or calculations.
@@ -66,9 +73,9 @@ export function TableView(props: ViewProps) {
   ])), [groups, view, page.database]);
   const groupCalculations = useMemo(() => new Map(groups.map(group => [group.key, new Map(
     columns.filter(column => view.calculations?.[column.id]).map(column => [
-      column.id, aggregateRows(group.rows, column.id, view.calculations![column.id], page.database!, workspace!.pages),
+      column.id, aggregateRows(group.rows, column.id, view.calculations![column.id], page.database!, scopedWorkspacePages),
     ]),
-  )])), [groups, columns, view.calculations, page.database, workspace!.pages]);
+  )])), [groups, columns, view.calculations, page.database, scopedWorkspacePages]);
   const cellClass = (id: string) => [
     layout.offsets.has(id) && 'table-frozen-cell',
     layout.edge === id && 'table-frozen-edge',

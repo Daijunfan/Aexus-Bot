@@ -8,10 +8,13 @@ import {Icon} from './Icon'
 import {useSortableList} from '../chat/useSortableList'
 import {handleTelegramRippleClick,handleTelegramRipplePointerDown} from '../chat/telegramRipple'
 import {mergeOrder,sameOrder} from '../../../shared/messenger-order'
+import {isImeComposing} from '../utils/clientPlatform'
 import '../styles/channel-posts.css'
 
 const MAX_SOURCE_ORDER_CACHE=48
 const sourceOrderCache=new Map<string,ChannelSourceOrder>()
+const compactUnread=(count:number)=>count>=1000?`${(count/1000).toFixed(count>=10000?0:1).replace(/\.0$/,'')}K`:String(count)
+
 function readCachedOrder(channelId:string):ChannelSourceOrder|undefined{
  const cached=sourceOrderCache.get(channelId)
  if(!cached)return undefined
@@ -45,8 +48,9 @@ export const ChannelSourceTabs=memo(function ChannelSourceTabs({channelId,source
   return()=>{alive=false;off()}
  },[channelId])
  const sorted=useMemo(()=>{const ranks=new Map((currentOrder?.sourceIds??[]).map((id,index)=>[id,index]));return [...sources].sort((a,b)=>(ranks.get(a.id)??Infinity)-(ranks.get(b.id)??Infinity))},[sources,currentOrder])
+ const searchHaystacks=useMemo(()=>new Map(sorted.map(source=>[source.id,`${source.name} ${source.locator}`.toLowerCase()])),[sorted])
  const needle=query.trim().toLowerCase()
- const shown=useMemo(()=>sorted.filter(source=>[source.name,source.locator].join(' ').toLowerCase().includes(needle)),[sorted,needle])
+ const shown=useMemo(()=>needle?sorted.filter(source=>searchHaystacks.get(source.id)?.includes(needle)):sorted,[sorted,searchHaystacks,needle])
  const byId=useMemo(()=>new Map(shown.map(source=>[source.id,source])),[shown])
  const sortingKeys=useMemo(()=>shown.map(source=>source.id),[shown])
  const saveOrder=async(ids:string[])=>{
@@ -64,14 +68,35 @@ export const ChannelSourceTabs=memo(function ChannelSourceTabs({channelId,source
   }finally{setBusy(false)}
  }
  const sorting=useSortableList({keys:sortingKeys,identity:channelId+':'+query,axis:'x',disabled:!currentOrder||busy,label:id=>byId.get(id)?.name??id,save:ids=>saveOrder(mergeOrder(currentOrder!.sourceIds,ids))})
+ const stripRef=sorting.root
+ useEffect(()=>{
+  const el=stripRef.current
+  if(!el)return
+  let raf=0
+  const syncOverflow=()=>{
+   raf=0
+   const maxScroll=Math.max(0,el.scrollWidth-el.clientWidth)
+   const left=el.scrollLeft>2?'true':'false'
+   const right=maxScroll-el.scrollLeft>2?'true':'false'
+   if(el.dataset.overflowLeft!==left)el.dataset.overflowLeft=left
+   if(el.dataset.overflowRight!==right)el.dataset.overflowRight=right
+  }
+  const schedule=()=>{if(!raf)raf=requestAnimationFrame(syncOverflow)}
+  syncOverflow()
+  el.addEventListener('scroll',schedule,{passive:true})
+  const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(schedule):null
+  ro?.observe(el)
+  return()=>{if(raf)cancelAnimationFrame(raf);el.removeEventListener('scroll',schedule);ro?.disconnect()}
+ },[stripRef,sorting.keys.length,searching])
 
+ const selectedSet=useMemo(()=>new Set(values),[values])
  return <div className="channel-source-tabs" role="group" aria-label={uiText('Post sources')} aria-busy={busy} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-source-chip, .channel-all-sources')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-source-chip, .channel-all-sources')}>
   <button className="channel-all-sources" type="button" aria-label={uiText('All sources')} title={uiText('All sources')} aria-pressed={!values.length} onClick={onAll}><span>{uiText('All')}</span></button>
-  <div ref={sorting.root} {...sorting.bindings} className="channel-source-strip message-sortable">{sorting.keys.map(id=>{const source=byId.get(id)!;return <div key={source.id} className="channel-source-chip" data-sort-key={source.id} data-selected={values.includes(source.id)} title={uiText('Drag to reorder; Alt + arrow keys to move')}>
+  <div ref={stripRef} {...sorting.bindings} className="channel-source-strip message-sortable">{sorting.keys.map(id=>{const source=byId.get(id)!,isSelected=selectedSet.has(source.id),unread=source.unreadCount??0;return <div key={source.id} className="channel-source-chip" data-sort-key={source.id} data-selected={isSelected} data-has-unread={unread>0?'true':undefined} title={uiText('Drag to reorder; Alt + arrow keys to move')}>
    <button type="button" className="channel-source-avatar" data-sort-start aria-label={uiText('Author information {0}',[source.name])} onClick={()=>onAuthor(source.id)}><ChannelAvatar social kind={source.platform} avatar={source.avatar} name={source.name}/></button>
-   <button type="button" className="channel-source-select" data-sort-start aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" data-source-key={source.platform+':'+source.id} aria-pressed={values.includes(source.id)} title={source.name} onClick={()=>onChange(values.includes(source.id)?values.filter(id=>id!==source.id):[...values,source.id])}><span>{source.name}</span></button>
+   <button type="button" className="channel-source-select" data-sort-start aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" data-source-key={source.platform+':'+source.id} aria-pressed={isSelected} title={source.name} onClick={()=>onChange(isSelected?values.filter(item=>item!==source.id):[...values,source.id])}><span>{source.name}</span>{unread>0&&<i className="channel-source-badge" aria-hidden="true">{compactUnread(unread)}</i>}</button>
   </div>})}{!shown.length&&<span className="channel-source-no-results">{uiText('No matching sources')}</span>}</div>
-  <div className="channel-source-filter" ref={search} data-searching={searching} onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();closeSearch();searchButton.current?.focus()}}}><button ref={searchButton} type="button" aria-label={uiText('Search sources')} title={uiText('Search sources')} aria-expanded={searching} onClick={()=>searching?closeSearch():setSearching(true)}><Icon name="search"/></button>{searching&&<input ref={searchInput} type="search" aria-label={uiText('Search sources')} placeholder={uiText('Search sources…')} value={query} onChange={event=>setQuery(event.target.value)}/>}</div>
+  <div className="channel-source-filter" ref={search} data-searching={searching} onKeyDown={event=>{if(event.key==='Escape'&&!isImeComposing(event)){event.preventDefault();event.stopPropagation();closeSearch();searchButton.current?.focus()}}}><button ref={searchButton} type="button" aria-label={uiText('Search sources')} title={uiText('Search sources')} aria-expanded={searching} onClick={()=>searching?closeSearch():setSearching(true)}><Icon name="search"/></button>{searching&&<input ref={searchInput} type="search" aria-label={uiText('Search sources')} placeholder={uiText('Search sources…')} value={query} onChange={event=>setQuery(event.target.value)}/>}</div>
   <span className="channel-source-announcement" role="status">{sorting.announcement}</span>{error&&<span className="channel-source-order-error" role="alert">{error}</span>}
  </div>
 })

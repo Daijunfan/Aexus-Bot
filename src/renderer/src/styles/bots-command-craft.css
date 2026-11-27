@@ -37,10 +37,10 @@
 
 @keyframes bots-craft-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--capsule-accent, #6366f1) 36%, transparent);
+    opacity: 1;
   }
   50% {
-    box-shadow: 0 0 0 4px transparent;
+    opacity: 0.78;
   }
 }
 
@@ -54,7 +54,7 @@
   margin: -6px 18px 8px;
   padding: 6px 12px;
   border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--message-accent, #6366f1) 18%, var(--border-soft));
+  border: 1px solid color-mix(in srgb, var(--message-accent, var(--accent)) 18%, var(--border-soft));
   background: color-mix(in srgb, var(--bg-elev) 94%, var(--bg) 6%);
   box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.55);
   
@@ -109,8 +109,8 @@
   height: 29px;
   padding: 0 10px 0 4px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--capsule-accent, #6366f1) 35%, var(--border));
-  background: color-mix(in srgb, var(--capsule-accent, #6366f1) 10%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--capsule-accent, var(--accent)) 35%, var(--border));
+  background: color-mix(in srgb, var(--capsule-accent, var(--accent)) 10%, var(--bg-elev));
   color: var(--fg);
   font: inherit;
   font-size: 11.5px;
@@ -123,14 +123,14 @@
 
 .situation-agent-capsule:hover {
   transform: translateY(-1px);
-  border-color: var(--capsule-accent, #6366f1);
-  background: color-mix(in srgb, var(--capsule-accent, #6366f1) 16%, var(--bg-elev));
+  border-color: var(--capsule-accent, var(--accent));
+  background: color-mix(in srgb, var(--capsule-accent, var(--accent)) 16%, var(--bg-elev));
 }
 
 .situation-agent-capsule.is-active {
-  border-color: var(--capsule-accent, #6366f1);
-  background: color-mix(in srgb, var(--capsule-accent, #6366f1) 20%, var(--bg-elev));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--capsule-accent, #6366f1) 26%, transparent);
+  border-color: var(--capsule-accent, var(--accent));
+  background: color-mix(in srgb, var(--capsule-accent, var(--accent)) 20%, var(--bg-elev));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--capsule-accent, var(--accent)) 26%, transparent);
 }
 
 .situation-agent-avatar {
@@ -294,8 +294,8 @@
 }
 
 .agent-peek-member-chip.is-selected {
-  border-color: var(--message-accent, #6366f1);
-  background: color-mix(in srgb, var(--message-accent, #6366f1) 13%, var(--bg-elev));
+  border-color: var(--message-accent, var(--accent));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 13%, var(--bg-elev));
   color: var(--fg);
   font-weight: 650;
 }
@@ -391,7 +391,7 @@
 }
 
 .agent-peek-icon-btn:hover {
-  border-color: var(--message-accent, #6366f1);
+  border-color: var(--message-accent, var(--accent));
   color: var(--fg);
 }
 
@@ -449,8 +449,8 @@
 .agent-peek-running-pill {
   padding: 1px 7px;
   border-radius: 999px;
-  background: rgba(99, 102, 241, 0.14);
-  color: #6366f1;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
   font-weight: 650;
 }
 
@@ -461,8 +461,8 @@
   margin: 10px 14px 0;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   font-size: 11.5px;
 }
 
@@ -530,7 +530,7 @@
 
 .agent-peek-steer input:focus {
   outline: none;
-  border-color: var(--message-accent, #6366f1);
+  border-color: var(--message-accent, var(--accent));
 }
 
 .agent-peek-steer button {
@@ -541,7 +541,7 @@
   padding: 0 11px;
   border: 0;
   border-radius: 8px;
-  background: var(--message-accent, #6366f1);
+  background: var(--message-accent, var(--accent));
   color: #ffffff;
   font: inherit;
   font-size: 11.5px;
@@ -580,8 +580,8 @@
 }
 
 .receipt-capsule.is-work {
-  border: 1px solid color-mix(in srgb, var(--capsule-accent, #6366f1) 38%, transparent);
-  background: color-mix(in srgb, var(--capsule-accent, #6366f1) 13%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--capsule-accent, var(--accent)) 38%, transparent);
+  background: color-mix(in srgb, var(--capsule-accent, var(--accent)) 13%, var(--bg-elev));
   color: var(--fg);
 }
 
@@ -620,7 +620,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--capsule-accent, #6366f1);
+  background: var(--capsule-accent, var(--accent));
   flex: none;
 }
 
@@ -659,12 +659,12 @@
 }
 
 .receipt-capsule-action.is-reassign {
-  background: rgba(99, 102, 241, 0.16);
-  color: #4f46e5;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--hub-accent-ink, var(--accent));
 }
 
 .receipt-capsule-action.is-reassign:hover {
-  background: rgba(99, 102, 241, 0.28);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .receipt-capsule-overflow {
@@ -683,7 +683,7 @@
 }
 
 .receipt-capsule-overflow:hover {
-  border-color: var(--message-accent, #6366f1);
+  border-color: var(--message-accent, var(--accent));
   color: var(--fg);
 }
 
@@ -721,8 +721,8 @@
 }
 
 .receipt-reassign-item:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--message-accent, #6366f1) 35%, transparent);
-  background: color-mix(in srgb, var(--message-accent, #6366f1) 10%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--message-accent, var(--accent)) 35%, transparent);
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 10%, var(--bg-elev));
 }
 
 .receipt-reassign-item:disabled {
@@ -771,8 +771,8 @@
 }
 
 .receipt-row-btn:hover:not(:disabled) {
-  border-color: var(--message-accent, #6366f1);
-  color: var(--message-accent, #6366f1);
+  border-color: var(--message-accent, var(--accent));
+  color: var(--message-accent, var(--accent));
 }
 
 /* 4. Group Quick Role/Kind Filter Bar (Floating Glass Island) */
@@ -825,8 +825,8 @@
 }
 
 .group-filter-chip.is-active {
-  border-color: var(--message-accent, #6366f1);
-  background: color-mix(in srgb, var(--message-accent, #6366f1) 14%, var(--bg-elev));
+  border-color: var(--message-accent, var(--accent));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 14%, var(--bg-elev));
   color: var(--fg);
   font-weight: 650;
 }
@@ -896,7 +896,7 @@
 }
 
 .group-playbook-item:hover {
-  background: color-mix(in srgb, var(--message-accent, #6366f1) 11%, transparent);
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 11%, transparent);
 }
 
 .group-playbook-item strong {
@@ -924,4 +924,25 @@
   border-radius: 50%;
   background: #22c55e;
   box-shadow: 0 0 0 2px var(--bg-elev);
+}
+
+html[data-window-hidden='true'] .situation-agent-capsule,
+.message-view[hidden] .situation-agent-capsule,
+[hidden] .situation-agent-capsule {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .situation-agent-capsule,
+  .live-presence-avatar-btn,
+  .receipt-capsule,
+  .agent-peek-drawer {
+    animation: none !important;
+    transition: none !important;
+  }
+  .situation-agent-capsule:hover,
+  .live-presence-avatar-btn:hover,
+  .receipt-capsule:hover {
+    transform: none !important;
+  }
 }

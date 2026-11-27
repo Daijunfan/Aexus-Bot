@@ -8,7 +8,7 @@ import { directStorageAsync } from '../direct-messages';
 import { ensureLibraryReaderWorkspace, readerStatus } from '../library-reader';
 import { missionNotebookRoot, notebookStatus } from '../mission-notebook';
 import { sharedDirectory } from '../shared-directory';
-import { readStore } from '../store';
+import { readStoreReadOnly } from '../store';
 import { collectDomainRoots, DIRECT_STORAGE_TTL_MS, insertBounded, isReaderCompatibleFile, MAX_HIGHLIGHT_CANDIDATES, OVERVIEW_TTL_MS, scanDirectory, walkBytesOnly, yieldToEventLoop } from './scan';
 
 let overviewCache: { at: number; value: LibraryOverview } | null = null;
@@ -134,7 +134,7 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
   }
 
   // Add decoupled private chat message ledgers & staging uploads without touching employee workspaces
-  const store = readStore();
+  const store = readStoreReadOnly();
   const activeCards = store.sessions.filter((c) => !c.deleting);
   const privateTotals = await privateChatStorageTotals(activeCards, refresh);
   domainBytes.privateChats += privateTotals.ledgerBytes + privateTotals.uploadStagingBytes;

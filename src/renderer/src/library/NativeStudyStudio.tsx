@@ -3,7 +3,7 @@ import '../styles/library-modals.css'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { Download, Eye, FileText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RotateCcw, Save, Sparkles, X } from 'lucide-react'
+import { Download, Eye, FileText, NotebookText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RotateCcw, Save, Sparkles, X } from 'lucide-react'
 import type { LibraryAgentAction, LibraryAgentTask, LibraryAgentWriteBackTarget } from '../../../shared/library-agent'
 import type { ReaderSessionView } from '../../../shared/library-api'
 import type { Store } from '../../../shared/types'
@@ -23,6 +23,8 @@ import {
 import { markPendingTraceFlash } from '../chat/saveToStudyMindMap'
 import { Icon } from '../components/Icon'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
+import { pushEntityToMission } from '../chat/saveToMission'
+import { recordHubHistoryLocation, registerHubContextActions } from '../navigation/hubActivityStore'
 import { translate as uiText } from '../i18n'
 import { LibraryAccessDialog } from '../components/LibraryAccessDialog'
 import {
@@ -56,6 +58,7 @@ export type StudioTarget = {
   cardId?: string
   page?: number
   quote?: string
+  openCoRead?: boolean
   jumpSeq?: number
   externalSourcePath?: string
   /** Open ordinary files outside Aexus Study in a single-pane reader without multi-view tabs. */
@@ -86,9 +89,13 @@ export type ReaderJumpDetail = {
   documentId?: string
   studySetId?: string
   cardId?: string
+  path?: string
   page?: number
   quote?: string
+  openCoRead?: boolean
 }
+
+const EMPTY_HIGHLIGHTS: HighlightOverlayItem[] = []
 
 let capturedReaderJumpDetail: ReaderJumpDetail | null = null
 if (typeof window !== 'undefined') {
@@ -2725,7 +2732,82 @@ export function NativeStudyStudio(props: {
     { mode: 'map', en: 'MindMap', zh: '全屏脑图' },
   ]
 
-  const effectiveLayoutMode: LayoutMode = isStudyMode ? layoutMode : 'reader'
+  const effectiveLayoutMode: LayoutMode = isStudyMode ? layoutMode : layoutMode === 'coread' ? 'coread' : 'reader'
+
+  useEffect(() => {
+    if (target.openCoRead && active) {
+      setLayoutMode('coread')
+    }
+  }, [target.openCoRead, target.jumpSeq, active])
+
+  const handlePushActiveDocToMission = useCallback(async () => {
+    const title = String(activeDoc?.title || target.path || lt('Document', '精读文献'))
+    const snippet =
+      (coReadingAnchor?.excerpt && coReadingAnchor.excerpt.trim()) ||
+      (typeof activeDoc?.excerpt === 'string' && activeDoc.excerpt.trim()) ||
+      (typeof activeDoc?.summary === 'string' && activeDoc.summary.trim()) ||
+      title
+    await pushEntityToMission({
+      title,
+      snippet,
+      sourceRef: {
+        kind: 'reader',
+        ...(activeDoc?.id ? { documentId: String(activeDoc.id) } : {}),
+        ...(activeStudySet?.id ? { studySetId: String(activeStudySet.id) } : {}),
+        ...(target.path ? { assetPath: target.path } : {}),
+        ...(typeof coReadingAnchor?.page === 'number' ? { page: coReadingAnchor.page } : {}),
+        title,
+      },
+    }).catch(() => {})
+  }, [activeDoc, activeStudySet?.id, coReadingAnchor, target.path])
+
+  useEffect(() => {
+    if (!active || !activeDoc) return
+    const docTitle = String(activeDoc.title || target.path || lt('Document', '精读文献'))
+    recordHubHistoryLocation({
+      kind: 'reader',
+      ...(activeDoc.id ? { documentId: String(activeDoc.id) } : {}),
+      ...(activeStudySet?.id ? { studySetId: String(activeStudySet.id) } : {}),
+      ...(target.path ? { assetPath: target.path } : {}),
+      ...(effectiveLayoutMode === 'coread' ? { openCoRead: true } : {}),
+      title: docTitle,
+    })
+    return registerHubContextActions('library-studio', [
+      {
+        id: 'library-studio:toggle-coread',
+        title: effectiveLayoutMode === 'coread' ? lt('Close AI Co-Reading', '收起 AI 伴读栏') : lt('Open AI Co-Reading beside document', '打开侧边 AI 伴读栏'),
+        subtitle: docTitle,
+        keywords: 'coread bot ai 伴读 追问',
+        icon: 'sparkle',
+        run: () => setLayoutMode((cur) => (cur === 'coread' ? (isStudyMode ? 'split' : 'reader') : 'coread')),
+      },
+      {
+        id: 'library-studio:push-mission',
+        title: lt('Push current document to Mission', '将当前文献推入 Mission 议题'),
+        subtitle: docTitle,
+        keywords: 'mission brief task 议题 简报',
+        icon: 'notebook',
+        run: () => handlePushActiveDocToMission(),
+      },
+    ])
+  }, [active, activeDoc, activeStudySet?.id, effectiveLayoutMode, handlePushActiveDocToMission, isStudyMode, target.path])
+
+  const handleMindMapSelectCard = useCallback((card: any) => setActiveCardId(card?.id ?? null), [])
+  const handleMindMapStudySetChanged = useCallback((updatedSet: any) => {
+    commitStudySetIfActive(updatedSet)
+    void refreshCollections(workspace)
+    onDataChanged?.()
+  }, [commitStudySetIfActive, refreshCollections, workspace, onDataChanged])
+  const handleMindMapSwitchStudySet = useCallback((setId: string) => {
+    void switchStudySet(setId)
+  }, [switchStudySet])
+  const handleMindMapOpenExport = useCallback(() => {
+    setAccessOpen(false)
+    setExportOpen(true)
+  }, [])
+  const handleMindMapOpenAiGenerator = useCallback((initialTab?: 'document' | 'channel') => {
+    setAiGeneratorTab(initialTab ?? (activeDoc?.id ? 'document' : 'channel'))
+  }, [activeDoc?.id])
 
   const docPaneStyle =
     effectiveLayoutMode === 'reader'
@@ -2947,7 +3029,32 @@ export function NativeStudyStudio(props: {
           {!isStudyMode && activeDoc && !editMode && (
             <button
               type="button"
-              className="library-studio-btn is-ai-guide"
+              className={`library-studio-btn is-ai-guide${effectiveLayoutMode === 'coread' ? ' is-active' : ''}`}
+              data-studio-toggle-coread="true"
+              aria-pressed={effectiveLayoutMode === 'coread'}
+              title={lt('Toggle AI Co-Reading companion beside this document', '展开/收起侧边 AI 伴读栏')}
+              onClick={() => setLayoutMode((cur) => (cur === 'coread' ? 'reader' : 'coread'))}
+            >
+              <Sparkles size={14} />
+              <span>{lt('AI Co-Read', 'AI 伴读')}</span>
+            </button>
+          )}
+          {activeDoc && !editMode && (
+            <button
+              type="button"
+              className="library-studio-btn"
+              data-studio-push-mission="true"
+              title={lt('Push this document to Mission Today Brief', '一键将当前文献推入 Mission 今日简报')}
+              onClick={() => void handlePushActiveDocToMission()}
+            >
+              <NotebookText size={14} />
+              <span>{lt('Mission', '推入议题')}</span>
+            </button>
+          )}
+          {!isStudyMode && activeDoc && !editMode && (
+            <button
+              type="button"
+              className="library-studio-btn"
               data-studio-ask-bot="true"
               aria-label={lt('Ask Bot', '派给 Bot')}
               title={lt('Ask an AI employee to summarize or review this document', '派 AI 员工提炼摘要或审阅此文档')}
@@ -3283,8 +3390,9 @@ export function NativeStudyStudio(props: {
               <NativeStudyDocumentPane
                 active={active && effectiveLayoutMode !== 'map'}
                 workspace={workspace}
+                studySetId={activeStudySet?.id ? String(activeStudySet.id) : undefined}
                 document={activeDoc}
-                highlights={isStudyMode ? highlights : []}
+                highlights={isStudyMode ? highlights : EMPTY_HIGHLIGHTS}
                 activeCardId={isStudyMode ? activeCardId : null}
                 selectedCardForMerge={isStudyMode ? selectedCardForMerge : null}
                 jumpTarget={jumpTarget}
@@ -3301,10 +3409,10 @@ export function NativeStudyStudio(props: {
                 onAskAgentOnSelection={isStudyMode ? handleAskAgentOnSelection : undefined}
                 onAskAgentOnHighlight={isStudyMode ? handleAskAgentOnHighlight : undefined}
                 onOpenAiGuide={isStudyMode ? handleOpenAiGuide : undefined}
-                onOpenCoReading={isStudyMode ? handleOpenCoReading : undefined}
+                onOpenCoReading={activeDoc ? handleOpenCoReading : undefined}
               />
           </div>
-          {isStudyMode && (effectiveLayoutMode === 'split' || effectiveLayoutMode === 'coread') && (
+          {((isStudyMode && effectiveLayoutMode === 'split') || effectiveLayoutMode === 'coread') && (
             <div
               className={`library-studio-splitter${dragging ? ' is-dragging' : ''}`}
               role="separator"
@@ -3360,31 +3468,22 @@ export function NativeStudyStudio(props: {
                 activeCardId={activeCardId}
                 focusCardSeq={focusCardSeq}
                 recentExcerptCardId={recentExcerptCardId}
-                onSelectCard={(card) => setActiveCardId(card?.id ?? null)}
+                onSelectCard={handleMindMapSelectCard}
                 onSelectionChange={setSelectedCardIds}
                 onJumpToSource={(card, preferredDomain) => void jumpToSource(card, preferredDomain)}
                 onRefreshStudySet={syncStudyFromServer}
-                onStudySetChanged={(updatedSet) => {
-                  commitStudySetIfActive(updatedSet)
-                  void refreshCollections(workspace)
-                  onDataChanged?.()
-                }}
-                onSwitchStudySet={(setId) => void switchStudySet(setId)}
+                onStudySetChanged={handleMindMapStudySetChanged}
+                onSwitchStudySet={handleMindMapSwitchStudySet}
                 onCreateStudySet={createStudySet}
-                onOpenExport={() => {
-                  setAccessOpen(false)
-                  setExportOpen(true)
-                }}
-                onOpenAiGenerator={(initialTab) =>
-                  setAiGeneratorTab(initialTab ?? (activeDoc?.id ? 'document' : 'channel'))
-                }
+                onOpenExport={handleMindMapOpenExport}
+                onOpenAiGenerator={handleMindMapOpenAiGenerator}
                 employees={employees}
                 aiHighlightCardIds={aiHighlightCardIds}
                 onAskAgentCards={handleAskAgentCards}
               />
             </div>
           )}
-          {isStudyMode && effectiveLayoutMode === 'coread' && (
+          {effectiveLayoutMode === 'coread' && (
             <div className="library-studio-map">
               <CoReadingCompanionPane
                 workspace={workspace}
@@ -3426,7 +3525,7 @@ export function NativeStudyStudio(props: {
                   if (updated) handleBotTaskCompleted(updated)
                   return updated
                 }}
-                onPinToMargin={handlePinToMargin}
+                onPinToMargin={isStudyMode ? handlePinToMargin : undefined}
                 onLocateAnchor={(loc) => {
                   if (loc.cardId) setActiveCardId(loc.cardId)
                   if (typeof loc.page === 'number') {
@@ -3439,7 +3538,7 @@ export function NativeStudyStudio(props: {
                     })
                   }
                 }}
-                onSwitchToMindMap={() => setLayoutMode('split')}
+                onSwitchToMindMap={() => setLayoutMode(isStudyMode ? 'split' : 'reader')}
                 onOpenBotChat={onOpenBotChat}
                 onClearAnchor={() => setCoReadingAnchor(null)}
               />

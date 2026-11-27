@@ -65,3 +65,15 @@ export function completeChannelStorage(collector:ChannelCollector,args:Record<st
  return {accepted:true}
 }
 export function closeChannelStorageTransport(){for(const job of jobs.values()){clearTimeout(job.timer);job.reject(fail('Channel storage connection closed'))}jobs.clear();for(const wake of listeners)wake();listeners.clear()}
+export async function waitForChannelStorageCollectorOnline(signal?:AbortSignal,maxWaitMs=35000):Promise<boolean>{
+ const storage=channelStorageSettings();if(!storage)return true
+ const isFresh=()=>{const activity=one('SELECT last_seen_at FROM collector_activity WHERE collector_id=?',storage.collectorId);return !activity?.last_seen_at||Date.now()-Number(activity.last_seen_at)<=45000}
+ if(isFresh())return true
+ const deadline=Date.now()+maxWaitMs
+ while(Date.now()<deadline){
+  if(signal?.aborted)return false
+  await new Promise<void>(resolve=>{const onAbort=()=>{clearTimeout(t);resolve()};const t=setTimeout(()=>{signal?.removeEventListener('abort',onAbort);resolve()},500);t.unref?.();signal?.addEventListener('abort',onAbort,{once:true})})
+  if(!channelStorageSettings()||isFresh())return true
+ }
+ return isFresh()
+}
