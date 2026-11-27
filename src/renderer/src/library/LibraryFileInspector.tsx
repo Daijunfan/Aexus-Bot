@@ -1,27 +1,14 @@
 import '../styles/library-modals.css';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, NotebookText, PanelLeftClose, PanelLeftOpen, RotateCcw, Save, Sparkles, WrapText } from 'lucide-react';
-import type { Store } from '../../../shared/types';
+import { PanelLeftClose, PanelLeftOpen, RotateCcw, Save, WrapText } from 'lucide-react';
 import { api } from '../api';
 import { emitAmbientFeedback } from '../chat/ambientFeedback';
-import { pushEntityToMission } from '../chat/saveToMission';
 import { Icon } from '../components/Icon';
 import { downloadFile, revealFile } from '../file-actions';
 import { translate as uiText } from '../i18n';
 import { onPluginFlush } from '../plugins';
-import {
-  LibraryBotActivityDock,
-  LibraryBotComposerPopover,
-  type LibraryBotComposerRequest,
-  useLibraryAgentTasks,
-} from './LibraryBotBridge';
 import { consumeInspectorPrefill } from './libraryCache';
-import { formatBytes, lt, useI18n } from './libraryText';
-import {
-  isLibrarySurfaceActive,
-  observeLibrarySurfaceDeactivation,
-  sliceUtf16Safe,
-} from './studyHelpers';
+import { formatBytes, isLibrarySurfaceActive, lt, useI18n } from './libraryText';
 import type { InspectTarget } from './libraryViewModel';
 
 type LoadedFile = {
@@ -33,11 +20,6 @@ type LoadedFile = {
   mimeType?: string;
   data?: string;
 };
-
-function InspectorBotComposerGuard({ onDeactivate }: { onDeactivate: () => void }) {
-  useEffect(() => observeLibrarySurfaceDeactivation(() => null, onDeactivate), [onDeactivate]);
-  return null;
-}
 
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 const WORD_RE = /[\u4e00-\u9fff\u3400-\u4dbf]|[A-Za-z0-9_'-]+/g;
@@ -77,7 +59,6 @@ function fileExtensionBadge(name: string): string {
 
 export function LibraryFileInspector({
   target,
-  active = true,
   sidebarCollapsed = false,
   onToggleSidebar,
   parentTrail,
@@ -85,8 +66,6 @@ export function LibraryFileInspector({
   registerBackHandler,
   onBack,
   onSaved,
-  employees = [],
-  onOpenBotChat,
 }: {
   target: InspectTarget;
   active?: boolean;
@@ -97,22 +76,12 @@ export function LibraryFileInspector({
   registerBackHandler?: (handler: (() => void) | null) => void;
   onBack: () => void;
   onSaved?: () => void;
-  employees?: Store['sessions'];
-  onOpenBotChat?: (target: { employeeId?: string; chatId?: string }) => void;
 }) {
   useI18n();
-  const [composerRequest, setComposerRequest] = useState<LibraryBotComposerRequest | null>(null);
-  const botBridge = useLibraryAgentTasks({ active });
-  useEffect(() => {
-    if (!active) setComposerRequest(null);
-  }, [active]);
   const [doc, setDoc] = useState<LoadedFile | null>(null);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [pushingMission, setPushingMission] = useState(false);
-  const [pushedMission, setPushedMission] = useState(false);
-  const pushedMissionTimerRef = useRef<number | null>(null);
   const [error, setError] = useState('');
   const [softWrap, setSoftWrap] = useState(false);
   const readSeqRef = useRef(0);
@@ -430,57 +399,8 @@ export function LibraryFileInspector({
   }, [handleBack, registerBackHandler]);
 
   const extBadge = fileExtensionBadge(target.initialFileName || target.title);
-  const fileName = target.initialFileName || target.title;
   const canEditText = Boolean(doc && !doc.binary && !doc.data);
   const showReveal = !target.remote && api.mode !== 'web';
-
-  useEffect(() => {
-    setPushedMission(false);
-    if (pushedMissionTimerRef.current !== null) {
-      window.clearTimeout(pushedMissionTimerRef.current);
-      pushedMissionTimerRef.current = null;
-    }
-  }, [target.initialFile]);
-
-  useEffect(
-    () => () => {
-      if (pushedMissionTimerRef.current !== null) {
-        window.clearTimeout(pushedMissionTimerRef.current);
-        pushedMissionTimerRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const handlePushFileToMission = useCallback(async () => {
-    if (pushingMission) return;
-    setPushingMission(true);
-    try {
-      const rawContent = (draft || doc?.content || '').trim();
-      const excerpt = rawContent ? sliceUtf16Safe(rawContent, 1200) : fileName;
-      await pushEntityToMission({
-        title: fileName,
-        snippet: excerpt,
-        sourceRef: {
-          kind: 'reader',
-          assetPath: target.initialFile,
-          title: fileName,
-        },
-      });
-      setPushedMission(true);
-      if (pushedMissionTimerRef.current !== null) {
-        window.clearTimeout(pushedMissionTimerRef.current);
-      }
-      pushedMissionTimerRef.current = window.setTimeout(() => {
-        pushedMissionTimerRef.current = null;
-        setPushedMission(false);
-      }, 2400);
-    } catch {
-      /* pushEntityToMission emits ambient error toast */
-    } finally {
-      setPushingMission(false);
-    }
-  }, [doc?.content, draft, fileName, pushingMission, target.initialFile]);
   const parentFolderLabel =
     parentTrail && parentTrail.length > 0
       ? parentTrail[parentTrail.length - 1]?.label || target.folderName || ''
@@ -605,76 +525,6 @@ export function LibraryFileInspector({
         </div>
 
         <div className="library-topbar-actions">
-          <button
-            type="button"
-            className="library-topbar-action is-primary"
-            data-inspector-ask-bot="true"
-            title={lt('Ask an AI Bot to summarize, review, or answer questions about this file', '派 AI 员工摘要、代码审查或回答关于此文件的问题')}
-            onClick={(e) => {
-              const el = textareaRef.current;
-              const selectedText =
-                el && el.selectionEnd > el.selectionStart
-                  ? draft.slice(el.selectionStart, el.selectionEnd).trim()
-                  : '';
-              setComposerRequest({
-                title: target.title,
-                subtitle: selectedText
-                  ? lt('Selected text excerpt', '已选文本片段')
-                  : target.initialFile,
-                source: {
-                  kind: 'library-file',
-                  assetRoot: target.assetRoot,
-                  assetPath: target.initialFile,
-                  fileName: target.initialFileName || target.title,
-                  ...(selectedText ? { excerpt: sliceUtf16Safe(selectedText, 8000) } : {}),
-                },
-                defaultAction: /\.(ts|tsx|js|jsx|py|rs|go|java|c|cpp|h|sh|css|sql)$/i.test(
-                  target.initialFileName || target.title,
-                )
-                  ? 'file.review'
-                  : 'file.summarize',
-                defaultTarget: 'chat-only',
-                anchorRect: e.currentTarget.getBoundingClientRect(),
-              });
-            }}
-          >
-            <Sparkles size={13} />
-            <span>{lt('Ask Bot', '派给 Bot')}</span>
-          </button>
-          <button
-            type="button"
-            className={`library-topbar-action coread-mission-btn${pushedMission ? ' is-pushed' : ''}`}
-            data-file-inspector-push-mission="true"
-            disabled={loading || pushingMission}
-            title={lt('Push file excerpt to Records Today', '将当前文件摘录一键推入 Records 今日情报手记')}
-            onClick={() => void handlePushFileToMission()}
-          >
-            {pushingMission ? (
-              <Loader2 size={13} className="lbb-spin" />
-            ) : pushedMission ? (
-              <Check size={13} />
-            ) : (
-              <NotebookText size={13} />
-            )}
-            <span>
-              {pushingMission
-                ? lt('Pushing…', '推入中…')
-                : pushedMission
-                  ? lt('Pushed', '已推入')
-                  : lt('Push to Records', '推入 Records')}
-            </span>
-          </button>
-          <LibraryBotActivityDock
-            tasks={botBridge.tasks}
-            employees={employees}
-            activeCount={botBridge.activeCount}
-            awaitingCount={botBridge.awaitingCount}
-            compact
-            onApplyTask={botBridge.applyTask}
-            onCancelTask={botBridge.cancelTask}
-            onDismissTask={botBridge.dismissTask}
-            onOpenBotChat={onOpenBotChat}
-          />
           {canEditText && (
             <>
               <button
@@ -873,20 +723,6 @@ export function LibraryFileInspector({
           </div>
         </div>
       </div>
-      {composerRequest && (
-        <InspectorBotComposerGuard onDeactivate={() => setComposerRequest(null)} />
-      )}
-      {composerRequest && (
-        <LibraryBotComposerPopover
-          request={composerRequest}
-          employees={employees}
-          groups={botBridge.groups}
-          busyEmployeeIds={botBridge.busyEmployeeIds}
-          onDispatch={botBridge.dispatchTask}
-          onOpenBotChat={onOpenBotChat}
-          onClose={() => setComposerRequest(null)}
-        />
-      )}
     </div>
   );
 }

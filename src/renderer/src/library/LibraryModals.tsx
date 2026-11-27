@@ -8,13 +8,9 @@ import type {
 import type { CloudHost } from '../../../shared/remote';
 import type {
   AccessDialogState,
-  AddBookModalState,
   FolderDialogState,
   HostModalState,
-  ShowToastFn,
-  StudySetRenameState,
 } from './libraryTypes';
-import type { StudySetSummary } from './libraryViewModel';
 
 const LibraryDialogs = lazy(() =>
   import('./LibraryDialogs').then((m) => ({ default: m.LibraryDialogs })),
@@ -24,9 +20,6 @@ const CloudHostModal = lazy(() =>
 );
 const StorageBreakdownModal = lazy(() =>
   import('./StorageBreakdownModal').then((m) => ({ default: m.StorageBreakdownModal })),
-);
-const StudyExportModal = lazy(() =>
-  import('./StudyExportModal').then((m) => ({ default: m.StudyExportModal })),
 );
 const LibraryAccessDialog = lazy(() =>
   Promise.all([
@@ -70,31 +63,16 @@ function LibraryQuickLookHost({
 
 export type LibraryModalsProps = {
   active: boolean;
-  studySetCreateOpen: boolean;
   folderDialog: FolderDialogState;
-  studySetRename: StudySetRenameState;
-  addBookModal: AddBookModalState;
-  webImportOpen: boolean;
   hostModal: HostModalState;
   storageModalOpen: boolean;
   accessDialog: AccessDialogState;
-  studySetExport: any | null;
   quickLook: { files: AssetNode[]; initialIndex: number } | null;
-  studySets: StudySetSummary[];
   overview: OverviewData | null;
   overviewLoading: boolean;
   busyAction: boolean;
-  currentFolderId: string;
-  onCloseStudySetCreate: () => void;
-  onCreateStudySet: (title: string, description: string) => Promise<void>;
   onCloseFolderDialog: () => void;
   onSubmitFolderDialog: (dialog: NonNullable<FolderDialogState>, value: string) => Promise<void>;
-  onCloseStudySetRename: () => void;
-  onSubmitStudySetRename: (id: string, title: string) => Promise<void>;
-  onCloseAddBook: () => void;
-  onSubmitAddBook: (modal: NonNullable<AddBookModalState>, setId: string) => Promise<void>;
-  onCloseWebImport: () => void;
-  onSubmitWebImport: (url: string, name: string) => Promise<void>;
   onCloseHostModal: () => void;
   onSavedHost: (saved: CloudHost) => void;
   onRemovedHost: () => void;
@@ -104,39 +82,23 @@ export type LibraryModalsProps = {
   onSelectOverviewDomain: (domain: LibraryDomainSummary) => void;
   onSelectOverviewFile: (file: LibraryFileHighlight) => void;
   onCloseAccessDialog: () => void;
-  onCloseStudyExport: () => void;
   onRefreshCatalogs: () => void;
   onQuickLookOpenFull: (entry: AssetNode) => void;
   onQuickLookClose: (lastId: string | null) => void;
-  showToast: ShowToastFn;
 };
 
 export const LibraryModals = memo(function LibraryModals({
   active,
-  studySetCreateOpen,
   folderDialog,
-  studySetRename,
-  addBookModal,
-  webImportOpen,
   hostModal,
   storageModalOpen,
   accessDialog,
-  studySetExport,
   quickLook,
-  studySets,
   overview,
   overviewLoading,
   busyAction,
-  onCloseStudySetCreate,
-  onCreateStudySet,
   onCloseFolderDialog,
   onSubmitFolderDialog,
-  onCloseStudySetRename,
-  onSubmitStudySetRename,
-  onCloseAddBook,
-  onSubmitAddBook,
-  onCloseWebImport,
-  onSubmitWebImport,
   onCloseHostModal,
   onSavedHost,
   onRemovedHost,
@@ -146,45 +108,26 @@ export const LibraryModals = memo(function LibraryModals({
   onSelectOverviewDomain,
   onSelectOverviewFile,
   onCloseAccessDialog,
-  onCloseStudyExport,
   onRefreshCatalogs,
   onQuickLookOpenFull,
   onQuickLookClose,
-  showToast,
 }: LibraryModalsProps) {
   if (!active) return null;
 
-  const hasInlineDialog = Boolean(
-    studySetCreateOpen || folderDialog || studySetRename || addBookModal || webImportOpen,
-  );
-
   return (
     <>
-      {active && hasInlineDialog && (
+      {folderDialog && (
         <Suspense fallback={null}>
           <LibraryDialogs
-            studySetCreateOpen={studySetCreateOpen}
             folderDialog={folderDialog}
-            studySetRename={studySetRename}
-            addBookModal={addBookModal}
-            webImportOpen={webImportOpen}
-            studySets={studySets}
             busyAction={busyAction}
-            onCloseStudySetCreate={onCloseStudySetCreate}
-            onCreateStudySet={onCreateStudySet}
             onCloseFolderDialog={onCloseFolderDialog}
             onSubmitFolderDialog={onSubmitFolderDialog}
-            onCloseStudySetRename={onCloseStudySetRename}
-            onSubmitStudySetRename={onSubmitStudySetRename}
-            onCloseAddBook={onCloseAddBook}
-            onSubmitAddBook={onSubmitAddBook}
-            onCloseWebImport={onCloseWebImport}
-            onSubmitWebImport={onSubmitWebImport}
           />
         </Suspense>
       )}
 
-      {active && hostModal.open && (
+      {hostModal.open && (
         <Suspense fallback={null}>
           <CloudHostModal
             open={active && hostModal.open}
@@ -197,7 +140,7 @@ export const LibraryModals = memo(function LibraryModals({
         </Suspense>
       )}
 
-      {active && storageModalOpen && (
+      {storageModalOpen && (
         <Suspense fallback={null}>
           <StorageBreakdownModal
             open={active && storageModalOpen}
@@ -211,7 +154,7 @@ export const LibraryModals = memo(function LibraryModals({
         </Suspense>
       )}
 
-      {active && accessDialog && (
+      {accessDialog && (
         <Suspense fallback={null}>
           <LibraryAccessDialog
             target={accessDialog.target}
@@ -223,20 +166,7 @@ export const LibraryModals = memo(function LibraryModals({
         </Suspense>
       )}
 
-      {active && studySetExport && (
-        <Suspense fallback={null}>
-          <StudyExportModal
-            studySet={studySetExport}
-            onClose={onCloseStudyExport}
-            onExported={(msg) => {
-              onRefreshCatalogs();
-              showToast(msg);
-            }}
-          />
-        </Suspense>
-      )}
-
-      {active && quickLook && (
+      {quickLook && (
         <LibraryQuickLookHost
           session={quickLook}
           onOpenFull={onQuickLookOpenFull}

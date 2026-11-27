@@ -4,11 +4,9 @@ import type { ChatGroupView } from '../../../shared/chat-groups';
 import type { CloudHost } from '../../../shared/remote';
 import { api } from '../api';
 import { defaultSortDir, type FolderSort, type FolderSortDir } from './libraryTypes';
-import { READER_FILE_RE, type StudySetSummary } from './libraryViewModel';
 
 export type LibraryCatalogSnapshot = {
   tree: AssetTree | null;
-  studySets: StudySetSummary[];
   cloudHosts: CloudHost[];
   chatGroups: ChatGroupView[];
   channels: ChannelView[];
@@ -117,20 +115,9 @@ const assetInfoCache = new Map<string, CachedAssetInfoEntry>();
 const assetInfoInFlight = new Map<string, Promise<AssetInfo | null>>();
 const assetRootWorkspaceCache = new Map<string, string>();
 
-let studioPreloadStarted = false;
-
-export function preloadNativeStudyStudio(): void {
-  if (studioPreloadStarted) return;
-  studioPreloadStarted = true;
-  void import('./NativeStudyStudio').catch(() => {
-    studioPreloadStarted = false;
-  });
-}
-
 function mergeCache(patch: Partial<LibraryCatalogSnapshot>): LibraryCatalogSnapshot {
   const next: LibraryCatalogSnapshot = {
     tree: patch.tree !== undefined ? patch.tree : (cachedSnapshot?.tree ?? null),
-    studySets: patch.studySets !== undefined ? patch.studySets : (cachedSnapshot?.studySets ?? []),
     cloudHosts: patch.cloudHosts !== undefined ? patch.cloudHosts : (cachedSnapshot?.cloudHosts ?? []),
     chatGroups: patch.chatGroups !== undefined ? patch.chatGroups : (cachedSnapshot?.chatGroups ?? []),
     channels: patch.channels !== undefined ? patch.channels : (cachedSnapshot?.channels ?? []),
@@ -144,7 +131,6 @@ export function peekLibraryCatalogCache(): LibraryCatalogSnapshot | null {
   return cachedSnapshot;
 }
 
-/** Progressively hydrates the shelf cache so fast assets.tree & host.list never block on cold study.list runtime boot. */
 export function fetchLibraryCatalog(
   force = false,
   onPartial?: (snap: LibraryCatalogSnapshot) => void,
@@ -190,24 +176,11 @@ export function fetchLibraryCatalog(
       return channels;
     })
     .catch((): ChannelView[] => []);
-  const pSets = api
-    .call<{ sets?: StudySetSummary[]; studySets?: StudySetSummary[] }>('reader.call', {
-      method: 'study.list',
-      params: {},
-    })
-    .then((setsRes) => {
-      const studySets = (setsRes?.sets ?? setsRes?.studySets ?? []).filter((s) => !s.deletedAt);
-      const snap = mergeCache({ studySets });
-      onPartial?.(snap);
-      return studySets;
-    })
-    .catch((): StudySetSummary[] => []);
 
-  const req = Promise.all([pTree, pSets, pHosts, pGroups, pChannels])
-    .then(([tree, studySets, cloudHosts, chatGroups, channels]) =>
+  const req = Promise.all([pTree, pHosts, pGroups, pChannels])
+    .then(([tree, cloudHosts, chatGroups, channels]) =>
       mergeCache({
         ...(tree ? { tree } : {}),
-        studySets,
         cloudHosts,
         chatGroups,
         channels,
@@ -392,32 +365,17 @@ export function rememberAssetInfo(
     info.host?.kind !== 'remote' &&
     info.workspacePath &&
     !assetRoot.startsWith('host:') &&
-    !assetRoot.startsWith('published:') &&
-    assetRoot !== 'notebook:files'
+    !assetRoot.startsWith('published:')
   ) {
     assetRootWorkspaceCache.set(assetRoot, info.workspacePath);
   }
 }
 
 export function peekAssetRootWorkspace(assetRoot: string): string | null {
-  if (
-    !assetRoot ||
-    assetRoot.startsWith('host:') ||
-    assetRoot.startsWith('published:') ||
-    assetRoot === 'notebook:files' ||
-    assetRoot === 'reader:library'
-  ) {
+  if (!assetRoot || assetRoot.startsWith('host:') || assetRoot.startsWith('published:')) {
     return null;
   }
   return assetRootWorkspaceCache.get(assetRoot) ?? null;
-}
-
-export function isLocalPrefetchableReaderNode(node: AssetNode): boolean {
-  if (node.directory || node.document) return false;
-  if (node.storage === 'remote' || node.host?.kind === 'remote') return false;
-  if (node.id.startsWith('host:') || node.id.startsWith('reader:library|')) return false;
-  if (node.location?.asset?.startsWith('host:')) return false;
-  return READER_FILE_RE.test(node.name || '');
 }
 
 export function fetchAssetInfoCached(
@@ -445,14 +403,4 @@ export function fetchAssetInfoCached(
     });
   assetInfoInFlight.set(key, req);
   return req;
-}
-
-export function prefetchLocalAssetInfo(node: AssetNode): void {
-  if (node.directory) return;
-  if (READER_FILE_RE.test(node.name || '')) {
-    preloadNativeStudyStudio();
-  }
-  if (!isLocalPrefetchableReaderNode(node)) return;
-  if (peekAssetInfoCache(node.id, node.bytes, node.modifiedAt)) return;
-  void fetchAssetInfoCached(node.id, node.bytes, node.modifiedAt);
 }

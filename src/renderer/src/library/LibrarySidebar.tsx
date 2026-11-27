@@ -2,16 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from '
 import {
   ArrowLeft,
   Bookmark,
-  BookOpen,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderKanban,
   FolderOpen,
   GripVertical,
-  Layers,
   MessageSquare,
-  NotebookText,
   Plus,
   Radio,
   Server,
@@ -31,6 +28,7 @@ import { formatBytes, lt, useI18n } from './libraryText';
 import {
   DOMAIN_COLORS,
   englishCount,
+  renderHostOSIcon,
   type ShelfFolderCard,
 } from './libraryViewModel';
 
@@ -38,10 +36,6 @@ type StoredSession = Store['sessions'][number];
 
 function renderVarietyLucideIcon(variety: ShelfFolderCard['variety']) {
   switch (variety) {
-    case 'reader':
-      return <BookOpen size={14} aria-hidden="true" />;
-    case 'study-set':
-      return <Layers size={14} aria-hidden="true" />;
     case 'employee':
       return <FolderOpen size={14} aria-hidden="true" />;
     case 'group':
@@ -50,8 +44,6 @@ function renderVarietyLucideIcon(variety: ShelfFolderCard['variety']) {
       return <Radio size={14} aria-hidden="true" />;
     case 'direct':
       return <MessageSquare size={14} aria-hidden="true" />;
-    case 'notebook':
-      return <NotebookText size={14} aria-hidden="true" />;
     case 'host':
       return <Server size={14} aria-hidden="true" />;
     default:
@@ -67,8 +59,6 @@ export type LibrarySidebarProps = {
   rootCardCount: number;
   workspaceCards: ShelfFolderCard[];
   messageCards: ShelfFolderCard[];
-  studySetCount: number;
-  readerDocCount?: number;
   savedClipCount?: number;
   cloudHosts?: CloudHost[];
   employeesById: Map<string, StoredSession>;
@@ -79,8 +69,7 @@ export type LibrarySidebarProps = {
   onCollapseSidebar?: () => void;
   onExpandHosts?: () => void;
   onNavigateToFolder: (folderId: string, label: string) => void;
-  onOpenAccess: (target: 'reader' | 'host') => void;
-  onOpenCreateStudySet: () => void;
+  onOpenAccess: (target: 'host') => void;
   onOpenHostModal?: (host?: CloudHost | null) => void;
   onOpenStorageModal: () => void;
   onReorderWorkspaces?: (itemIds: string[]) => Promise<boolean>;
@@ -96,32 +85,34 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   rootCardCount,
   workspaceCards,
   messageCards,
-  studySetCount,
-  readerDocCount,
   savedClipCount,
+  cloudHosts = [],
   employeesById,
   overview,
   storageSegments,
   messagesSectionSignal,
   onBackToConversation,
   onCollapseSidebar,
+  onExpandHosts,
   onNavigateToFolder,
   onOpenAccess,
-  onOpenCreateStudySet,
+  onOpenHostModal,
   onOpenStorageModal,
   onReorderWorkspaces,
   onReorderMessages,
+  onReorderHosts,
 }: LibrarySidebarProps) {
   useI18n();
 
   const [sidebarWidth, setSidebarWidth] = useState(() => loadLibraryPrefs().sidebarWidth);
   const [sectionOpen, setSectionOpen] = useState({
-    studies: true,
     workspaces: true,
     messages: true,
+    hosts: true,
   });
   const [reorderingWorkspaces, setReorderingWorkspaces] = useState(false);
   const [reorderingMessages, setReorderingMessages] = useState(false);
+  const [reorderingHosts, setReorderingHosts] = useState(false);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const sessionStore = useMemo(
     () => ({ sessions: Array.from(employeesById.values()) }),
@@ -171,11 +162,39 @@ export const LibrarySidebar = memo(function LibrarySidebar({
     },
   });
 
+  const hostsById = useMemo(
+    () => new Map(cloudHosts.map((host) => [host.id, host])),
+    [cloudHosts],
+  );
+  const hostKeys = useMemo(() => cloudHosts.map((host) => host.id), [cloudHosts]);
+  const hostSorting = useSortableList({
+    keys: hostKeys,
+    identity: 'library-hosts',
+    axis: 'y',
+    disabled: !onReorderHosts || reorderingHosts || cloudHosts.length < 2,
+    label: (id) => hostsById.get(id)?.name ?? id,
+    save: async (ids) => {
+      if (!onReorderHosts) return false;
+      setReorderingHosts(true);
+      try {
+        return await onReorderHosts(ids);
+      } finally {
+        setReorderingHosts(false);
+      }
+    },
+  });
+
   useEffect(() => {
     if (messagesSectionSignal > 0) {
       setSectionOpen((prev) => (prev.messages ? prev : { ...prev, messages: true }));
     }
   }, [messagesSectionSignal]);
+
+  useEffect(() => {
+    if (sectionOpen.hosts) {
+      onExpandHosts?.();
+    }
+  }, [sectionOpen.hosts, onExpandHosts]);
 
   const sidebarStyle = {
     '--library-sidebar-width': `${sidebarWidth}px`,
@@ -213,83 +232,18 @@ export const LibrarySidebar = memo(function LibrarySidebar({
           <small className="library-nav-count">{rootCardCount}</small>
         </button>
 
-        {/* Study Library & Study Sets */}
-        <div className="library-tree-section">
-          <div className="library-section-heading">
-            <button
-              type="button"
-              className="library-section-toggle"
-              aria-expanded={sectionOpen.studies}
-              onClick={() => setSectionOpen((s) => ({ ...s, studies: !s.studies }))}
-            >
-              {sectionOpen.studies ? (
-                <ChevronDown size={13} aria-hidden="true" />
-              ) : (
-                <ChevronRight size={13} aria-hidden="true" />
-              )}
-              <span>{lt('Aexus Study', 'Aexus 精读')}</span>
-            </button>
-            <div className="library-section-actions">
-              <button
-                type="button"
-                className="library-section-perm-btn"
-                data-reader-access="true"
-                title={lt('Aexus Study Permissions', 'Aexus 精读权限授权')}
-                aria-label={lt('Aexus Study Permissions', 'Aexus 精读权限授权')}
-                onClick={() => onOpenAccess('reader')}
-              >
-                <Shield size={13} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                data-create-study-set="true"
-                title={lt('New Study Set', '新建学习集')}
-                aria-label={lt('New Study Set', '新建学习集')}
-                onClick={onOpenCreateStudySet}
-              >
-                <Plus size={13} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          {sectionOpen.studies && (
-            <div className="library-section-items">
-              <button
-                type="button"
-                data-tree-id="reader:library"
-                className={`library-nav-row library-nav-leaf${!hasActiveSubView && currentFolderId.startsWith('reader:library') ? ' is-active' : ''}`}
-                onClick={() => onNavigateToFolder('reader:library', lt('Study Library', '精读书库'))}
-              >
-                <BookOpen size={14} aria-hidden="true" />
-                <span className="library-nav-label">{lt('Study Library', '精读书库')}</span>
-                {readerDocCount !== undefined && (
-                  <small className="library-nav-count">{readerDocCount}</small>
-                )}
-              </button>
-              <button
-                type="button"
-                data-tree-id="study-sets"
-                className={`library-nav-row library-nav-leaf${!hasActiveSubView && currentFolderId === 'study-sets' ? ' is-active' : ''}`}
-                onClick={() => onNavigateToFolder('study-sets', lt('Study Sets', '学习集'))}
-              >
-                <Layers size={14} aria-hidden="true" />
-                <span className="library-nav-label">{lt('Study Sets', '学习集')}</span>
-                <small className="library-nav-count">{studySetCount}</small>
-              </button>
-              <button
-                type="button"
-                data-tree-id="saved-clips"
-                className={`library-nav-row library-nav-leaf${!hasActiveSubView && currentFolderId === 'saved-clips' ? ' is-active' : ''}`}
-                onClick={() => onNavigateToFolder('saved-clips', lt('Saved Clips', '已收藏情报'))}
-              >
-                <Bookmark size={14} aria-hidden="true" />
-                <span className="library-nav-label">{lt('Saved Clips', '已收藏情报')}</span>
-                {savedClipCount !== undefined && (
-                  <small className="library-nav-count">{savedClipCount}</small>
-                )}
-              </button>
-            </div>
+        <button
+          type="button"
+          data-tree-id="saved-clips"
+          className={`library-nav-row${!hasActiveSubView && currentFolderId === 'saved-clips' ? ' is-active' : ''}`}
+          onClick={() => onNavigateToFolder('saved-clips', lt('Saved Clips', '已收藏情报'))}
+        >
+          <Bookmark size={14} aria-hidden="true" />
+          <span className="library-nav-label">{lt('Saved Clips', '已收藏情报')}</span>
+          {savedClipCount !== undefined && (
+            <small className="library-nav-count">{savedClipCount}</small>
           )}
-        </div>
+        </button>
 
         {/* Employee, Remote Bot Output & Shared Workspaces */}
         <div className="library-tree-section">
@@ -447,6 +401,117 @@ export const LibrarySidebar = memo(function LibrarySidebar({
             )}
           </div>
         )}
+
+        {/* Cloud Hosts */}
+        <div className="library-tree-section" data-library-hosts-section="true">
+          <div className="library-section-heading">
+            <button
+              type="button"
+              className="library-section-toggle"
+              aria-expanded={sectionOpen.hosts}
+              onClick={() =>
+                setSectionOpen((s) => {
+                  const next = !s.hosts;
+                  if (next) onExpandHosts?.();
+                  return { ...s, hosts: next };
+                })
+              }
+            >
+              {sectionOpen.hosts ? (
+                <ChevronDown size={13} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={13} aria-hidden="true" />
+              )}
+              <span>{lt('Cloud Hosts', '云主机')}</span>
+            </button>
+            <div className="library-section-actions">
+              <button
+                type="button"
+                className="library-section-perm-btn"
+                data-host-access="true"
+                title={lt('Host Permissions', '云主机授权')}
+                aria-label={lt('Host Permissions', '云主机授权')}
+                onClick={() => onOpenAccess('host')}
+              >
+                <Shield size={13} aria-hidden="true" />
+              </button>
+              {onOpenHostModal && (
+                <button
+                  type="button"
+                  data-add-cloud-host="true"
+                  title={lt('Add Cloud Host', '添加云主机')}
+                  aria-label={lt('Add Cloud Host', '添加云主机')}
+                  onClick={() => onOpenHostModal(null)}
+                >
+                  <Plus size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+          {sectionOpen.hosts && (
+            <div
+              ref={hostSorting.root}
+              {...hostSorting.bindings}
+              className="library-section-items library-sortable-list message-sortable"
+              data-library-section="hosts"
+              aria-busy={reorderingHosts || undefined}
+            >
+              <button
+                type="button"
+                data-tree-id="hosts"
+                className={`library-nav-row library-nav-leaf${!hasActiveSubView && currentFolderId === 'hosts' ? ' is-active' : ''}`}
+                onClick={() => onNavigateToFolder('hosts', lt('Cloud Hosts', '云主机'))}
+              >
+                <Server size={14} aria-hidden="true" />
+                <span className="library-nav-label">{lt('All Cloud Hosts', '全部云主机')}</span>
+                <small className="library-nav-count">{cloudHosts.length}</small>
+              </button>
+              {hostSorting.keys.map((hostId) => {
+                const host = hostsById.get(hostId);
+                if (!host) return null;
+                const folderId = `host:${host.id}`;
+                const hostState = host.status
+                  ? host.status.connected
+                    ? 'online'
+                    : 'offline'
+                  : 'unknown';
+                return (
+                  <button
+                    key={host.id}
+                    type="button"
+                    data-sort-key={host.id}
+                    data-tree-id={folderId}
+                    aria-keyshortcuts={cloudHosts.length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                    title={
+                      cloudHosts.length > 1
+                        ? lt(
+                            `${host.name} (${host.host}) · Drag to reorder (Alt + ↑/↓)`,
+                            `${host.name} (${host.host}) · 拖拽调整顺序（Alt + ↑/↓）`,
+                          )
+                        : `${host.name} (${host.host})`
+                    }
+                    className={`library-nav-row library-nav-leaf library-sortable-row${!hasActiveSubView && (currentFolderId === folderId || currentFolderId.startsWith(folderId + '|')) ? ' is-active' : ''}`}
+                    onClick={() => onNavigateToFolder(folderId, host.name)}
+                  >
+                    <span className="library-nav-os-icon">{renderHostOSIcon(host)}</span>
+                    <span className="library-nav-label">{host.name}</span>
+                    <span className="library-host-dot" data-state={hostState} aria-hidden="true" />
+                    {cloudHosts.length > 1 && (
+                      <span className="library-nav-grip" data-sort-handle aria-hidden="true">
+                        <GripVertical size={12} aria-hidden="true" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {hostSorting.announcement && (
+                <span className="sr-only" role="status">
+                  {hostSorting.announcement}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Compact Storage Meter Footer */}

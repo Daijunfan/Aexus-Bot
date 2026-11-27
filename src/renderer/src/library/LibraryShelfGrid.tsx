@@ -6,7 +6,7 @@ import type { Store } from '../../../shared/types';
 import { RootFolderCardItem, SubfolderEntryCardItem, type RemoteHostChip } from './LibraryShelfItems';
 import { lt, useI18n } from './libraryText';
 import type { ShowToastFn } from './libraryTypes';
-import { resolveSubfolderEmployee, type ShelfFolderCard, type StudySetSummary } from './libraryViewModel';
+import { resolveSubfolderEmployee, type ShelfFolderCard } from './libraryViewModel';
 import { useLibraryWindow } from './useLibraryWindow';
 
 type StoredSession = Store['sessions'][number];
@@ -24,13 +24,8 @@ export type LibraryShelfGridProps =
       selectedId: string | null;
       onSelectId: (id: string) => void;
       onOpenShelfCard: (card: ShelfFolderCard) => void;
-      onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
       onEditHost: (host: CloudHost) => void;
       onHostPermissions: (host: CloudHost) => void;
-      onRenameStudySet: (set: StudySetSummary) => void;
-      onExportStudySet: (set: StudySetSummary) => void;
-      onStudySetPermissions: (set: StudySetSummary) => void;
-      onTrashStudySet: (set: StudySetSummary) => void;
     }
   | {
       mode: 'subfolder';
@@ -46,9 +41,7 @@ export type LibraryShelfGridProps =
       lastFolderNavAtRef: React.MutableRefObject<number>;
       onSelectId: (id: string) => void;
       onOpenEntry: (entry: AssetNode) => void;
-      onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
       onQuickLookEntry: (entry: AssetNode) => void;
-      onAddBookToStudy: (entry: AssetNode) => void;
       onRenameEntry: (entry: AssetNode) => void;
       onTrashEntry: (entry: AssetNode) => void;
       showToast: ShowToastFn;
@@ -129,7 +122,6 @@ export const LibraryShelfGrid = memo(
         return [{ key: props.currentFolderId, label: '', cards: props.displayedRootCards }];
       }
       const defs: Array<{ key: ShelfFolderCard['section']; label: string }> = [
-        { key: 'study', label: lt('Aexus Study', 'Aexus 精读') },
         { key: 'workspaces', label: lt('Workspaces', '工作空间') },
         { key: 'messages', label: lt('Chats & Channels', '会话与频道') },
         { key: 'hosts', label: lt('Cloud Hosts', '云主机') },
@@ -298,13 +290,8 @@ export const LibraryShelfGrid = memo(
                   onSelect={props.onSelectId}
                   onOpen={props.onOpenShelfCard}
                   onKeyDown={handleRootKeyDown}
-                  onAskBotCard={props.onAskBotCard}
                   onEditHost={props.onEditHost}
                   onHostPermissions={props.onHostPermissions}
-                  onRenameStudySet={props.onRenameStudySet}
-                  onExportStudySet={props.onExportStudySet}
-                  onStudySetPermissions={props.onStudySetPermissions}
-                  onTrashStudySet={props.onTrashStudySet}
                 />
               ))}
             </div>
@@ -377,8 +364,6 @@ export const LibraryShelfGrid = memo(
               onOpenEntry={props.onOpenEntry}
               onQuickLookEntry={props.onQuickLookEntry}
               onKeyDown={handleSubfolderKeyDown}
-              onAskBotEntry={props.onAskBotEntry}
-              onAddBookToStudy={props.onAddBookToStudy}
               onRenameEntry={props.onRenameEntry}
               onTrashEntry={props.onTrashEntry}
               showToast={props.showToast}

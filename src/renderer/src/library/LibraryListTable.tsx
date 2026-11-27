@@ -7,7 +7,7 @@ import type { Store } from '../../../shared/types';
 import { RootFolderRowItem, SubfolderEntryRowItem } from './LibraryShelfItems';
 import { lt, useI18n } from './libraryText';
 import type { FolderSort, FolderSortDir, ShowToastFn } from './libraryTypes';
-import { resolveSubfolderEmployee, type ShelfFolderCard, type StudySetSummary } from './libraryViewModel';
+import { resolveSubfolderEmployee, type ShelfFolderCard } from './libraryViewModel';
 import { useLibraryWindow } from './useLibraryWindow';
 
 type StoredSession = Store['sessions'][number];
@@ -24,13 +24,8 @@ export type LibraryListTableProps =
       selectedId: string | null;
       onSelectId: (id: string) => void;
       onOpenShelfCard: (card: ShelfFolderCard) => void;
-      onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
       onEditHost: (host: CloudHost) => void;
       onHostPermissions: (host: CloudHost) => void;
-      onRenameStudySet: (set: StudySetSummary) => void;
-      onExportStudySet: (set: StudySetSummary) => void;
-      onStudySetPermissions: (set: StudySetSummary) => void;
-      onTrashStudySet: (set: StudySetSummary) => void;
     }
   | {
       mode: 'subfolder';
@@ -47,10 +42,7 @@ export type LibraryListTableProps =
       onHeaderSort: (sort: FolderSort) => void;
       onSelectId: (id: string) => void;
       onOpenEntry: (entry: AssetNode) => void;
-      onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
-      onPushToMissionEntry?: (entry: AssetNode) => void;
       onQuickLookEntry: (entry: AssetNode) => void;
-      onAddBookToStudy: (entry: AssetNode) => void;
       onRenameEntry: (entry: AssetNode) => void;
       onTrashEntry: (entry: AssetNode) => void;
       showToast: ShowToastFn;
@@ -231,13 +223,8 @@ export const LibraryListTable = memo(
                   onSelect={props.onSelectId}
                   onOpen={props.onOpenShelfCard}
                   onKeyDown={handleRootRowKeyDown}
-                  onAskBotCard={props.onAskBotCard}
                   onEditHost={props.onEditHost}
                   onHostPermissions={props.onHostPermissions}
-                  onRenameStudySet={props.onRenameStudySet}
-                  onExportStudySet={props.onExportStudySet}
-                  onStudySetPermissions={props.onStudySetPermissions}
-                  onTrashStudySet={props.onTrashStudySet}
                 />
               ))}
             </tbody>
@@ -373,9 +360,6 @@ export const LibraryListTable = memo(
                   onOpenEntry={props.onOpenEntry}
                   onQuickLookEntry={props.onQuickLookEntry}
                   onKeyDown={handleSubfolderRowKeyDown}
-                  onAskBotEntry={props.onAskBotEntry}
-                  onPushToMissionEntry={props.onPushToMissionEntry}
-                  onAddBookToStudy={props.onAddBookToStudy}
                   onRenameEntry={props.onRenameEntry}
                   onTrashEntry={props.onTrashEntry}
                   showToast={props.showToast}

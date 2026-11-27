@@ -42,14 +42,11 @@ export function consumePendingLibraryFolderJump(): LibraryFolderJumpDetail | nul
 }
 
 /**
- * Navigate from any view directly into a Library search hit (file, Study Library
- * document/set/card, or Cloud Host) whether Library is already mounted or not.
+ * Navigate from any view directly into a Library search hit (file or Cloud Host)
+ * whether Library is already mounted or not.
  */
 export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<void> {
-  const hitAny = hit as Record<string, unknown>;
-  const docId = typeof hitAny.documentId === 'string' ? hitAny.documentId : undefined;
-  const setId = typeof hitAny.studySetId === 'string' ? hitAny.studySetId : undefined;
-  const title = typeof hitAny.title === 'string' ? hitAny.title : typeof hitAny.name === 'string' ? hitAny.name : undefined;
+  const title = hit.title;
 
   pendingLibrarySearchHit = hit;
   if (typeof window !== 'undefined') {
@@ -57,20 +54,11 @@ export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<vo
   }
   await api.call('view.select', { id: 'library' });
 
-  if (docId || setId) {
-    recordHubHistoryLocation({
-      kind: 'reader',
-      ...(docId ? { documentId: docId } : {}),
-      ...(setId ? { studySetId: setId } : {}),
-      ...(title ? { title } : {}),
-    });
-  } else {
-    recordHubHistoryLocation({
-      kind: 'library',
-      section: 'files',
-      ...(title ? { title } : {}),
-    });
-  }
+  recordHubHistoryLocation({
+    kind: 'library',
+    section: hit.domain === 'hosts' ? 'hosts' : 'files',
+    ...(title ? { title } : {}),
+  });
 }
 
 export function consumePendingLibrarySearchHit(): LibrarySearchItem | null {

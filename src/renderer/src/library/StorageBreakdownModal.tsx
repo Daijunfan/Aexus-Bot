@@ -9,15 +9,12 @@ import type {
 } from '../../../shared/library-api';
 import { Icon } from '../components/Icon';
 import { useDialogFocus } from '../office/useDialogFocus';
-import { formatBytes, formatRelativeTime, lt, useI18n } from './libraryText';
-import { isLibrarySurfaceActive, libraryPortalRoot } from './studyHelpers';
+import { formatBytes, formatRelativeTime, isLibrarySurfaceActive, libraryPortalRoot, lt, useI18n } from './libraryText';
 
 const DOMAIN_COLORS: Record<LibraryDomainId, string> = {
   employees: '#4c7ef3',
   privateChats: '#8b5cf6',
   groupsAndChannels: '#0ea5e9',
-  reader: '#2e9e6b',
-  notebook: '#c08a1e',
   shared: '#d0569a',
   hosts: '#6b7a90',
 };
@@ -26,8 +23,6 @@ const DOMAIN_ICONS: Record<LibraryDomainId, string> = {
   employees: 'person',
   privateChats: 'comment-discussion',
   groupsAndChannels: 'organization',
-  reader: 'book',
-  notebook: 'checklist',
   shared: 'folder-opened',
   hosts: 'server-environment',
 };
@@ -36,8 +31,6 @@ const DOMAIN_DESC_ZH: Record<LibraryDomainId, string> = {
   employees: '员工独立编码与产物工作目录（与私聊附件完全解耦）',
   privateChats: '本机独立存储的私聊附件、录音与消息归档',
   groupsAndChannels: '群组共享项目目录、已发布附件与频道归档',
-  reader: 'PDF / EPUB / DOCX / MOBI 精读书库、脑图摘录与 FSRS 闪卡',
-  notebook: 'Records 富文本规划页、多视图数据库与导出产物',
   shared: '跨团队公共共享资料与参考文档目录',
   hosts: 'SSH 远程云主机、SFTP 远端目录与连接指纹',
 };

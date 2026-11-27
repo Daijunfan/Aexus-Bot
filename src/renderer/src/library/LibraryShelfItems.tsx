@@ -1,5 +1,5 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
-import { Download, Eye, FolderOpen, Layers, NotebookText, Sparkles } from 'lucide-react';
+import { Eye, FolderOpen } from 'lucide-react';
 import type { AssetNode } from '../../../shared/asset-schema';
 import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
@@ -10,11 +10,9 @@ import { GroupAvatar } from '../components/GroupAvatar';
 import { Icon } from '../components/Icon';
 import { downloadFile, revealFile } from '../file-actions';
 import { LibraryFileThumbnail } from './LibraryFileThumbnail';
-import { prefetchLocalAssetInfo } from './libraryCache';
 import { formatBytes, formatRelativeTime, lt, useI18n } from './libraryText';
 import type { ShowToastFn } from './libraryTypes';
 import {
-  READER_FILE_RE,
   fileIconName,
   localizedEntryTitle,
   localizedFileKind,
@@ -22,7 +20,6 @@ import {
   renderHostOSIcon,
   varietyIcon,
   type ShelfFolderCard,
-  type StudySetSummary,
 } from './libraryViewModel';
 
 type StoredSession = Store['sessions'][number];
@@ -41,39 +38,17 @@ export const INLINE_ACTIONS_STYLE: CSSProperties = {
 export type ShelfCardActionsProps = {
   card: ShelfFolderCard;
   inline?: boolean;
-  onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
   onEditHost: (host: CloudHost) => void;
   onHostPermissions: (host: CloudHost) => void;
-  onRenameStudySet: (set: StudySetSummary) => void;
-  onExportStudySet: (set: StudySetSummary) => void;
-  onStudySetPermissions: (set: StudySetSummary) => void;
-  onTrashStudySet: (set: StudySetSummary) => void;
 };
 
 export const ShelfCardActions = memo(function ShelfCardActions({
   card,
   inline = false,
-  onAskBotCard,
   onEditHost,
   onHostPermissions,
-  onRenameStudySet,
-  onExportStudySet,
-  onStudySetPermissions,
-  onTrashStudySet,
 }: ShelfCardActionsProps) {
   useI18n();
-  const askButton = onAskBotCard ? (
-    <button
-      type="button"
-      className="is-ask-bot"
-      data-ask-bot-card={card.id}
-      title={lt('Dispatch to AI Team', '派给 AI 员工处理')}
-      aria-label={lt('Dispatch to AI Team', '派给 AI 员工处理')}
-      onClick={(e) => onAskBotCard(card, e.currentTarget.getBoundingClientRect())}
-    >
-      <Sparkles size={13} />
-    </button>
-  ) : null;
   if (card.host) {
     const host = card.host;
     return (
@@ -84,7 +59,6 @@ export const ShelfCardActions = memo(function ShelfCardActions({
         onKeyDown={(e) => e.stopPropagation()}
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
-        {askButton}
         <button
           type="button"
           title={lt('Edit Host', '编辑云主机')}
@@ -104,80 +78,14 @@ export const ShelfCardActions = memo(function ShelfCardActions({
       </div>
     );
   }
-  if (card.studySet) {
-    const set = card.studySet;
-    return (
-      <div
-        className="library-card-actions"
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-        style={inline ? INLINE_ACTIONS_STYLE : undefined}
-      >
-        {askButton}
-        <button
-          type="button"
-          data-study-card-rename={set.id}
-          title={lt('Rename Study Set', '重命名学习集')}
-          aria-label={lt('Rename Study Set', '重命名学习集')}
-          onClick={() => onRenameStudySet(set)}
-        >
-          <Icon name="edit" />
-        </button>
-        <button
-          type="button"
-          data-study-card-export={set.id}
-          title={lt('Export Study Set', '导出学习集')}
-          aria-label={lt('Export Study Set', '导出学习集')}
-          onClick={() => onExportStudySet(set)}
-        >
-          <Download size={13} />
-        </button>
-        <button
-          type="button"
-          data-study-card-access={set.id}
-          title={lt('Study Set Permissions', '学习集授权')}
-          aria-label={lt('Study Set Permissions', '学习集授权')}
-          onClick={() => onStudySetPermissions(set)}
-        >
-          <Icon name="shield" />
-        </button>
-        <button
-          type="button"
-          data-study-card-trash={set.id}
-          title={lt('Move Study Set to Trash', '移入回收站')}
-          aria-label={lt('Move Study Set to Trash', '移入回收站')}
-          onClick={() => onTrashStudySet(set)}
-        >
-          <Icon name="trash" />
-        </button>
-      </div>
-    );
-  }
-  if (askButton) {
-    return (
-      <div
-        className="library-card-actions"
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-        style={inline ? INLINE_ACTIONS_STYLE : undefined}
-      >
-        {askButton}
-      </div>
-    );
-  }
   return null;
 });
 
 export type EntryActionsProps = {
   entry: AssetNode;
   inline?: boolean;
-  onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
-  onPushToMissionEntry?: (entry: AssetNode) => void;
   onOpenEntry: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
-  onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
   showToast: ShowToastFn;
@@ -186,40 +94,13 @@ export type EntryActionsProps = {
 export const EntryActions = memo(function EntryActions({
   entry,
   inline = false,
-  onAskBotEntry,
-  onPushToMissionEntry,
   onOpenEntry,
   onQuickLookEntry,
-  onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
   showToast,
 }: EntryActionsProps) {
   useI18n();
-  const askEntryButton = onAskBotEntry ? (
-    <button
-      type="button"
-      className="is-ask-bot"
-      data-ask-bot-entry={entry.id}
-      title={lt('Dispatch to AI Team', '派给 AI 员工处理')}
-      aria-label={lt('Dispatch to AI Team', '派给 AI 员工处理')}
-      onClick={(e) => onAskBotEntry(entry, e.currentTarget.getBoundingClientRect())}
-    >
-      <Sparkles size={13} />
-    </button>
-  ) : null;
-  const pushToMissionButton = onPushToMissionEntry ? (
-    <button
-      type="button"
-      className="is-push-mission"
-      data-push-mission-entry={entry.id}
-      title={lt('Push to Records', '推入 Records')}
-      aria-label={lt('Push to Records', '推入 Records')}
-      onClick={() => onPushToMissionEntry(entry)}
-    >
-      <NotebookText size={13} />
-    </button>
-  ) : null;
   if (entry.document && !entry.location) {
     return (
       <div
@@ -229,8 +110,6 @@ export const EntryActions = memo(function EntryActions({
         onKeyDown={(e) => e.stopPropagation()}
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
-        {askEntryButton}
-        {pushToMissionButton}
         <button
           type="button"
           title={lt('Download to channel folder', '下载到频道文件夹')}
@@ -253,8 +132,6 @@ export const EntryActions = memo(function EntryActions({
         onKeyDown={(e) => e.stopPropagation()}
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
-        {askEntryButton}
-        {pushToMissionButton}
         <button
           type="button"
           title={lt('Download', '下载')}
@@ -266,10 +143,6 @@ export const EntryActions = memo(function EntryActions({
       </div>
     );
   }
-  const isReaderBook =
-    !entry.directory &&
-    entry.location.asset === 'reader:library' &&
-    READER_FILE_RE.test(entry.name);
   return (
     <div
       className="library-card-actions"
@@ -278,19 +151,6 @@ export const EntryActions = memo(function EntryActions({
       onKeyDown={(e) => e.stopPropagation()}
       style={inline ? INLINE_ACTIONS_STYLE : undefined}
     >
-      {askEntryButton}
-      {pushToMissionButton}
-      {isReaderBook && (
-        <button
-          type="button"
-          data-entry-add-to-study={entry.name}
-          title={lt('Add to Study Set', '加入学习集')}
-          aria-label={lt('Add to Study Set', '加入学习集')}
-          onClick={() => onAddBookToStudy(entry)}
-        >
-          <Layers size={13} />
-        </button>
-      )}
       {!entry.directory && !inline && (
         <button
           type="button"
@@ -406,13 +266,8 @@ export const RootFolderCardItem = memo(function RootFolderCardItem({
   onSelect,
   onOpen,
   onKeyDown,
-  onAskBotCard,
   onEditHost,
   onHostPermissions,
-  onRenameStudySet,
-  onExportStudySet,
-  onStudySetPermissions,
-  onTrashStudySet,
 }: {
   card: ShelfFolderCard;
   employee?: StoredSession;
@@ -421,13 +276,8 @@ export const RootFolderCardItem = memo(function RootFolderCardItem({
   onSelect: (id: string) => void;
   onOpen: (card: ShelfFolderCard) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>, card: ShelfFolderCard) => void;
-  onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
   onEditHost: (host: CloudHost) => void;
   onHostPermissions: (host: CloudHost) => void;
-  onRenameStudySet: (set: StudySetSummary) => void;
-  onExportStudySet: (set: StudySetSummary) => void;
-  onStudySetPermissions: (set: StudySetSummary) => void;
-  onTrashStudySet: (set: StudySetSummary) => void;
 }) {
   useI18n();
   const hostState = card.host?.status
@@ -446,7 +296,6 @@ export const RootFolderCardItem = memo(function RootFolderCardItem({
       data-folder-kind={card.variety}
       data-channel-platform={card.channel?.kind || undefined}
       data-folder-id={card.id}
-      data-study-set-card={card.studySetId || undefined}
       onFocus={() => onSelect(card.id)}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -496,13 +345,8 @@ export const RootFolderCardItem = memo(function RootFolderCardItem({
 
       <ShelfCardActions
         card={card}
-        onAskBotCard={onAskBotCard}
         onEditHost={onEditHost}
         onHostPermissions={onHostPermissions}
-        onRenameStudySet={onRenameStudySet}
-        onExportStudySet={onExportStudySet}
-        onStudySetPermissions={onStudySetPermissions}
-        onTrashStudySet={onTrashStudySet}
       />
 
       <strong className="library-card-title">{card.title}</strong>
@@ -523,13 +367,8 @@ export const RootFolderRowItem = memo(function RootFolderRowItem({
   onSelect,
   onOpen,
   onKeyDown,
-  onAskBotCard,
   onEditHost,
   onHostPermissions,
-  onRenameStudySet,
-  onExportStudySet,
-  onStudySetPermissions,
-  onTrashStudySet,
 }: {
   card: ShelfFolderCard;
   employee?: StoredSession;
@@ -538,13 +377,8 @@ export const RootFolderRowItem = memo(function RootFolderRowItem({
   onSelect: (id: string) => void;
   onOpen: (card: ShelfFolderCard) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTableRowElement>, card: ShelfFolderCard) => void;
-  onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
   onEditHost: (host: CloudHost) => void;
   onHostPermissions: (host: CloudHost) => void;
-  onRenameStudySet: (set: StudySetSummary) => void;
-  onExportStudySet: (set: StudySetSummary) => void;
-  onStudySetPermissions: (set: StudySetSummary) => void;
-  onTrashStudySet: (set: StudySetSummary) => void;
 }) {
   useI18n();
   return (
@@ -608,13 +442,8 @@ export const RootFolderRowItem = memo(function RootFolderRowItem({
         <ShelfCardActions
           card={card}
           inline
-          onAskBotCard={onAskBotCard}
           onEditHost={onEditHost}
           onHostPermissions={onHostPermissions}
-          onRenameStudySet={onRenameStudySet}
-          onExportStudySet={onExportStudySet}
-          onStudySetPermissions={onStudySetPermissions}
-          onTrashStudySet={onTrashStudySet}
         />
       </td>
     </tr>
@@ -640,9 +469,6 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
   onOpenEntry,
   onQuickLookEntry,
   onKeyDown,
-  onAskBotEntry,
-  onPushToMissionEntry,
-  onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
   showToast,
@@ -658,9 +484,6 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
   onOpenEntry: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>, entry: AssetNode, index: number) => void;
-  onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
-  onPushToMissionEntry?: (entry: AssetNode) => void;
-  onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
   showToast: ShowToastFn;
@@ -716,11 +539,7 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
       data-nav-id={entry.id}
       data-folder-kind={folderKind}
       data-entry-name={entry.name}
-      onPointerEnter={() => prefetchLocalAssetInfo(entry)}
-      onFocus={() => {
-        onSelect(entry.id);
-        prefetchLocalAssetInfo(entry);
-      }}
+      onFocus={() => onSelect(entry.id)}
       onContextMenu={(e) => {
         e.preventDefault();
         onSelect(entry.id);
@@ -767,11 +586,8 @@ export const SubfolderEntryCardItem = memo(function SubfolderEntryCardItem({
 
       <EntryActions
         entry={entry}
-        onAskBotEntry={onAskBotEntry}
-        onPushToMissionEntry={onPushToMissionEntry}
         onOpenEntry={onOpenEntry}
         onQuickLookEntry={onQuickLookEntry}
-        onAddBookToStudy={onAddBookToStudy}
         onRenameEntry={onRenameEntry}
         onTrashEntry={onTrashEntry}
         showToast={showToast}
@@ -800,9 +616,6 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
   onOpenEntry,
   onQuickLookEntry,
   onKeyDown,
-  onAskBotEntry,
-  onPushToMissionEntry,
-  onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
   showToast,
@@ -817,9 +630,6 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
   onOpenEntry: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTableRowElement>, entry: AssetNode, index: number) => void;
-  onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
-  onPushToMissionEntry?: (entry: AssetNode) => void;
-  onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
   showToast: ShowToastFn;
@@ -851,11 +661,7 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
       data-nav-row="true"
       data-nav-id={entry.id}
       data-entry-name={entry.name}
-      onPointerEnter={() => prefetchLocalAssetInfo(entry)}
-      onFocus={() => {
-        onSelect(entry.id);
-        prefetchLocalAssetInfo(entry);
-      }}
+      onFocus={() => onSelect(entry.id)}
       onContextMenu={(e) => {
         e.preventDefault();
         onSelect(entry.id);
@@ -913,11 +719,8 @@ export const SubfolderEntryRowItem = memo(function SubfolderEntryRowItem({
         <EntryActions
           entry={entry}
           inline
-          onAskBotEntry={onAskBotEntry}
-          onPushToMissionEntry={onPushToMissionEntry}
           onOpenEntry={onOpenEntry}
           onQuickLookEntry={onQuickLookEntry}
-          onAddBookToStudy={onAddBookToStudy}
           onRenameEntry={onRenameEntry}
           onTrashEntry={onTrashEntry}
           showToast={showToast}
