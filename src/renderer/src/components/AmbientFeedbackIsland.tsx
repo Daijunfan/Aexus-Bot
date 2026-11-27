@@ -1,14 +1,56 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   dismissAmbientFeedback,
+  dismissAmbientFeedbackByKey,
+  dismissAmbientFeedbackForConversation,
+  emitAmbientFeedback as emitBaseAmbientFeedback,
   subscribeAmbientFeedbackSnapshot,
+  type AmbientFeedbackAction,
+  type AmbientFeedbackInput,
   type AmbientFeedbackItem,
+  type AmbientFeedbackSource,
+  type AmbientFeedbackTone,
 } from '../chat/ambientFeedback';
 import { motionAllowed, playMessageMotion, springEase } from '../chat/surfaceMotion';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { api } from '../api';
 import { translate as uiText, useI18n } from '../i18n';
 import { Icon } from './Icon';
+
+export type ExtendedAmbientFeedbackInput = AmbientFeedbackInput & {
+  /** Shorthand undo callback automatically wired to the feedback pill's action button. */
+  undo?: () => void | Promise<unknown>;
+  /** Custom label for `undo` (or fallback label for `action`), defaults to translated `'Undo'`. */
+  actionLabel?: string;
+};
+
+/**
+ * Unified global toast & feedback emitter.
+ * Supports `{ undo?: () => void, actionLabel?: string }` shorthand in addition to full `AmbientFeedbackInput`.
+ */
+export function emitAmbientFeedback(input: ExtendedAmbientFeedbackInput): number {
+  const { undo, actionLabel, action, ...rest } = input;
+  const resolvedAction: AmbientFeedbackAction | undefined = action
+    ? { label: action.label || actionLabel || uiText('Undo'), onClick: action.onClick }
+    : undo
+      ? { label: actionLabel || uiText('Undo'), onClick: undo }
+      : undefined;
+  return emitBaseAmbientFeedback({
+    ...rest,
+    ...(resolvedAction ? { action: resolvedAction } : {}),
+  });
+}
+
+export {
+  dismissAmbientFeedback,
+  dismissAmbientFeedbackByKey,
+  dismissAmbientFeedbackForConversation,
+  type AmbientFeedbackAction,
+  type AmbientFeedbackInput,
+  type AmbientFeedbackItem,
+  type AmbientFeedbackSource,
+  type AmbientFeedbackTone,
+};
 
 const EXIT_MS = 190;
 

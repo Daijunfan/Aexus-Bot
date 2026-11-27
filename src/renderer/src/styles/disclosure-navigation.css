@@ -1,5 +1,0 @@
-/* Primary destinations stay centered; only Team has a disclosure row. */
-.company-navigation .app-view-button>.primary-nav-chevron{font-size:12px!important;margin-left:2px;opacity:.78;flex:none}
-.mission-workspace{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
-@media(max-width:700px){.company-navigation .app-view-button>.primary-nav-chevron{font-size:10px!important;margin-left:0}}
-@media(max-width:600px){html[data-presentation] .app.in-office .company-navigation .app-view-button{flex:none;padding-inline:10px;gap:6px}.company-navigation .app-view-button>span:not(.codicon){flex:none}}

@@ -7,12 +7,11 @@ import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../c
 import { translate as uiText, useI18n } from '../i18n';
 import { useHubActivities, type HubLiveActivity } from '../navigation/hubActivityStore';
 import { openHubEntity } from '../navigation/hubRouter';
-import { CanvasMotion } from '../office/motion';
 import { useSessionSummaries } from '../state/sessionStore';
 import { isImeComposing } from '../utils/clientPlatform';
+import { BotAvatar } from './BotAvatar';
 import { Icon } from './Icon';
 import { hasVisibleModalDialog } from './TeamViews';
-import { MessageListAvatar, useMessageAvatarMotion } from './MessageListAvatar';
 
 type Action = (cmd: string, args?: Record<string, unknown>) => Promise<any>;
 
@@ -57,7 +56,6 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
   const liveSessions = useSessionSummaries();
   const sessions = propSessions ?? liveSessions;
   const hubActivities = useHubActivities();
-  const animate = useMessageAvatarMotion();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -258,123 +256,122 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
   };
 
   return (
-    <CanvasMotion.Provider value={animate}>
-      <div
-        ref={wrapRef}
-        className="global-activity-wrap"
-        data-animate={animate}
-        data-open={open ? 'true' : undefined}
-        data-has-approval={approvalCount > 0 ? 'true' : undefined}
+    <div
+      ref={wrapRef}
+      className="global-activity-wrap"
+      data-open={open ? 'true' : undefined}
+      data-has-approval={approvalCount > 0 ? 'true' : undefined}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="global-activity-pill"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        aria-label={pillSummary}
+        title={pillSummary}
+        onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.global-activity-pill')}
+        onClickCapture={(e) => handleTelegramRippleClick(e, '.global-activity-pill')}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault();
+            window.dispatchEvent(new Event('shell:overlay-open'));
+            setOpen(true);
+            requestAnimationFrame(() => {
+              popoverRef.current?.querySelector<HTMLButtonElement>('.global-activity-row')?.focus();
+            });
+          }
+        }}
+        onClick={() => {
+          if (!open) window.dispatchEvent(new Event('shell:overlay-open'));
+          setOpen((v) => !v);
+        }}
       >
-        <button
-          ref={triggerRef}
-          type="button"
-          className="global-activity-pill"
-          aria-expanded={open}
-          aria-controls={open ? popoverId : undefined}
-          aria-label={pillSummary}
-          title={pillSummary}
-          onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.global-activity-pill')}
-          onClickCapture={(e) => handleTelegramRippleClick(e, '.global-activity-pill')}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && !open) {
-              e.preventDefault();
-              window.dispatchEvent(new Event('shell:overlay-open'));
-              setOpen(true);
-              requestAnimationFrame(() => {
-                popoverRef.current?.querySelector<HTMLButtonElement>('.global-activity-row')?.focus();
-              });
-            }
-          }}
-          onClick={() => {
-            if (!open) window.dispatchEvent(new Event('shell:overlay-open'));
-            setOpen((v) => !v);
-          }}
+        {entries.length > 0 && (
+          <span className="global-activity-avatars" aria-hidden="true">
+            {entries.slice(0, 3).map((entry) => (
+              <span key={entry.id} className="global-activity-avatar">
+                <BotAvatar
+                  engine={entry.employee.engine}
+                  color={entry.employee.color}
+                  size="xs"
+                  status={entry.needsApproval ? 'approval' : entry.phase === 'tool' ? 'tool' : 'thinking'}
+                />
+              </span>
+            ))}
+          </span>
+        )}
+        {approvalCount > 0 ? (
+          <span className="global-activity-alert-dot" aria-hidden="true" />
+        ) : (
+          <span className="group-typing-dots global-activity-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+        <span className="global-activity-label">{pillSummary}</span>
+      </button>
+
+      {open && (
+        <div
+          ref={popoverRef}
+          id={popoverId}
+          className="global-activity-popover"
+          role="dialog"
+          aria-label={uiText('Active employees')}
+          onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.global-activity-row')}
+          onClickCapture={(e) => handleTelegramRippleClick(e, '.global-activity-row')}
         >
-          {entries.length > 0 && (
-            <span className="global-activity-avatars" aria-hidden="true">
-              {entries.slice(0, 3).map((entry) => (
-                <span key={entry.id} className="global-activity-avatar">
-                  <MessageListAvatar
-                    avatar={entry.employee.avatar ?? (entry.employee.engine === 'codex' ? 'robot' : 'cat')}
+          <header className="global-activity-popover-head">
+            <strong>{uiText('Active employees')}</strong>
+            <span>{totalActiveCount}</span>
+          </header>
+          <div className="global-activity-list">
+            {entries.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className="global-activity-row"
+                data-approval={entry.needsApproval ? 'true' : undefined}
+                onClick={() => jumpTo(entry)}
+              >
+                <span className="global-activity-row-avatar" aria-hidden="true">
+                  <BotAvatar
+                    engine={entry.employee.engine}
                     color={entry.employee.color}
-                    state={entry.needsApproval ? 'attention' : entry.phase === 'replying' ? 'responding' : 'working'}
+                    size="sm"
+                    status={entry.needsApproval ? 'approval' : entry.phase === 'tool' ? 'tool' : 'thinking'}
                   />
                 </span>
-              ))}
-            </span>
-          )}
-          {approvalCount > 0 ? (
-            <span className="global-activity-alert-dot" aria-hidden="true" />
-          ) : (
-            <span className="group-typing-dots global-activity-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
-          <span className="global-activity-label">{pillSummary}</span>
-        </button>
-
-        {open && (
-          <div
-            ref={popoverRef}
-            id={popoverId}
-            className="global-activity-popover"
-            role="dialog"
-            aria-label={uiText('Active employees')}
-            onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.global-activity-row')}
-            onClickCapture={(e) => handleTelegramRippleClick(e, '.global-activity-row')}
-          >
-            <header className="global-activity-popover-head">
-              <strong>{uiText('Active employees')}</strong>
-              <span>{totalActiveCount}</span>
-            </header>
-            <div className="global-activity-list">
-              {entries.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="global-activity-row"
-                  data-approval={entry.needsApproval ? 'true' : undefined}
-                  onClick={() => jumpTo(entry)}
-                >
-                  <span className="global-activity-row-avatar" aria-hidden="true">
-                    <MessageListAvatar
-                      avatar={entry.employee.avatar ?? (entry.employee.engine === 'codex' ? 'robot' : 'cat')}
-                      color={entry.employee.color}
-                      state={entry.needsApproval ? 'attention' : entry.phase === 'replying' ? 'responding' : 'working'}
-                    />
-                  </span>
-                  <span className="global-activity-row-copy">
-                    <strong>{entry.employee.title}</strong>
-                    <small>{phaseLabel(entry)}</small>
-                  </span>
-                  <Icon name="chevron-right" />
-                </button>
-              ))}
-              {activeHubItems.map((item) => (
-                <button
-                  key={`hub:${item.id}`}
-                  type="button"
-                  className="global-activity-row"
-                  data-approval={item.status === 'attention' ? 'true' : undefined}
-                  onClick={() => jumpToHubActivity(item)}
-                >
-                  <span className="global-activity-row-avatar" aria-hidden="true">
-                    <Icon name={item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'calendar' : 'comment-discussion'} />
-                  </span>
-                  <span className="global-activity-row-copy">
-                    <strong>{item.title}</strong>
-                    <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Mission'))}</small>
-                  </span>
-                  <Icon name="chevron-right" />
-                </button>
-              ))}
-            </div>
+                <span className="global-activity-row-copy">
+                  <strong>{entry.employee.title}</strong>
+                  <small>{phaseLabel(entry)}</small>
+                </span>
+                <Icon name="chevron-right" />
+              </button>
+            ))}
+            {activeHubItems.map((item) => (
+              <button
+                key={`hub:${item.id}`}
+                type="button"
+                className="global-activity-row"
+                data-approval={item.status === 'attention' ? 'true' : undefined}
+                onClick={() => jumpToHubActivity(item)}
+              >
+                <span className="global-activity-row-avatar" aria-hidden="true">
+                  <Icon name={item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'calendar' : 'comment-discussion'} />
+                </span>
+                <span className="global-activity-row-copy">
+                  <strong>{item.title}</strong>
+                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Mission'))}</small>
+                </span>
+                <Icon name="chevron-right" />
+              </button>
+            ))}
           </div>
-        )}
-      </div>
-    </CanvasMotion.Provider>
+        </div>
+      )}
+    </div>
   );
 });

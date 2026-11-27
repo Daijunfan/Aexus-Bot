@@ -1,0 +1,122 @@
+@layer reset, tokens, surfaces, views;
+
+@layer tokens {
+  :root,
+  :root[data-shell-theme="light"] {
+    color-scheme: light;
+
+    /* Unified Global Shell Surface Tokens (Light) */
+    --surface-canvas: #ffffff;
+    --surface-sidebar: #f7f8fa;
+    --surface-card: #ffffff;
+    --surface-glass: color-mix(in srgb, #ffffff 90%, transparent);
+    --surface-glass-strong: color-mix(in srgb, #ffffff 95%, transparent);
+    --border-hairline: color-mix(in srgb, #0f172a 9%, transparent);
+    --surface-border-subtle: color-mix(in srgb, #0f172a 8%, #e9ebef);
+    --surface-specular: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+
+    /* Core Semantic Palette (mapped to shell tokens) */
+    --bg: var(--surface-canvas);
+    --bg-alt: var(--surface-sidebar);
+    --bg-elev: var(--surface-card);
+    --bg-elevated: var(--surface-card);
+    --surface: var(--surface-card);
+    --bg-hover: #f1f3f7;
+    --border: #d7dbe3;
+    --border-soft: #e9ebef;
+    --fg: #1f2430;
+    --fg-dim: #5b6170;
+    --fg-faint: #707786;
+    --accent: #435db3;
+    --control: #f2f4f8;
+    --button-ink: #ffffff;
+    --green: #15803d;
+    --red: #dc2626;
+    --amber: #b45309;
+    --user-bubble: #e8edf7;
+    --hub-accent-ink: color-mix(in srgb, var(--accent) 62%, var(--fg));
+    --hub-good-ink: #047857;
+    --hub-warn-ink: #b45309;
+    --hub-bad-ink: #b91c1c;
+
+    /* Elevation & Radii */
+    --shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+    --shadow-popover: 0 18px 46px -10px rgba(15, 23, 42, 0.2), 0 3px 10px rgba(15, 23, 42, 0.06);
+    --shadow-modal: 0 28px 72px -14px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.08);
+    --radius-xs: 6px;
+    --radius-sm: 8px;
+    --radius-md: 11px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-pill: 999px;
+
+    /* Typography Scale */
+    --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-base: 13px;
+    --text-md: 14px;
+    --text-lg: 16px;
+    --text-xl: 20px;
+    --leading-tight: 1.25;
+    --leading-normal: 1.5;
+    --leading-relaxed: 1.65;
+
+    /* 120Hz Motion & Spring Physics */
+    --spring-snappy: linear(0, 0.42 15%, 0.78 33%, 0.96 52%, 1.018 70%, 1 100%);
+    --spring-glide: cubic-bezier(0.22, 1, 0.36, 1);
+    --spring-pop: linear(0, 0.54 18%, 0.94 38%, 1.055 58%, 1.01 78%, 1 100%);
+    --ease-snappy: cubic-bezier(0.2, 0.85, 0.25, 1);
+    --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    --ease-spring: cubic-bezier(0.22, 1.08, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-micro: 120ms;
+    --dur-fast: 150ms;
+    --dur-panel: 200ms;
+    --dur-exit: 140ms;
+  }
+
+  :root[data-shell-theme="dark"] {
+    color-scheme: dark;
+
+    /* Unified Global Shell Surface Tokens (Dark) */
+    --surface-canvas: #191b20;
+    --surface-sidebar: #202228;
+    --surface-card: #282a32;
+    --surface-glass: color-mix(in srgb, #282a32 90%, transparent);
+    --surface-glass-strong: color-mix(in srgb, #282a32 94%, transparent);
+    --border-hairline: rgba(255, 255, 255, 0.09);
+    --surface-border-subtle: rgba(255, 255, 255, 0.1);
+    --surface-specular: inset 0 1px 0 rgba(255, 255, 255, 0.075);
+
+    /* Core Semantic Palette (mapped to shell tokens) */
+    --bg: var(--surface-canvas);
+    --bg-alt: var(--surface-sidebar);
+    --bg-elev: var(--surface-card);
+    --bg-elevated: var(--surface-card);
+    --surface: var(--surface-card);
+    --bg-hover: #32353f;
+    --border: #444752;
+    --border-soft: #30323b;
+    --fg: #eeeef3;
+    --fg-dim: #c1c2cb;
+    --fg-faint: #9a9da8;
+    --accent: #9db2f2;
+    --control: #353844;
+    --button-ink: #1b2134;
+    --green: #34d399;
+    --red: #f87171;
+    --amber: #fbbf24;
+    --user-bubble: #2b354d;
+    --hub-accent-ink: color-mix(in srgb, var(--accent) 72%, var(--fg));
+    --hub-good-ink: #34d399;
+    --hub-warn-ink: #fbbf24;
+    --hub-bad-ink: #f87171;
+
+    --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    --shadow-popover: 0 22px 54px -10px rgba(0, 0, 0, 0.64), 0 4px 14px rgba(0, 0, 0, 0.28);
+    --shadow-modal: 0 32px 80px -14px rgba(0, 0, 0, 0.72), 0 6px 20px rgba(0, 0, 0, 0.36);
+  }
+}
