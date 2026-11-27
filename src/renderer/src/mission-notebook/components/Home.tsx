@@ -43,7 +43,7 @@ import {
   type StarterBlueprint,
   type WorkspaceTodoItem,
 } from '../missionInnovations';
-import { MissionKnowledgeGraph } from './MissionKnowledgeGraph';
+import { openHubEntity } from '../../navigation/hubRouter';
 import {
   callNotebookAgent,
   loadLastMissionBotId,
@@ -109,13 +109,7 @@ function recentCardPreview(page: Page, allPages: Page[]): string {
   return mt('Open page to write notes or embed task views…', '打开页面开始规划或插入任务数据库视图…');
 }
 
-export const Home = memo(function Home({
-  mode = 'dashboard',
-  onModeChange,
-}: {
-  mode?: 'dashboard' | 'graph';
-  onModeChange?: (mode: 'dashboard' | 'graph') => void;
-} = {}) {
+export const Home = memo(function Home() {
   const { language } = useI18n();
   const {
     workspace: ws,
@@ -141,7 +135,7 @@ export const Home = memo(function Home({
   const [todoFilter, setTodoFilter] = useState<'pending' | 'done' | 'all'>('pending');
   const [agentPulses, setAgentPulses] = useState<LiveAgentPulse[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
-  const { tasks: liveBotTasks, employees: readyBots } = useMissionAgentTasks({ active: mode === 'dashboard' });
+  const { tasks: liveBotTasks, employees: readyBots } = useMissionAgentTasks({ active: true });
 
   useEffect(() => {
     if (!readyBots.length) return;
@@ -189,7 +183,6 @@ export const Home = memo(function Home({
 
   // Non-blocking live AI Agent pulse hydration (never delays initial Mission paint)
   useEffect(() => {
-    if (mode !== 'dashboard') return;
     let cancelled = false;
     setAgentLoading(true);
     const loadPulse = async () => {
@@ -248,7 +241,7 @@ export const Home = memo(function Home({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [mode, language]);
+  }, [language]);
 
   const openOrCreateDailyBrief = useCallback(() => {
     const existing = findTodayDailyPage(ws!.pages);
@@ -448,10 +441,6 @@ export const Home = memo(function Home({
     [ws, patch],
   );
 
-  if (mode === 'graph') {
-    return <MissionKnowledgeGraph onBackToDashboard={() => onModeChange?.('dashboard')} />;
-  }
-
   return (
     <div className="home-scroll">
       <div className="home-content mission-command-home">
@@ -505,11 +494,11 @@ export const Home = memo(function Home({
             <button
               type="button"
               className="mission-hero-cta"
-              data-mission-open-graph="true"
-              onClick={() => onModeChange?.('graph')}
+              data-mission-open-study-sets="true"
+              onClick={() => void openHubEntity({ kind: 'library', section: 'reader' })}
             >
               <Network size={15} />
-              <span>{mt('Knowledge Graph', '知识星图')}</span>
+              <span>{mt('Library Study Sets', 'Library 脑图精读')}</span>
             </button>
           </div>
         </header>

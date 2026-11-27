@@ -14,7 +14,9 @@ import {
   Upload,
   Database as DatabaseIcon,
   Sun,
-  Network,
+  Wrench,
+  GitCompareArrows,
+  History,
 } from 'lucide-react';
 import { nonHierarchyPageIds } from '../../../../shared/mission-notebook/model';
 import type { Page } from '../../../../shared/mission-notebook/types';
@@ -22,7 +24,7 @@ import { interfaceLanguage, useI18n } from '../../i18n';
 import { clientModSymbol } from '../../utils/clientPlatform';
 import { useWorkspace } from '../store';
 import { EmojiPicker } from './LazyPickers';
-import { IconButton, PageIcon } from '../ui';
+import { IconButton, MenuItem, PageIcon, Popover } from '../ui';
 import { SidebarList } from './SidebarList';
 import { insertAdditionalTaskDatabaseOnPage } from '../planning/taskDatabase';
 import { buildDailyBriefPageData, findTodayDailyPage } from '../missionInnovations';
@@ -31,13 +33,9 @@ const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : e
 
 export const Sidebar = memo(function Sidebar({
   drawer = false,
-  homeMode = 'dashboard',
-  onHomeModeChange,
   onCloseDrawer,
 }: {
   drawer?: boolean;
-  homeMode?: 'dashboard' | 'graph';
-  onHomeModeChange?: (mode: 'dashboard' | 'graph') => void;
   onCloseDrawer?: () => void;
 } = {}) {
   useI18n();
@@ -62,6 +60,7 @@ export const Sidebar = memo(function Sidebar({
   const [drop, setDrop] = useState<{ id: string; mode: string } | null>(null);
   const [privateOpen, setPrivateOpen] = useState(true);
   const [favoritesOpen, setFavoritesOpen] = useState(true);
+  const [diagnosticsMenu, setDiagnosticsMenu] = useState<{ x: number; y: number } | null>(null);
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPrefetch = () => {
     if (prefetchTimerRef.current !== null) {
@@ -385,9 +384,8 @@ export const Sidebar = memo(function Sidebar({
 
       <nav className="sidebar-nav">
         <button
-          className={!ws!.activePageId && homeMode === 'dashboard' ? 'selected' : ''}
+          className={!ws!.activePageId ? 'selected' : ''}
           onClick={() => {
-            onHomeModeChange?.('dashboard');
             navigate(null);
             if (drawer) onCloseDrawer?.();
           }}
@@ -411,18 +409,6 @@ export const Sidebar = memo(function Sidebar({
         >
           <Sun size={16} />
           <span>{mt("Today's Brief", '今日手记')}</span>
-        </button>
-        <button
-          data-mission-graph-nav="true"
-          className={!ws!.activePageId && homeMode === 'graph' ? 'selected' : ''}
-          onClick={() => {
-            onHomeModeChange?.('graph');
-            navigate(null);
-            if (drawer) onCloseDrawer?.();
-          }}
-        >
-          <Network size={16} />
-          <span>{mt('Knowledge Graph', '知识星图')}</span>
         </button>
         <button
           data-mission-tasks="true"
@@ -557,7 +543,51 @@ export const Sidebar = memo(function Sidebar({
           <Trash2 size={14} />
           <span>{mt('Trash', '回收站')}</span>
         </button>
+        <button
+          type="button"
+          data-mission-diagnostics="true"
+          title={mt('Developer Diagnostics', '开发者诊断')}
+          aria-label={mt('Developer Diagnostics', '开发者诊断')}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(diagnosticsMenu)}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setDiagnosticsMenu((prev) => (prev ? null : { x: rect.left, y: Math.max(12, rect.top - 96) }));
+          }}
+        >
+          <Wrench size={14} />
+        </button>
       </div>
+      {diagnosticsMenu && (
+        <Popover
+          x={diagnosticsMenu.x}
+          y={diagnosticsMenu.y}
+          onClose={() => setDiagnosticsMenu(null)}
+          className="menu-popover"
+        >
+          <div className="menu-heading">{mt('Developer Diagnostics', '开发者诊断')}</div>
+          <MenuItem
+            icon={<GitCompareArrows size={14} />}
+            onClick={() => {
+              setDiagnosticsMenu(null);
+              setModal({ type: 'conflicts' });
+              if (drawer) onCloseDrawer?.();
+            }}
+          >
+            {mt('Conflicts', '并发冲突')}
+          </MenuItem>
+          <MenuItem
+            icon={<History size={14} />}
+            onClick={() => {
+              setDiagnosticsMenu(null);
+              setModal({ type: 'operations', pageId: ws!.activePageId || undefined });
+              if (drawer) onCloseDrawer?.();
+            }}
+          >
+            {mt('Operations Log', '操作日志')}
+          </MenuItem>
+        </Popover>
+      )}
 
       {!drawer && (
         <div

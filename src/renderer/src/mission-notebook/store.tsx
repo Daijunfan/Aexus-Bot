@@ -25,6 +25,7 @@ import {
   stripPageTaskRefs,
 } from '../../../shared/mission-notebook/taskRefs';
 import { syncPatchedTaskRowToCore } from './planning/taskDatabase';
+import { emitAmbientFeedback } from '../chat/ambientFeedback';
 import { mt, useI18n } from './i18nCatalog';
 
 type ExecuteWorkspaceCommandFn =
@@ -255,15 +256,42 @@ function useStore() {
     [flushLocalNav],
   );
   const [conflictId, setConflictId] = useState<string>();
-  const notify = useCallback((message: string, undo?: () => void | boolean) => setToast({ message, undo }), []);
-  const notifyError = useCallback((message: string) => setToast({ message, kind: 'error' }), []);
-  useEffect(() => {
-    if (toast) {
-      const duration = toast.undo || toast.kind === 'error' ? 5000 : 2600;
-      const timer = setTimeout(() => setToast(null), duration);
-      return () => clearTimeout(timer);
-    }
-  }, [toast]);
+  const notify = useCallback((message: string, undo?: () => void | boolean) => {
+    emitAmbientFeedback({
+      source: 'mission',
+      tone: 'success',
+      icon: 'check',
+      label: message,
+      durationMs: undo ? 5000 : 2600,
+      ...(undo
+        ? {
+            action: {
+              label: mt('Undo', '撤销'),
+              onClick: () => {
+                const handled = undo();
+                if (handled !== true) {
+                  emitAmbientFeedback({
+                    source: 'mission',
+                    tone: 'success',
+                    icon: 'check',
+                    label: mt('Undone', '操作已撤销'),
+                  });
+                }
+              },
+            },
+          }
+        : {}),
+    });
+  }, []);
+  const notifyError = useCallback((message: string) => {
+    emitAmbientFeedback({
+      source: 'mission',
+      tone: 'error',
+      icon: 'warning',
+      label: message,
+      durationMs: 5000,
+    });
+  }, []);
 
   const persist = useCallback((next: Workspace) => {
     const id = ++revision.current;

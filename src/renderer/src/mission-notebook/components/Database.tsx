@@ -43,8 +43,7 @@ import { DateInput } from '../database/DateInput';
 import type { DateValue } from '../../../../shared/mission-notebook/types';
 import { PropertyEditor, PropertyValue } from '../database/Properties';
 import type { SettingsSection } from '../database/ViewSettings';
-import { viewTypes } from '../database/viewTypes';
-import { TableView } from '../database/views/TableView';
+import { normalizeDatabaseViewType, viewTypeIcon } from '../database/viewTypes';
 const CreateViewDialog = lazy(() =>
   import('../database/ViewSettings').then((m) => ({ default: m.CreateViewDialog })),
 );
@@ -52,13 +51,8 @@ const ViewSettings = lazy(() =>
   import('../database/ViewSettings').then((m) => ({ default: m.ViewSettings })),
 );
 const BoardView = lazy(() => import('../database/views/Cards').then((m) => ({ default: m.BoardView })));
-const GalleryView = lazy(() => import('../database/views/Cards').then((m) => ({ default: m.GalleryView })));
 const ListView = lazy(() => import('../database/views/Cards').then((m) => ({ default: m.ListView })));
-const FeedView = lazy(() => import('../database/views/Cards').then((m) => ({ default: m.FeedView })));
 const TimelineView = lazy(() => import('../database/views/TimelineView').then((m) => ({ default: m.TimelineView })));
-const ChartView = lazy(() => import('../database/views/ChartView').then((m) => ({ default: m.ChartView })));
-const FormView = lazy(() => import('../database/views/FormView').then((m) => ({ default: m.FormView })));
-const PlanView = lazy(() => import('../database/views/PlanView').then((m) => ({ default: m.PlanView })));
 const CalendarView = lazy(() => import('./CalendarView').then((m) => ({ default: m.CalendarView })));
 const TemplateMenu = lazy(() =>
   import('../database/TemplateMenu').then((m) => ({ default: m.TemplateMenu })),
@@ -601,7 +595,7 @@ export const Database = memo(function Database({
       <div className="database-toolbar">
         <div className="view-tabs" ref={tabsRef}>
           {views.map((item) => {
-            const Icon = viewTypes.find((type) => type.type === item.type)!.icon;
+            const Icon = viewTypeIcon(item.type);
             return (
               <button
                 key={item.id}
@@ -978,50 +972,48 @@ export const Database = memo(function Database({
           </IconButton>
         </div>
       )}
-      <div
-        ref={bodyRef}
-        className="database-view-stage"
-        data-view-type={view.type}
-        data-has-inline-add={!page.locked && ['table', 'list', 'board'].includes(view.type) ? 'true' : undefined}
-      >
-        {view.type === 'table' && <TableView {...props} />}
-        {view.type !== 'table' && (
-          <Suspense fallback={<LoadingSurface compact label={mt('Loading view…', '正在加载视图…')} />}>
-            {view.type === 'board' && <BoardView {...props} />}
-            {view.type === 'gallery' && <GalleryView {...props} />}
-            {view.type === 'list' && <ListView {...props} />}
-            {view.type === 'calendar' && (
-              <CalendarView page={page} rows={rows} view={view} onViewChange={changeView} openRow={openRow} />
-            )}
-            {view.type === 'timeline' && <TimelineView {...props} />}
-            {view.type === 'plan' && <PlanView {...props} />}
-            {view.type === 'chart' && <ChartView {...props} />}
-            {view.type === 'feed' && <FeedView {...props} />}
-            {view.type === 'form' && <FormView {...props} />}
-          </Suspense>
-        )}
-        {!page.locked && ['table', 'list', 'board'].includes(view.type) && (
-          <form
-            className="database-inline-quick-add"
-            data-db-inline-add="true"
-            onSubmit={submitInlineQuickRow}
+      {(() => {
+        const effectiveViewType = normalizeDatabaseViewType(view.type);
+        const supportsInlineAdd = !page.locked && (effectiveViewType === 'list' || effectiveViewType === 'board');
+        return (
+          <div
+            ref={bodyRef}
+            className="database-view-stage"
+            data-view-type={effectiveViewType}
+            data-has-inline-add={supportsInlineAdd ? 'true' : undefined}
           >
-            <Plus size={14} />
-            <input
-              type="text"
-              value={inlineRowTitle}
-              onChange={(e) => setInlineRowTitle(e.target.value)}
-              placeholder={mt('Quick-add row: type title & press Enter (no modal)…', '极速加行：输入标题直接回车秒建记录（免弹窗）…')}
-              aria-label={mt('Quick add database record', '快速新增数据库记录')}
-            />
-            {inlineRowTitle.trim() && (
-              <button type="submit" className="database-inline-quick-submit">
-                {mt('Add', '添加')}
-              </button>
+            <Suspense fallback={<LoadingSurface compact label={mt('Loading view…', '正在加载视图…')} />}>
+              {effectiveViewType === 'list' && <ListView {...props} />}
+              {effectiveViewType === 'board' && <BoardView {...props} />}
+              {effectiveViewType === 'calendar' && (
+                <CalendarView page={page} rows={rows} view={view} onViewChange={changeView} openRow={openRow} />
+              )}
+              {effectiveViewType === 'timeline' && <TimelineView {...props} />}
+            </Suspense>
+            {supportsInlineAdd && (
+              <form
+                className="database-inline-quick-add"
+                data-db-inline-add="true"
+                onSubmit={submitInlineQuickRow}
+              >
+                <Plus size={14} />
+                <input
+                  type="text"
+                  value={inlineRowTitle}
+                  onChange={(e) => setInlineRowTitle(e.target.value)}
+                  placeholder={mt('Quick-add row: type title & press Enter (no modal)…', '极速加行：输入标题直接回车秒建记录（免弹窗）…')}
+                  aria-label={mt('Quick add database record', '快速新增数据库记录')}
+                />
+                {inlineRowTitle.trim() && (
+                  <button type="submit" className="database-inline-quick-submit">
+                    {mt('Add', '添加')}
+                  </button>
+                )}
+              </form>
             )}
-          </form>
-        )}
-      </div>
+          </div>
+        );
+      })()}
       {structure && (
         <Suspense fallback={null}>
           <StructureSettings
@@ -1103,7 +1095,7 @@ export const Database = memo(function Database({
           </div>
           <div className="view-switcher-list">
             {matchingViews.map((item) => {
-              const Icon = viewTypes.find((type) => type.type === item.type)!.icon;
+              const Icon = viewTypeIcon(item.type);
               return (
                 <div key={item.id} className="view-switcher-row">
                   <MenuItem

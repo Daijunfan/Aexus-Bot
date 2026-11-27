@@ -51,36 +51,15 @@ import { openMissionBotComposer } from './MissionBotBridge';
 import {
   countPageChecklistProgress,
   getStarterBlueprints,
-  toggleChecklistBlockInTree,
 } from '../missionInnovations';
 import {
+  jumpToStudyMindMap,
+  materializePageToStudyMindMap,
   resolveReaderHostCall,
   sanitizeBlocksForTraversal,
   sendMissionPageToStudyLibrary,
 } from '../sendToStudyLibrary';
-import { PageMindMapLens, type MindMapLensLayoutMode } from './PageMindMapLens';
 import { interfaceLanguage, useI18n } from '../../i18n';
-
-export function resolveLensModeForBlockTarget(params: {
-  lensOpen: boolean;
-  lensMode: MindMapLensLayoutMode;
-  pageId: string;
-  blockTarget?: { pageId: string; blockId: string; request: number } | null;
-}): {
-  nextLensMode: MindMapLensLayoutMode;
-  switchedFromFull: boolean;
-  highlightNodeId: string | null;
-} {
-  const { lensOpen, lensMode, pageId, blockTarget } = params;
-  if (!blockTarget || blockTarget.pageId !== pageId || !blockTarget.blockId) {
-    return { nextLensMode: lensMode, switchedFromFull: false, highlightNodeId: null };
-  }
-  const highlightNodeId = `block:${blockTarget.blockId}`;
-  if (lensOpen && lensMode === 'full') {
-    return { nextLensMode: 'split-side', switchedFromFull: true, highlightNodeId };
-  }
-  return { nextLensMode: lensMode, switchedFromFull: false, highlightNodeId };
-}
 
 const mt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 type DeferredPage = Page & { _blocksDeferred?: boolean };
@@ -129,8 +108,7 @@ export const PageView = memo(function PageView({
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [zenActive, setZenActive] = useState(false);
   const [splitActive, setSplitActive] = useState(false);
-  const [mindmapLensOpen, setMindmapLensOpen] = useState(false);
-  const [mindmapLensMode, setMindmapLensMode] = useState<MindMapLensLayoutMode>('split-top');
+  const [openingStudyMindMap, setOpeningStudyMindMap] = useState(false);
   const lastRevealedBlockReqRef = useRef<string>('');
   const revealBlockRaf1Ref = useRef(0);
   const revealBlockRaf2Ref = useRef(0);
@@ -276,16 +254,17 @@ export const PageView = memo(function PageView({
     window.dispatchEvent(new CustomEvent('mini:zen-mode', { detail: { active: next } }));
   };
 
-  const handleToggleChecklistFromLens = (blockId: string) => {
-    if (page.locked || !blockId) return;
-    window.dispatchEvent(new Event('mini:flush'));
-    const currentBlocks = getCurrentPage(page.id)?.blocks ?? page.blocks;
-    const result = toggleChecklistBlockInTree(currentBlocks, blockId);
-    if (!result.changed) return;
-    patch(page.id, { blocks: result.blocks });
-    window.dispatchEvent(
-      new CustomEvent('mini:restore', { detail: { id: page.id, blocks: result.blocks } }),
-    );
+  const openPageInLibraryMindMap = async () => {
+    if (openingStudyMindMap || !workspace) return;
+    setOpeningStudyMindMap(true);
+    try {
+      const result = await materializePageToStudyMindMap(page);
+      await jumpToStudyMindMap(result.studySetId, result.rootCardId);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpeningStudyMindMap(false);
+    }
   };
 
   const applyEmptyStarter = (blueprintId: string) => {
@@ -366,22 +345,11 @@ export const PageView = memo(function PageView({
     [deferredStatsBlocks, page._todos, blocksDeferred, page.database],
   );
 
-  // Auto-reveal target block when navigating while MindMap Lens is in full-height mode
+  // Auto-reveal target block when navigating to a specific block
   useEffect(() => {
     if (blocksDeferred || peek || !blockTarget || blockTarget.pageId !== page.id || !blockTarget.blockId) return;
     const reqKey = `${blockTarget.pageId}:${blockTarget.blockId}:${blockTarget.request}`;
     if (lastRevealedBlockReqRef.current === reqKey) return;
-
-    const decision = resolveLensModeForBlockTarget({
-      lensOpen: mindmapLensOpen,
-      lensMode: mindmapLensMode,
-      pageId: page.id,
-      blockTarget,
-    });
-    if (decision.switchedFromFull) {
-      setMindmapLensMode(decision.nextLensMode);
-      return;
-    }
 
     lastRevealedBlockReqRef.current = reqKey;
     clearRevealBlockRafs();
@@ -398,7 +366,7 @@ export const PageView = memo(function PageView({
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
     });
-  }, [blocksDeferred, peek, blockTarget, page.id, mindmapLensOpen, mindmapLensMode]);
+  }, [blocksDeferred, peek, blockTarget, page.id]);
   const formattedPomo = `${String(Math.floor(pomoSecondsLeft / 60)).padStart(2, '0')}:${String(pomoSecondsLeft % 60).padStart(2, '0')}`;
   const lastWidthRef = useRef(-1);
   const supportsFieldSizing =
@@ -557,7 +525,7 @@ export const PageView = memo(function PageView({
         </div>
       )}
       <article
-        className={`page-content ${page.database ? 'database-page' : ''} ${page.fullWidth || (mindmapLensOpen && mindmapLensMode !== 'split-top') ? 'full-width' : ''} ${page.smallText ? 'small-text' : ''} font-${page.font} ${page.cover ? 'has-cover' : ''} ${page.icon ? 'has-icon' : ''}`}
+        className={`page-content ${page.database ? 'database-page' : ''} ${page.fullWidth ? 'full-width' : ''} ${page.smallText ? 'small-text' : ''} font-${page.font} ${page.cover ? 'has-cover' : ''} ${page.icon ? 'has-icon' : ''}`}
       >
         {page.icon && (
           <button
@@ -699,21 +667,17 @@ export const PageView = memo(function PageView({
             {!peek && !page.database && (
               <button
                 type="button"
-                className={`page-stats-focus-btn${mindmapLensOpen ? ' is-active' : ''}`}
-                data-mission-mindmap-lens-btn="true"
-                aria-pressed={mindmapLensOpen}
-                onClick={() => setMindmapLensOpen((v) => !v)}
-                title={
-                  mindmapLensOpen
-                    ? mt('Close Live MindMap Lens', '关闭实时思维导图透视窗')
-                    : mt(
-                        'Live MindMap Lens: visualize headings & checklists as an interactive MindMap',
-                        '脑图透视：将当前议题标题与待办实时映射为交互式思维导图',
-                      )
-                }
+                className="page-stats-focus-btn"
+                data-mission-study-mindmap-btn="true"
+                disabled={openingStudyMindMap}
+                onClick={() => void openPageInLibraryMindMap()}
+                title={mt(
+                  'Open as MindMap in Library Study Sets',
+                  '在 Library 精读脑图集中打开思维导图',
+                )}
               >
                 <Network size={12} />
-                <span>{mt('MindMap', '脑图')}</span>
+                <span>{mt('Study MindMap', '精读脑图')}</span>
               </button>
             )}
             {!peek && !page.database && (
@@ -1002,34 +966,6 @@ export const PageView = memo(function PageView({
           >
             {mt('Add description', '添加描述')}
           </button>
-        ) : !peek && !page.database && mindmapLensOpen ? (
-          <div className={`pml-page-workbench is-${mindmapLensMode}`} data-lens-workbench={mindmapLensMode}>
-            <PageMindMapLens
-              page={page}
-              locked={page.locked}
-              lensMode={mindmapLensMode}
-              onChangeLensMode={setMindmapLensMode}
-              onClose={() => setMindmapLensOpen(false)}
-              scrollContainer={container}
-              onToggleChecklistBlock={handleToggleChecklistFromLens}
-              targetBlockId={blockTarget?.pageId === page.id ? blockTarget.blockId : null}
-              targetBlockRequest={blockTarget?.pageId === page.id ? blockTarget.request : 0}
-            />
-            <div
-              className="pml-editor-slot"
-              hidden={mindmapLensMode === 'full'}
-              style={mindmapLensMode === 'full' ? { display: 'none' } : undefined}
-            >
-              <Suspense fallback={<LoadingSurface compact label={mt('Preparing editor…', '正在准备编辑器…')} />}>
-                <Editor
-                  key={page.id}
-                  page={page}
-                  theme={theme}
-                  autoFocus={!!page.database && !!page.showDescription && blankBody}
-                />
-              </Suspense>
-            </div>
-          </div>
         ) : (
           <Suspense fallback={<LoadingSurface compact label={mt('Preparing editor…', '正在准备编辑器…')} />}><Editor
             key={page.id}
