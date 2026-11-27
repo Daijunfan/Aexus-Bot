@@ -39,6 +39,7 @@ import {
   sortReadyEmployees,
 } from './LibraryBotBridge';
 import { lt, useI18n } from './libraryText';
+import { useStudyFlashcardsEnabled } from './studyFlashcardsContext';
 import {
   cardHasDocumentLocator,
   cardTraceChannel,
@@ -153,6 +154,7 @@ export function CardInspectorDrawer(props: {
     if (!aiBotId && readyEmployees.length) setAiBotId(pickDefaultBotId(readyEmployees));
   }, [aiBotId, readyEmployees]);
   const { language } = useI18n();
+  const flashcardsEnabled = useStudyFlashcardsEnabled();
   const isZh = language === 'zh-CN';
   const drawerRef = useSurfaceMotion<HTMLElement>('panel');
 
@@ -1178,35 +1180,39 @@ export function CardInspectorDrawer(props: {
 
       <div className="mn-field">
         <div className="mn-inspector-subhead">
-          <label htmlFor={`mn-card-text-${cardId}`}>{lt('Text & Cloze', '正文与挖空')}</label>
-          <div className="mn-cloze-tools">
-            <button
-              type="button"
-              className="mn-mini-pill"
-              data-make-cloze="new"
-              title={lt(
-                'Select text below, then click to wrap {{c1::answer}} for Cloze flashcards',
-                '选中下方正文中的关键词后点击，一键生成 {{c1::答案}} 挖空闪卡',
-              )}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => applyClozeSelection(false)}
-            >
-              <Braces size={11} />
-              <span>{lt('Cloze', '挖空')}</span>
-            </button>
-            {parsedCloze.hasCloze && (
+          <label htmlFor={`mn-card-text-${cardId}`}>
+            {flashcardsEnabled ? lt('Text & Cloze', '正文与挖空') : lt('Excerpt Text', '摘录正文')}
+          </label>
+          {flashcardsEnabled && (
+            <div className="mn-cloze-tools">
               <button
                 type="button"
                 className="mn-mini-pill"
-                data-make-cloze="same"
+                data-make-cloze="new"
+                title={lt(
+                  'Select text below, then click to wrap {{c1::answer}} for Cloze flashcards',
+                  '选中下方正文中的关键词后点击，一键生成 {{c1::答案}} 挖空闪卡',
+                )}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => applyClozeSelection(true)}
-                title={lt('Add selection to latest Cloze group', '并入同一挖空题组')}
+                onClick={() => applyClozeSelection(false)}
               >
-                <span>{lt('Same c#', '同组')}</span>
+                <Braces size={11} />
+                <span>{lt('Cloze', '挖空')}</span>
               </button>
-            )}
-          </div>
+              {parsedCloze.hasCloze && (
+                <button
+                  type="button"
+                  className="mn-mini-pill"
+                  data-make-cloze="same"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyClozeSelection(true)}
+                  title={lt('Add selection to latest Cloze group', '并入同一挖空题组')}
+                >
+                  <span>{lt('Same c#', '同组')}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <textarea
           id={`mn-card-text-${cardId}`}
@@ -1470,15 +1476,17 @@ export function CardInspectorDrawer(props: {
         </div>
       )}
 
-      <label className="mn-toggle">
-        <input
-          type="checkbox"
-          checked={reviewEnabled}
-          disabled={busy}
-          onChange={(event) => handleToggleReview(event.target.checked)}
-        />
-        <span>{lt('Include in FSRS Flashcard Deck', '加入 FSRS 闪卡复习')}</span>
-      </label>
+      {flashcardsEnabled && (
+        <label className="mn-toggle" data-fsrs-flashcard-toggle="true">
+          <input
+            type="checkbox"
+            checked={reviewEnabled}
+            disabled={busy}
+            onChange={(event) => handleToggleReview(event.target.checked)}
+          />
+          <span>{lt('Include in FSRS Flashcard Deck', '加入 FSRS 闪卡复习')}</span>
+        </label>
+      )}
 
       <div className="mn-inspector-actions">
         <button

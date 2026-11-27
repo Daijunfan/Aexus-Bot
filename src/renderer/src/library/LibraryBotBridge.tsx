@@ -20,6 +20,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
+import type {
+  HubAgentDispatchRequest,
+  HubAgentDispatchResult,
+  HubAgentPresetId,
+  HubContextSource,
+  HubWriteBackTarget,
+} from '../../../shared/hub-agent'
 import {
   LIBRARY_AGENT_PRESETS,
   type LibraryAgentAction,
@@ -121,6 +128,130 @@ export function pickDefaultBotId(employees: BotEmployee[], preferredId?: string)
   if (saved && employees.some((e) => e.id === saved)) return saved
   const sec = employees.find((e) => e.managementRole === 'secretary')
   return sec?.id ?? employees[0]?.id ?? ''
+}
+
+export function mapLibraryActionToHubPreset(action: LibraryAgentAction): HubAgentPresetId {
+  if (action === 'pdf.translate') return 'translate-study'
+  if (action === 'pdf.verify') return 'verify-sources'
+  if (action === 'file.summarize' || action === 'pdf.book-outline' || action === 'pdf.chapter-guide' || action === 'mindmap.synthesize') {
+    return 'summarize-facts'
+  }
+  return 'custom'
+}
+
+export function mapLibraryWriteBackToHubTarget(target?: LibraryAgentWriteBackTarget): HubWriteBackTarget {
+  if (target === 'chat-only') return 'direct-chat'
+  if (target === 'card-comment') return 'inline-card'
+  return 'study-mindmap'
+}
+
+export function toHubContextSource(source: LibraryAgentSource): HubContextSource {
+  if (source.kind === 'reader-selection') {
+    return {
+      kind: 'text-selection',
+      text: source.excerpt || '',
+      title: source.documentTitle,
+      documentId: source.documentId,
+      page: source.page,
+    }
+  }
+  if (source.kind === 'mindmap-node' || source.kind === 'mindmap-selection') {
+    return {
+      kind: 'study-card',
+      cardId: source.cardId || source.cardIds?.[0] || '',
+      studySetId: source.studySetId,
+      documentId: source.documentId,
+      title: source.documentTitle || source.studySetTitle,
+      excerpt: source.excerpt,
+      page: source.page,
+    }
+  }
+  return {
+    kind: 'pdf-page',
+    documentId: source.documentId || source.assetPath || source.hostId || 'library',
+    page: source.page ?? 1,
+    studySetId: source.studySetId,
+    title: source.documentTitle || source.fileName || source.hostName,
+    excerpt: source.excerpt,
+  }
+}
+
+export function toHubAgentDispatchRequest(input: LibraryBotDispatchInput): HubAgentDispatchRequest {
+  return {
+    source: toHubContextSource(input.source),
+    writeBack: mapLibraryWriteBackToHubTarget(input.writeBack?.target),
+    ...(input.employeeId ? { employeeId: input.employeeId } : {}),
+    preset: mapLibraryActionToHubPreset(input.action),
+    ...(input.prompt ? { prompt: input.prompt } : {}),
+    title: input.source.documentTitle || input.source.studySetTitle || input.source.fileName,
+  }
+}
+
+export type { HubAgentDispatchRequest, HubAgentDispatchResult, HubAgentPresetId, HubContextSource, HubWriteBackTarget }
+
+function BotChipStrip(props: {
+  employees: BotEmployee[]
+  selectedId?: string
+  busyEmployeeIds?: Set<string>
+  maxItems?: number
+  className: string
+  itemClassName: string
+  dataAttr: 'data-inline-bot' | 'data-sel-bot-avatar'
+  onSelect: (emp: BotEmployee, rect: DOMRect) => void
+  titleFor?: (emp: BotEmployee) => string
+}) {
+  const list = props.maxItems ? props.employees.slice(0, props.maxItems) : props.employees
+  return (
+    <div className={props.className}>
+      {list.map((emp) => {
+        const active = props.selectedId ? emp.id === props.selectedId : false
+        const busy = Boolean(props.busyEmployeeIds?.has(emp.id))
+        return (
+          <button
+            key={emp.id}
+            type="button"
+            {...(props.dataAttr === 'data-inline-bot'
+              ? { 'data-inline-bot': emp.id }
+              : { 'data-sel-bot-avatar': emp.id })}
+            className={`${props.itemClassName}${active ? ' is-active' : ''}`}
+            title={props.titleFor ? props.titleFor(emp) : emp.title}
+            onClick={(e) => props.onSelect(emp, e.currentTarget.getBoundingClientRect())}
+          >
+            <span className="lbb-bot-avatar is-sm">
+              <EmployeePortrait employeeId={emp.id} avatar={emp.avatar} color={emp.color} />
+              {busy && <i className="lbb-busy-dot" />}
+            </span>
+            <span className={props.dataAttr === 'data-sel-bot-avatar' ? 'lbb-sel-avatar-name' : undefined}>
+              {emp.title}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function PresetChipStrip(props: {
+  presets: ReadonlyArray<readonly [LibraryAgentAction, string]>
+  disabled?: boolean
+  onSelect: (action: LibraryAgentAction) => void
+}) {
+  return (
+    <div className="lbb-inline-presets">
+      {props.presets.map(([actId, label]) => (
+        <button
+          key={actId}
+          type="button"
+          data-inline-action={actId}
+          className="lbb-inline-preset-btn"
+          disabled={props.disabled}
+          onClick={() => props.onSelect(actId)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 export function presetActionLabel(action: LibraryAgentAction, isZh: boolean): string {
@@ -926,53 +1057,29 @@ export function InlineAskAgentPanel(props: {
         <div className="lbb-inline-empty">{lt('No ready Bots yet', '暂无就绪员工')}</div>
       ) : (
         <>
-          <div className="lbb-inline-bots">
-            {readyEmployees.map((emp) => {
-              const active = emp.id === selectedBot?.id
-              const busy = Boolean(busyEmployeeIds?.has(emp.id))
-              return (
-                <button
-                  key={emp.id}
-                  type="button"
-                  data-inline-bot={emp.id}
-                  className={`lbb-inline-bot${active ? ' is-active' : ''}`}
-                  title={emp.title}
-                  onClick={() => {
-                    setBotId(emp.id)
-                    saveLastBotId(emp.id)
-                  }}
-                >
-                  <span className="lbb-bot-avatar is-sm">
-                    <EmployeePortrait employeeId={emp.id} avatar={emp.avatar} color={emp.color} />
-                    {busy && <i className="lbb-busy-dot" />}
-                  </span>
-                  <span>{emp.title}</span>
-                </button>
-              )
-            })}
-          </div>
+          <BotChipStrip
+            employees={readyEmployees}
+            selectedId={selectedBot?.id}
+            busyEmployeeIds={busyEmployeeIds}
+            className="lbb-inline-bots"
+            itemClassName="lbb-inline-bot"
+            dataAttr="data-inline-bot"
+            onSelect={(emp) => {
+              setBotId(emp.id)
+              saveLastBotId(emp.id)
+            }}
+          />
 
-          <div className="lbb-inline-presets">
-            {(
-              [
-                ['pdf.explain', lt('Deep Explain', '深度解释')],
-                ['pdf.translate', lt('Translate', '翻译对照')],
-                ['pdf.verify', lt('Verify Cite', '查证引用')],
-                ['mindmap.cloze', lt('AI Cloze', 'AI 挖空')],
-              ] as const
-            ).map(([actId, label]) => (
-              <button
-                key={actId}
-                type="button"
-                data-inline-action={actId}
-                className="lbb-inline-preset-btn"
-                disabled={sending}
-                onClick={() => void runAction(actId)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <PresetChipStrip
+            presets={[
+              ['pdf.explain', lt('Deep Explain', '深度解释')],
+              ['pdf.translate', lt('Translate', '翻译对照')],
+              ['pdf.verify', lt('Verify Cite', '查证引用')],
+              ['mindmap.cloze', lt('AI Cloze', 'AI 挖空')],
+            ]}
+            disabled={sending}
+            onSelect={(actId) => void runAction(actId)}
+          />
 
           <div className="lbb-inline-input-row">
             <input
@@ -1405,34 +1512,18 @@ export function LibrarySelectionBotBar(props: {
       <span className="lbb-sel-sep" aria-hidden="true" />
 
       {/* Direct quick-click Employee Avatar buttons */}
-      <div className="lbb-sel-avatars" role="group" aria-label={lt('Pick an employee to execute', '点选员工立即执行')}>
-        {readyEmployees.slice(0, 5).map((emp) => {
-          const busy = Boolean(busyEmployeeIds?.has(emp.id))
-          return (
-            <button
-              key={emp.id}
-              type="button"
-              className="lbb-sel-avatar-btn"
-              data-sel-bot-avatar={emp.id}
-              title={lt(`Assign "${target.title}" to ${emp.title}`, `派给 ${emp.title} 处理「${target.title}」`)}
-              onClick={(e) =>
-                onInvokeAction(
-                  target,
-                  target.primaryAction,
-                  emp.id,
-                  e.currentTarget.getBoundingClientRect(),
-                )
-              }
-            >
-              <span className="lbb-bot-avatar is-sm">
-                <EmployeePortrait employeeId={emp.id} avatar={emp.avatar} color={emp.color} />
-                {busy && <i className="lbb-busy-dot" />}
-              </span>
-              <span className="lbb-sel-avatar-name">{emp.title}</span>
-            </button>
-          )
-        })}
-      </div>
+      <BotChipStrip
+        employees={readyEmployees}
+        busyEmployeeIds={busyEmployeeIds}
+        maxItems={5}
+        className="lbb-sel-avatars"
+        itemClassName="lbb-sel-avatar-btn"
+        dataAttr="data-sel-bot-avatar"
+        titleFor={(emp) =>
+          lt(`Assign "${target.title}" to ${emp.title}`, `派给 ${emp.title} 处理「${target.title}」`)
+        }
+        onSelect={(emp, rect) => onInvokeAction(target, target.primaryAction, emp.id, rect)}
+      />
 
       <span className="lbb-sel-sep" aria-hidden="true" />
 

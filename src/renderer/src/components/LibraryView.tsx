@@ -4,8 +4,9 @@ import { assetTitle } from '../../../shared/asset-presentation';
 import type { AssetNode, AssetTree } from '../../../shared/asset-schema';
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
+import type { HubNavigationIntent } from '../../../shared/hub-entity';
 import type { LibraryAgentAction, LibraryAgentTask } from '../../../shared/library-agent';
-import type { LibraryItemOrder, LibraryOrderSection } from '../../../shared/preferences';
+import type { LibraryItemOrder, LibraryOrderSection, ReaderPaperTone } from '../../../shared/preferences';
 import type {
   LibraryDomainSummary,
   LibraryFileHighlight,
@@ -37,7 +38,7 @@ import type { LibraryListTableHandle } from '../library/LibraryListTable';
 import { LibraryModals } from '../library/LibraryModals';
 import { LibrarySearchResults, type LibrarySearchResultsHandle } from '../library/LibrarySearchResults';
 import type { LibraryShelfGridHandle } from '../library/LibraryShelfGrid';
-import { LibraryShelfStage } from '../library/LibraryShelfStage';
+import { LibraryShelfStage, type SavedClipItem } from '../library/LibraryShelfStage';
 import { LibrarySidebar } from '../library/LibrarySidebar';
 import { emitAmbientFeedback } from '../chat/ambientFeedback';
 import { LibraryTopbar } from '../library/LibraryTopbar';
@@ -155,15 +156,16 @@ function safeDecodeAssetRelPath(encoded: string): string {
   }
 }
 import {
+  consumePendingLibraryFolderJump,
+  consumePendingLibraryNavigationIntent,
   consumePendingLibrarySearchHit,
+  HUB_NAVIGATION_INTENT_EVENT,
   LIBRARY_OPEN_FOLDER_EVENT,
   LIBRARY_OPEN_HIT_EVENT,
-  LIBRARY_TARGET_FOLDER_KEY,
-  LIBRARY_TARGET_LABEL_KEY,
   type LibraryFolderJumpDetail,
 } from '../library/openChannelInLibrary';
 import { openAssetNodeTarget, openSearchHitTarget, type OpenTargetDeps } from '../library/resolveOpenTarget';
-import { READER_TARGET_JUMP_EVENT, READER_TARGET_JUMP_KEY } from '../chat/MessageVisualCard';
+import { READER_TARGET_JUMP_EVENT } from '../chat/MessageVisualCard';
 import { activeDialog } from '../office/useDialogFocus';
 
 const loadNativeStudyStudio = () =>
@@ -174,16 +176,23 @@ const LibraryFileInspector = lazy(() =>
 );
 
 function consumePendingTargetFolder(): { folderId: string; label?: string } | null {
-  try {
-    const targetId = sessionStorage.getItem(LIBRARY_TARGET_FOLDER_KEY);
-    if (!targetId) return null;
-    const targetLabel = sessionStorage.getItem(LIBRARY_TARGET_LABEL_KEY) || undefined;
-    sessionStorage.removeItem(LIBRARY_TARGET_FOLDER_KEY);
-    sessionStorage.removeItem(LIBRARY_TARGET_LABEL_KEY);
-    return { folderId: targetId, label: targetLabel };
-  } catch {
-    return null;
+  const pendingIntent = consumePendingLibraryNavigationIntent();
+  if (pendingIntent?.entityRef.kind === 'library') {
+    const ref = pendingIntent.entityRef;
+    const folderId =
+      ref.folderId ||
+      (ref.section === 'saved-clips'
+        ? 'saved-clips'
+        : ref.section === 'reader'
+          ? 'study-sets'
+          : ref.section === 'overview'
+            ? 'root'
+            : undefined);
+    if (folderId) {
+      return { folderId, label: ref.title };
+    }
   }
+  return consumePendingLibraryFolderJump();
 }
 
 function studySetsEqual(a: StudySetSummary[], b: StudySetSummary[]): boolean {
@@ -253,6 +262,7 @@ type LibraryViewProps = {
   view: ViewState;
   act: Action;
   active?: boolean;
+  navigationIntent?: HubNavigationIntent | null;
 };
 
 const LibraryViewInner = memo(function LibraryViewInner({
@@ -260,6 +270,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   view,
   act,
   active = true,
+  navigationIntent = null,
   lang,
 }: LibraryViewProps & { lang: ReturnType<typeof interfaceLanguage> }) {
 
@@ -337,23 +348,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   const readerJumpSeqRef = useRef(0);
   const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(() => {
-    try {
-      const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
-      if (rawJump) {
-        const parsedJump = parseReaderJumpTarget(JSON.parse(rawJump), 1);
-        if (isAssetNodeJump(parsedJump)) {
-          // Leave in sessionStorage so flushReaderJump routes through openAssetNodeTarget after mount.
-          return null;
-        }
-        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
-        if (parsedJump) {
-          readerJumpSeqRef.current = 1;
-          return parsedJump;
-        }
-      }
-    } catch {
-      /* ignore malformed storage */
-    }
     if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
       return {
         workspace: view.readerWorkspace,
@@ -376,7 +370,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const [studySets, setStudySets] = useState<StudySetSummary[]>(() => peekLibraryCatalogCache()?.studySets ?? []);
   const [cloudHosts, setCloudHosts] = useState<CloudHost[]>(() => peekLibraryCatalogCache()?.cloudHosts ?? []);
   const hostsRequestedRef = useRef<boolean>(false);
-  const [savedClips, setSavedClips] = useState<Array<{ id: string; conversation: string; title: string; snippet: string; author?: string; time?: number; url?: string; channelId?: string }>>([]);
+  const [savedClips, setSavedClips] = useState<SavedClipItem[]>([]);
   const [savedClipsLoading, setSavedClipsLoading] = useState(false);
   const [chatGroups, setChatGroups] = useState<ChatGroupView[]>(() => peekLibraryCatalogCache()?.chatGroups ?? []);
   const [channels, setChannels] = useState<ChannelView[]>(() => peekLibraryCatalogCache()?.channels ?? []);
@@ -768,13 +762,23 @@ const LibraryViewInner = memo(function LibraryViewInner({
     try {
       const res = await api.call<any>('messenger.search', { filter: 'saved', limit: 120 });
       const rawItems: any[] = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : Array.isArray(res?.results) ? res.results : [];
-      const mapped = rawItems
+      const mapped: SavedClipItem[] = rawItems
         .filter((item) => item && typeof item === 'object')
         .map((item, idx) => {
           const conversation = String(item.conversation ?? (item.channelId ? `channel:${item.channelId}` : item.chatId ? `group:${item.chatId}` : item.employeeId ? `employee:${item.employeeId}` : 'inbox'));
           const title = String(item.title || item.conversationTitle || item.channelName || item.sender || lt('Saved Clip', '收藏情报'));
           const snippet = String(item.text || item.snippet || item.body || item.preview || '').trim();
           const channelId = typeof item.channelId === 'string' ? item.channelId : conversation.startsWith('channel:') ? conversation.slice(8) : undefined;
+          const rawTags: string[] = Array.isArray(item.tags)
+            ? item.tags.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0)
+            : [];
+          const hashtagMatches = snippet.match(/#([\p{L}\p{N}_-]{2,28})/gu) ?? [];
+          const mergedTags = Array.from(
+            new Set([
+              ...rawTags,
+              ...hashtagMatches.map((h) => h.slice(1)),
+            ]),
+          ).slice(0, 8);
           return {
             id: String(item.id ?? item.messageId ?? `clip-${idx}`),
             conversation,
@@ -784,6 +788,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
             time: typeof item.time === 'number' ? item.time : typeof item.createdAt === 'number' ? item.createdAt : undefined,
             url: typeof item.url === 'string' ? item.url : undefined,
             channelId,
+            channelName: typeof item.channelName === 'string' ? item.channelName : typeof item.sourceName === 'string' ? item.sourceName : undefined,
+            channelAvatar: item.channelAvatar && typeof item.channelAvatar === 'object' ? item.channelAvatar : undefined,
+            platform: typeof item.plugin === 'string' ? item.plugin : typeof item.platform === 'string' ? item.platform : undefined,
+            tags: mergedTags.length > 0 ? mergedTags : undefined,
+            read: typeof item.read === 'boolean' ? item.read : undefined,
           };
         });
       setSavedClips(mapped);
@@ -1144,6 +1153,102 @@ const LibraryViewInner = memo(function LibraryViewInner({
     ]);
   }, [active, currentCrumb.label, currentFolderId, inspectTarget, navigateToFolder, studioTarget]);
 
+  const applyReaderJump = useCallback((rawTarget: unknown) => {
+    const nextJump = parseReaderJumpTarget(rawTarget, (readerJumpSeqRef.current += 1));
+    if (!nextJump) return;
+    if (isAssetNodeJump(nextJump) && nextJump.path) {
+      const pipeIdx = nextJump.path.indexOf('|');
+      const assetRoot = nextJump.path.slice(0, pipeIdx);
+      const relDecoded = safeDecodeAssetRelPath(nextJump.path.slice(pipeIdx + 1));
+      const fileName = relDecoded.split('/').pop() || relDecoded;
+      setStudioTarget(null);
+      setInspectTarget(null);
+      void openAssetNodeTarget(
+        {
+          id: nextJump.path,
+          name: fileName,
+          directory: false,
+          locked: false,
+          location: {
+            asset: assetRoot,
+            path: relDecoded,
+          },
+        },
+        openDepsRef.current,
+      );
+      return;
+    }
+    setInspectTarget(null);
+    setStudioTarget((prev) => {
+      if (
+        prev &&
+        ((nextJump.studySetId && prev.studySetId === nextJump.studySetId) ||
+          (nextJump.documentId && prev.documentId === nextJump.documentId) ||
+          (nextJump.path && prev.path === nextJump.path) ||
+          (!nextJump.studySetId && !nextJump.documentId && !nextJump.path))
+      ) {
+        return {
+          ...prev,
+          ...nextJump,
+        };
+      }
+      return nextJump;
+    });
+  }, []);
+
+  const lastHandledIntentIdRef = useRef<number>(0);
+  const applyNavigationIntent = useCallback(
+    (intent: HubNavigationIntent | null | undefined) => {
+      if (!intent || intent.domain !== 'library') return;
+      if (intent.intentId && intent.intentId <= lastHandledIntentIdRef.current) return;
+      lastHandledIntentIdRef.current = intent.intentId;
+      const ref = intent.entityRef;
+      if (ref.kind === 'reader') {
+        applyReaderJump({
+          ...(ref.documentId ? { documentId: ref.documentId } : {}),
+          ...(ref.studySetId ? { studySetId: ref.studySetId } : {}),
+          ...(ref.cardId ? { cardId: ref.cardId } : {}),
+          ...(ref.assetPath ? { path: ref.assetPath } : {}),
+          ...(ref.page ? { page: ref.page } : {}),
+          ...(ref.quote || intent.highlightQuote ? { quote: ref.quote ?? intent.highlightQuote } : {}),
+          ...(ref.openCoRead ? { openCoRead: true } : {}),
+        });
+        return;
+      }
+      if (ref.kind === 'library') {
+        setStudioTarget(null);
+        setInspectTarget(null);
+        if (ref.query !== undefined) {
+          setSearchQuery(ref.query);
+        }
+        const folderId =
+          ref.folderId ||
+          (ref.section === 'saved-clips'
+            ? 'saved-clips'
+            : ref.section === 'reader'
+              ? 'study-sets'
+              : ref.section === 'hosts'
+                ? 'hosts'
+                : ref.section === 'overview'
+                  ? 'root'
+                  : undefined);
+        if (folderId) {
+          if (folderId.startsWith('channel:') || folderId.startsWith('group:')) {
+            setMessagesSectionSignal((n) => n + 1);
+          }
+          navigateToFolder(folderId, ref.title || folderId);
+        }
+      }
+    },
+    [applyReaderJump, navigateToFolder],
+  );
+
+  useEffect(() => {
+    if (active && navigationIntent) {
+      applyNavigationIntent(navigationIntent);
+    }
+  }, [active, navigationIntent, applyNavigationIntent]);
+
   const prevActiveRef = useRef(active);
   useEffect(() => {
     const becameActive = active && !prevActiveRef.current;
@@ -1152,6 +1257,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
     const pendingHit = consumePendingLibrarySearchHit();
     if (pendingHit) {
       void openSearchHitTarget(pendingHit, openDepsRef.current);
+      return;
+    }
+    const pendingIntent = consumePendingLibraryNavigationIntent();
+    if (pendingIntent) {
+      applyNavigationIntent(pendingIntent);
       return;
     }
     const pendingFolder = consumePendingTargetFolder();
@@ -1163,51 +1273,22 @@ const LibraryViewInner = memo(function LibraryViewInner({
       }
       navigateToFolder(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
     } else if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
-      let pendingJump: StudioTarget | null = null;
-      let deferAssetJump = false;
-      try {
-        const rawJump = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
-        if (rawJump) {
-          const candidate = parseReaderJumpTarget(
-            JSON.parse(rawJump),
-            readerJumpSeqRef.current + 1,
-          );
-          if (isAssetNodeJump(candidate)) {
-            deferAssetJump = true;
-          } else {
-            sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
-            if (candidate) {
-              readerJumpSeqRef.current += 1;
-              pendingJump = candidate;
-            }
-          }
+      setStudioTarget((prev) => {
+        if (
+          prev &&
+          !view.readerWorkspace &&
+          (!view.readerDocumentId || prev.documentId === view.readerDocumentId) &&
+          (prev.studySetId || prev.documentId || prev.cardId)
+        ) {
+          return prev;
         }
-      } catch {
-        /* ignore malformed storage */
-      }
-      if (deferAssetJump) {
-        // Handled by flushReaderJump -> openAssetNodeTarget so non-reader & host: files open properly.
-      } else if (pendingJump) {
-        setStudioTarget(pendingJump);
-        setInspectTarget(null);
-      } else {
-        setStudioTarget((prev) => {
-          if (
-            prev &&
-            !view.readerWorkspace &&
-            (!view.readerDocumentId || prev.documentId === view.readerDocumentId) &&
-            (prev.studySetId || prev.documentId || prev.cardId)
-          ) {
-            return prev;
-          }
-          return {
-            workspace: view.readerWorkspace,
-            documentId: view.readerDocumentId,
-            ...(view.readerWorkspace ? { singlePane: true } : {}),
-          };
-        });
-        setInspectTarget(null);
-      }
+        return {
+          workspace: view.readerWorkspace,
+          documentId: view.readerDocumentId,
+          ...(view.readerWorkspace ? { singlePane: true } : {}),
+        };
+      });
+      setInspectTarget(null);
     } else if (view.libraryHostId) {
       setStudioTarget(null);
       setInspectTarget(null);
@@ -1222,89 +1303,23 @@ const LibraryViewInner = memo(function LibraryViewInner({
     if (view.libraryQuery !== undefined) {
       setSearchQuery(view.libraryQuery);
     }
-  }, [active, navigateToFolder, view.readerDocumentId, view.readerWorkspace, view.librarySection, view.libraryHostId, view.libraryQuery]);
+  }, [active, applyNavigationIntent, navigateToFolder, view.readerDocumentId, view.readerWorkspace, view.librarySection, view.libraryHostId, view.libraryQuery]);
 
   useEffect(() => {
     const onOpenFolder = (event: Event) => {
       const detail = (event as CustomEvent<LibraryFolderJumpDetail>).detail;
       if (!detail?.folderId) return;
-      try {
-        sessionStorage.removeItem(LIBRARY_TARGET_FOLDER_KEY);
-        sessionStorage.removeItem(LIBRARY_TARGET_LABEL_KEY);
-      } catch {}
       if (detail.folderId.startsWith('channel:') || detail.folderId.startsWith('group:')) {
         setMessagesSectionSignal((n) => n + 1);
       }
       navigateToFolder(detail.folderId, detail.label || detail.folderId);
     };
-    window.addEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
-    const flushReaderJump = (detail?: {
-      documentId?: string;
-      studySetId?: string;
-      cardId?: string;
-      path?: string;
-      assetPath?: string;
-      page?: number;
-      quote?: string;
-      openCoRead?: boolean;
-    }) => {
-      let rawTarget: unknown = detail;
-      if (!rawTarget) {
-        try {
-          const raw = sessionStorage.getItem(READER_TARGET_JUMP_KEY);
-          if (raw) {
-            sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
-            rawTarget = JSON.parse(raw);
-          }
-        } catch {}
-      }
-      const nextJump = parseReaderJumpTarget(rawTarget, (readerJumpSeqRef.current += 1));
-      if (nextJump) {
-        if (isAssetNodeJump(nextJump) && nextJump.path) {
-          const pipeIdx = nextJump.path.indexOf('|');
-          const assetRoot = nextJump.path.slice(0, pipeIdx);
-          const relDecoded = safeDecodeAssetRelPath(nextJump.path.slice(pipeIdx + 1));
-          const fileName = relDecoded.split('/').pop() || relDecoded;
-          setStudioTarget(null);
-          setInspectTarget(null);
-          void openAssetNodeTarget(
-            {
-              id: nextJump.path,
-              name: fileName,
-              directory: false,
-              locked: false,
-              location: {
-                asset: assetRoot,
-                path: relDecoded,
-              },
-            },
-            openDepsRef.current,
-          );
-          return;
-        }
-        setInspectTarget(null);
-        setStudioTarget((prev) => {
-          if (
-            prev &&
-            ((nextJump.studySetId && prev.studySetId === nextJump.studySetId) ||
-              (nextJump.documentId && prev.documentId === nextJump.documentId) ||
-              (nextJump.path && prev.path === nextJump.path) ||
-              (!nextJump.studySetId && !nextJump.documentId && !nextJump.path))
-          ) {
-            return {
-              ...prev,
-              ...nextJump,
-            };
-          }
-          return nextJump;
-        });
-      }
+    const onHubNavigationIntent = (event: Event) => {
+      const intent = (event as CustomEvent<HubNavigationIntent | undefined>).detail;
+      if (intent) applyNavigationIntent(intent);
     };
     const onReaderJump = (event: Event) => {
-      try {
-        sessionStorage.removeItem(READER_TARGET_JUMP_KEY);
-      } catch {}
-      flushReaderJump((event as CustomEvent).detail);
+      applyReaderJump((event as CustomEvent).detail);
     };
     const onOpenHit = (event: Event) => {
       if (!activeRef.current) return;
@@ -1313,15 +1328,17 @@ const LibraryViewInner = memo(function LibraryViewInner({
       consumePendingLibrarySearchHit();
       void openSearchHitTarget(hit, openDepsRef.current);
     };
+    window.addEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
+    window.addEventListener(HUB_NAVIGATION_INTENT_EVENT, onHubNavigationIntent);
     window.addEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
-    flushReaderJump();
     window.addEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
     return () => {
       window.removeEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
+      window.removeEventListener(HUB_NAVIGATION_INTENT_EVENT, onHubNavigationIntent);
       window.removeEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
       window.removeEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
     };
-  }, [navigateToFolder]);
+  }, [applyNavigationIntent, applyReaderJump, navigateToFolder]);
 
   const drillIntoSubfolder = useCallback(
     (folderId: string, label: string) => navigateToFolder(folderId, label, currentTrail),
@@ -1964,6 +1981,20 @@ const LibraryViewInner = memo(function LibraryViewInner({
     return segments.map((segment) => ({ ...segment, pct: (segment.pct / sum) * 100 }));
   }, [overview]);
 
+  const channelsById = useMemo(
+    () => new Map(channels.map((channel) => [channel.id, channel])),
+    [channels],
+  );
+  const readerPaperTone: ReaderPaperTone = store.preferences?.readerPaperTone ?? 'pure';
+  const handleChangeReaderPaperTone = useCallback(
+    (tone: ReaderPaperTone) => {
+      void api.call('settings.set', { readerPaperTone: tone }).catch((err) => {
+        showToast(err instanceof Error ? err.message : String(err));
+      });
+    },
+    [showToast],
+  );
+
   const onBackToConversation = useCallback(() => void act('view.close'), [act]);
   const onOpenAccess = useCallback((target: 'reader' | 'host') => setAccessDialog({ target }), []);
   const onOpenCreateStudySet = useCallback(() => setStudySetCreateOpen(true), []);
@@ -2495,6 +2526,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
               onBackToConversation={view.returnTo ? onBackToConversation : undefined}
               employees={store.sessions}
               onOpenBotChat={onOpenBotChat}
+              readerPaperTone={readerPaperTone}
+              onChangeReaderPaperTone={handleChangeReaderPaperTone}
               onDataChanged={() => {
                 invalidateLibraryAssetRoot('reader:library');
                 invalidateLibraryFolderCache(currentFolderId);
@@ -2607,6 +2640,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
                 activeHostInFolder={activeHostInFolder}
                 cloudHosts={cloudHosts}
                 employeesById={employeesById}
+                channelsById={channelsById}
                 shelfScrollRef={shelfScrollRef}
                 listScrollRef={listScrollRef}
                 shelfGridRef={shelfGridRef}
@@ -2728,6 +2762,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
     prev.store.preferences?.language === next.store.preferences?.language &&
     prev.store.preferences?.theme === next.store.preferences?.theme &&
     prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
+    prev.store.preferences?.readerPaperTone === next.store.preferences?.readerPaperTone &&
+    prev.navigationIntent?.intentId === next.navigationIntent?.intentId &&
     prev.store.preferences?.viewAppearance?.library?.theme ===
       next.store.preferences?.viewAppearance?.library?.theme &&
     prev.store.preferences?.viewAppearance?.library?.themeColor ===

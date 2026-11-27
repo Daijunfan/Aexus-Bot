@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -32,14 +32,13 @@ import {
   Strikethrough,
   Trash2,
   Underline,
-  Undo2,
   Zap,
 } from 'lucide-react'
 import type { LibraryAgentAction, LibraryAgentWriteBackTarget } from '../../../shared/library-agent'
 import { api } from '../api'
 import { pushEntityToMission } from '../chat/saveToMission'
 import { motionAllowed } from '../chat/surfaceMotion'
-import { getRootZoomScale, sliceUtf16Safe } from './mindmapLayout'
+import { sliceUtf16Safe } from './mindmapLayout'
 import { Icon } from '../components/Icon'
 import { interfaceLanguage, useI18n } from '../i18n'
 import { InlineAskAgentPanel, type BotEmployee } from './LibraryBotBridge'
@@ -55,15 +54,39 @@ import {
   localizedColorLabel,
   observeLibrarySurfaceDeactivation,
   resolveStudyColorHex,
-  withHexAlpha,
 } from './studyHelpers'
-import { PdfThumbCache, canvasToThumbUrl, DEFAULT_MAX_THUMB_ENTRIES } from './pdfThumbCache'
+import { PdfThumbCache, DEFAULT_MAX_THUMB_ENTRIES } from './pdfThumbCache'
 import {
   applyPdfTextLayerSearchHighlights,
   applyPdfTextLayerTraceHighlight,
   clearPdfTextLayerTraceHighlights,
 } from './pdfTextSearch'
 import type { CoReadingAnchor } from './CoReadingCompanionPane'
+import {
+  INK_COLORS,
+  clearLegacyDocInk,
+  normalizeCoreInk,
+  persistInkStrokeAdd,
+  persistInkStrokeRemove,
+  readLegacyDocInk,
+  type InkStroke,
+} from './reader/inkHelpers'
+import { PdfThumbnailGrid } from './reader/PdfThumbnailGrid'
+import {
+  PDF_PAD_VERTICAL,
+  PDF_PAGE_GAP,
+  PdfCanvasViewport,
+  computePdfLayoutMetrics,
+} from './reader/PdfCanvasViewport'
+import {
+  FlowDocumentReader,
+  shouldConsumePendingFlowJump,
+  type FlowSelectionResult,
+} from './reader/FlowDocumentReader'
+
+const InkAnnotationLayer = lazy(() => import('./reader/InkAnnotationLayer'))
+
+export { shouldConsumePendingFlowJump }
 
 export type ExcerptDraft = {
   text: string
@@ -97,11 +120,18 @@ export type HighlightOverlayItem = {
   rects?: Array<{ page: number; x: number; y: number; width: number; height: number }>
 }
 
+export type ReaderPaperTone = 'pure' | 'sepia' | 'night'
 type ReaderPaperTheme = 'original' | 'sepia' | 'green' | 'night'
 type ReaderPageLayout = 'single' | 'double'
 type ReaderFitMode = 'width' | 'page'
 type DocDrawerTab = 'toc' | 'thumbs' | 'bookmarks' | 'notes'
 type ReaderBookmark = { id?: string; page: number; label: string; createdAt: number }
+
+function mapPaperThemeToTone(theme: ReaderPaperTheme): ReaderPaperTone {
+  if (theme === 'night') return 'night'
+  if (theme === 'sepia' || theme === 'green') return 'sepia'
+  return 'pure'
+}
 
 type ReaderDisplayPrefs = {
   paperTheme: ReaderPaperTheme
@@ -114,94 +144,6 @@ type ReaderDisplayPrefs = {
 
 const READER_DISPLAY_PREFS_KEY = 'aexus.reader.display.v1'
 const READER_BOOKMARKS_KEY = 'aexus.reader.bookmarks.v1'
-const READER_INK_KEY = 'aexus.reader.ink.v1'
-
-type InkStroke = {
-  id: string
-  color: string
-  width: number
-  points: Array<[number, number]>
-}
-
-const INK_COLORS = [
-  { hex: '#ef4444', en: 'Crimson', zh: '朱红' },
-  { hex: '#2563eb', en: 'Cobalt', zh: '钴蓝' },
-  { hex: '#16a34a', en: 'Emerald', zh: '翠绿' },
-  { hex: '#f59e0b', en: 'Amber', zh: '琥珀' },
-] as const
-
-function readLegacyDocInk(docId: string): Record<number, InkStroke[]> {
-  if (!docId) return {}
-  try {
-    const raw = localStorage.getItem(READER_INK_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Record<string, Record<string, InkStroke[]>>
-    const entry = parsed?.[docId]
-    if (!entry || typeof entry !== 'object') return {}
-    const result: Record<number, InkStroke[]> = {}
-    for (const [k, v] of Object.entries(entry)) {
-      const p = Number(k)
-      if (Number.isInteger(p) && p >= 1 && Array.isArray(v) && v.length > 0) {
-        result[p] = v.filter((s) => s && Array.isArray(s.points) && s.points.length >= 2)
-      }
-    }
-    return result
-  } catch {
-    return {}
-  }
-}
-
-function clearLegacyDocInk(docId: string): void {
-  if (!docId) return
-  try {
-    const raw = localStorage.getItem(READER_INK_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw) as Record<string, Record<string, InkStroke[]>>
-    if (!parsed || typeof parsed !== 'object' || !(docId in parsed)) return
-    delete parsed[docId]
-    if (Object.keys(parsed).length === 0) localStorage.removeItem(READER_INK_KEY)
-    else localStorage.setItem(READER_INK_KEY, JSON.stringify(parsed))
-  } catch {
-    /* ignore storage failures */
-  }
-}
-
-function normalizeCoreInk(raw: unknown): Record<number, InkStroke[]> {
-  const byPage = (raw as { strokesByPage?: Record<string, unknown[]> } | null)?.strokesByPage
-  if (!byPage || typeof byPage !== 'object') return {}
-  const result: Record<number, InkStroke[]> = {}
-  for (const [k, list] of Object.entries(byPage)) {
-    const pageNum = Number(k)
-    if (!Number.isInteger(pageNum) || pageNum < 1 || !Array.isArray(list) || !list.length) continue
-    const strokes: InkStroke[] = []
-    for (const item of list as Array<Record<string, unknown>>) {
-      if (!item || !Array.isArray(item.points) || item.points.length < 2) continue
-      strokes.push({
-        id: String(item.id || `ink_${strokes.length}`),
-        color: typeof item.color === 'string' && item.color ? item.color : INK_COLORS[0].hex,
-        width: typeof item.width === 'number' && Number.isFinite(item.width) ? item.width : 2.4,
-        points: item.points as Array<[number, number]>,
-      })
-    }
-    if (strokes.length) result[pageNum] = strokes
-  }
-  return result
-}
-
-function strokeToSvgPath(points: Array<[number, number]>): string {
-  if (points.length < 2) return ''
-  let d = `M ${(points[0][0] * 1000).toFixed(1)} ${(points[0][1] * 1000).toFixed(1)}`
-  for (let i = 1; i < points.length; i += 1) {
-    const prev = points[i - 1]
-    const cur = points[i]
-    const mx = ((prev[0] + cur[0]) * 500).toFixed(1)
-    const my = ((prev[1] + cur[1]) * 500).toFixed(1)
-    d += ` Q ${(prev[0] * 1000).toFixed(1)} ${(prev[1] * 1000).toFixed(1)}, ${mx} ${my}`
-  }
-  const last = points[points.length - 1]
-  d += ` L ${(last[0] * 1000).toFixed(1)} ${(last[1] * 1000).toFixed(1)}`
-  return d
-}
 
 function loadReaderDisplayPrefs(): ReaderDisplayPrefs {
   const defaults: ReaderDisplayPrefs = {
@@ -319,19 +261,6 @@ type TocNode = {
 type TocResult = { toc?: TocNode[] }
 type SearchMatch = { locator?: { page?: number; section?: number }; excerpt?: string }
 type SearchResult = { matches?: SearchMatch[] }
-export function shouldConsumePendingFlowJump(
-  pending: { cardId: string; section: number | null } | null,
-  rendered: { docId: string; section: number } | null,
-  activeDocId: string | undefined,
-  currentSection: number,
-  flowLoading: boolean,
-): boolean {
-  if (!pending || !rendered || !activeDocId || flowLoading) return false
-  if (rendered.docId !== activeDocId || rendered.section !== currentSection) return false
-  if (pending.section !== null && pending.section !== currentSection) return false
-  return true
-}
-
 type ContentResult = { html?: string; text?: string }
 
 type PendingSelection = {
@@ -361,8 +290,6 @@ const MIN_FLOW_SCALE = 0.75
 const MAX_FLOW_SCALE = 2.0
 
 const RANGE_CHUNK_BYTES = 262144 // 256 KiB
-const PDF_PAGE_GAP = 14
-const PDF_PAD_VERTICAL = 18
 const WINDOW_OVERSCAN = 3
 const MAX_CACHED_CANVASES = 14
 const MAX_CONCURRENT_RENDERS = 2
@@ -566,413 +493,6 @@ function selectionAnchor(range: Range): PendingSelection['anchor'] {
   return { centerX, top, bottom }
 }
 
-const THUMB_GRID_COLS = 2
-const THUMB_GRID_GAP = 10
-const THUMB_GRID_PAD = 10
-const THUMB_WINDOW_OVERSCAN_PAGES = 8
-const EMPTY_HIGHLIGHT_COLORS: string[] = []
-
-const PdfThumbTile = memo(function PdfThumbTile({
-  pageNumber,
-  thumbEpoch,
-  thumbCache,
-  active,
-  bookmarked,
-  highlightColors,
-  onRegisterTile,
-  onSelect,
-}: {
-  pageNumber: number
-  thumbEpoch: number
-  thumbCache: PdfThumbCache
-  active: boolean
-  bookmarked: boolean
-  highlightColors: string[]
-  onRegisterTile: (
-    pageNumber: number,
-    el: HTMLButtonElement | null,
-    onUrlReady: ((url: string) => void) | null,
-  ) => void
-  onSelect: (pageNumber: number) => void
-}) {
-  const [localUrl, setLocalUrl] = useState<string | undefined>(() => thumbCache.get(pageNumber))
-
-  useEffect(() => {
-    setLocalUrl(thumbCache.get(pageNumber))
-  }, [pageNumber, thumbEpoch, thumbCache])
-
-  const bindTileRef = useCallback(
-    (el: HTMLButtonElement | null) => {
-      onRegisterTile(pageNumber, el, el ? setLocalUrl : null)
-    },
-    [onRegisterTile, pageNumber],
-  )
-
-  return (
-    <button
-      ref={bindTileRef}
-      type="button"
-      data-pdf-thumb={pageNumber}
-      className={`nsp-thumb-tile${active ? ' is-active' : ''}`}
-      onClick={() => onSelect(pageNumber)}
-    >
-      <div className="nsp-thumb-preview">
-        {localUrl ? (
-          <img src={localUrl} alt={lt(`Page ${pageNumber}`, `第 ${pageNumber} 页`)} draggable={false} />
-        ) : (
-          <span className="nsp-thumb-placeholder">{pageNumber}</span>
-        )}
-        {bookmarked && (
-          <span className="nsp-thumb-bookmark" aria-label={lt('Bookmarked', '已加书签')}>
-            <Bookmark size={10} fill="currentColor" />
-          </span>
-        )}
-      </div>
-      <div className="nsp-thumb-foot">
-        <span className="nsp-thumb-num">{pageNumber}</span>
-        {highlightColors.length > 0 && (
-          <span className="nsp-thumb-dots" aria-hidden="true">
-            {highlightColors.slice(0, 4).map((hex, i) => (
-              <i key={`${hex}-${i}`} style={{ background: hex }} />
-            ))}
-          </span>
-        )}
-      </div>
-    </button>
-  )
-})
-
-const PdfThumbnailGrid = memo(function PdfThumbnailGrid({
-  pageCount,
-  pdf,
-  rotation,
-  thumbEpoch,
-  thumbCache,
-  currentPage,
-  bookmarkedPages,
-  pageHighlightColors,
-  isMainScrollingRef,
-  subscribeMainPdfScroll,
-  onSelectPage,
-}: {
-  pageCount: number
-  pdf: PDFDocumentProxy | null
-  rotation: number
-  thumbEpoch: number
-  thumbCache: PdfThumbCache
-  currentPage: number
-  bookmarkedPages: Set<number>
-  pageHighlightColors: Map<number, string[]>
-  isMainScrollingRef: { readonly current: boolean }
-  subscribeMainPdfScroll: (listener: (scrolling: boolean) => void) => () => void
-  onSelectPage: (pageNumber: number) => void
-}) {
-  const gridRef = useRef<HTMLDivElement | null>(null)
-  const scrollRafRef = useRef<number>(0)
-  const initialScrolledRef = useRef(false)
-  const [gridMetrics, setGridMetrics] = useState({ width: 260, height: 520, scrollTop: 0 })
-  const [measuredTileHeight, setMeasuredTileHeight] = useState<number>(0)
-
-  const currentPageRef = useRef(currentPage)
-  currentPageRef.current = currentPage
-
-  const colWidth = Math.max(
-    88,
-    (Math.max(200, gridMetrics.width) - THUMB_GRID_PAD * 2 - THUMB_GRID_GAP) / THUMB_GRID_COLS,
-  )
-  const estimatedTileHeight = Math.round((colWidth * 4) / 3 + 36)
-  const tileHeight = measuredTileHeight > 60 ? measuredTileHeight : estimatedTileHeight
-  const rowPitch = tileHeight + THUMB_GRID_GAP
-  const totalRows = Math.ceil(Math.max(0, pageCount) / THUMB_GRID_COLS)
-
-  useLayoutEffect(() => {
-    const grid = gridRef.current
-    if (!grid) return
-    const syncSize = () => {
-      const w = grid.clientWidth || 260
-      const h = grid.clientHeight || 520
-      const st = grid.scrollTop
-      setGridMetrics((prev) =>
-        Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1 && Math.abs(prev.scrollTop - st) < 1
-          ? prev
-          : { width: w, height: h, scrollTop: st },
-      )
-      const firstTile = grid.querySelector<HTMLElement>('.nsp-thumb-tile')
-      if (firstTile && firstTile.offsetHeight > 60) {
-        const th = Math.round(firstTile.offsetHeight)
-        setMeasuredTileHeight((prev) => (Math.abs(prev - th) >= 2 ? th : prev))
-      }
-    }
-    syncSize()
-    if (!initialScrolledRef.current && currentPageRef.current > 4 && pageCount > 12) {
-      initialScrolledRef.current = true
-      const targetRow = Math.floor((currentPageRef.current - 1) / THUMB_GRID_COLS)
-      const targetTop = Math.max(0, THUMB_GRID_PAD + targetRow * rowPitch - Math.max(120, grid.clientHeight * 0.25))
-      grid.scrollTop = targetTop
-      setGridMetrics((prev) => ({ ...prev, scrollTop: grid.scrollTop }))
-    }
-    if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(syncSize)
-      ro.observe(grid)
-      return () => ro.disconnect()
-    }
-    return undefined
-  }, [pageCount, rowPitch])
-
-  useEffect(
-    () => () => {
-      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current)
-    },
-    [],
-  )
-
-  const handleGridScroll = useCallback(() => {
-    if (scrollRafRef.current) return
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = 0
-      const grid = gridRef.current
-      if (!grid) return
-      const st = grid.scrollTop
-      setGridMetrics((prev) => (Math.abs(prev.scrollTop - st) < 2 ? prev : { ...prev, scrollTop: st }))
-    })
-  }, [])
-
-  // Window calculation: visible range ± 8 pages (snapped to 2-column rows)
-  const { startPage, endPage, topSpacerPx, bottomSpacerPx } = useMemo(() => {
-    if (pageCount <= 0) {
-      return { startPage: 1, endPage: 0, topSpacerPx: 0, bottomSpacerPx: 0 }
-    }
-    if (pageCount <= 24) {
-      return { startPage: 1, endPage: pageCount, topSpacerPx: 0, bottomSpacerPx: 0 }
-    }
-    const viewTop = Math.max(0, gridMetrics.scrollTop - THUMB_GRID_PAD)
-    const viewBottom = viewTop + Math.max(320, gridMetrics.height)
-    const firstVisRow = clamp(Math.floor(viewTop / rowPitch), 0, Math.max(0, totalRows - 1))
-    const lastVisRow = clamp(Math.floor(viewBottom / rowPitch), firstVisRow, Math.max(0, totalRows - 1))
-    const visStartPage = firstVisRow * THUMB_GRID_COLS + 1
-    const visEndPage = Math.min(pageCount, (lastVisRow + 1) * THUMB_GRID_COLS)
-
-    const startRow = clamp(
-      Math.floor((visStartPage - 1 - THUMB_WINDOW_OVERSCAN_PAGES) / THUMB_GRID_COLS),
-      0,
-      Math.max(0, totalRows - 1),
-    )
-    const endRow = clamp(
-      Math.floor((Math.min(pageCount, visEndPage + THUMB_WINDOW_OVERSCAN_PAGES) - 1) / THUMB_GRID_COLS),
-      startRow,
-      Math.max(0, totalRows - 1),
-    )
-    const sPage = startRow * THUMB_GRID_COLS + 1
-    const ePage = Math.min(pageCount, (endRow + 1) * THUMB_GRID_COLS)
-    const topPx = startRow > 0 ? Math.max(0, startRow * rowPitch - THUMB_GRID_GAP) : 0
-    const trailingRows = Math.max(0, totalRows - 1 - endRow)
-    const bottomPx = trailingRows > 0 ? Math.max(0, trailingRows * rowPitch - THUMB_GRID_GAP) : 0
-    return { startPage: sPage, endPage: ePage, topSpacerPx: topPx, bottomSpacerPx: bottomPx }
-  }, [gridMetrics.height, gridMetrics.scrollTop, pageCount, rowPitch, totalRows])
-
-  // Single shared IntersectionObserver + single-concurrency rasterizer paused during main PDF scroll
-  const tileElsRef = useRef<Map<number, HTMLButtonElement>>(new Map())
-  const tileSettersRef = useRef<Map<number, (url: string) => void>>(new Map())
-  const elToPageRef = useRef<WeakMap<Element, number>>(new WeakMap())
-  const sharedIoRef = useRef<IntersectionObserver | null>(null)
-  const intersectingPagesRef = useRef<Set<number>>(new Set())
-  const pumpRef = useRef<() => void>(() => {})
-
-  useEffect(() => {
-    const grid = gridRef.current
-    if (!grid || !pdf || pageCount <= 0) return
-    let disposed = false
-    let inFlightPage: number | null = null
-    let activeRenderTask: any = null
-    let nextTickRaf = 0
-    intersectingPagesRef.current.clear()
-
-    const pump = () => {
-      if (disposed || inFlightPage !== null || isMainScrollingRef.current || !pdf) return
-      // Pick closest intersecting uncached page to currentPage
-      let targetPage: number | null = null
-      let bestDist = Infinity
-      const anchor = currentPageRef.current
-      for (const pg of intersectingPagesRef.current) {
-        if (thumbCache.has(pg)) {
-          const hit = thumbCache.get(pg)
-          if (hit) tileSettersRef.current.get(pg)?.(hit)
-          intersectingPagesRef.current.delete(pg)
-          continue
-        }
-        const d = Math.abs(pg - anchor)
-        if (d < bestDist) {
-          bestDist = d
-          targetPage = pg
-        }
-      }
-      if (targetPage === null) return
-
-      const pageNum = targetPage
-      inFlightPage = pageNum
-      void (async () => {
-        let canvas: HTMLCanvasElement | null = null
-        try {
-          const p = await pdf.getPage(pageNum)
-          if (disposed) return
-          const base = p.getViewport({ scale: 1, rotation })
-          const scale = Math.min(0.32, Math.max(0.16, 136 / Math.max(1, base.width)))
-          const vp = p.getViewport({ scale, rotation })
-          canvas = document.createElement('canvas')
-          canvas.width = Math.max(1, Math.round(vp.width))
-          canvas.height = Math.max(1, Math.round(vp.height))
-          activeRenderTask = p.render({ canvas, viewport: vp })
-          await activeRenderTask.promise
-          activeRenderTask = null
-          if (disposed) {
-            releaseCanvas(canvas)
-            return
-          }
-          const { url, isObjectUrl } = await canvasToThumbUrl(canvas, 0.72)
-          releaseCanvas(canvas)
-          canvas = null
-          if (!disposed) {
-            thumbCache.set(pageNum, url, isObjectUrl)
-            intersectingPagesRef.current.delete(pageNum)
-            tileSettersRef.current.get(pageNum)?.(url)
-          } else if (isObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(url)
-          }
-        } catch {
-          releaseCanvas(canvas)
-          intersectingPagesRef.current.delete(pageNum)
-        } finally {
-          activeRenderTask = null
-          inFlightPage = null
-          if (!disposed && !isMainScrollingRef.current && intersectingPagesRef.current.size > 0) {
-            nextTickRaf = requestAnimationFrame(() => {
-              nextTickRaf = 0
-              pump()
-            })
-          }
-        }
-      })()
-    }
-
-    pumpRef.current = pump
-
-    let io: IntersectionObserver | null = null
-    if (typeof IntersectionObserver === 'function') {
-      io = new IntersectionObserver(
-        (entries) => {
-          if (disposed) return
-          let anyAdded = false
-          for (const entry of entries) {
-            const pg = elToPageRef.current.get(entry.target)
-            if (!pg) continue
-            if (entry.isIntersecting) {
-              if (!thumbCache.has(pg)) {
-                intersectingPagesRef.current.add(pg)
-                anyAdded = true
-              } else {
-                const cached = thumbCache.get(pg)
-                if (cached) tileSettersRef.current.get(pg)?.(cached)
-              }
-            } else {
-              intersectingPagesRef.current.delete(pg)
-            }
-          }
-          if (anyAdded) pump()
-        },
-        { root: grid, rootMargin: '140px 0px' },
-      )
-      sharedIoRef.current = io
-      for (const [pg, el] of tileElsRef.current.entries()) {
-        elToPageRef.current.set(el, pg)
-        io.observe(el)
-      }
-    } else {
-      for (const pg of tileElsRef.current.keys()) {
-        if (!thumbCache.has(pg)) intersectingPagesRef.current.add(pg)
-      }
-      pump()
-    }
-
-    const unsubScroll = subscribeMainPdfScroll((scrolling) => {
-      if (!scrolling && !disposed) {
-        pump()
-      }
-    })
-
-    return () => {
-      disposed = true
-      pumpRef.current = () => {}
-      unsubScroll()
-      if (nextTickRaf) cancelAnimationFrame(nextTickRaf)
-      try {
-        activeRenderTask?.cancel()
-      } catch {
-        /* ignore */
-      }
-      io?.disconnect()
-      if (sharedIoRef.current === io) sharedIoRef.current = null
-    }
-  }, [isMainScrollingRef, pageCount, pdf, rotation, subscribeMainPdfScroll, thumbCache, thumbEpoch])
-
-  const handleRegisterTile = useCallback(
-    (pageNum: number, el: HTMLButtonElement | null, onUrlReady: ((url: string) => void) | null) => {
-      const prevEl = tileElsRef.current.get(pageNum)
-      if (prevEl && prevEl !== el) {
-        sharedIoRef.current?.unobserve(prevEl)
-        tileElsRef.current.delete(pageNum)
-        intersectingPagesRef.current.delete(pageNum)
-      }
-      if (onUrlReady) {
-        tileSettersRef.current.set(pageNum, onUrlReady)
-      } else {
-        tileSettersRef.current.delete(pageNum)
-      }
-      if (el) {
-        tileElsRef.current.set(pageNum, el)
-        elToPageRef.current.set(el, pageNum)
-        if (sharedIoRef.current) {
-          sharedIoRef.current.observe(el)
-        } else if (!thumbCache.has(pageNum)) {
-          intersectingPagesRef.current.add(pageNum)
-          pumpRef.current()
-        }
-      }
-    },
-    [thumbCache],
-  )
-
-  const pageNumbers = useMemo(() => {
-    const out: number[] = []
-    for (let p = startPage; p <= endPage; p += 1) out.push(p)
-    return out
-  }, [startPage, endPage])
-
-  return (
-    <div
-      ref={gridRef}
-      className="nsp-thumb-grid"
-      data-pdf-thumb-grid="true"
-      onScroll={handleGridScroll}
-    >
-      {topSpacerPx > 0 && <div className="nsp-thumb-spacer" style={{ height: topSpacerPx }} aria-hidden="true" />}
-      {pageNumbers.map((pageNum) => (
-        <PdfThumbTile
-          key={pageNum}
-          pageNumber={pageNum}
-          thumbEpoch={thumbEpoch}
-          thumbCache={thumbCache}
-          active={pageNum === currentPage}
-          bookmarked={bookmarkedPages.has(pageNum)}
-          highlightColors={pageHighlightColors.get(pageNum) ?? EMPTY_HIGHLIGHT_COLORS}
-          onRegisterTile={handleRegisterTile}
-          onSelect={onSelectPage}
-        />
-      ))}
-      {bottomSpacerPx > 0 && <div className="nsp-thumb-spacer" style={{ height: bottomSpacerPx }} aria-hidden="true" />}
-    </div>
-  )
-})
-
 export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(props: {
   active?: boolean
   workspace?: string
@@ -989,6 +509,8 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     cardId?: string
     seq: number
   } | null
+  paperTone?: ReaderPaperTone
+  onPaperToneChange?: (tone: ReaderPaperTone) => void
   onSelectHighlight?: (cardId: string) => void
   onCreateExcerpt?: (draft: ExcerptDraft) => Promise<void> | void
   onAppendExcerpt?: (draft: ExcerptDraft, targetCardId: string) => Promise<void> | void
@@ -1024,6 +546,8 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     activeCardId,
     selectedCardForMerge,
     jumpTarget,
+    paperTone,
+    onPaperToneChange,
     onSelectHighlight,
     onCreateExcerpt,
     onAppendExcerpt,
@@ -1103,7 +627,6 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
   const pdfjsRef = useRef<PdfModule | null>(null)
   const epochRef = useRef(0)
   const scrollFrameRef = useRef(0)
-  const flowScrollFrameRef = useRef(0)
   const currentPageRef = useRef(1)
   const lastSavedPageRef = useRef<number>(1)
   const needsInitialScrollRef = useRef(false)
@@ -1382,7 +905,7 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
   const [penStrokes, setPenStrokes] = useState<Record<number, InkStroke[]>>({})
   const penStrokesRef = useRef<Record<number, InkStroke[]>>(penStrokes)
   penStrokesRef.current = penStrokes
-  const [activeStroke, setActiveStroke] = useState<{ page: number; stroke: InkStroke } | null>(null)
+  const [inkAbortNonce, setInkAbortNonce] = useState(0)
 
   const enqueueAnnotationOp = useCallback((op: () => Promise<void>) => {
     pendingLocalWritesRef.current += 1
@@ -1457,7 +980,7 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
 
   useEffect(() => {
     setPenStrokes({})
-    setActiveStroke(null)
+    setInkAbortNonce((n) => n + 1)
     setPenMode(false)
     const targetDocId = documentIdRef.current
     if (!targetDocId) return
@@ -1584,10 +1107,16 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
   const submittingExcerptRef = useRef(false)
   const [submittingExcerpt, setSubmittingExcerpt] = useState(false)
 
-  const updatePaperTheme = useCallback((next: ReaderPaperTheme) => {
-    setPaperTheme(next)
-    saveReaderDisplayPrefs({ paperTheme: next })
-  }, [])
+  const effectivePaperTone: ReaderPaperTone = paperTone ?? mapPaperThemeToTone(paperTheme)
+
+  const updatePaperTheme = useCallback(
+    (next: ReaderPaperTheme) => {
+      setPaperTheme(next)
+      saveReaderDisplayPrefs({ paperTheme: next })
+      onPaperToneChange?.(mapPaperThemeToTone(next))
+    },
+    [onPaperToneChange],
+  )
   const updatePageLayout = useCallback((next: ReaderPageLayout) => {
     setPageLayout(next)
     setUserZoom(null)
@@ -1694,61 +1223,18 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
   }, [highlightsByPage])
 
   // O(N) Float64Array layout table supporting Single Continuous, Two-Page Spread, and Page Rotation.
-  const layoutMetrics = useMemo(() => {
-    const count = Math.max(0, pageCount)
-    const offsets = new Float64Array(count + 1)
-    const widths = new Float64Array(count)
-    const heights = new Float64Array(count)
-    const colOffsets = new Float64Array(count)
-    const isRotated = rotation % 180 !== 0
-    let maxWidth = 0
-
-    for (let i = 0; i < count; i += 1) {
-      const raw = pageSizesRef.current.get(i + 1) ?? baseSize
-      const ew = isRotated ? raw.height : raw.width
-      const eh = isRotated ? raw.width : raw.height
-      widths[i] = Math.max(1, Math.round(ew * zoom))
-      heights[i] = Math.max(1, Math.round(eh * zoom))
-    }
-
-    if (pageLayout === 'double' && count > 1) {
-      const pairGap = 14
-      let y = PDF_PAD_VERTICAL
-      for (let i = 0; i < count; i += 2) {
-        const w1 = widths[i]
-        const h1 = heights[i]
-        const hasRight = i + 1 < count
-        if (hasRight) {
-          const w2 = widths[i + 1]
-          const h2 = heights[i + 1]
-          const rowW = w1 + pairGap + w2
-          const rowH = Math.max(h1, h2)
-          if (rowW > maxWidth) maxWidth = rowW
-          offsets[i] = y
-          offsets[i + 1] = y
-          colOffsets[i] = -rowW / 2
-          colOffsets[i + 1] = -rowW / 2 + w1 + pairGap
-          y += rowH + (i + 2 < count ? PDF_PAGE_GAP : 0)
-        } else {
-          if (w1 > maxWidth) maxWidth = w1
-          offsets[i] = y
-          colOffsets[i] = -w1 / 2
-          y += h1
-        }
-      }
-      offsets[count] = y
-      const totalHeight = count > 0 ? y + PDF_PAD_VERTICAL : 0
-      return { offsets, widths, heights, colOffsets, maxWidth, totalHeight }
-    }
-
-    offsets[0] = PDF_PAD_VERTICAL
-    for (let i = 0; i < count; i += 1) {
-      if (widths[i] > maxWidth) maxWidth = widths[i]
-      offsets[i + 1] = offsets[i] + heights[i] + (i + 1 < count ? PDF_PAGE_GAP : 0)
-    }
-    const totalHeight = count > 0 ? offsets[count] + PDF_PAD_VERTICAL : 0
-    return { offsets, widths, heights, colOffsets, maxWidth, totalHeight }
-  }, [pageCount, baseSize.width, baseSize.height, zoom, pageSizesVersion, pageLayout, rotation])
+  const layoutMetrics = useMemo(
+    () =>
+      computePdfLayoutMetrics({
+        pageCount,
+        pageSizes: pageSizesRef.current,
+        baseSize,
+        zoom,
+        pageLayout,
+        rotation,
+      }),
+    [pageCount, baseSize.width, baseSize.height, zoom, pageSizesVersion, pageLayout, rotation],
+  )
 
   const layoutMetricsRef = useRef(layoutMetrics)
   layoutMetricsRef.current = layoutMetrics
@@ -2916,10 +2402,8 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     scroller.scrollTop = drag.scrollTop - (event.clientY - drag.startY)
   }, [])
 
-  const cleanupInkStrokeRef = useRef<(() => void) | null>(null)
-
   const abortDocumentPointerInteractions = useCallback(() => {
-    cleanupInkStrokeRef.current?.()
+    setInkAbortNonce((n) => n + 1)
     if (panDragRef.current) {
       const pid = panDragRef.current.pointerId
       panDragRef.current = null
@@ -2981,10 +2465,6 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     }
   }, [isPanMode])
 
-  useEffect(() => {
-    if (!penMode) cleanupInkStrokeRef.current?.()
-  }, [penMode])
-
   const handleScrollerPanEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = panDragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
@@ -2999,92 +2479,31 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     }
   }, [])
 
-  const handleInkPointerDown = useCallback(
-    (pageNumber: number, event: ReactPointerEvent<SVGSVGElement>) => {
-      if (!penMode || event.button !== 0) return
-      const box = event.currentTarget.getBoundingClientRect()
-      if (!box.width || !box.height) return
-      event.preventDefault()
-      event.stopPropagation()
-      const startX = clamp((event.clientX - box.left) / box.width, 0, 1)
-      const startY = clamp((event.clientY - box.top) / box.height, 0, 1)
-      let currentStroke: InkStroke = {
-        id: `ink_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        color: penColor,
-        width: 2.6,
-        points: [[startX, startY]],
-      }
-      setPendingSelection(null)
-      setActiveStroke({ page: pageNumber, stroke: currentStroke })
+  const handleInkDrawingStart = useCallback(() => {
+    setPendingSelection(null)
+  }, [])
 
-      const onMove = (ev: PointerEvent) => {
-        const curX = clamp((ev.clientX - box.left) / box.width, 0, 1)
-        const curY = clamp((ev.clientY - box.top) / box.height, 0, 1)
-        const prev = currentStroke.points[currentStroke.points.length - 1]
-        if (!prev || Math.hypot(curX - prev[0], curY - prev[1]) >= 0.003) {
-          currentStroke = { ...currentStroke, points: [...currentStroke.points, [curX, curY]] }
-          setActiveStroke({ page: pageNumber, stroke: currentStroke })
-        }
-      }
-
-      const finish = (ev: PointerEvent | null) => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        window.removeEventListener('blur', onCancel)
-        document.removeEventListener('visibilitychange', onVis)
-        cleanupInkStrokeRef.current = null
-        setActiveStroke(null)
-        if (!ev) return
-        const endX = clamp((ev.clientX - box.left) / box.width, 0, 1)
-        const endY = clamp((ev.clientY - box.top) / box.height, 0, 1)
-        const finalPoints: Array<[number, number]> = [...currentStroke.points, [endX, endY]]
-        if (finalPoints.length >= 2) {
-          const finalized: InkStroke = { ...currentStroke, points: finalPoints }
-          const targetDocId = documentIdRef.current
-          setPenStrokes((prev) => {
-            const list = prev[pageNumber] ? [...prev[pageNumber], finalized] : [finalized]
-            return { ...prev, [pageNumber]: list }
-          })
-          if (targetDocId) {
-            enqueueAnnotationOp(async () => {
-              try {
-                const res = await callDocMutation(targetDocId, 'document.ink.add', {
-                  page: pageNumber,
-                  strokeId: finalized.id,
-                  color: finalized.color,
-                  width: finalized.width,
-                  points: finalized.points,
-                })
-                if (documentIdRef.current === targetDocId) {
-                  setPenStrokes(normalizeCoreInk(res))
-                }
-              } catch {
-                const fresh = await api
-                  .call('reader.call', { workspace, method: 'document.ink.list', params: { id: targetDocId } })
-                  .catch(() => null)
-                if (fresh && documentIdRef.current === targetDocId) {
-                  setPenStrokes(normalizeCoreInk(fresh))
-                }
-              }
-            })
-          }
-        }
-      }
-      const onUp = (ev: PointerEvent) => finish(ev)
-      const onCancel = () => finish(null)
-      const onVis = () => {
-        if (document.hidden) finish(null)
-      }
-      cleanupInkStrokeRef.current?.()
-      cleanupInkStrokeRef.current = onCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
-      window.addEventListener('blur', onCancel)
-      document.addEventListener('visibilitychange', onVis)
+  const handleInkStrokeCommit = useCallback(
+    (pageNumber: number, finalized: InkStroke) => {
+      const targetDocId = documentIdRef.current
+      setPenStrokes((prev) => {
+        const list = prev[pageNumber] ? [...prev[pageNumber], finalized] : [finalized]
+        return { ...prev, [pageNumber]: list }
+      })
+      persistInkStrokeAdd(
+        {
+          targetDocId,
+          workspace,
+          getCurrentDocId: () => documentIdRef.current,
+          callDocMutation,
+          enqueueAnnotationOp,
+          setPenStrokes,
+        },
+        pageNumber,
+        finalized,
+      )
     },
-    [documentId, workspace, penColor, penMode, callDocMutation, enqueueAnnotationOp],
+    [workspace, callDocMutation, enqueueAnnotationOp],
   )
 
   const handlePageAreaPointerDown = useCallback(
@@ -3228,25 +2647,19 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
       return next
     })
     if (targetDocId && targetStroke?.id) {
-      enqueueAnnotationOp(async () => {
-        try {
-          const res = await callDocMutation(targetDocId, 'document.ink.remove', {
-            strokeId: targetStroke.id,
-          })
-          if (documentIdRef.current === targetDocId) {
-            setPenStrokes(normalizeCoreInk(res))
-          }
-        } catch {
-          const fresh = await api
-            .call('reader.call', { workspace, method: 'document.ink.list', params: { id: targetDocId } })
-            .catch(() => null)
-          if (fresh && documentIdRef.current === targetDocId) {
-            setPenStrokes(normalizeCoreInk(fresh))
-          }
-        }
-      })
+      persistInkStrokeRemove(
+        {
+          targetDocId,
+          workspace,
+          getCurrentDocId: () => documentIdRef.current,
+          callDocMutation,
+          enqueueAnnotationOp,
+          setPenStrokes,
+        },
+        { strokeId: targetStroke.id },
+      )
     }
-  }, [currentPage, documentId, workspace, callDocMutation, enqueueAnnotationOp])
+  }, [currentPage, workspace, callDocMutation, enqueueAnnotationOp])
 
   const clearPageInk = useCallback(() => {
     if (!penStrokesRef.current[currentPage]?.length) return
@@ -3259,29 +2672,22 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
       return next
     })
     if (targetDocId) {
-      enqueueAnnotationOp(async () => {
-        try {
-          const res = await callDocMutation(targetDocId, 'document.ink.remove', {
-            page: pageToClear,
-          })
-          if (documentIdRef.current === targetDocId) {
-            setPenStrokes(normalizeCoreInk(res))
-          }
-        } catch {
-          const fresh = await api
-            .call('reader.call', { workspace, method: 'document.ink.list', params: { id: targetDocId } })
-            .catch(() => null)
-          if (fresh && documentIdRef.current === targetDocId) {
-            setPenStrokes(normalizeCoreInk(fresh))
-          }
-        }
-      })
+      persistInkStrokeRemove(
+        {
+          targetDocId,
+          workspace,
+          getCurrentDocId: () => documentIdRef.current,
+          callDocMutation,
+          enqueueAnnotationOp,
+          setPenStrokes,
+        },
+        { page: pageToClear },
+      )
     }
   }, [currentPage, workspace, callDocMutation, enqueueAnnotationOp])
 
   useEffect(() => () => {
     if (scrollFrameRef.current) cancelAnimationFrame(scrollFrameRef.current)
-    if (flowScrollFrameRef.current) cancelAnimationFrame(flowScrollFrameRef.current)
   }, [])
 
   const loadToc = useCallback(async () => {
@@ -3364,18 +2770,6 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     })
   }, [pageCount, noteOpen, onReadProgress])
 
-  const handleFlowScroll = useCallback(() => {
-    dismissFloatingSelection()
-    if (flowScrollFrameRef.current) return
-    flowScrollFrameRef.current = requestAnimationFrame(() => {
-      flowScrollFrameRef.current = 0
-      const scroller = flowScrollRef.current
-      if (!scroller) return
-      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-      onReadProgress?.(maxScroll > 48 ? clamp(scroller.scrollTop / maxScroll, 0, 1) : 0, maxScroll > 48)
-    })
-  }, [dismissFloatingSelection, onReadProgress])
-
   const clearSelection = useCallback(() => {
     window.getSelection()?.removeAllRanges()
     setPendingSelection(null)
@@ -3436,41 +2830,20 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     }
   }, [autoExcerpt, onCreateExcerpt])
 
-  const handleFlowMouseUp = useCallback(() => {
-    const content = flowContentRef.current
-    const selection = window.getSelection()
-    if (!content || !selection || selection.rangeCount === 0 || selection.isCollapsed) {
-      setPendingSelection(null)
-      return
-    }
-    const range = selection.getRangeAt(0)
-    if (!content.contains(range.commonAncestorContainer)) return
-    const text = selection.toString().replace(/\s+/g, ' ').trim()
-    if (!text) {
-      setPendingSelection(null)
-      return
-    }
-    try {
-      const prefix = document.createRange()
-      prefix.selectNodeContents(content)
-      prefix.setEnd(range.startContainer, range.startOffset)
-      const start = prefix.toString().length
-      const end = start + selection.toString().length
-      const nextSel: PendingSelection = {
-        text,
-        locator: { section: currentSection },
-        selection: { start, end },
-        anchor: selectionAnchor(range),
+  const handleFlowSelectionReady = useCallback(
+    (nextSel: FlowSelectionResult | null) => {
+      if (!nextSel) {
+        setPendingSelection(null)
+        return
       }
       if (autoExcerpt && onCreateExcerpt) {
         void submitSelectionDirectlyRef.current(nextSel)
       } else {
         setPendingSelection(nextSel)
       }
-    } catch {
-      setPendingSelection(null)
-    }
-  }, [currentSection, autoExcerpt, onCreateExcerpt])
+    },
+    [autoExcerpt, onCreateExcerpt],
+  )
 
   const submitSelectionDirectly = useCallback(
     async (
@@ -4454,578 +3827,110 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     return list
   }, [pageCount, windowRange])
 
-  const flowSectionHighlights = useMemo(
-    () =>
-      (highlights ?? []).filter(
-        (item) =>
-          item.visible !== false &&
-          (typeof item.section !== 'number' || item.section === currentSection),
-      ),
-    [highlights, currentSection],
+  const hasCachedPage = useCallback((pageNumber: number) => Boolean(pageCacheRef.current.get(pageNumber)), [])
+  const handleRetryPdfLoad = useCallback(() => setPdfReloadNonce((value) => value + 1), [])
+  const handleCloseCompare = useCallback(() => setCompareOpen(false), [])
+  const handleClosePenMode = useCallback(() => setPenMode(false), [])
+  const handleOpenHighlightPopover = useCallback(
+    (popover: {
+      cardId: string
+      color: string
+      style: AnnotationStyleKind
+      anchor: { centerX: number; top: number; bottom: number }
+    }) => {
+      setPendingSelection(null)
+      setActiveHlPopover(popover)
+    },
+    [],
   )
 
-  // Paint true inline colored highlight marks directly inside Markdown / TXT / EPUB flow text
-  // (instead of stacking ugly gray pill chips above the article!)
-  useEffect(() => {
-    if (
-      !isFlow ||
-      flowLoading ||
-      !documentId ||
-      !flowContent ||
-      flowContent.docId !== documentId ||
-      flowContent.section !== currentSection
-    ) {
-      return
-    }
-    const container = flowContentRef.current
-    if (!container) return
-
-    // Unwrap any previously painted inline marks cleanly before re-painting
-    const existingMarks = Array.from(container.querySelectorAll('mark.nsp-flow-mark'))
-    for (const mark of existingMarks) {
-      const parent = mark.parentNode
-      if (!parent) continue
-      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark)
-      parent.removeChild(mark)
-      parent.normalize()
-    }
-
-    for (const item of flowSectionHighlights) {
-      const needle = (item.text || '').trim()
-      if (needle.length < 2) continue
-      const hex = highlightColor(item.color)
-      const styleKind = item.style || 'highlight'
-
-      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
-      const textNodes: Text[] = []
-      let n: Node | null = walker.nextNode()
-      while (n) {
-        const parentEl = n.parentElement
-        if (parentEl && !parentEl.closest('mark.nsp-flow-mark, script, style') && (n.textContent || '').length > 0) {
-          textNodes.push(n as Text)
-        }
-        n = walker.nextNode()
-      }
-
-      // Build concatenated text map so highlights spanning inline tags (e.g. <em>, <strong>) match too!
-      let fullText = ''
-      const segments: Array<{ node: Text; start: number; end: number }> = []
-      for (const tn of textNodes) {
-        const str = tn.textContent || ''
-        const start = fullText.length
-        fullText += str
-        segments.push({ node: tn, start, end: start + str.length })
-      }
-
-      const matchStart = fullText.indexOf(needle)
-      if (matchStart < 0) continue
-      const matchEnd = matchStart + needle.length
-
-      for (const seg of segments) {
-        if (seg.end <= matchStart || seg.start >= matchEnd) continue
-        const localStart = Math.max(0, matchStart - seg.start)
-        const localEnd = Math.min(seg.node.length, matchEnd - seg.start)
-        if (localEnd <= localStart) continue
-        const range = document.createRange()
-        range.setStart(seg.node, localStart)
-        range.setEnd(seg.node, localEnd)
-        const mark = document.createElement('mark')
-        mark.className = `nsp-flow-mark nsp-flow-style-${styleKind}${item.cardId === activeCardId ? ' is-active' : ''}${item.cardId === flashCardId ? ' is-flash' : ''}`
-        mark.dataset.flowHlCard = item.cardId
-        mark.dataset.flowHlColor = item.color
-        mark.dataset.flowHlStyle = styleKind
-        mark.style.setProperty('--flow-hl', hex)
-        mark.style.setProperty('--flow-hl-bg', withHexAlpha(hex, styleKind === 'highlight' ? 0.34 : 0.14))
-        try {
-          range.surroundContents(mark)
-        } catch {
-          /* skip partially split ranges cleanly */
-        }
-      }
-    }
-
-    if (
-      shouldConsumePendingFlowJump(
-        pendingFlowJumpCardRef.current,
-        flowContent,
-        documentId,
-        currentSection,
-        flowLoading,
+  const renderPdfInkLayer = useCallback(
+    (pageNumber: number) => {
+      const pageStrokes = penStrokes[pageNumber]
+      if (!penMode && !(pageStrokes && pageStrokes.length > 0)) return null
+      return (
+        <Suspense fallback={null}>
+          <InkAnnotationLayer
+            pageNumber={pageNumber}
+            strokes={pageStrokes ?? []}
+            penMode={penMode}
+            penColor={penColor}
+            abortNonce={inkAbortNonce}
+            onDrawingStart={handleInkDrawingStart}
+            onCommitStroke={handleInkStrokeCommit}
+          />
+        </Suspense>
       )
-    ) {
-      const pending = pendingFlowJumpCardRef.current!
-      pendingFlowJumpCardRef.current = null
-      const targetMark = container.querySelector<HTMLElement>(
-        `mark.nsp-flow-mark[data-flow-hl-card="${CSS.escape(pending.cardId)}"]`,
-      )
-      if (targetMark) {
-        targetMark.scrollIntoView({
-          block: 'center',
-          behavior: motionAllowed() ? 'smooth' : 'auto',
-        })
-      }
-    }
-  }, [isFlow, flowLoading, documentId, currentSection, flowContent, flowSectionHighlights, activeCardId, flashCardId, highlightColor])
+    },
+    [penMode, penStrokes, penColor, inkAbortNonce, handleInkDrawingStart, handleInkStrokeCommit],
+  )
 
   let body: ReactNode
   if (!doc || (!documentId && !documentPath)) {
     body = <div className="nsp-state">{lt('No document is open.', '未打开文档。')}</div>
   } else if (isPdf) {
     body = (
-      <div className={`nsp-body${compareOpen ? ' nsp-body-compare' : ''}${areaMode ? ' is-area-mode' : ''}${isPanMode ? ' is-pan-mode' : ''}${panDragging ? ' is-pan-dragging' : ''}`}>
-        <div
-          className={`native-pdf-scroller${isPanMode ? ' is-pan-mode' : ''}${panDragging ? ' is-pan-dragging' : ''}`}
-          ref={scrollerRef}
-          onScroll={handleScroll}
-          onPointerDown={isPanMode ? handleScrollerPanDown : undefined}
-          onPointerMove={handleScrollerPanMove}
-          onPointerUp={handleScrollerPanEnd}
-          onPointerCancel={handleScrollerPanEnd}
-          onLostPointerCapture={handleScrollerPanEnd}
-          onMouseUp={areaMode || penMode || isPanMode ? undefined : handlePdfMouseUp}
-        >
-          {pdfStatus === 'error' ? (
-            <div className="nsp-state nsp-state-error">
-              <span>{pdfError || lt('Unable to open this PDF.', '无法打开该 PDF。')}</span>
-              <button
-                type="button"
-                className="nsp-retry"
-                onClick={() => setPdfReloadNonce((value) => value + 1)}
-              >
-                {lt('Retry', '重试')}
-              </button>
-            </div>
-          ) : pdfStatus !== 'ready' ? (
-            <div className="nsp-state">{lt('Loading PDF…', '正在加载 PDF…')}</div>
-          ) : (
-            <div
-              className="native-pdf-pages"
-              ref={pagesRef}
-              style={{
-                display: 'block',
-                position: 'relative',
-                height: `${layoutMetrics.totalHeight}px`,
-                minWidth: `${layoutMetrics.maxWidth + 32}px`,
-                padding: 0,
-              }}
-            >
-              {mountedPageNumbers.map((pageNumber) => {
-                const idx = pageNumber - 1
-                const w = layoutMetrics.widths[idx] || Math.round(effBaseSize.width * zoom)
-                const h = layoutMetrics.heights[idx] || Math.round(effBaseSize.height * zoom)
-                const top = layoutMetrics.offsets[idx] ?? PDF_PAD_VERTICAL
-                const colOffset = layoutMetrics.colOffsets[idx] ?? 0
-                const cached = pageCacheRef.current.get(pageNumber)
-                const isReady = Boolean(cached)
-                const isPageBookmarked = bookmarkedPages.has(pageNumber)
-                const pageHighlights = showHighlights ? (highlightsByPage.get(pageNumber) ?? []) : []
-
-                // Compute non-overlapping Margin Note Edge Pills on right margin of this page
-                const marginPills: Array<{
-                  cardId: string
-                  color: string
-                  label: string
-                  fullBody: string
-                  title: string
-                  topPct: number
-                  pageOffset: number
-                  isAiPinned: boolean
-                }> = []
-                if (showHighlights && showMarginNotes && pageHighlights.length > 0) {
-                  const seenCard = new Set<string>()
-                  const rawPills: Array<{
-                    cardId: string
-                    color: string
-                    label: string
-                    fullBody: string
-                    title: string
-                    yPct: number
-                    pageOffset: number
-                    isAiPinned: boolean
-                  }> = []
-                  for (const { item, rect } of pageHighlights) {
-                    if (seenCard.has(item.cardId)) continue
-                    const rawBody = (item.note?.trim() || item.aiSummary?.trim() || '').trim()
-                    if (!rawBody) continue
-                    seenCard.add(item.cardId)
-                    const isAiPinned =
-                      Boolean(item.aiSummary) ||
-                      rawBody.startsWith('📌') ||
-                      rawBody.startsWith('✨') ||
-                      rawBody.startsWith('[')
-                    rawPills.push({
-                      cardId: item.cardId,
-                      color: highlightColor(item.color),
-                      label: sliceUtf16Safe(rawBody.replace(/^📌\s*/, '').replace(/\s+/g, ' '), 36),
-                      fullBody: rawBody,
-                      title: item.title || lt(`Page ${pageNumber} Margin Note`, `第 ${pageNumber} 页边批注`),
-                      yPct: clamp(rect.y * 100, 4, 91),
-                      pageOffset: rect.y,
-                      isAiPinned,
-                    })
-                  }
-                  rawPills.sort((a, b) => a.yPct - b.yPct)
-                  let lastTop = -10
-                  for (const p of rawPills) {
-                    const topPct = Math.min(93, Math.max(p.yPct, lastTop + 5.5))
-                    lastTop = topPct
-                    marginPills.push({
-                      cardId: p.cardId,
-                      color: p.color,
-                      label: p.label,
-                      fullBody: p.fullBody,
-                      title: p.title,
-                      topPct,
-                      pageOffset: p.pageOffset,
-                      isAiPinned: p.isAiPinned,
-                    })
-                  }
-                }
-
-                const pagePositionStyle =
-                  pageLayout === 'double' && pageCount > 1
-                    ? {
-                        position: 'absolute' as const,
-                        top: `${top}px`,
-                        left: `calc(50% + ${Math.round(colOffset)}px)`,
-                        width: `${w}px`,
-                        height: `${h}px`,
-                      }
-                    : {
-                        position: 'absolute' as const,
-                        top: `${top}px`,
-                        left: 0,
-                        right: 0,
-                        margin: '0 auto',
-                        width: `${w}px`,
-                        height: `${h}px`,
-                      }
-
-                return (
-                  <div
-                    key={pageNumber}
-                    ref={(node) => {
-                      if (node) {
-                        pageShellRefs.current.set(pageNumber, node)
-                      } else {
-                        pageShellRefs.current.delete(pageNumber)
-                        const raf = pendingTextMountRafsRef.current.get(pageNumber)
-                        if (raf) {
-                          cancelAnimationFrame(raf)
-                          pendingTextMountRafsRef.current.delete(pageNumber)
-                        }
-                      }
-                    }}
-                    className={`pdf-page${areaMode || penMode ? ' is-area-cursor' : ''}${isPageBookmarked ? ' is-bookmarked' : ''}`}
-                    data-page-number={pageNumber}
-                    data-render-state={isReady ? 'ready' : 'loading'}
-                    style={pagePositionStyle}
-                    aria-label={lt(`Page ${pageNumber}`, `第 ${pageNumber} 页`)}
-                    onPointerDown={(event) => handlePageAreaPointerDown(pageNumber, event)}
-                    onPointerMove={handlePageAreaPointerMove}
-                    onPointerUp={handlePageAreaPointerUp}
-                    onPointerCancel={handlePageAreaPointerCancel}
-                    onLostPointerCapture={handlePageAreaPointerCancel}
-                  >
-                    <div className="nsp-canvas-host" />
-                    <div className="nsp-text-host" />
-                    <div className="nsp-highlight-layer">
-                      {pageHighlights.map(({ item, rect }, rectIndex) => {
-                        const active = item.cardId === activeCardId
-                        const flashing = item.cardId === flashCardId
-                        const styleKind = item.style || 'highlight'
-                        const hex = highlightColor(item.color)
-                        const isFirstRectOfCard =
-                          rectIndex === 0 ||
-                          (pageHighlights[rectIndex - 1]?.item.cardId !== item.cardId)
-                        return (
-                          <button
-                            key={`${item.cardId}-${rectIndex}`}
-                            type="button"
-                            tabIndex={isFirstRectOfCard ? 0 : -1}
-                            data-annotation-style={styleKind}
-                            className={`nsp-highlight nsp-highlight-style-${styleKind}${active ? ' nsp-highlight-active' : ''}${flashing ? ' nsp-highlight-flash' : ''}`}
-                            style={{
-                              left: `${rect.x * 100}%`,
-                              top: `${rect.y * 100}%`,
-                              width: `${rect.width * 100}%`,
-                              height: `${rect.height * 100}%`,
-                              background: styleKind === 'highlight' ? hex : withHexAlpha(hex, 0.14),
-                              borderColor: hex,
-                              color: hex,
-                            }}
-                            title={item.note ? `${item.note}\n${item.text ? sliceUtf16Safe(item.text, 80) : ''}` : item.text ? sliceUtf16Safe(item.text, 120) : undefined}
-                            aria-label={item.text ? sliceUtf16Safe(item.text, 80) : lt('Highlight', '高亮')}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onSelectHighlight?.(item.cardId)
-                              if (onUpdateHighlightCard || onRemoveHighlightCard) {
-                                const box = event.currentTarget.getBoundingClientRect()
-                                setPendingSelection(null)
-                                setActiveHlPopover({
-                                  cardId: item.cardId,
-                                  color: item.color,
-                                  style: styleKind,
-                                  anchor: {
-                                    centerX: box.left + box.width / 2,
-                                    top: box.top,
-                                    bottom: box.bottom,
-                                  },
-                                })
-                              }
-                            }}
-                          />
-                        )
-                      })}
-                      {marginPills.map((pill) => (
-                        <button
-                          key={`margin-${pill.cardId}`}
-                          type="button"
-                          data-margin-note-card={pill.cardId}
-                          data-margin-ai-pinned={pill.isAiPinned ? 'true' : undefined}
-                          className={`nsp-margin-note-pill${pill.cardId === activeCardId ? ' is-active' : ''}${pill.cardId === flashCardId ? ' is-trace-flash' : ''}${pill.isAiPinned ? ' is-ai-pinned' : ''}`}
-                          style={{ top: `${pill.topPct}%`, borderLeftColor: pill.color }}
-                          title={sliceUtf16Safe(pill.fullBody, 240)}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            onSelectHighlight?.(pill.cardId)
-                            const scale = getRootZoomScale()
-                            const r = event.currentTarget.getBoundingClientRect()
-                            const vw = window.innerWidth / scale
-                            const vh = window.innerHeight / scale
-                            const left = Math.max(12, Math.min(vw - 326, r.left / scale - 318))
-                            const top = Math.max(12, Math.min(vh - 260, r.top / scale))
-                            setMarginPopover((cur) =>
-                              cur?.cardId === pill.cardId
-                                ? null
-                                : {
-                                    cardId: pill.cardId,
-                                    title: pill.title,
-                                    body: pill.fullBody,
-                                    page: pageNumber,
-                                    pageOffset: pill.pageOffset,
-                                    top,
-                                    left,
-                                  },
-                            )
-                          }}
-                        >
-                          {pill.isAiPinned ? (
-                            <Pin size={10} style={{ color: pill.color }} />
-                          ) : (
-                            <MessageSquareText size={10} style={{ color: pill.color }} />
-                          )}
-                          <span>{pill.label}</span>
-                        </button>
-                      ))}
-                      {draftArea && draftArea.page === pageNumber && (
-                        <div
-                          className="nsp-area-draft"
-                          style={{
-                            left: `${draftArea.x * 100}%`,
-                            top: `${draftArea.y * 100}%`,
-                            width: `${draftArea.width * 100}%`,
-                            height: `${draftArea.height * 100}%`,
-                            borderColor: COLOR_HEX[excerptColor],
-                          }}
-                        />
-                      )}
-                    </div>
-                    {(penMode || (penStrokes[pageNumber]?.length ?? 0) > 0 || activeStroke?.page === pageNumber) && (
-                      <svg
-                        className={`nsp-ink-layer${penMode ? ' is-drawing' : ''}`}
-                        data-pdf-ink-layer={pageNumber}
-                        viewBox="0 0 1000 1000"
-                        preserveAspectRatio="none"
-                        aria-hidden={!penMode || undefined}
-                        onPointerDown={penMode ? (event) => handleInkPointerDown(pageNumber, event) : undefined}
-                      >
-                        {penMode && <rect x={0} y={0} width={1000} height={1000} fill="transparent" />}
-                        {(penStrokes[pageNumber] ?? []).map((stroke) => (
-                          <path
-                            key={stroke.id}
-                            d={strokeToSvgPath(stroke.points)}
-                            fill="none"
-                            stroke={stroke.color}
-                            strokeWidth={stroke.width}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        ))}
-                        {activeStroke?.page === pageNumber && activeStroke.stroke.points.length >= 2 && (
-                          <path
-                            d={strokeToSvgPath(activeStroke.stroke.points)}
-                            fill="none"
-                            stroke={activeStroke.stroke.color}
-                            strokeWidth={activeStroke.stroke.width}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        )}
-                      </svg>
-                    )}
-                    <button
-                      type="button"
-                      data-page-bookmark={pageNumber}
-                      className={`nsp-page-bookmark-ribbon${isPageBookmarked ? ' is-active' : ''}`}
-                      aria-pressed={isPageBookmarked}
-                      aria-label={isPageBookmarked ? lt(`Remove bookmark on page ${pageNumber}`, `取消第 ${pageNumber} 页书签`) : lt(`Bookmark page ${pageNumber}`, `收藏第 ${pageNumber} 页`)}
-                      title={isPageBookmarked ? lt('Remove bookmark', '取消书签') : lt('Bookmark this page', '添加书签')}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        togglePageBookmark(pageNumber)
-                      }}
-                    >
-                      <Bookmark size={12} fill={isPageBookmarked ? 'currentColor' : 'none'} />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-        {compareOpen && pdfStatus === 'ready' && (
-          <aside className="nsp-compare-pane" data-compare-pane="true" aria-label={lt('Reference page', '对照页')}>
-            <header className="nsp-compare-head">
-              <strong>{lt('Reference Compare', '对照参考页')}</strong>
-              <span className="nsp-compare-nav">
-                <button
-                  type="button"
-                  className="nsp-tool"
-                  disabled={comparePage <= 1}
-                  onClick={() => setComparePage((p) => Math.max(1, p - 1))}
-                  aria-label={lt('Previous reference page', '上一参考页')}
-                >
-                  <Icon name="chevron-left" />
-                </button>
-                <span>
-                  P.{comparePage} / {pageCount}
-                </span>
-                <button
-                  type="button"
-                  className="nsp-tool"
-                  disabled={comparePage >= pageCount}
-                  onClick={() => setComparePage((p) => Math.min(pageCount, p + 1))}
-                  aria-label={lt('Next reference page', '下一参考页')}
-                >
-                  <Icon name="chevron-right" />
-                </button>
-                <button
-                  type="button"
-                  className="nsp-tool"
-                  title={lt('Sync to current page', '同步当前页')}
-                  onClick={() => setComparePage(currentPage)}
-                >
-                  {lt('Sync', '同步')}
-                </button>
-                <button
-                  type="button"
-                  className="nsp-tool"
-                  aria-label={lt('Close compare', '关闭对照')}
-                  onClick={() => setCompareOpen(false)}
-                >
-                  <Icon name="close" />
-                </button>
-              </span>
-            </header>
-            <div className="nsp-compare-scroller">
-              <canvas ref={compareCanvasRef} className="nsp-compare-canvas" />
-            </div>
-          </aside>
-        )}
-        {pdfStatus === 'ready' && pageCount > 1 && (
-          <div className="nsp-page-scrubber" data-pdf-scrubber="true" aria-label={lt('Page scrubber', '页码进度条')}>
-            <span className="nsp-scrubber-label">
-              {currentPage} / {pageCount}
-            </span>
-            <div className="nsp-scrubber-track-wrap">
-              <div className="nsp-scrubber-ticks" aria-hidden="true">
-                {Array.from(pageHighlightColors.entries()).map(([pg, colors]) => (
-                  <i
-                    key={`hl-${pg}`}
-                    style={{
-                      left: `${((pg - 1) / Math.max(1, pageCount - 1)) * 100}%`,
-                      background: colors[0],
-                    }}
-                  />
-                ))}
-                {bookmarks.map((bm) => (
-                  <i
-                    key={`bm-${bm.page}`}
-                    className="is-bookmark"
-                    style={{
-                      left: `${((bm.page - 1) / Math.max(1, pageCount - 1)) * 100}%`,
-                    }}
-                  />
-                ))}
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={pageCount}
-                value={currentPage}
-                aria-label={lt('Jump to page', '快速跳转页码')}
-                onChange={(event) => scrollToPage(Number(event.target.value))}
-              />
-            </div>
-          </div>
-        )}
-        {penMode && pdfStatus === 'ready' && (
-          <div className="nsp-pen-bar" data-pdf-pen-bar="true" role="toolbar" aria-label={lt('Ink pen tools', '手写画笔工具')}>
-            <PenTool size={12} />
-            <span className="nsp-pen-colors">
-              {INK_COLORS.map((c) => (
-                <button
-                  key={c.hex}
-                  type="button"
-                  data-pen-color={c.hex}
-                  className={`nsp-pen-dot${penColor === c.hex ? ' is-active' : ''}`}
-                  style={{ background: c.hex }}
-                  title={lt(c.en, c.zh)}
-                  aria-label={lt(c.en, c.zh)}
-                  aria-pressed={penColor === c.hex}
-                  onClick={() => setPenColor(c.hex)}
-                />
-              ))}
-            </span>
-            <button
-              type="button"
-              className="nsp-pen-action"
-              disabled={!(penStrokes[currentPage]?.length)}
-              title={lt('Undo last stroke on page', '撤销本页上一笔')}
-              onClick={undoPageInk}
-            >
-              <Undo2 size={12} />
-            </button>
-            <button
-              type="button"
-              className="nsp-pen-action"
-              disabled={!(penStrokes[currentPage]?.length)}
-              title={lt('Clear ink on current page', '清空本页手写')}
-              onClick={clearPageInk}
-            >
-              <Trash2 size={12} />
-            </button>
-            <button
-              type="button"
-              className="nsp-pen-done"
-              onClick={() => setPenMode(false)}
-            >
-              {lt('Done', '完成')}
-            </button>
-          </div>
-        )}
-        {autoExcerptToast && (
-          <div className="nsp-auto-toast" role="status">
-            <span className="nsp-auto-toast-dot" style={{ background: COLOR_HEX[excerptColor] }} />
-            <span>{autoExcerptToast}</span>
-          </div>
-        )}
-        {tocDrawer}
-        {searchResultsDrawer}
-      </div>
+      <PdfCanvasViewport
+        scrollerRef={scrollerRef}
+        pagesRef={pagesRef}
+        compareCanvasRef={compareCanvasRef}
+        pageShellRefs={pageShellRefs}
+        pendingTextMountRafsRef={pendingTextMountRafsRef}
+        hasCachedPage={hasCachedPage}
+        pdfStatus={pdfStatus}
+        pdfError={pdfError}
+        onRetryLoad={handleRetryPdfLoad}
+        pageCount={pageCount}
+        currentPage={currentPage}
+        mountedPageNumbers={mountedPageNumbers}
+        layoutMetrics={layoutMetrics}
+        effBaseSize={effBaseSize}
+        zoom={zoom}
+        pageLayout={pageLayout}
+        areaMode={areaMode}
+        penMode={penMode}
+        isPanMode={isPanMode}
+        panDragging={panDragging}
+        showHighlights={showHighlights}
+        showMarginNotes={showMarginNotes}
+        highlightsByPage={highlightsByPage}
+        pageHighlightColors={pageHighlightColors}
+        bookmarks={bookmarks}
+        bookmarkedPages={bookmarkedPages}
+        activeCardId={activeCardId}
+        flashCardId={flashCardId}
+        draftArea={draftArea}
+        excerptColor={excerptColor}
+        compareOpen={compareOpen}
+        comparePage={comparePage}
+        onComparePageChange={setComparePage}
+        onCloseCompare={handleCloseCompare}
+        penColor={penColor}
+        onPenColorChange={setPenColor}
+        penStrokes={penStrokes}
+        onUndoPageInk={undoPageInk}
+        onClearPageInk={clearPageInk}
+        onClosePenMode={handleClosePenMode}
+        autoExcerptToast={autoExcerptToast}
+        onScroll={handleScroll}
+        onScrollerPanDown={handleScrollerPanDown}
+        onScrollerPanMove={handleScrollerPanMove}
+        onScrollerPanEnd={handleScrollerPanEnd}
+        onPdfMouseUp={handlePdfMouseUp}
+        onPageAreaPointerDown={handlePageAreaPointerDown}
+        onPageAreaPointerMove={handlePageAreaPointerMove}
+        onPageAreaPointerUp={handlePageAreaPointerUp}
+        onPageAreaPointerCancel={handlePageAreaPointerCancel}
+        onSelectHighlight={onSelectHighlight}
+        canEditHighlights={Boolean(onUpdateHighlightCard || onRemoveHighlightCard)}
+        onOpenHighlightPopover={handleOpenHighlightPopover}
+        onToggleMarginPopover={setMarginPopover}
+        onTogglePageBookmark={togglePageBookmark}
+        onScrollToPage={scrollToPage}
+        renderInkLayer={renderPdfInkLayer}
+        tocDrawer={tocDrawer}
+        searchResultsDrawer={searchResultsDrawer}
+      />
     )
   } else if (isImage) {
     body = (
@@ -5059,59 +3964,29 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
     )
   } else if (isFlow) {
     body = (
-      <div className="nsp-body">
-        <div
-          className="nsp-flow-scroller"
-          ref={flowScrollRef}
-          onScroll={handleFlowScroll}
-          onMouseUp={handleFlowMouseUp}
-          onClick={(event) => {
-            const target = event.target as HTMLElement | null
-            const mark = target?.closest('mark.nsp-flow-mark') as HTMLElement | null
-            if (!mark) return
-            const cid = mark.dataset.flowHlCard
-            if (!cid) return
-            event.stopPropagation()
-            onSelectHighlight?.(cid)
-            if (onUpdateHighlightCard || onRemoveHighlightCard) {
-              const box = mark.getBoundingClientRect()
-              setPendingSelection(null)
-              setActiveHlPopover({
-                cardId: cid,
-                color: mark.dataset.flowHlColor || 'yellow',
-                style: (mark.dataset.flowHlStyle as AnnotationStyleKind) || 'highlight',
-                anchor: {
-                  centerX: box.left + box.width / 2,
-                  top: box.top,
-                  bottom: box.bottom,
-                },
-              })
-            }
-          }}
-        >
-          {flowLoading ? (
-            <div className="nsp-state">{lt('Loading section…', '正在加载章节…')}</div>
-          ) : flowError ? (
-            <div className="nsp-state nsp-state-error">{lt('Unable to load this document.', '无法加载该文档。')}</div>
-          ) : (
-            <div
-              className="nsp-flow-content"
-              ref={flowContentRef}
-              style={flowScale !== 1 ? { fontSize: `${(14.5 * flowScale).toFixed(2)}px` } : undefined}
-            >
-              {isPlainText ? (
-                <pre className="nsp-flow-pre">{flowContent?.text ?? ''}</pre>
-              ) : flowContent?.html ? (
-                <div dangerouslySetInnerHTML={{ __html: flowContent.html }} />
-              ) : (
-                <pre className="nsp-flow-pre">{flowContent?.text ?? ''}</pre>
-              )}
-            </div>
-          )}
-        </div>
-        {tocDrawer}
-        {searchResultsDrawer}
-      </div>
+      <FlowDocumentReader
+        documentId={documentId}
+        currentSection={currentSection}
+        isPlainText={isPlainText}
+        flowScale={flowScale}
+        flowLoading={flowLoading}
+        flowError={flowError}
+        flowContent={flowContent}
+        flowScrollRef={flowScrollRef}
+        flowContentRef={flowContentRef}
+        pendingFlowJumpCardRef={pendingFlowJumpCardRef}
+        highlights={highlights}
+        activeCardId={activeCardId}
+        flashCardId={flashCardId}
+        canEditHighlights={Boolean(onUpdateHighlightCard || onRemoveHighlightCard)}
+        onReadProgress={onReadProgress}
+        onDismissFloatingSelection={dismissFloatingSelection}
+        onSelectionReady={handleFlowSelectionReady}
+        onSelectHighlight={onSelectHighlight}
+        onOpenHighlightPopover={handleOpenHighlightPopover}
+        tocDrawer={tocDrawer}
+        searchResultsDrawer={searchResultsDrawer}
+      />
     )
   } else {
     body = <div className="nsp-state">{lt('Unsupported document format.', '不支持的文档格式。')}</div>
@@ -5190,6 +4065,7 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
       ref={rootRef}
       data-language={language}
       data-paper-theme={paperTheme}
+      data-paper-tone={effectivePaperTone}
       data-page-layout={pageLayout}
       onPointerEnter={() => { pointerInsideRef.current = true }}
       onPointerLeave={() => { pointerInsideRef.current = false }}
