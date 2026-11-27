@@ -45,6 +45,23 @@ export type HubEntityRef =
 
 export type HubViewDomain = 'bots' | 'library' | 'mission'
 
+export type HubNavigationIntent = {
+  intentId: number
+  domain: HubViewDomain
+  entityRef: HubEntityRef
+  highlightQuote?: string
+  openSplit?: boolean
+  timestamp: number
+}
+
+export type HubSplitState = {
+  open: boolean
+  pinned: boolean
+  widthRatio: number
+  ref: HubEntityRef | null
+  sourceDomain?: HubViewDomain
+}
+
 /** Truncates UTF-16 strings without splitting surrogate pairs and replaces lone surrogates so encodeURIComponent never throws URIError. */
 function sliceWellFormed(raw: string, maxUnits: number): string {
   let out = raw

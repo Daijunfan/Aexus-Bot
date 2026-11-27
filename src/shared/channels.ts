@@ -44,7 +44,7 @@ export type CollectorTarget={collectFiles?:boolean;sourceId:string;targetId:stri
 export type CollectorConfig={revision:number;changed:boolean;targets?:CollectorTarget[]}
 export type ChannelSubscriptionStatus={revision:number;collectors:{id:string;name:string;state:'pending'|'synced'|'offline';lastSeenAt?:number;appliedRevision?:number;appliedAt?:number}[]}
 export type ChannelCollector={id:string;name:string;sourceIds:'all'|string[];createdAt:number;revokedAt?:number}
-export type ChannelEvent={kind:'settings'|'sources'|'source-order'|'posts'|'channels'|'messages'|'reads'|'avatars';revision:number;channelIds?:string[];postIds?:string[];messageIds?:string[];entryIds?:string[]}
+export type ChannelEvent={kind:'settings'|'sources'|'source-order'|'posts'|'channels'|'messages'|'reads'|'avatars'|'syntheses';revision:number;channelIds?:string[];postIds?:string[];messageIds?:string[];entryIds?:string[]}
 export type ChannelFileRef={channelId:string;postId?:string;mediaId?:string;path?:string}
 export type ChannelDownloadResult={channelId:string;conversation:string;postId:string;folderName:string;files:string[];reusedCount:number;pendingDocuments?:ChannelFileStatus[]}
 
@@ -55,3 +55,42 @@ export type ChannelTimelineEntry={kind:'news';id:string;time:number;post:Omit<Ch
 export type ChannelTimeline={entries:ChannelTimelineEntry[];nextCursor:string|null;order:'chronological'}
 export type ChannelContext={history:{command:'channel.timeline';args:{id:string;beforeEntry?:string};defaultLimit:number;maxLimit:number;kinds:string[]};channel:ChannelRecord;entry?:{kind:'news';post:ChannelPost}|{kind:'message';message:ChannelMessage};recentMessages:ChannelMessage[];deliveries?:ChatDelivery[];policy:{guidance:string;maxCharacters:number};acknowledgment?:ChatAcknowledgmentPolicy}
 export type ChannelSourceAvatarInput={sourceId:string;name:string;mimeType:string;data:string}
+
+export const CONVERGED_CHANNEL_ID = '__converged__'
+export const CONVERGED_CONVERSATION_ID = 'channel:__converged__'
+
+export type ChannelConvergedTimelineQuery = {
+  limit?: number
+  before?: string
+  unreadOnly?: boolean
+  plugins?: ChannelSocialPlugin[]
+  hasAttachments?: boolean
+  channelIds?: string[]
+}
+
+export type ChannelConvergedTimelineEntry = ChannelPost & {
+  channelName: string
+  unread: boolean
+  synthesis?: import('./hub-agent').HubPostSynthesis
+}
+
+export type ChannelPulseSummary = {
+  windowHours: number
+  totalPosts24h: number
+  byPlugin: Partial<Record<ChannelSocialPlugin, number>>
+  hotTopics: {
+    topic: string
+    count: number
+    plugins: ChannelSocialPlugin[]
+    postIds: string[]
+    multiSource: boolean
+  }[]
+}
+
+export type ChannelConvergedTimeline = {
+  entries: ChannelConvergedTimelineEntry[]
+  nextCursor: string | null
+  total: number
+  unreadTotal: number
+  pulse: ChannelPulseSummary
+}
