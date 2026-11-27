@@ -10,8 +10,7 @@ import { translate as uiText, useI18n } from '../i18n';
 import { activeDialog, useDialogFocus } from '../office/useDialogFocus';
 import { peekFilePreview } from './LibraryFileThumbnail';
 import { rememberInspectorPrefill } from './libraryCache';
-import { formatBytes, formatRelativeTime } from './libraryText';
-import { isLibrarySurfaceActive, libraryPortalRoot, sliceUtf16Safe } from './studyHelpers';
+import { formatBytes, formatRelativeTime, isLibrarySurfaceActive, libraryPortalRoot, sliceUtf16Safe } from './libraryText';
 
 const PHOTO_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i;
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a|ogg|aac|flac)$/i;

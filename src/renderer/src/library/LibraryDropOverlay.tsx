@@ -5,8 +5,6 @@ import { lt, useI18n } from './libraryText';
 export type LibraryDropOverlayProps = {
   disabled: boolean;
   canWriteCurrentFolder: boolean;
-  currentFolderId: string;
-  onImportReaderFiles: (files: FileList | File[] | null) => void;
   onUploadToCurrentFolder: (files: FileList | File[] | null) => void;
   children: ReactNode;
 };
@@ -14,8 +12,6 @@ export type LibraryDropOverlayProps = {
 export const LibraryDropOverlay = memo(function LibraryDropOverlay({
   disabled,
   canWriteCurrentFolder,
-  currentFolderId,
-  onImportReaderFiles,
   onUploadToCurrentFolder,
   children,
 }: LibraryDropOverlayProps) {
@@ -23,28 +19,19 @@ export const LibraryDropOverlay = memo(function LibraryDropOverlay({
   const [dragOverShelf, setDragOverShelf] = useState(false);
   const dragDepthRef = useRef(0);
 
-  const canAcceptDrop =
-    canWriteCurrentFolder || currentFolderId === 'root' || currentFolderId === 'study-sets';
-  const isReaderImportTarget =
-    currentFolderId === 'root' ||
-    currentFolderId === 'study-sets' ||
-    currentFolderId.startsWith('reader:library');
-
   return (
     <div
       className="library-content"
       onDragEnter={(e) => {
-        if (disabled) return;
+        if (disabled || !canWriteCurrentFolder) return;
         if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
-        if (!canAcceptDrop) return;
         e.preventDefault();
         dragDepthRef.current += 1;
         setDragOverShelf(true);
       }}
       onDragOver={(e) => {
-        if (disabled) return;
+        if (disabled || !canWriteCurrentFolder) return;
         if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
-        if (!canAcceptDrop) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}
@@ -62,9 +49,7 @@ export const LibraryDropOverlay = memo(function LibraryDropOverlay({
         e.preventDefault();
         dragDepthRef.current = 0;
         setDragOverShelf(false);
-        if (isReaderImportTarget) {
-          onImportReaderFiles(list);
-        } else if (canWriteCurrentFolder) {
+        if (canWriteCurrentFolder) {
           onUploadToCurrentFolder(list);
         }
       }}
@@ -73,11 +58,7 @@ export const LibraryDropOverlay = memo(function LibraryDropOverlay({
         <div className="library-drop-overlay" aria-live="polite">
           <div className="library-drop-card">
             <Icon name="cloud-upload" />
-            <strong>
-              {isReaderImportTarget
-                ? lt('Drop PDF / EPUB / Markdown / Media into Study Library', '松开即可导入到精读书库')
-                : lt('Drop files to upload into this folder', '松开即可上传到当前文件夹')}
-            </strong>
+            <strong>{lt('Drop files to upload into this folder', '松开即可上传到当前文件夹')}</strong>
           </div>
         </div>
       )}

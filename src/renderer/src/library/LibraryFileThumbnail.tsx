@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { AssetNode, AssetPreview } from '../../../shared/asset-schema';
 import { api } from '../api';
-import { sliceUtf16Safe } from './mindmapLayout';
+import { sliceUtf16Safe } from './libraryText';
 
 const PHOTO_FILE_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i;
 const NON_RASTER_PREVIEW_RE =

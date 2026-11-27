@@ -1,4 +1,3 @@
-import { api } from '../api';
 import { interfaceLanguage, useI18n } from '../i18n';
 
 /** Re-exported so Library components re-render when the interface language changes. */
@@ -61,16 +60,97 @@ export function formatRelativeTime(ms?: number): string {
 }
 
 /**
- * Build the URL used to preview a Study Reader asset. Relative workspace-rooted
- * paths keep their separators; every segment is percent-encoded individually.
+ * Align a UTF-16 code-unit index so it never splits a valid high/low surrogate pair.
  */
-export function readerAssetUrl(workspace: string | undefined, assetPath: string): string {
-  const encodedAsset = assetPath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
-  return api.mode === 'web'
-    ? `./api/reader-asset/${encodedAsset}${query}`
-    : `agents-media://reader/${encodedAsset}${query}`;
+export function alignUtf16Index(str: string, rawIndex: number, preferForward = false): number {
+  const len = str.length;
+  const idx = Math.max(0, Math.min(len, Math.floor(rawIndex)));
+  if (idx <= 0 || idx >= len) return idx;
+  const prev = str.charCodeAt(idx - 1);
+  const curr = str.charCodeAt(idx);
+  if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) {
+    return preferForward ? idx + 1 : idx - 1;
+  }
+  return idx;
+}
+
+/**
+ * UTF-16 surrogate-pair-safe string slice/truncation so boundary lone surrogates
+ * are never produced.
+ */
+export function sliceUtf16Safe(str: string, maxLen: number, start = 0): string {
+  if (typeof str !== 'string' || !str) return '';
+  if (!Number.isFinite(maxLen) || maxLen <= 0) return '';
+  const len = str.length;
+  let s = start <= 0 ? 0 : Math.min(len, Math.floor(start));
+  while (s < len) {
+    const code = str.charCodeAt(s);
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      s += 1;
+    } else {
+      break;
+    }
+  }
+  if (s >= len) return '';
+  let e = Math.min(len, s + Math.floor(maxLen));
+  while (e > s) {
+    const code = str.charCodeAt(e - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      e -= 1;
+    } else {
+      break;
+    }
+  }
+  return str.slice(s, e);
+}
+
+function isHiddenOrFrozenSurfaceNode(el: Element): boolean {
+  if (
+    el.hasAttribute('hidden') ||
+    el.hasAttribute('inert') ||
+    el.getAttribute('data-view-frozen') === 'true'
+  ) {
+    return true;
+  }
+  if (typeof el.closest === 'function') {
+    if (el.closest('[hidden], [inert], [data-view-frozen="true"]')) return true;
+  }
+  return false;
+}
+
+export function isLibrarySurfaceActive(el?: Element | null, activeProp?: boolean): boolean {
+  if (activeProp === false) return false;
+  if (typeof document === 'undefined') return true;
+  const pres = document.documentElement?.dataset?.presentation;
+  if (pres && pres !== 'library') return false;
+  if (el) {
+    if (el.isConnected === false || isHiddenOrFrozenSurfaceNode(el)) return false;
+    const scopedView = typeof el.closest === 'function' ? el.closest('.library-view') : null;
+    if (scopedView) return true;
+  }
+  const views =
+    typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll('.library-view'))
+      : typeof document.querySelector === 'function'
+        ? [document.querySelector('.library-view')].filter((v): v is Element => Boolean(v))
+        : [];
+  if (views.length > 0) {
+    return views.some((view) => view.isConnected !== false && !isHiddenOrFrozenSurfaceNode(view));
+  }
+  return true;
+}
+
+export function libraryPortalRoot(anchor?: Element | null): HTMLElement {
+  if (anchor && typeof anchor.closest === 'function') {
+    const scoped = anchor.closest('.library-view') as HTMLElement | null;
+    if (scoped) return scoped;
+  }
+  if (typeof document !== 'undefined') {
+    const view =
+      typeof document.querySelector === 'function'
+        ? (document.querySelector('.library-view') as HTMLElement | null)
+        : null;
+    return view ?? document.body;
+  }
+  return null as unknown as HTMLElement;
 }

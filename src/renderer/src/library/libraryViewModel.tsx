@@ -8,8 +8,7 @@ import type { LibraryDomainId, LibrarySearchDomain } from '../../../shared/libra
 import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
 import { interfaceLanguage } from '../i18n';
-import { lt } from './libraryText';
-import { sliceUtf16Safe } from './mindmapLayout';
+import { lt, sliceUtf16Safe } from './libraryText';
 import { TeamOSIcon } from '../office/TeamOSIcon';
 
 export type Action = (
@@ -19,27 +18,13 @@ export type Action = (
 ) => Promise<any>;
 
 export type FolderVariety =
-  | 'study-set'
-  | 'reader'
   | 'employee'
   | 'shared'
   | 'group'
   | 'channel'
   | 'direct'
-  | 'notebook'
   | 'host'
   | 'folder';
-
-export type StudySetSummary = {
-  id: string;
-  title: string;
-  description?: string;
-  documentCount?: number;
-  cardCount?: number;
-  dueCount?: number;
-  revision?: number;
-  deletedAt?: string | number | null;
-};
 
 export type ShelfFolderCard = {
   id: string;
@@ -48,13 +33,11 @@ export type ShelfFolderCard = {
   meta?: string;
   count?: number;
   variety: FolderVariety;
-  section: 'study' | 'workspaces' | 'messages' | 'hosts';
+  section: 'workspaces' | 'messages' | 'hosts';
   employeeId?: string;
   group?: ChatGroupView;
   channel?: ChannelView;
   host?: CloudHost;
-  studySetId?: string;
-  studySet?: StudySetSummary;
   node?: AssetNode;
 };
 
@@ -69,18 +52,28 @@ export type InspectTarget = {
   remote?: boolean;
 };
 
+export type DocumentViewTarget = {
+  assetId: string;
+  assetRoot: string;
+  path: string;
+  name: string;
+  title: string;
+  folderName?: string;
+  bytes?: number;
+  kind?: string;
+  remote?: boolean;
+};
+
 export type Crumb = { id: string; label: string };
 
-export const READER_FILE_RE =
-  /\.(pdf|epub|mobi|azw3|docx?|md|markdown|txt|html?|png|jpe?g|webp|gif|mp3|mp4|m4a|wav)$/i;
-export const REMOTE_READER_DOC_RE = /\.(pdf|epub|mobi|azw3|docx?)$/i;
+/** Files that open in the lightweight read-only Document/Media Viewer (PDF, audio, video, office/ebook). */
+export const DOCUMENT_VIEWER_RE =
+  /\.(pdf|epub|mobi|azw3|docx?|xlsx?|pptx?|mp3|wav|m4a|ogg|aac|flac|mp4|mov|webm|m4v|mkv)$/i;
 
 export const DOMAIN_COLORS: Record<LibraryDomainId, string> = {
   employees: '#4c7ef3',
   privateChats: '#8b5cf6',
   groupsAndChannels: '#0ea5e9',
-  reader: '#2e9e6b',
-  notebook: '#c08a1e',
   shared: '#d0569a',
   hosts: '#6b7a90',
 };
@@ -89,7 +82,6 @@ export const CATALOG_CHANNELS = [
   'store:changed',
   'hosts:changed',
   'host:health',
-  'reader:changed',
   'access:changed',
   'conversation:files-changed',
   'chat:changed',
@@ -130,10 +122,6 @@ export function renderHostOSIcon(host: {
 
 export function varietyIcon(variety: FolderVariety): string {
   switch (variety) {
-    case 'study-set':
-      return 'layers';
-    case 'reader':
-      return 'book';
     case 'employee':
       return 'folder';
     case 'shared':
@@ -144,8 +132,6 @@ export function varietyIcon(variety: FolderVariety): string {
       return 'broadcast';
     case 'direct':
       return 'comment-discussion';
-    case 'notebook':
-      return 'notebook';
     case 'host':
       return 'server-environment';
     default:
@@ -201,10 +187,6 @@ export function localizedFileKind(node: AssetNode): string {
 
 export function localizedSearchDomain(domain: LibrarySearchDomain): string {
   switch (domain) {
-    case 'reader':
-      return lt('Study', '文献脑图');
-    case 'notebook':
-      return lt('Records', 'Records');
     case 'files':
       return lt('File', '文件');
     case 'content':
@@ -218,7 +200,7 @@ export function localizedSearchDomain(domain: LibrarySearchDomain): string {
   }
 }
 
-/** English count with correct singular/plural grammar (`1 card`, `2 cards`). */
+/** English count with correct singular/plural grammar (`1 item`, `2 items`). */
 export function englishCount(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
@@ -241,10 +223,6 @@ export function withOriginalExtension(input: string, originalName: string): stri
 
 export function localizedVariety(variety: FolderVariety): string {
   switch (variety) {
-    case 'study-set':
-      return lt('Study Set', '学习集');
-    case 'reader':
-      return lt('Study Library', '精读书库');
     case 'employee':
       return lt('Employee Workspace', '员工工作空间');
     case 'shared':
@@ -255,8 +233,6 @@ export function localizedVariety(variety: FolderVariety): string {
       return lt('Channel', '频道');
     case 'direct':
       return lt('Private Chat', '私聊');
-    case 'notebook':
-      return lt('Notebook', '笔记库');
     case 'host':
       return lt('SSH Host', 'SSH 主机');
     default:
@@ -269,12 +245,10 @@ export function localizedCrumbLabel(id: string, fallback: string): string {
   switch (id) {
     case 'root':
       return lt('All Spaces', '全部空间');
-    case 'study-sets':
-      return lt('Study Sets', '学习集');
     case 'hosts':
       return lt('Cloud Hosts', '云主机');
-    case 'reader:library':
-      return lt('Study Library', '精读书库');
+    case 'saved-clips':
+      return lt('Saved Clips', '已收藏情报');
     default:
       return fallback;
   }
@@ -287,10 +261,6 @@ export function localizedSearchTitle(title: string): string {
       return '私聊消息';
     case 'Untitled':
       return '未命名';
-    case 'Study Card':
-      return '学习卡片';
-    case 'Study Set':
-      return '学习集';
     case 'Document':
       return '文档';
     default:
@@ -311,17 +281,6 @@ export function localizedSearchSubtitle(raw: string | undefined | null): string 
     .replace(/ \/ Media(?= · |$)/g, ' / 媒体')
     .replace(/^Private Chat Attachment · /, '私聊附件 · ')
     .replace(/^Private Chat · /, '私聊 · ')
-    .replace(/^Mission Notebook · Database$/, 'Records 页面 · 数据库')
-    .replace(/^Mission Notebook · Page$/, 'Records 页面 · 页面')
-    .replace(/^Mission Notebook · Mission Exports · /, 'Records 页面 · 导出产物 · ')
-    .replace(/^Mission Notebook · Mission Notebook · /, 'Records 页面 · ')
-    .replace(/^Mission Notebook · /, 'Records 页面 · ')
-    .replace(/^(?:Study Reader|Aexus Study) Card · Study Set$/, '精读脑图卡片 · 学习集')
-    .replace(/^(?:Study Reader|Aexus Study) Card · /, '精读脑图卡片 · ')
-    .replace(/^(?:Study Reader|Aexus Study) Mindmap · (\d+) cards$/, '精读脑图 · $1 张卡片')
-    .replace(/^(?:Study Reader|Aexus Study) · (?:Study Reader|Aexus Study) · /, '精读书库 · ')
-    .replace(/^(?:Study Reader|Aexus Study) · Document$/, '精读书库 · 文档')
-    .replace(/^(?:Study Reader|Aexus Study) · /, '精读书库 · ')
     .replace(/^Cloud Host · /, '云主机 · ')
     .replace(/ · Line (\d+) · /g, ' · 第 $1 行 · ');
 }
@@ -410,8 +369,7 @@ export function employeeMatchesFolderName(
 
 /**
  * Resolve which employee owns a subfolder inside an Employee workspace, Group chat,
- * Channel workspace, or Shared workspace — including pinyin/slug member directories
- * (`ling-mu-lao-shi` -> `铃木老师`).
+ * Channel workspace, or Shared workspace — including pinyin/slug member directories.
  */
 export function resolveSubfolderEmployee(
   entry: AssetNode,
@@ -434,7 +392,6 @@ export function resolveSubfolderEmployee(
   if (activeEmployeeInFolder) {
     return { employee: activeEmployeeInFolder, isMemberSubfolder: false };
   }
-  // Prioritize current group participants first when browsing a group folder
   if (activeGroupInFolder?.members?.length) {
     for (const member of activeGroupInFolder.members) {
       const emp = employeesById.get(member.id);

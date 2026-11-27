@@ -5,8 +5,7 @@ import type { AssetNode, AssetTree } from '../../../shared/asset-schema';
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
 import type { HubNavigationIntent } from '../../../shared/hub-entity';
-import type { LibraryAgentAction, LibraryAgentTask } from '../../../shared/library-agent';
-import type { LibraryItemOrder, LibraryOrderSection, ReaderPaperTone } from '../../../shared/preferences';
+import type { LibraryItemOrder, LibraryOrderSection } from '../../../shared/preferences';
 import type {
   LibraryDomainSummary,
   LibraryFileHighlight,
@@ -19,33 +18,17 @@ import type { CloudHost } from '../../../shared/remote';
 import type { Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
+import { emitAmbientFeedback } from '../chat/ambientFeedback';
 import { askBotWithContext } from '../chat/askBotWithContext';
-import { pushEntityToMission } from '../chat/saveToMission';
-import {
-  consumeHubRouteTarget,
-  recordHubHistoryLocation,
-  registerHubContextActions,
-  useHubRouteTarget,
-} from '../navigation/hubActivityStore';
-import { openHubEntity } from '../navigation/hubRouter';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { interfaceLanguage } from '../i18n';
 import { LibraryDropOverlay } from '../library/LibraryDropOverlay';
-import {
-  LibraryBotActivityDock,
-  LibraryBotComposerPopover,
-  type LibraryBotComposerRequest,
-  LibrarySelectionBotBar,
-  type LibrarySelectionTarget,
-  useLibraryAgentTasks,
-} from '../library/LibraryBotBridge';
 import type { LibraryListTableHandle } from '../library/LibraryListTable';
 import { LibraryModals } from '../library/LibraryModals';
 import { LibrarySearchResults, type LibrarySearchResultsHandle } from '../library/LibrarySearchResults';
 import type { LibraryShelfGridHandle } from '../library/LibraryShelfGrid';
 import { LibraryShelfStage, type SavedClipItem } from '../library/LibraryShelfStage';
 import { LibrarySidebar } from '../library/LibrarySidebar';
-import { emitAmbientFeedback } from '../chat/ambientFeedback';
 import { LibraryTopbar } from '../library/LibraryTopbar';
 import {
   clearLibraryWorkspaceCaches,
@@ -63,15 +46,8 @@ import {
   setLibraryFolderCache,
 } from '../library/libraryCache';
 import {
-  createStudySetMutation,
-  importReaderFilesMutation,
-  openStudySetExportMutation,
-  renameStudySetMutation,
-  submitAddBookMutation,
   submitFolderDialogMutation,
-  submitWebImportMutation,
   trashNodeMutation,
-  trashStudySetMutation,
   uploadToCurrentFolderMutation,
   type MutationDeps,
 } from '../library/libraryMutations';
@@ -79,14 +55,12 @@ import { lt, useI18n } from '../library/libraryText';
 import {
   defaultSortDir,
   type AccessDialogState,
-  type AddBookModalState,
   type FolderDialogState,
   type FolderSort,
   type FolderSortDir,
   type HostModalState,
   type LibraryViewMode,
   type PageHeaderInfo,
-  type StudySetRenameState,
 } from '../library/libraryTypes';
 import {
   CATALOG_CHANNELS,
@@ -98,68 +72,10 @@ import {
   sortCardsByOrder,
   type Action,
   type Crumb,
+  type DocumentViewTarget,
   type InspectTarget,
   type ShelfFolderCard,
-  type StudySetSummary,
 } from '../library/libraryViewModel';
-import type { StudioTarget } from '../library/NativeStudyStudio';
-export type { StudioTarget };
-
-export function parseReaderJumpTarget(
-  raw: unknown,
-  jumpSeq: number,
-): StudioTarget | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  const documentId =
-    typeof rec.documentId === 'string' && rec.documentId.trim() ? rec.documentId.trim() : undefined;
-  const studySetId =
-    typeof rec.studySetId === 'string' && rec.studySetId.trim() ? rec.studySetId.trim() : undefined;
-  const cardId =
-    typeof rec.cardId === 'string' && rec.cardId.trim() ? rec.cardId.trim() : undefined;
-  const rawPath =
-    typeof rec.path === 'string' && rec.path.trim()
-      ? rec.path.trim()
-      : typeof rec.assetPath === 'string' && rec.assetPath.trim()
-        ? rec.assetPath.trim()
-        : undefined;
-  const page =
-    typeof rec.page === 'number' && Number.isFinite(rec.page) && rec.page >= 1
-      ? Math.floor(rec.page)
-      : undefined;
-  const quote =
-    typeof rec.quote === 'string' && rec.quote.trim() ? rec.quote.trim() : undefined;
-  const openCoRead = rec.openCoRead === true;
-  if (!documentId && !studySetId && !cardId && !rawPath) return null;
-  return {
-    ...(documentId ? { documentId } : {}),
-    ...(studySetId ? { studySetId } : {}),
-    ...(cardId ? { cardId } : {}),
-    ...(rawPath ? { path: rawPath } : {}),
-    ...(page !== undefined ? { page } : {}),
-    ...(quote ? { quote } : {}),
-    ...(openCoRead ? { openCoRead: true } : {}),
-    jumpSeq,
-  };
-}
-
-export function isAssetNodeJump(target: StudioTarget | null | undefined): boolean {
-  return Boolean(
-    target?.path &&
-      target.path.includes('|') &&
-      !target.documentId &&
-      !target.studySetId &&
-      !target.cardId,
-  );
-}
-
-function safeDecodeAssetRelPath(encoded: string): string {
-  try {
-    return decodeURIComponent(encoded);
-  } catch {
-    return encoded;
-  }
-}
 import {
   consumePendingLibraryFolderJump,
   consumePendingLibraryNavigationIntent,
@@ -170,15 +86,29 @@ import {
   type LibraryFolderJumpDetail,
 } from '../library/openChannelInLibrary';
 import { openAssetNodeTarget, openSearchHitTarget, type OpenTargetDeps } from '../library/resolveOpenTarget';
-import { READER_TARGET_JUMP_EVENT } from '../chat/MessageVisualCard';
+import {
+  consumeHubRouteTarget,
+  recordHubHistoryLocation,
+  registerHubContextActions,
+  useHubRouteTarget,
+} from '../navigation/hubActivityStore';
+import { openHubEntity } from '../navigation/hubRouter';
 import { activeDialog } from '../office/useDialogFocus';
 
-const loadNativeStudyStudio = () =>
-  import('../library/NativeStudyStudio').then((m) => ({ default: m.NativeStudyStudio }));
-const NativeStudyStudio = lazy(loadNativeStudyStudio);
 const LibraryFileInspector = lazy(() =>
   import('../library/LibraryFileInspector').then((m) => ({ default: m.LibraryFileInspector })),
 );
+const LibraryDocumentViewer = lazy(() =>
+  import('../library/LibraryDocumentViewer').then((m) => ({ default: m.LibraryDocumentViewer })),
+);
+
+function safeDecodeAssetRelPath(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
+}
 
 function consumePendingTargetFolder(): { folderId: string; label?: string } | null {
   const pendingIntent = consumePendingLibraryNavigationIntent();
@@ -186,36 +116,20 @@ function consumePendingTargetFolder(): { folderId: string; label?: string } | nu
     const ref = pendingIntent.entityRef;
     const folderId =
       ref.folderId ||
-      (ref.section === 'saved-clips'
-        ? 'saved-clips'
-        : ref.section === 'reader'
-          ? 'study-sets'
-          : ref.section === 'overview'
-            ? 'root'
-            : undefined);
+      (ref.hostId
+        ? `host:${ref.hostId}`
+        : ref.section === 'saved-clips'
+          ? 'saved-clips'
+          : ref.section === 'hosts'
+            ? 'hosts'
+            : ref.section === 'overview'
+              ? 'root'
+              : undefined);
     if (folderId) {
       return { folderId, label: ref.title };
     }
   }
   return consumePendingLibraryFolderJump();
-}
-
-function studySetsEqual(a: StudySetSummary[], b: StudySetSummary[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (
-      a[i].id !== b[i].id ||
-      a[i].title !== b[i].title ||
-      a[i].cardCount !== b[i].cardCount ||
-      a[i].documentCount !== b[i].documentCount ||
-      a[i].dueCount !== b[i].dueCount ||
-      a[i].revision !== b[i].revision
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function cloudHostsEqual(a: CloudHost[], b: CloudHost[]): boolean {
@@ -278,7 +192,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
   navigationIntent = null,
   lang,
 }: LibraryViewProps & { lang: ReturnType<typeof interfaceLanguage> }) {
-
   const initialPrefs = useMemo(() => loadLibraryPrefs(), []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(initialPrefs.sidebarCollapsed);
   const [messagesSectionSignal, setMessagesSectionSignal] = useState(0);
@@ -313,8 +226,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const currentTrail = history.stack[history.index] ?? [{ id: 'root', label: lt('All Spaces', '全部空间') }];
   const currentCrumb = currentTrail[currentTrail.length - 1] ?? { id: 'root', label: lt('All Spaces', '全部空间') };
   const currentFolderId = currentCrumb.id;
-  const isRootCategory =
-    currentFolderId === 'root' || currentFolderId === 'study-sets' || currentFolderId === 'hosts';
+  const isRootCategory = currentFolderId === 'root' || currentFolderId === 'hosts';
 
   const [viewMode, setViewMode] = useState<LibraryViewMode>(initialPrefs.viewMode);
   const [folderSort, setFolderSort] = useState<FolderSort>(initialPrefs.folderSort);
@@ -351,28 +263,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
     saveLibraryPrefs({ showHidden: hidden });
   }, []);
 
-  const readerJumpSeqRef = useRef(0);
-  const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(() => {
-    if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
-      return {
-        workspace: view.readerWorkspace,
-        documentId: view.readerDocumentId,
-        ...(view.readerWorkspace ? { singlePane: true } : {}),
-      };
-    }
-    return null;
-  });
+  const [documentTarget, setDocumentTarget] = useState<DocumentViewTarget | null>(null);
   const [inspectTarget, setInspectTarget] = useState<InspectTarget | null>(null);
-  const studioDataSyncTimerRef = useRef(0);
-  useEffect(
-    () => () => {
-      if (studioDataSyncTimerRef.current) window.clearTimeout(studioDataSyncTimerRef.current);
-    },
-    [],
-  );
 
   const [assetsTree, setAssetsTree] = useState<AssetTree | null>(() => peekLibraryCatalogCache()?.tree ?? null);
-  const [studySets, setStudySets] = useState<StudySetSummary[]>(() => peekLibraryCatalogCache()?.studySets ?? []);
   const [cloudHosts, setCloudHosts] = useState<CloudHost[]>(() => peekLibraryCatalogCache()?.cloudHosts ?? []);
   const hostsRequestedRef = useRef<boolean>(false);
   const [savedClips, setSavedClips] = useState<SavedClipItem[]>([]);
@@ -478,16 +372,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const [hostModal, setHostModal] = useState<HostModalState>({ open: false });
   const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [accessDialog, setAccessDialog] = useState<AccessDialogState>(null);
-  const [studySetCreateOpen, setStudySetCreateOpen] = useState(false);
   const [folderDialog, setFolderDialog] = useState<FolderDialogState>(null);
-  const [studySetRename, setStudySetRename] = useState<StudySetRenameState>(null);
-  const [studySetExport, setStudySetExport] = useState<any | null>(null);
-  const [addBookModal, setAddBookModal] = useState<AddBookModalState>(null);
-  const [webImportOpen, setWebImportOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
-  const readerImportInputRef = useRef<HTMLInputElement>(null);
   const shelfScrollRef = useRef<HTMLDivElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const shelfGridRef = useRef<LibraryShelfGridHandle>(null);
@@ -532,13 +420,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const applyCatalogSnapshot = useCallback(
     (snap: {
       tree: AssetTree | null;
-      studySets: StudySetSummary[];
       cloudHosts: CloudHost[];
       chatGroups: ChatGroupView[];
       channels: ChannelView[];
     }) => {
       if (snap.tree) setAssetsTree((prev) => (prev === snap.tree ? prev : snap.tree));
-      setStudySets((prev) => (studySetsEqual(prev, snap.studySets) ? prev : snap.studySets));
       setCloudHosts((prev) => (cloudHostsEqual(prev, snap.cloudHosts) ? prev : snap.cloudHosts));
       setChatGroups(snap.chatGroups);
       setChannels(snap.channels);
@@ -566,46 +452,38 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   useEffect(() => {
     if (active) return;
-    setStudySetCreateOpen(false);
     setFolderDialog(null);
-    setStudySetRename(null);
-    setAddBookModal(null);
-    setWebImportOpen(false);
-    setStudySetExport(null);
     setHostModal((prev) => (prev.open || prev.host !== undefined ? { open: false } : prev));
     setStorageModalOpen(false);
     setAccessDialog(null);
     setQuickLook(null);
-    setShelfBotComposer(null);
   }, [active]);
 
   const refreshCatalogChannels = useCallback(async (eventChannels: Set<string>) => {
     if (!activeRef.current) return;
     const wantsTree =
-      eventChannels.has('reader:changed') ||
       eventChannels.has('store:changed') ||
       eventChannels.has('access:changed') ||
       eventChannels.has('conversation:files-changed') ||
       eventChannels.has('chat:changed') ||
       eventChannels.has('channel:changed');
-    const wantsSets = eventChannels.has('reader:changed');
     const wantsHosts =
       eventChannels.has('hosts:changed') ||
       eventChannels.has('host:health') ||
-      ((hostsRequestedRef.current || currentFolderId === 'hosts' || currentFolderId.startsWith('host:')) &&
+      ((hostsRequestedRef.current ||
+        currentFolderIdRef.current === 'hosts' ||
+        currentFolderIdRef.current.startsWith('host:')) &&
         (eventChannels.has('store:changed') || eventChannels.has('access:changed')));
     const wantsGroups =
       eventChannels.has('chat:changed') ||
       eventChannels.has('store:changed') ||
       eventChannels.has('access:changed');
     const wantsChannelViews =
-      eventChannels.has('channel:changed') ||
-      eventChannels.has('access:changed');
-    if (!wantsTree && !wantsSets && !wantsHosts && !wantsGroups && !wantsChannelViews) return;
+      eventChannels.has('channel:changed') || eventChannels.has('access:changed');
+    if (!wantsTree && !wantsHosts && !wantsGroups && !wantsChannelViews) return;
 
     const storeOnly =
       eventChannels.has('store:changed') &&
-      !eventChannels.has('reader:changed') &&
       !eventChannels.has('access:changed') &&
       !eventChannels.has('hosts:changed') &&
       !eventChannels.has('host:health') &&
@@ -625,20 +503,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
           .call<AssetTree>('assets.tree', {})
           .then((tree) => {
             if (tree) setAssetsTree((prev) => (prev === tree ? prev : tree));
-          })
-          .catch(() => {}),
-      );
-    }
-    if (wantsSets) {
-      tasks.push(
-        api
-          .call<{ sets?: StudySetSummary[]; studySets?: StudySetSummary[] }>('reader.call', {
-            method: 'study.list',
-            params: {},
-          })
-          .then((res) => {
-            const nextSets = (res?.sets ?? res?.studySets ?? []).filter((s) => !s.deletedAt);
-            setStudySets((prev) => (studySetsEqual(prev, nextSets) ? prev : nextSets));
           })
           .catch(() => {}),
       );
@@ -684,9 +548,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
     }, 500);
     const flushPendingCatalogs = () => {
       if (!activeRef.current || !pendingCatalogChannelsRef.current.size) return;
-      const channels = new Set(pendingCatalogChannelsRef.current);
+      const pending = new Set(pendingCatalogChannelsRef.current);
       pendingCatalogChannelsRef.current.clear();
-      void refreshCatalogChannels(channels);
+      void refreshCatalogChannels(pending);
     };
     const off = api.onEvent((e) => {
       if (e.channel === 'channel:changed' && !['channels', 'posts', 'sources'].includes(e.payload?.kind)) {
@@ -696,8 +560,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
       if (e.channel === 'conversation:files-changed' && typeof e.payload?.conversation === 'string') {
         invalidateLibraryAssetRoot(e.payload.conversation);
-      } else if (e.channel === 'reader:changed') {
-        invalidateLibraryAssetRoot('reader:library');
       } else if (e.channel === 'channel:changed') {
         invalidateLibraryChannelFolders();
       } else if (e.channel === 'hosts:changed') {
@@ -741,9 +603,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   useEffect(() => {
     if (!active || !pendingCatalogChannelsRef.current.size) return;
-    const channels = new Set(pendingCatalogChannelsRef.current);
+    const pending = new Set(pendingCatalogChannelsRef.current);
     pendingCatalogChannelsRef.current.clear();
-    void refreshCatalogChannels(channels);
+    void refreshCatalogChannels(pending);
   }, [active, refreshCatalogChannels]);
 
   useEffect(() => {
@@ -766,36 +628,76 @@ const LibraryViewInner = memo(function LibraryViewInner({
     setSavedClipsLoading(true);
     try {
       const res = await api.call<any>('messenger.search', { filter: 'saved', limit: 120 });
-      const rawItems: any[] = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : Array.isArray(res?.results) ? res.results : [];
+      const rawItems: any[] = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res?.results)
+            ? res.results
+            : [];
       const mapped: SavedClipItem[] = rawItems
         .filter((item) => item && typeof item === 'object')
         .map((item, idx) => {
-          const conversation = String(item.conversation ?? (item.channelId ? `channel:${item.channelId}` : item.chatId ? `group:${item.chatId}` : item.employeeId ? `employee:${item.employeeId}` : 'inbox'));
-          const title = String(item.title || item.conversationTitle || item.channelName || item.sender || lt('Saved Clip', '收藏情报'));
+          const conversation = String(
+            item.conversation ??
+              (item.channelId
+                ? `channel:${item.channelId}`
+                : item.chatId
+                  ? `group:${item.chatId}`
+                  : item.employeeId
+                    ? `employee:${item.employeeId}`
+                    : 'inbox'),
+          );
+          const title = String(
+            item.title || item.conversationTitle || item.channelName || item.sender || lt('Saved Clip', '收藏情报'),
+          );
           const snippet = String(item.text || item.snippet || item.body || item.preview || '').trim();
-          const channelId = typeof item.channelId === 'string' ? item.channelId : conversation.startsWith('channel:') ? conversation.slice(8) : undefined;
+          const channelId =
+            typeof item.channelId === 'string'
+              ? item.channelId
+              : conversation.startsWith('channel:')
+                ? conversation.slice(8)
+                : undefined;
           const rawTags: string[] = Array.isArray(item.tags)
             ? item.tags.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0)
             : [];
           const hashtagMatches = snippet.match(/#([\p{L}\p{N}_-]{2,28})/gu) ?? [];
           const mergedTags = Array.from(
-            new Set([
-              ...rawTags,
-              ...hashtagMatches.map((h) => h.slice(1)),
-            ]),
+            new Set([...rawTags, ...hashtagMatches.map((h) => h.slice(1))]),
           ).slice(0, 8);
           return {
             id: String(item.id ?? item.messageId ?? `clip-${idx}`),
             conversation,
             title,
             snippet: snippet || title,
-            author: typeof item.author === 'string' ? item.author : typeof item.sender === 'string' ? item.sender : undefined,
-            time: typeof item.time === 'number' ? item.time : typeof item.createdAt === 'number' ? item.createdAt : undefined,
+            author:
+              typeof item.author === 'string'
+                ? item.author
+                : typeof item.sender === 'string'
+                  ? item.sender
+                  : undefined,
+            time:
+              typeof item.time === 'number'
+                ? item.time
+                : typeof item.createdAt === 'number'
+                  ? item.createdAt
+                  : undefined,
             url: typeof item.url === 'string' ? item.url : undefined,
             channelId,
-            channelName: typeof item.channelName === 'string' ? item.channelName : typeof item.sourceName === 'string' ? item.sourceName : undefined,
-            channelAvatar: item.channelAvatar && typeof item.channelAvatar === 'object' ? item.channelAvatar : undefined,
-            platform: typeof item.plugin === 'string' ? item.plugin : typeof item.platform === 'string' ? item.platform : undefined,
+            channelName:
+              typeof item.channelName === 'string'
+                ? item.channelName
+                : typeof item.sourceName === 'string'
+                  ? item.sourceName
+                  : undefined,
+            channelAvatar:
+              item.channelAvatar && typeof item.channelAvatar === 'object' ? item.channelAvatar : undefined,
+            platform:
+              typeof item.plugin === 'string'
+                ? item.plugin
+                : typeof item.platform === 'string'
+                  ? item.platform
+                  : undefined,
             tags: mergedTags.length > 0 ? mergedTags : undefined,
             read: typeof item.read === 'boolean' ? item.read : undefined,
           };
@@ -808,92 +710,37 @@ const LibraryViewInner = memo(function LibraryViewInner({
     }
   }, []);
 
-  const handleOpenSavedClip = useCallback((clip: { id: string; conversation: string; title: string; channelId?: string }) => {
-    void openHubEntity({
-      kind: 'chat',
-      conversation: clip.conversation,
-      messageId: clip.id,
-      ...(clip.channelId ? { channelId: clip.channelId } : {}),
-      title: clip.title,
-    });
-  }, []);
-
-  const handlePushSavedClipToMission = useCallback((clip: { id: string; conversation: string; title: string; snippet: string; author?: string; url?: string; channelId?: string }) => {
-    void pushEntityToMission({
-      title: clip.title,
-      authorName: clip.author,
-      snippet: clip.snippet,
-      externalUrl: clip.url,
-      sourceRef: {
+  const handleOpenSavedClip = useCallback(
+    (clip: { id: string; conversation: string; title: string; channelId?: string }) => {
+      void openHubEntity({
         kind: 'chat',
         conversation: clip.conversation,
         messageId: clip.id,
         ...(clip.channelId ? { channelId: clip.channelId } : {}),
         title: clip.title,
-      },
-    }).catch(() => {});
-  }, []);
+      });
+    },
+    [],
+  );
 
-  const handleAskBotSavedClip = useCallback((clip: { id: string; conversation: string; title: string; snippet: string; url?: string; channelId?: string }) => {
-    void askBotWithContext({
-      title: clip.title,
-      text: clip.snippet,
-      url: clip.url,
-      sessions: storeRef.current.sessions,
-      sourceRef: {
-        kind: 'chat',
-        conversation: clip.conversation,
-        messageId: clip.id,
-        ...(clip.channelId ? { channelId: clip.channelId } : {}),
+  const handleAskBotSavedClip = useCallback(
+    (clip: { id: string; conversation: string; title: string; snippet: string; url?: string; channelId?: string }) => {
+      void askBotWithContext({
         title: clip.title,
-      },
-    }).catch(() => {});
-  }, []);
-
-  const handlePushToMissionEntry = useCallback((entry: AssetNode) => {
-    const anyEntry = entry as AssetNode & { relativePath?: string; path?: string; preview?: string };
-    const title = entry.label || entry.name || entry.id || lt('Library Item', '馆藏条目');
-    if (entry.directory) {
-      void pushEntityToMission({
-        title,
-        snippet: anyEntry.preview || entry.location?.path || title,
+        text: clip.snippet,
+        url: clip.url,
+        sessions: storeRef.current.sessions,
         sourceRef: {
-          kind: 'library',
-          section: 'files',
-          folderId: entry.id,
-          title,
+          kind: 'chat',
+          conversation: clip.conversation,
+          messageId: clip.id,
+          ...(clip.channelId ? { channelId: clip.channelId } : {}),
+          title: clip.title,
         },
       }).catch(() => {});
-      return;
-    }
-    const isReaderLib =
-      entry.location?.asset === 'reader:library' || entry.id.startsWith('reader:library|');
-    const assetPath = isReaderLib
-      ? entry.location?.path || decodeURIComponent(entry.id.slice('reader:library|'.length))
-      : entry.id || entry.location?.path || anyEntry.relativePath || anyEntry.path || title;
-    void pushEntityToMission({
-      title,
-      snippet: anyEntry.preview || entry.location?.path || assetPath || title,
-      sourceRef: {
-        kind: 'reader',
-        assetPath,
-        title,
-      },
-    }).catch(() => {});
-  }, []);
-
-  const handlePushSelectionTargetToMission = useCallback((target: any) => {
-    const title = String(target?.title || target?.name || lt('Library Item', '馆藏条目'));
-    const snippet = String(target?.subtitle || target?.path || title);
-    void pushEntityToMission({
-      title,
-      snippet,
-      sourceRef:
-        target?.kind === 'study-set'
-          ? { kind: 'reader', studySetId: String(target.studySetId || target.id), title }
-          : { kind: 'reader', assetPath: String(target?.path || target?.id || title), title },
-    }).catch(() => {});
-  }, []);
+    },
+    [],
+  );
 
   const loadCurrentFolder = useCallback(async () => {
     const seq = ++folderReqSeqRef.current;
@@ -905,7 +752,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
       void loadSavedClips();
       return;
     }
-    if (currentFolderId === 'root' || currentFolderId === 'study-sets' || currentFolderId === 'hosts') {
+    if (currentFolderId === 'root' || currentFolderId === 'hosts') {
       if (currentFolderId === 'hosts') handleExpandHosts();
       setFolderError('');
       setFolderLoading(false);
@@ -965,7 +812,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
     } finally {
       if (seq === folderReqSeqRef.current) setFolderLoading(false);
     }
-  }, [currentFolderId, folderSort, showHidden]);
+  }, [currentFolderId, folderSort, handleExpandHosts, loadSavedClips, showHidden]);
   loadCurrentFolderRef.current = loadCurrentFolder;
 
   const loadMoreCurrentFolder = useCallback(async () => {
@@ -1000,13 +847,13 @@ const LibraryViewInner = memo(function LibraryViewInner({
   }, [currentFolderId, folderLoading, folderLoadingMore, folderNextOffset, folderSort, showHidden]);
 
   useEffect(() => {
-    if (!studioTarget && !inspectTarget && !isRootCategory) {
+    if (!documentTarget && !inspectTarget && !isRootCategory) {
       void loadCurrentFolder();
     } else if (isRootCategory) {
       setFolderError('');
       setFolderLoading(false);
     }
-  }, [loadCurrentFolder, studioTarget, inspectTarget, isRootCategory]);
+  }, [loadCurrentFolder, documentTarget, inspectTarget, isRootCategory]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -1026,7 +873,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
         });
         if (!cancelled) setSearchResult(res);
       } catch {
-        if (!cancelled) setSearchResult({ query: q, total: 0, countsByDomain: {} as any, indexing: false, items: [] });
+        if (!cancelled) {
+          setSearchResult({ query: q, total: 0, countsByDomain: {} as any, indexing: false, items: [] });
+        }
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -1038,15 +887,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
   }, [searchQuery, searchDomain]);
 
   const modalOpen =
-    studySetCreateOpen ||
     folderDialog !== null ||
     hostModal.open ||
     storageModalOpen ||
     accessDialog !== null ||
-    studySetRename !== null ||
-    addBookModal !== null ||
-    webImportOpen ||
-    studySetExport !== null ||
     quickLook !== null;
   const modalOpenRef = useRef(modalOpen);
   modalOpenRef.current = modalOpen;
@@ -1071,13 +915,13 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const saveCurrentShelfScroll = useCallback(() => {
     const el =
       viewMode === 'list' && !isRootCategory ? listScrollRef.current : shelfScrollRef.current;
-    if (el && !studioTarget && !inspectTarget && !searchQuery.trim()) {
+    if (el && !documentTarget && !inspectTarget && !searchQuery.trim()) {
       shelfScrollMapRef.current.set(currentFolderId, el.scrollTop);
     }
-  }, [currentFolderId, inspectTarget, isRootCategory, searchQuery, studioTarget, viewMode]);
+  }, [currentFolderId, documentTarget, inspectTarget, isRootCategory, searchQuery, viewMode]);
 
   useEffect(() => {
-    if (studioTarget || inspectTarget || searchQuery.trim()) return;
+    if (documentTarget || inspectTarget || searchQuery.trim()) return;
     const mode = pendingScrollRestoreRef.current;
     const targetTop = mode === 'restore' ? (shelfScrollMapRef.current.get(currentFolderId) ?? 0) : 0;
     const raf = requestAnimationFrame(() => {
@@ -1086,14 +930,14 @@ const LibraryViewInner = memo(function LibraryViewInner({
       if (el) el.scrollTop = targetTop;
     });
     return () => cancelAnimationFrame(raf);
-  }, [currentFolderId, inspectTarget, isRootCategory, searchQuery, studioTarget, viewMode]);
+  }, [currentFolderId, documentTarget, inspectTarget, isRootCategory, searchQuery, viewMode]);
 
   const pushTrail = useCallback(
     (nextTrail: Crumb[]) => {
       saveCurrentShelfScroll();
       pendingScrollRestoreRef.current = 'reset';
       lastFolderNavAtRef.current = performance.now();
-      setStudioTarget(null);
+      setDocumentTarget(null);
       setInspectTarget(null);
       setSearchQuery('');
       setSearchResult(null);
@@ -1126,7 +970,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   );
 
   useEffect(() => {
-    if (!active || studioTarget || inspectTarget) return;
+    if (!active || documentTarget || inspectTarget) return;
     recordHubHistoryLocation({
       kind: 'library',
       section:
@@ -1142,64 +986,21 @@ const LibraryViewInner = memo(function LibraryViewInner({
       {
         id: 'library-shelf:saved-clips',
         title: lt('Open Saved Clips from Bots & Channels', '打开 Bots/频道已收藏情报'),
-        subtitle: lt('Library · Saved Clips', '知识库 · 已收藏情报'),
+        subtitle: lt('Library · Saved Clips', '资源库 · 已收藏情报'),
         keywords: 'saved clips bookmark 收藏 情报',
         icon: 'bookmark',
         run: () => navigateToFolder('saved-clips', lt('Saved Clips', '已收藏情报')),
       },
       {
-        id: 'library-shelf:new-study',
-        title: lt('Create new Study Set', '新建精读学习集'),
-        subtitle: lt('Library · Study Sets', '知识库 · 学习集'),
-        keywords: 'study set mindmap 学习集 脑图',
-        icon: 'layers',
-        run: () => setStudySetCreateOpen(true),
+        id: 'library-shelf:cloud-hosts',
+        title: lt('Browse Cloud Hosts', '浏览云主机'),
+        subtitle: lt('Library · Cloud Hosts', '资源库 · 云主机'),
+        keywords: 'cloud hosts ssh sftp 云主机',
+        icon: 'server-environment',
+        run: () => navigateToFolder('hosts', lt('Cloud Hosts', '云主机')),
       },
     ]);
-  }, [active, currentCrumb.label, currentFolderId, inspectTarget, navigateToFolder, studioTarget]);
-
-  const applyReaderJump = useCallback((rawTarget: unknown) => {
-    const nextJump = parseReaderJumpTarget(rawTarget, (readerJumpSeqRef.current += 1));
-    if (!nextJump) return;
-    if (isAssetNodeJump(nextJump) && nextJump.path) {
-      const pipeIdx = nextJump.path.indexOf('|');
-      const assetRoot = nextJump.path.slice(0, pipeIdx);
-      const relDecoded = safeDecodeAssetRelPath(nextJump.path.slice(pipeIdx + 1));
-      const fileName = relDecoded.split('/').pop() || relDecoded;
-      setStudioTarget(null);
-      setInspectTarget(null);
-      void openAssetNodeTarget(
-        {
-          id: nextJump.path,
-          name: fileName,
-          directory: false,
-          locked: false,
-          location: {
-            asset: assetRoot,
-            path: relDecoded,
-          },
-        },
-        openDepsRef.current,
-      );
-      return;
-    }
-    setInspectTarget(null);
-    setStudioTarget((prev) => {
-      if (
-        prev &&
-        ((nextJump.studySetId && prev.studySetId === nextJump.studySetId) ||
-          (nextJump.documentId && prev.documentId === nextJump.documentId) ||
-          (nextJump.path && prev.path === nextJump.path) ||
-          (!nextJump.studySetId && !nextJump.documentId && !nextJump.path))
-      ) {
-        return {
-          ...prev,
-          ...nextJump,
-        };
-      }
-      return nextJump;
-    });
-  }, []);
+  }, [active, currentCrumb.label, currentFolderId, documentTarget, inspectTarget, navigateToFolder]);
 
   const lastHandledIntentIdRef = useRef<number>(0);
   const applyNavigationIntent = useCallback(
@@ -1208,30 +1009,36 @@ const LibraryViewInner = memo(function LibraryViewInner({
       if (intent.intentId && intent.intentId <= lastHandledIntentIdRef.current) return;
       lastHandledIntentIdRef.current = intent.intentId;
       const ref = intent.entityRef;
-      if (ref.kind === 'reader') {
-        applyReaderJump({
-          ...(ref.documentId ? { documentId: ref.documentId } : {}),
-          ...(ref.studySetId ? { studySetId: ref.studySetId } : {}),
-          ...(ref.cardId ? { cardId: ref.cardId } : {}),
-          ...(ref.assetPath ? { path: ref.assetPath } : {}),
-          ...(ref.page ? { page: ref.page } : {}),
-          ...(ref.quote || intent.highlightQuote ? { quote: ref.quote ?? intent.highlightQuote } : {}),
-          ...(ref.openCoRead ? { openCoRead: true } : {}),
-        });
-        return;
-      }
       if (ref.kind === 'library') {
-        setStudioTarget(null);
+        const rawAssetPath = ref.filePath ?? ref.assetPath;
+        if (rawAssetPath && rawAssetPath.includes('|')) {
+          const pipeIdx = rawAssetPath.indexOf('|');
+          const assetRoot = rawAssetPath.slice(0, pipeIdx);
+          const relDecoded = safeDecodeAssetRelPath(rawAssetPath.slice(pipeIdx + 1));
+          const fileName = relDecoded.split('/').pop() || relDecoded;
+          void openAssetNodeTarget(
+            {
+              id: rawAssetPath,
+              name: fileName,
+              directory: false,
+              locked: false,
+              location: { asset: assetRoot, path: relDecoded },
+            },
+            openDepsRef.current,
+          );
+          return;
+        }
+        setDocumentTarget(null);
         setInspectTarget(null);
         if (ref.query !== undefined) {
           setSearchQuery(ref.query);
         }
         const folderId =
           ref.folderId ||
-          (ref.section === 'saved-clips'
-            ? 'saved-clips'
-            : ref.section === 'reader'
-              ? 'study-sets'
+          (ref.hostId
+            ? `host:${ref.hostId}`
+            : ref.section === 'saved-clips'
+              ? 'saved-clips'
               : ref.section === 'hosts'
                 ? 'hosts'
                 : ref.section === 'overview'
@@ -1245,7 +1052,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
         }
       }
     },
-    [applyReaderJump, navigateToFolder],
+    [navigateToFolder],
   );
 
   useEffect(() => {
@@ -1254,10 +1061,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
     }
   }, [active, navigationIntent, applyNavigationIntent]);
 
-  const prevActiveRef = useRef(active);
   useEffect(() => {
-    const becameActive = active && !prevActiveRef.current;
-    prevActiveRef.current = active;
     if (!active) return;
     const pendingHit = consumePendingLibrarySearchHit();
     if (pendingHit) {
@@ -1271,44 +1075,25 @@ const LibraryViewInner = memo(function LibraryViewInner({
     }
     const pendingFolder = consumePendingTargetFolder();
     if (pendingFolder) {
-      setStudioTarget(null);
+      setDocumentTarget(null);
       setInspectTarget(null);
       if (pendingFolder.folderId.startsWith('channel:') || pendingFolder.folderId.startsWith('group:')) {
         setMessagesSectionSignal((n) => n + 1);
       }
       navigateToFolder(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
-    } else if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
-      setStudioTarget((prev) => {
-        if (
-          prev &&
-          !view.readerWorkspace &&
-          (!view.readerDocumentId || prev.documentId === view.readerDocumentId) &&
-          (prev.studySetId || prev.documentId || prev.cardId)
-        ) {
-          return prev;
-        }
-        return {
-          workspace: view.readerWorkspace,
-          documentId: view.readerDocumentId,
-          ...(view.readerWorkspace ? { singlePane: true } : {}),
-        };
-      });
-      setInspectTarget(null);
     } else if (view.libraryHostId) {
-      setStudioTarget(null);
+      setDocumentTarget(null);
       setInspectTarget(null);
       navigateToFolder(`host:${view.libraryHostId}`, view.libraryHostId);
     } else if (view.librarySection === 'hosts') {
-      setStudioTarget(null);
+      setDocumentTarget(null);
       setInspectTarget(null);
       navigateToFolder('hosts', lt('Cloud Hosts', '云主机'));
-    } else if (becameActive) {
-      setStudioTarget((prev) => (prev?.workspace ? null : prev));
     }
     if (view.libraryQuery !== undefined) {
       setSearchQuery(view.libraryQuery);
     }
-  }, [active, applyNavigationIntent, navigateToFolder, view.readerDocumentId, view.readerWorkspace, view.librarySection, view.libraryHostId, view.libraryQuery]);
+  }, [active, applyNavigationIntent, navigateToFolder, view.librarySection, view.libraryHostId, view.libraryQuery]);
 
   useEffect(() => {
     const onOpenFolder = (event: Event) => {
@@ -1323,9 +1108,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
       const intent = (event as CustomEvent<HubNavigationIntent | undefined>).detail;
       if (intent) applyNavigationIntent(intent);
     };
-    const onReaderJump = (event: Event) => {
-      applyReaderJump((event as CustomEvent).detail);
-    };
     const onOpenHit = (event: Event) => {
       if (!activeRef.current) return;
       const hit = (event as CustomEvent<LibrarySearchItem>).detail;
@@ -1336,14 +1118,12 @@ const LibraryViewInner = memo(function LibraryViewInner({
     window.addEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
     window.addEventListener(HUB_NAVIGATION_INTENT_EVENT, onHubNavigationIntent);
     window.addEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
-    window.addEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
     return () => {
       window.removeEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
       window.removeEventListener(HUB_NAVIGATION_INTENT_EVENT, onHubNavigationIntent);
       window.removeEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
-      window.removeEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
     };
-  }, [applyNavigationIntent, applyReaderJump, navigateToFolder]);
+  }, [applyNavigationIntent, navigateToFolder]);
 
   const pendingLibraryRouteIntent = useHubRouteTarget('library');
   useEffect(() => {
@@ -1357,81 +1137,39 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [currentTrail, navigateToFolder],
   );
 
-  const canGoBack = Boolean(studioTarget || inspectTarget || history.index > 0 || currentTrail.length > 1);
-  const canGoForward = !studioTarget && !inspectTarget && history.index < history.stack.length - 1;
+  const canGoBack = Boolean(documentTarget || inspectTarget || history.index > 0 || currentTrail.length > 1);
+  const canGoForward = !documentTarget && !inspectTarget && history.index < history.stack.length - 1;
   const activeViewerBackRef = useRef<(() => void) | null>(null);
   const registerViewerBack = useCallback((handler: (() => void) | null) => {
     activeViewerBackRef.current = handler;
   }, []);
 
-  const closeStudioToShelf = useCallback(() => {
+  const closeViewerToShelf = useCallback(() => {
     openingAssetRef.current = null;
     pendingScrollRestoreRef.current = 'restore';
-    setStudioTarget(null);
-    invalidateLibraryFolderCache(currentFolderId);
-    void refreshCatalogs(true);
-    if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
-      void act('view.open', { kind: 'library', librarySection: 'files' });
-    }
-  }, [act, currentFolderId, refreshCatalogs, view.librarySection, view.readerDocumentId, view.readerWorkspace]);
-
-  const selectTrailFromStudio = useCallback(
-    (trailIndex: number) => {
-      const nextTrail = currentTrail.slice(0, trailIndex + 1);
-      if (nextTrail.length === 0 || nextTrail.length >= currentTrail.length) {
-        closeStudioToShelf();
-        return;
-      }
-      openingAssetRef.current = null;
-      invalidateLibraryFolderCache(currentFolderId);
-      void refreshCatalogs(true);
-      if (view.readerDocumentId || view.readerWorkspace || view.librarySection === 'reader') {
-        void act('view.open', { kind: 'library', librarySection: 'files' });
-      }
-      pushTrail(nextTrail);
-    },
-    [
-      act,
-      closeStudioToShelf,
-      currentFolderId,
-      currentTrail,
-      pushTrail,
-      refreshCatalogs,
-      view.librarySection,
-      view.readerDocumentId,
-      view.readerWorkspace,
-    ],
-  );
-
-  const closeInspectorToShelf = useCallback(() => {
-    openingAssetRef.current = null;
-    pendingScrollRestoreRef.current = 'restore';
+    setDocumentTarget(null);
     setInspectTarget(null);
   }, []);
 
-  const selectTrailFromInspector = useCallback(
+  const selectTrailFromViewer = useCallback(
     (trailIndex: number) => {
       openingAssetRef.current = null;
       const nextTrail = currentTrail.slice(0, trailIndex + 1);
       if (nextTrail.length === 0 || nextTrail.length >= currentTrail.length) {
-        closeInspectorToShelf();
+        closeViewerToShelf();
         return;
       }
       pushTrail(nextTrail);
     },
-    [closeInspectorToShelf, currentTrail, pushTrail],
+    [closeViewerToShelf, currentTrail, pushTrail],
   );
 
   const goBack = useCallback(() => {
     openingAssetRef.current = null;
     setSearchQuery('');
     setSearchResult(null);
-    if (studioTarget) {
-      closeStudioToShelf();
-      return;
-    }
-    if (inspectTarget) {
-      closeInspectorToShelf();
+    if (documentTarget || inspectTarget) {
+      closeViewerToShelf();
       return;
     }
     saveCurrentShelfScroll();
@@ -1448,15 +1186,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
       setHistory((prev) => ({ stack: [parentTrail, ...prev.stack], index: 0 }));
       setSelectedId(null);
     }
-  }, [
-    closeInspectorToShelf,
-    closeStudioToShelf,
-    currentTrail,
-    history.index,
-    inspectTarget,
-    saveCurrentShelfScroll,
-    studioTarget,
-  ]);
+  }, [closeViewerToShelf, currentTrail, documentTarget, history.index, inspectTarget, saveCurrentShelfScroll]);
 
   const goForward = useCallback(() => {
     setSearchQuery('');
@@ -1476,14 +1206,14 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const libraryHistoryNavRef = useRef({
     canGoBack,
     canGoForward,
-    hasViewer: Boolean(studioTarget || inspectTarget),
+    hasViewer: Boolean(documentTarget || inspectTarget),
     goBack,
     goForward,
   });
   libraryHistoryNavRef.current = {
     canGoBack,
     canGoForward,
-    hasViewer: Boolean(studioTarget || inspectTarget),
+    hasViewer: Boolean(documentTarget || inspectTarget),
     goBack,
     goForward,
   };
@@ -1535,16 +1265,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
     (hostId: string): string | null => {
       const listed = cloudHosts.find((host) => host.id === hostId);
       if (listed?.name) return listed.name;
-      const overviewHosts = (overview as unknown as { hosts?: unknown } | null)?.hosts;
-      if (Array.isArray(overviewHosts)) {
-        const match = (overviewHosts as Array<{ id?: string; name?: string }>).find(
-          (host) => host?.id === hostId,
-        );
-        if (match?.name) return match.name;
-      }
       return null;
     },
-    [cloudHosts, overview],
+    [cloudHosts],
   );
 
   const resolveCrumbLabel = useCallback(
@@ -1592,35 +1315,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
     if (!localItemOrder) return persisted;
     return { ...(persisted ?? {}), ...localItemOrder };
   }, [localItemOrder, store.preferences?.libraryItemOrder]);
-  const readerDocCount = overview?.reader.documentCount;
-  const notebookPageCount = overview?.notebook.pageCount;
 
   const unifiedShelfCards = useMemo<ShelfFolderCard[]>(() => {
     const cards: ShelfFolderCard[] = [];
-    cards.push({
-      id: 'reader:library',
-      title: lt('Study Library', '精读书库'),
-      subtitle: lt('Books, PDFs & Study Studio documents', '书籍、PDF 文献与精读文档'),
-      count: readerDocCount,
-      variety: 'reader',
-      section: 'study',
-    });
-    for (const set of studySets) {
-      const due = Math.max(0, Number(set.dueCount ?? 0) || 0);
-      cards.push({
-        id: `study-set:${set.id}`,
-        title: set.title,
-        subtitle: lt(
-          `${englishCount(set.cardCount ?? 0, 'card')} · ${englishCount(set.documentCount ?? 0, 'doc')}${due > 0 ? ` · ${due} due` : ''}`,
-          `${set.cardCount ?? 0} 张脑图卡片 · ${set.documentCount ?? 0} 份文献${due > 0 ? ` · ${due} 待复习` : ''}`,
-        ),
-        count: set.cardCount ?? 0,
-        variety: 'study-set',
-        section: 'study',
-        studySetId: set.id,
-        studySet: set,
-      });
-    }
     const rawWorkspaces: ShelfFolderCard[] = [];
     const agentsBranch = assetsTree?.children?.find((n) => n.id === 'agents');
     for (const child of agentsBranch?.children ?? []) {
@@ -1648,18 +1345,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
           node: child,
         });
       }
-    }
-    const planBranch = assetsTree?.children?.find((n) => n.id === 'plan');
-    if (planBranch) {
-      rawWorkspaces.push({
-        id: 'plan',
-        title: lt('Records Pages & Exports', 'Records 页面与导出'),
-        subtitle: lt('Notebook folders & exported files', '规划文档目录与导出产物'),
-        count: notebookPageCount ?? planBranch.fileCount,
-        variety: 'notebook',
-        section: 'workspaces',
-        node: planBranch,
-      });
     }
     cards.push(...sortCardsByOrder(rawWorkspaces, effectiveItemOrder?.workspaces));
 
@@ -1724,18 +1409,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
       });
     }
     return cards;
-  }, [
-    assetsTree,
-    channels,
-    chatGroups,
-    cloudHosts,
-    effectiveItemOrder,
-    employeesById,
-    lang,
-    notebookPageCount,
-    readerDocCount,
-    studySets,
-  ]);
+  }, [assetsTree, channels, chatGroups, cloudHosts, effectiveItemOrder, employeesById, lang]);
 
   const workspaceCards = useMemo(
     () => unifiedShelfCards.filter((c) => c.section === 'workspaces'),
@@ -1759,12 +1433,12 @@ const LibraryViewInner = memo(function LibraryViewInner({
     loadCurrentFolder,
     refreshCatalogs: () => refreshCatalogs(true),
     loadOverview,
-    setStudioTarget: (target) => {
+    setDocumentTarget: (target) => {
       if (target) setInspectTarget(null);
-      setStudioTarget(target);
+      setDocumentTarget(target);
     },
     setInspectTarget: (target) => {
-      if (target) setStudioTarget(null);
+      if (target) setDocumentTarget(null);
       setInspectTarget(target);
     },
     clearSearch: () => {
@@ -1781,13 +1455,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
     refreshCatalogs,
     loadOverview,
     setBusyAction,
-    setStudioTarget,
-    setStudySetCreateOpen,
     setFolderDialog,
-    setStudySetRename,
-    setStudySetExport,
-    setAddBookModal,
-    setWebImportOpen,
     showToast,
   };
 
@@ -1808,10 +1476,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   const openShelfCard = useCallback(
     (card: ShelfFolderCard) => {
-      if (card.studySetId) {
-        setStudioTarget({ studySetId: card.studySetId });
-        return;
-      }
       drillIntoSubfolder(card.id, card.title);
     },
     [drillIntoSubfolder],
@@ -1834,10 +1498,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [sortedFolderEntries],
   );
 
-  const handleImportReaderFiles = useCallback(
-    (files: FileList | File[] | null) => importReaderFilesMutation(files, mutationDepsRef.current),
-    [],
-  );
   const handleUploadToCurrentFolder = useCallback(
     (files: FileList | File[] | null) => uploadToCurrentFolderMutation(files, mutationDepsRef.current),
     [],
@@ -1853,7 +1513,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   const canWriteCurrentFolder = useMemo(() => {
     if (isRootCategory) return false;
-    if (currentFolderId === 'plan' || currentFolderId.startsWith('notebook:') || currentFolderId.startsWith('published:')) {
+    if (currentFolderId === 'saved-clips' || currentFolderId.startsWith('published:')) {
       return false;
     }
     if (currentTreeNode?.readOnly) return false;
@@ -1862,7 +1522,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
       currentFolderId.startsWith('shared|') ||
       currentFolderId.startsWith('employee:') ||
       currentFolderId.startsWith('host:') ||
-      currentFolderId.startsWith('reader:library') ||
       currentFolderId.startsWith('group:') ||
       currentFolderId.startsWith('channel:')
     );
@@ -1881,7 +1540,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const handleSelectOverviewDomain = useCallback(
     (domain: LibraryDomainSummary) => {
       if (domain.id === 'hosts') navigateToFolder('hosts', lt('Cloud Hosts', '云主机'));
-      else if (domain.id === 'reader') navigateToFolder('reader:library', lt('Study Library', '精读书库'));
       else if (domain.assetRootId) navigateToFolder(domain.assetRootId, domain.name);
     },
     [navigateToFolder],
@@ -1899,7 +1557,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
         modifiedAt: file.modifiedAt,
         assetId: file.assetId,
         assetPath: file.path,
-        canOpenInReader: file.canOpenInReader,
         score: 1,
       });
     },
@@ -1911,17 +1568,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
       return {
         title: lt('Library', '资源库'),
         subtitle: lt(
-          'Unified workspaces, Aexus Study sets, books, conversation vaults, and SSH cloud folders.',
-          '统一管理员工工作空间、Aexus 精读学习集、精读书库、会话附件与云主机目录。',
-        ),
-      };
-    }
-    if (currentFolderId === 'study-sets') {
-      return {
-        title: lt('Study Sets', '学习集'),
-        subtitle: lt(
-          'Study Studio mind-map & FSRS flashcard workspaces linked to your documents.',
-          '关联多篇文献的精读摘录脑图与 FSRS 间隔重复闪卡空间。',
+          'Unified employee workspaces, shared files, conversation vaults, and SSH cloud hosts.',
+          '统一管理员工工作空间、团队共享文件、会话附件与 SSH 云主机目录。',
         ),
       };
     }
@@ -1952,7 +1600,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
   }, [cloudHosts, currentCrumb, currentFolderId, folderEntries.length, lang, resolveCrumbLabel]);
 
   const displayedRootCards = useMemo(() => {
-    if (currentFolderId === 'study-sets') return unifiedShelfCards.filter((c) => c.variety === 'study-set');
     if (currentFolderId === 'hosts') return unifiedShelfCards.filter((c) => c.variety === 'host');
     return unifiedShelfCards;
   }, [currentFolderId, unifiedShelfCards]);
@@ -1997,20 +1644,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
     () => new Map(channels.map((channel) => [channel.id, channel])),
     [channels],
   );
-  const readerPaperTone: ReaderPaperTone = store.preferences?.readerPaperTone ?? 'pure';
-  const handleChangeReaderPaperTone = useCallback(
-    (tone: ReaderPaperTone) => {
-      void api.call('settings.set', { readerPaperTone: tone }).catch((err) => {
-        showToast(err instanceof Error ? err.message : String(err));
-      });
-    },
-    [showToast],
-  );
 
   const onBackToConversation = useCallback(() => void act('view.close'), [act]);
-  const onOpenAccess = useCallback((target: 'reader' | 'host') => setAccessDialog({ target }), []);
-  const onOpenCreateStudySet = useCallback(() => setStudySetCreateOpen(true), []);
+  const onOpenAccess = useCallback((target: 'host') => setAccessDialog({ target }), []);
   const onOpenHostModal = useCallback((host?: CloudHost | null) => setHostModal({ open: true, host }), []);
+  const onOpenAddHost = useCallback(() => setHostModal({ open: true, host: null }), []);
   const onOpenStorageModal = useCallback(() => setStorageModalOpen(true), []);
   const onReorderHosts = useCallback(
     async (hostIds: string[]): Promise<boolean> => {
@@ -2118,249 +1756,19 @@ const LibraryViewInner = memo(function LibraryViewInner({
     (channelId: string) => void act('view.open', { kind: 'messages', channelId }),
     [act],
   );
-  const onOpenBotChat = useCallback(
-    (target: { employeeId?: string; chatId?: string }) => {
-      if (target.employeeId) {
-        void act('view.open', { kind: 'messages', employee: target.employeeId });
-      } else if (target.chatId) {
-        void act('view.open', { kind: 'messages', chatId: target.chatId });
-      }
-    },
-    [act],
-  );
-
-  const [shelfBotComposer, setShelfBotComposer] = useState<LibraryBotComposerRequest | null>(null);
-  const shelfBotBridge = useLibraryAgentTasks({
-    active: active && !studioTarget && !inspectTarget,
-  });
-
-  const buildSelectionTargetFromCard = useCallback(
-    (card: ShelfFolderCard): LibrarySelectionTarget | null => {
-      if (card.studySet) {
-        return {
-          id: card.id,
-          title: card.title,
-          kindLabel: lt('Study Set', '学习集'),
-          source: {
-            kind: 'study-set',
-            studySetId: card.studySet.id,
-            studySetTitle: card.studySet.title,
-          },
-          primaryAction: 'mindmap.synthesize',
-          primaryLabel: lt('AI Synthesize', 'AI 总结脑图'),
-          secondaryAction: 'mindmap.cloze',
-          secondaryLabel: lt('Generate Cloze', '生成闪卡'),
-        };
-      }
-      if (card.host) {
-        return {
-          id: card.id,
-          title: card.host.name,
-          kindLabel: lt('Cloud Host', '云主机'),
-          source: {
-            kind: 'cloud-host',
-            hostId: card.host.id,
-            hostName: card.host.name,
-          },
-          primaryAction: 'host.diagnose',
-          primaryLabel: lt('AI Diagnose Host', 'AI 巡检诊断'),
-        };
-      }
-      if (card.employeeId) {
-        return {
-          id: card.id,
-          title: card.title,
-          kindLabel: lt('Bot Workspace', '员工工作区'),
-          source: {
-            kind: 'library-file',
-            assetRoot: card.id,
-            assetPath: '.',
-            fileName: card.title,
-          },
-          primaryAction: 'file.ask',
-          primaryLabel: lt('Assign Workspace Task', '派发目录任务'),
-          employeeId: card.employeeId,
-        };
-      }
-      return {
-        id: card.id,
-        title: card.title,
-        kindLabel: lt('Space', '目录空间'),
-        source: {
-          kind: 'library-file',
-          assetRoot: card.id,
-          assetPath: '.',
-          fileName: card.title,
-        },
-        primaryAction: 'file.ask',
-        primaryLabel: lt('Ask AI Team', '派 AI 分析'),
-      };
-    },
-    [],
-  );
-
-  const buildSelectionTargetFromEntry = useCallback((entry: AssetNode): LibrarySelectionTarget | null => {
-    const isPdfLike = !entry.directory && /\.(pdf|epub|mobi|azw3)$/i.test(entry.name);
-    const isCodeLike =
-      !entry.directory && /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|sh|sql|css|json|ya?ml)$/i.test(entry.name);
-    if (isPdfLike && entry.location?.asset === 'reader:library') {
-      return {
-        id: entry.id,
-        title: entry.name,
-        kindLabel: lt('Study Book', '精读文献'),
-        source: {
-          kind: 'reader-document',
-          documentTitle: entry.name,
-          assetRoot: entry.location.asset,
-          assetPath: entry.location.path,
-          fileName: entry.name,
-        },
-        primaryAction: 'pdf.book-outline',
-        primaryLabel: lt('AI Guide → Map', 'AI 导读建脑图'),
-        secondaryAction: 'file.summarize',
-        secondaryLabel: lt('Summarize', '提炼摘要'),
-      };
-    }
-    return {
-      id: entry.id,
-      title: entry.name,
-      kindLabel: entry.directory ? lt('Folder', '文件夹') : lt('File', '文件'),
-      source: {
-        kind: 'library-file',
-        assetRoot: entry.location?.asset ?? currentFolderId.split('|')[0],
-        assetPath: entry.location?.path ?? entry.name,
-        fileName: entry.name,
-      },
-      primaryAction: isCodeLike ? 'file.review' : 'file.summarize',
-      primaryLabel: isCodeLike ? lt('AI Code Review', 'AI 审查') : lt('AI Summarize', 'AI 提炼摘要'),
-      secondaryAction: 'file.ask',
-      secondaryLabel: lt('Ask Question', '指定提问'),
-      ...(entry.owner?.employee ? { employeeId: entry.owner.employee } : {}),
-    };
-  }, [currentFolderId]);
-
-  const selectedBotTarget = useMemo<LibrarySelectionTarget | null>(() => {
-    if (!selectedId || studioTarget || inspectTarget || searchQuery.trim()) return null;
-    if (isRootCategory) {
-      const card = displayedRootCards.find((c) => c.id === selectedId);
-      return card ? buildSelectionTargetFromCard(card) : null;
-    }
-    const entry = sortedFolderEntries.find((e) => e.id === selectedId);
-    return entry ? buildSelectionTargetFromEntry(entry) : null;
-  }, [
-    buildSelectionTargetFromCard,
-    buildSelectionTargetFromEntry,
-    displayedRootCards,
-    inspectTarget,
-    isRootCategory,
-    searchQuery,
-    selectedId,
-    sortedFolderEntries,
-    studioTarget,
-  ]);
-
-  const openBotComposerForTarget = useCallback(
-    (
-      target: LibrarySelectionTarget,
-      action?: LibraryAgentAction,
-      employeeId?: string,
-      anchorRect?: DOMRect,
-    ) => {
-      setShelfBotComposer({
-        title: target.title,
-        subtitle: target.kindLabel,
-        source: target.source,
-        defaultAction: action ?? target.primaryAction,
-        defaultEmployeeId: employeeId ?? target.employeeId,
-        anchorRect: anchorRect ?? null,
-      });
-    },
-    [],
-  );
-
-  const onAskBotCard = useCallback(
-    (card: ShelfFolderCard, anchorRect: DOMRect) => {
-      setSelectedId(card.id);
-      const target = buildSelectionTargetFromCard(card);
-      if (target) openBotComposerForTarget(target, target.primaryAction, target.employeeId, anchorRect);
-    },
-    [buildSelectionTargetFromCard, openBotComposerForTarget],
-  );
-
-  const onAskBotEntry = useCallback(
-    (entry: AssetNode, anchorRect: DOMRect) => {
-      setSelectedId(entry.id);
-      const target = buildSelectionTargetFromEntry(entry);
-      if (target) openBotComposerForTarget(target, target.primaryAction, target.employeeId, anchorRect);
-    },
-    [buildSelectionTargetFromEntry, openBotComposerForTarget],
-  );
-
-  const onLocateShelfBotTask = useCallback((task: LibraryAgentTask) => {
-    const studySetId = task.appliedArtifacts?.studySetId || task.source.studySetId;
-    const documentId = task.source.documentId;
-    if (studySetId || documentId) {
-      const cardId =
-        task.appliedArtifacts?.createdCardIds?.[0] ||
-        task.appliedArtifacts?.updatedCardIds?.[0] ||
-        task.appliedArtifacts?.sourceCardId ||
-        task.source.cardId;
-      setInspectTarget(null);
-      setStudioTarget({
-        ...(task.source.workspace ? { workspace: task.source.workspace } : {}),
-        ...(studySetId ? { studySetId } : {}),
-        ...(documentId ? { documentId } : {}),
-        ...(cardId ? { cardId } : {}),
-      });
-    }
-  }, []);
   const onOpenMkdir = useCallback(() => setFolderDialog({ kind: 'mkdir', initialValue: '' }), []);
-  const onOpenWebImport = useCallback(() => setWebImportOpen(true), []);
-  const onTriggerReaderImport = useCallback(() => readerImportInputRef.current?.click(), []);
   const onTriggerUpload = useCallback(() => uploadInputRef.current?.click(), []);
-  const onOpenPrimaryCreate = useCallback(
-    () =>
-      currentFolderId === 'hosts'
-        ? setHostModal({ open: true, host: null })
-        : setStudySetCreateOpen(true),
-    [currentFolderId],
-  );
   const onEditHost = useCallback((host: CloudHost) => setHostModal({ open: true, host }), []);
   const onHostPermissions = useCallback(
     (host: CloudHost) => setAccessDialog({ target: 'host', resourceIds: [`host:${host.id}`] }),
     [],
   );
-  const onRenameStudySet = useCallback(
-    (set: StudySetSummary) => setStudySetRename({ id: set.id, initialTitle: set.title }),
-    [],
-  );
-  const onStudySetPermissions = useCallback(
-    (set: StudySetSummary) => setAccessDialog({ target: 'reader', resourceIds: [`study:${set.id}`] }),
-    [],
-  );
-  const studySetsRef = useRef(studySets);
-  studySetsRef.current = studySets;
-  const onAddBookToStudy = useCallback((entry: AssetNode) => {
-    setAddBookModal({
-      path: entry.location!.path,
-      name: entry.name,
-      defaultSetId: studySetsRef.current[0]?.id ?? '__new__',
-    });
-  }, []);
   const onRenameEntry = useCallback(
     (entry: AssetNode) => setFolderDialog({ kind: 'rename', node: entry, initialValue: entry.name }),
     [],
   );
   const onOpenEntry = useCallback((entry: AssetNode) => void openAssetNode(entry), [openAssetNode]);
   const onTrashEntry = useCallback((entry: AssetNode) => void trashNodeMutation(entry, mutationDepsRef.current), []);
-  const onExportStudySet = useCallback(
-    (set: StudySetSummary) => void openStudySetExportMutation(set, busyAction, mutationDepsRef.current),
-    [busyAction],
-  );
-  const onTrashStudySet = useCallback(
-    (set: StudySetSummary) => void trashStudySetMutation(set, busyAction, mutationDepsRef.current),
-    [busyAction],
-  );
 
   const onQuickLookClose = useCallback(
     (lastId: string | null) => {
@@ -2382,34 +1790,11 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [openAssetNode],
   );
 
-  const onCloseStudySetCreate = useCallback(() => setStudySetCreateOpen(false), []);
-  const onCreateStudySet = useCallback(
-    (title: string, desc: string) => createStudySetMutation(title, desc, mutationDepsRef.current),
-    [],
-  );
   const onCloseFolderDialog = useCallback(() => setFolderDialog(null), []);
   const onSubmitFolderDialog = useCallback(
     (dialog: NonNullable<FolderDialogState>, value: string) =>
       submitFolderDialogMutation(dialog, value, mutationDepsRef.current),
     [],
-  );
-  const onCloseStudySetRename = useCallback(() => setStudySetRename(null), []);
-  const onSubmitStudySetRename = useCallback(
-    (id: string, title: string) =>
-      renameStudySetMutation(id, title, busyAction, mutationDepsRef.current),
-    [busyAction],
-  );
-  const onCloseAddBook = useCallback(() => setAddBookModal(null), []);
-  const onSubmitAddBook = useCallback(
-    (modal: NonNullable<AddBookModalState>, setId: string) =>
-      submitAddBookMutation(modal, setId, busyAction, mutationDepsRef.current),
-    [busyAction],
-  );
-  const onCloseWebImport = useCallback(() => setWebImportOpen(false), []);
-  const onSubmitWebImport = useCallback(
-    (url: string, name: string) =>
-      submitWebImportMutation(url, name, busyAction, mutationDepsRef.current),
-    [busyAction],
   );
   const onCloseHostModal = useCallback(() => setHostModal({ open: false }), []);
   const onSavedHost = useCallback(
@@ -2436,7 +1821,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const onCloseStorageModal = useCallback(() => setStorageModalOpen(false), []);
   const onRefreshOverviewModal = useCallback(() => void handleRefreshOverview(), [handleRefreshOverview]);
   const onCloseAccessDialog = useCallback(() => setAccessDialog(null), []);
-  const onCloseStudyExport = useCallback(() => setStudySetExport(null), []);
   const onRefreshCatalogsModal = useCallback(() => void refreshCatalogs(true), [refreshCatalogs]);
 
   return (
@@ -2474,29 +1858,15 @@ const LibraryViewInner = memo(function LibraryViewInner({
           void handleUploadToCurrentFolder(list);
         }}
       />
-      <input
-        ref={readerImportInputRef}
-        type="file"
-        multiple
-        accept=".pdf,.epub,.mobi,.azw3,.doc,.docx,.md,.markdown,.txt,.html"
-        hidden
-        onChange={(e) => {
-          const list = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          void handleImportReaderFiles(list);
-        }}
-      />
 
       <LibrarySidebar
         collapsed={sidebarCollapsed}
         hasReturnTo={Boolean(view.returnTo)}
-        hasActiveSubView={Boolean(studioTarget || inspectTarget)}
+        hasActiveSubView={Boolean(documentTarget || inspectTarget)}
         currentFolderId={currentFolderId}
         rootCardCount={unifiedShelfCards.length}
         workspaceCards={workspaceCards}
         messageCards={messageCards}
-        studySetCount={studySets.length}
-        readerDocCount={readerDocCount}
         savedClipCount={savedClips.length || undefined}
         onExpandHosts={handleExpandHosts}
         cloudHosts={cloudHosts}
@@ -2508,7 +1878,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
         onCollapseSidebar={onCollapseSidebar}
         onNavigateToFolder={navigateToFolder}
         onOpenAccess={onOpenAccess}
-        onOpenCreateStudySet={onOpenCreateStudySet}
         onOpenHostModal={onOpenHostModal}
         onOpenStorageModal={onOpenStorageModal}
         onReorderWorkspaces={onReorderWorkspaces}
@@ -2517,38 +1886,22 @@ const LibraryViewInner = memo(function LibraryViewInner({
       />
 
       <LibraryDropOverlay
-        disabled={Boolean(studioTarget || inspectTarget)}
+        disabled={Boolean(documentTarget || inspectTarget)}
         canWriteCurrentFolder={canWriteCurrentFolder}
-        currentFolderId={currentFolderId}
-        onImportReaderFiles={handleImportReaderFiles}
         onUploadToCurrentFolder={handleUploadToCurrentFolder}
       >
-        {studioTarget ? (
+        {documentTarget ? (
           <Suspense fallback={<div style={{ flex: 1, minWidth: 0, minHeight: 0 }} />}>
-            <NativeStudyStudio
-              target={studioTarget}
-              {...({ active })}
+            <LibraryDocumentViewer
+              key={`${documentTarget.assetId}`}
+              target={documentTarget}
+              active={active}
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={onToggleSidebar}
-              hasReturnToConversation={Boolean(view.returnTo)}
               parentTrail={resolvedParentTrail}
-              onSelectParentTrail={selectTrailFromStudio}
+              onSelectParentTrail={selectTrailFromViewer}
               registerBackHandler={registerViewerBack}
-              onBackToShelf={closeStudioToShelf}
-              onBackToConversation={view.returnTo ? onBackToConversation : undefined}
-              employees={store.sessions}
-              onOpenBotChat={onOpenBotChat}
-              readerPaperTone={readerPaperTone}
-              onChangeReaderPaperTone={handleChangeReaderPaperTone}
-              onDataChanged={() => {
-                invalidateLibraryAssetRoot('reader:library');
-                invalidateLibraryFolderCache(currentFolderId);
-                if (studioDataSyncTimerRef.current) window.clearTimeout(studioDataSyncTimerRef.current);
-                studioDataSyncTimerRef.current = window.setTimeout(() => {
-                  studioDataSyncTimerRef.current = 0;
-                  void refreshCatalogs(true);
-                }, 600);
-              }}
+              onBack={closeViewerToShelf}
             />
           </Suspense>
         ) : inspectTarget ? (
@@ -2560,11 +1913,9 @@ const LibraryViewInner = memo(function LibraryViewInner({
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={onToggleSidebar}
               parentTrail={resolvedParentTrail}
-              onSelectParentTrail={selectTrailFromInspector}
+              onSelectParentTrail={selectTrailFromViewer}
               registerBackHandler={registerViewerBack}
-              onBack={closeInspectorToShelf}
-              employees={store.sessions}
-              onOpenBotChat={onOpenBotChat}
+              onBack={closeViewerToShelf}
               onSaved={() => {
                 invalidateLibraryFolderCache(currentFolderId);
                 void loadCurrentFolder();
@@ -2598,23 +1949,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
               onOpenChannelFeed={onOpenChannelFeed}
               onOpenHostSettings={onEditHost}
               onOpenMkdir={onOpenMkdir}
-              onOpenWebImport={onOpenWebImport}
-              onTriggerReaderImport={onTriggerReaderImport}
               onTriggerUpload={onTriggerUpload}
-              onOpenPrimaryCreate={onOpenPrimaryCreate}
-              botActivitySlot={
-                <LibraryBotActivityDock
-                  tasks={shelfBotBridge.tasks}
-                  employees={store.sessions}
-                  activeCount={shelfBotBridge.activeCount}
-                  awaitingCount={shelfBotBridge.awaitingCount}
-                  onApplyTask={shelfBotBridge.applyTask}
-                  onCancelTask={shelfBotBridge.cancelTask}
-                  onDismissTask={shelfBotBridge.dismissTask}
-                  onLocateTask={onLocateShelfBotTask}
-                  onOpenBotChat={onOpenBotChat}
-                />
-              }
+              onOpenAddHost={onOpenAddHost}
             />
 
             {searchQuery.trim() ? (
@@ -2664,28 +2000,17 @@ const LibraryViewInner = memo(function LibraryViewInner({
                 onShowHiddenChange={handleShowHiddenChange}
                 onLoadMore={() => void loadMoreCurrentFolder()}
                 onOpenShelfCard={openShelfCard}
-                onAskBotCard={onAskBotCard}
                 onOpenHostModal={onOpenHostModal}
-                onOpenCreateStudySet={onOpenCreateStudySet}
                 onEditHost={onEditHost}
                 onHostPermissions={onHostPermissions}
-                onRenameStudySet={onRenameStudySet}
-                onExportStudySet={onExportStudySet}
-                onStudySetPermissions={onStudySetPermissions}
-                onTrashStudySet={onTrashStudySet}
                 onOpenEntry={onOpenEntry}
-                onAskBotEntry={onAskBotEntry}
-                onPushToMissionEntry={handlePushToMissionEntry}
                 savedClips={savedClips}
                 savedClipsLoading={savedClipsLoading}
                 onOpenSavedClip={handleOpenSavedClip}
-                onPushSavedClipToMission={handlePushSavedClipToMission}
                 onAskBotSavedClip={handleAskBotSavedClip}
                 onQuickLookEntry={openQuickLookForEntry}
-                onAddBookToStudy={onAddBookToStudy}
                 onRenameEntry={onRenameEntry}
                 onTrashEntry={onTrashEntry}
-                onTriggerReaderImport={onTriggerReaderImport}
                 onTriggerUpload={onTriggerUpload}
                 showToast={showToast}
               />
@@ -2696,31 +2021,16 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
       <LibraryModals
         active={active}
-        studySetCreateOpen={studySetCreateOpen}
         folderDialog={folderDialog}
-        studySetRename={studySetRename}
-        addBookModal={addBookModal}
-        webImportOpen={webImportOpen}
         hostModal={hostModal}
         storageModalOpen={storageModalOpen}
         accessDialog={accessDialog}
-        studySetExport={studySetExport}
         quickLook={quickLook}
-        studySets={studySets}
         overview={overview}
         overviewLoading={overviewLoading}
         busyAction={busyAction}
-        currentFolderId={currentFolderId}
-        onCloseStudySetCreate={onCloseStudySetCreate}
-        onCreateStudySet={onCreateStudySet}
         onCloseFolderDialog={onCloseFolderDialog}
         onSubmitFolderDialog={onSubmitFolderDialog}
-        onCloseStudySetRename={onCloseStudySetRename}
-        onSubmitStudySetRename={onSubmitStudySetRename}
-        onCloseAddBook={onCloseAddBook}
-        onSubmitAddBook={onSubmitAddBook}
-        onCloseWebImport={onCloseWebImport}
-        onSubmitWebImport={onSubmitWebImport}
         onCloseHostModal={onCloseHostModal}
         onSavedHost={onSavedHost}
         onRemovedHost={onRemovedHost}
@@ -2730,38 +2040,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
         onSelectOverviewDomain={handleSelectOverviewDomain}
         onSelectOverviewFile={handleSelectOverviewFile}
         onCloseAccessDialog={onCloseAccessDialog}
-        onCloseStudyExport={onCloseStudyExport}
         onRefreshCatalogs={onRefreshCatalogsModal}
         onQuickLookOpenFull={onQuickLookOpenFull}
         onQuickLookClose={onQuickLookClose}
-        showToast={showToast}
       />
-
-      {active && selectedBotTarget && !modalOpen && !shelfBotComposer && (
-        <LibrarySelectionBotBar
-          target={selectedBotTarget}
-          employees={store.sessions}
-          busyEmployeeIds={shelfBotBridge.busyEmployeeIds}
-          onInvokeAction={(target, action, empId, rect) =>
-            openBotComposerForTarget(target, action, empId, rect)
-          }
-          onOpenBotChat={onOpenBotChat}
-          onPushToMission={handlePushSelectionTargetToMission}
-          onDismiss={() => setSelectedId(null)}
-        />
-      )}
-
-      {active && shelfBotComposer && (
-        <LibraryBotComposerPopover
-          request={shelfBotComposer}
-          employees={store.sessions}
-          groups={shelfBotBridge.groups}
-          busyEmployeeIds={shelfBotBridge.busyEmployeeIds}
-          onDispatch={shelfBotBridge.dispatchTask}
-          onOpenBotChat={onOpenBotChat}
-          onClose={() => setShelfBotComposer(null)}
-        />
-      )}
     </section>
   );
 }, (prev, next) => {
@@ -2774,7 +2056,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
     prev.store.preferences?.language === next.store.preferences?.language &&
     prev.store.preferences?.theme === next.store.preferences?.theme &&
     prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
-    prev.store.preferences?.readerPaperTone === next.store.preferences?.readerPaperTone &&
     prev.navigationIntent?.intentId === next.navigationIntent?.intentId &&
     prev.store.preferences?.viewAppearance?.library?.theme ===
       next.store.preferences?.viewAppearance?.library?.theme &&

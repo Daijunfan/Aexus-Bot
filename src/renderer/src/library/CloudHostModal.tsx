@@ -6,8 +6,7 @@ import { api } from '../api';
 import { AppSelect } from '../components/AppSelect';
 import { Icon } from '../components/Icon';
 import { useDialogFocus } from '../office/useDialogFocus';
-import { lt, useI18n } from './libraryText';
-import { isLibrarySurfaceActive, libraryPortalRoot } from './studyHelpers';
+import { isLibrarySurfaceActive, libraryPortalRoot, lt, useI18n } from './libraryText';
 
 type HostOs = 'linux' | 'macos' | 'windows';
 

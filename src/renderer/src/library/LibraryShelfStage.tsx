@@ -2,11 +2,9 @@ import './library-shelf-stage.css';
 import { memo, useMemo, useState } from 'react';
 import {
   Bookmark,
-  Check,
   CheckCircle2,
   Circle,
   ExternalLink,
-  NotebookText,
   Radio,
   Sparkles,
   Tag,
@@ -30,7 +28,6 @@ import {
   renderHostOSIcon,
   resolveHostOSKind,
   type ShelfFolderCard,
-  type StudySetSummary,
 } from './libraryViewModel';
 
 type StoredSession = Store['sessions'][number];
@@ -109,29 +106,18 @@ export type LibraryShelfStageProps = {
   onShowHiddenChange: (hidden: boolean) => void;
   onLoadMore: () => void;
   onOpenShelfCard: (card: ShelfFolderCard) => void;
-  onAskBotCard?: (card: ShelfFolderCard, anchorRect: DOMRect) => void;
   onOpenHostModal: (host?: CloudHost | null) => void;
-  onOpenCreateStudySet: () => void;
   onEditHost: (host: CloudHost) => void;
   onHostPermissions: (host: CloudHost) => void;
-  onRenameStudySet: (set: StudySetSummary) => void;
-  onExportStudySet: (set: StudySetSummary) => void;
-  onStudySetPermissions: (set: StudySetSummary) => void;
-  onTrashStudySet: (set: StudySetSummary) => void;
   onOpenEntry: (entry: AssetNode) => void;
-  onAskBotEntry?: (entry: AssetNode, anchorRect: DOMRect) => void;
-  onPushToMissionEntry?: (entry: AssetNode) => void;
   onQuickLookEntry: (entry: AssetNode) => void;
-  onAddBookToStudy: (entry: AssetNode) => void;
   onRenameEntry: (entry: AssetNode) => void;
   onTrashEntry: (entry: AssetNode) => void;
-  onTriggerReaderImport: () => void;
   onTriggerUpload: () => void;
   showToast: ShowToastFn;
   savedClips?: SavedClipItem[];
   savedClipsLoading?: boolean;
   onOpenSavedClip?: (clip: SavedClipItem) => void;
-  onPushSavedClipToMission?: (clip: SavedClipItem) => void;
   onAskBotSavedClip?: (clip: SavedClipItem) => void;
 };
 
@@ -169,29 +155,18 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   onShowHiddenChange,
   onLoadMore,
   onOpenShelfCard,
-  onAskBotCard,
   onOpenHostModal,
-  onOpenCreateStudySet,
   onEditHost,
   onHostPermissions,
-  onRenameStudySet,
-  onExportStudySet,
-  onStudySetPermissions,
-  onTrashStudySet,
   onOpenEntry,
-  onAskBotEntry,
-  onPushToMissionEntry,
   onQuickLookEntry,
-  onAddBookToStudy,
   onRenameEntry,
   onTrashEntry,
-  onTriggerReaderImport,
   onTriggerUpload,
   showToast,
   savedClips,
   savedClipsLoading = false,
   onOpenSavedClip,
-  onPushSavedClipToMission,
   onAskBotSavedClip,
 }: LibraryShelfStageProps) {
   useI18n();
@@ -305,8 +280,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               <p className="library-page-header-subtitle">
                 {pageHeaderInfo.subtitle ||
                   lt(
-                    'Bookmarked channel intel and conversation excerpts ready for AI analysis or Records.',
-                    '来自频道与会话的收藏情报，可一键派给 AI 员工分析或推入 Records。',
+                    'Bookmarked channel intel and conversation excerpts ready for AI follow-up.',
+                    '来自频道与会话的收藏情报，可一键派给 AI 员工分析。',
                   )}
               </p>
             </div>
@@ -418,8 +393,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             <strong>{lt('No saved clips yet', '暂无已收藏情报')}</strong>
             <span>
               {lt(
-                'Bookmark valuable channel posts or conversation messages to curate them here for quick AI follow-up or Records publishing.',
-                '在频道或会话中收藏重要情报后，它们会自动沉淀于此，方便随时问 Bot 或推入 Records。',
+                'Bookmark valuable channel posts or conversation messages to curate them here for quick AI follow-up.',
+                '在频道或会话中收藏重要情报后，它们会自动沉淀于此，方便随时问 Bot。',
               )}
             </span>
           </div>
@@ -519,17 +494,6 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                         <span>{lt('Ask Bot', '问 Bot')}</span>
                       </button>
                     )}
-                    {onPushSavedClipToMission && (
-                      <button
-                        type="button"
-                        className="library-topbar-action"
-                        data-clip-push-mission={clip.id}
-                        onClick={() => onPushSavedClipToMission(clip)}
-                      >
-                        <NotebookText size={13} aria-hidden="true" />
-                        <span>{lt('Push to Records', '推入 Records')}</span>
-                      </button>
-                    )}
                     {(onOpenSavedClip || clip.url) && (
                       <button
                         type="button"
@@ -618,40 +582,23 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
         {displayedRootCards.length === 0 ? (
           <div className="library-empty-folder library-empty-state">
             <span className="library-empty-icon" aria-hidden="true">
-              <Icon name={currentFolderId === 'study-sets' ? 'layers' : 'server-environment'} />
+              <Icon name="server-environment" />
             </span>
-            <strong>
-              {currentFolderId === 'study-sets'
-                ? lt('No Study Sets yet', '暂无学习集')
-                : lt('No Cloud Hosts configured', '暂未添加云主机')}
-            </strong>
+            <strong>{lt('No Cloud Hosts configured', '暂未添加云主机')}</strong>
             <span>
-              {currentFolderId === 'study-sets'
-                ? lt(
-                    'Create a Study Set to build Study Studio mind maps across your documents.',
-                    '新建一个学习集，即可针对文献建立精读摘录脑图与结构化笔记。',
-                  )
-                : lt(
-                    'Add a remote SSH server in Settings → Compute & Cloud Hosts to browse its directories.',
-                    '可在设置 → 计算与云主机中添加远端 SSH 服务器。',
-                  )}
+              {lt(
+                'Add a remote SSH server to browse its directories and manage agent permissions.',
+                '添加远端 SSH 服务器后即可浏览其目录并管理员工访问授权。',
+              )}
             </span>
             <div className="library-empty-actions">
               <button
                 type="button"
                 className="library-topbar-action is-primary"
-                onClick={() =>
-                  currentFolderId === 'study-sets'
-                    ? onOpenCreateStudySet()
-                    : onOpenHostModal(null)
-                }
+                onClick={() => onOpenHostModal(null)}
               >
                 <Icon name="add" />
-                <span>
-                  {currentFolderId === 'study-sets'
-                    ? lt('New Study Set', '新建学习集')
-                    : lt('Add Cloud Host', '添加云主机')}
-                </span>
+                <span>{lt('Add Cloud Host', '添加云主机')}</span>
               </button>
             </div>
           </div>
@@ -665,13 +612,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             selectedId={selectedId}
             onSelectId={onSelectId}
             onOpenShelfCard={onOpenShelfCard}
-            onAskBotCard={onAskBotCard}
             onEditHost={onEditHost}
             onHostPermissions={onHostPermissions}
-            onRenameStudySet={onRenameStudySet}
-            onExportStudySet={onExportStudySet}
-            onStudySetPermissions={onStudySetPermissions}
-            onTrashStudySet={onTrashStudySet}
           />
         ) : (
           <LibraryListTable
@@ -682,13 +624,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             selectedId={selectedId}
             onSelectId={onSelectId}
             onOpenShelfCard={onOpenShelfCard}
-            onAskBotCard={onAskBotCard}
             onEditHost={onEditHost}
             onHostPermissions={onHostPermissions}
-            onRenameStudySet={onRenameStudySet}
-            onExportStudySet={onExportStudySet}
-            onStudySetPermissions={onStudySetPermissions}
-            onTrashStudySet={onTrashStudySet}
           />
         )}
       </div>
@@ -859,11 +796,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               <button
                 type="button"
                 className="library-topbar-action is-primary"
-                onClick={
-                  currentFolderId.startsWith('reader:library')
-                    ? onTriggerReaderImport
-                    : onTriggerUpload
-                }
+                onClick={onTriggerUpload}
               >
                 <Icon name="cloud-upload" />
                 <span>{lt('Upload Files', '上传文件')}</span>
@@ -889,9 +822,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               lastFolderNavAtRef={lastFolderNavAtRef}
               onSelectId={onSelectId}
               onOpenEntry={onOpenEntry}
-              onAskBotEntry={onAskBotEntry}
               onQuickLookEntry={onQuickLookEntry}
-              onAddBookToStudy={onAddBookToStudy}
               onRenameEntry={onRenameEntry}
               onTrashEntry={onTrashEntry}
               showToast={showToast}
@@ -913,10 +844,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               onHeaderSort={onHeaderSort}
               onSelectId={onSelectId}
               onOpenEntry={onOpenEntry}
-              onAskBotEntry={onAskBotEntry}
-              onPushToMissionEntry={onPushToMissionEntry}
               onQuickLookEntry={onQuickLookEntry}
-              onAddBookToStudy={onAddBookToStudy}
               onRenameEntry={onRenameEntry}
               onTrashEntry={onTrashEntry}
               showToast={showToast}

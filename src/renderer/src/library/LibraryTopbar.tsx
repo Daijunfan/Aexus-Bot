@@ -1,9 +1,8 @@
-import { memo, type ReactNode } from 'react';
+import { memo } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   FolderPlus,
-  Globe,
   LayoutGrid,
   List,
   PanelLeftClose,
@@ -44,11 +43,8 @@ export type LibraryTopbarProps = {
   onOpenChannelFeed: (channelId: string) => void;
   onOpenHostSettings: (host: CloudHost) => void;
   onOpenMkdir: () => void;
-  onOpenWebImport: () => void;
-  onTriggerReaderImport: () => void;
   onTriggerUpload: () => void;
-  onOpenPrimaryCreate: () => void;
-  botActivitySlot?: ReactNode;
+  onOpenAddHost: () => void;
 };
 
 export const LibraryTopbar = memo(function LibraryTopbar({
@@ -75,16 +71,11 @@ export const LibraryTopbar = memo(function LibraryTopbar({
   onOpenChannelFeed,
   onOpenHostSettings,
   onOpenMkdir,
-  onOpenWebImport,
-  onTriggerReaderImport,
   onTriggerUpload,
-  onOpenPrimaryCreate,
-  botActivitySlot,
+  onOpenAddHost,
 }: LibraryTopbarProps) {
   useI18n();
 
-  const isReaderShelf =
-    currentFolderId === 'root' || currentFolderId.startsWith('reader:library');
   const isSavedClips = currentFolderId === 'saved-clips';
 
   return (
@@ -161,8 +152,8 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           type="search"
           data-library-omnibox="true"
           value={searchQuery}
-          placeholder={lt('Filter current library…', '筛选当前馆藏…')}
-          aria-label={lt('Filter current library', '筛选当前馆藏')}
+          placeholder={lt('Search files, content & hosts…', '搜索文件、全文与云主机…')}
+          aria-label={lt('Search library', '搜索资源库')}
           onChange={(e) => onSearchChange(e.target.value)}
           onKeyDown={onSearchKeyDown}
         />
@@ -228,7 +219,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           </button>
         )}
 
-        {canWriteCurrentFolder && !isSavedClips && !currentFolderId.startsWith('reader:library') && (
+        {canWriteCurrentFolder && !isSavedClips && (
           <button
             type="button"
             className="library-topbar-action"
@@ -242,52 +233,31 @@ export const LibraryTopbar = memo(function LibraryTopbar({
           </button>
         )}
 
-        {(currentFolderId === 'root' ||
-          currentFolderId === 'study-sets' ||
-          currentFolderId.startsWith('reader:library')) && (
-          <button
-            type="button"
-            className="library-topbar-action"
-            data-topbar-web-import="true"
-            disabled={busyAction}
-            aria-label={lt('Import URL', '网页导入')}
-            title={lt('Import article or PDF from Web URL', '通过网页链接离线抓取文献')}
-            onClick={onOpenWebImport}
-          >
-            <Globe size={14} aria-hidden="true" />
-            <span>{lt('Import URL', '网页导入')}</span>
-          </button>
-        )}
-
-        {(canWriteCurrentFolder || currentFolderId === 'root') && !isSavedClips && (
+        {canWriteCurrentFolder && !isSavedClips && (
           <button
             type="button"
             className="library-topbar-action"
             disabled={busyAction}
-            title={isReaderShelf ? lt('Import Book', '导入文献') : lt('Upload', '上传')}
-            aria-label={isReaderShelf ? lt('Import Book', '导入文献') : lt('Upload', '上传')}
-            onClick={isReaderShelf ? onTriggerReaderImport : onTriggerUpload}
+            title={lt('Upload', '上传')}
+            aria-label={lt('Upload', '上传')}
+            onClick={onTriggerUpload}
           >
             <Upload size={14} aria-hidden="true" />
-            <span>{isReaderShelf ? lt('Import Book', '导入文献') : lt('Upload', '上传')}</span>
+            <span>{lt('Upload', '上传')}</span>
           </button>
         )}
 
-        {botActivitySlot}
-
-        <button
-          type="button"
-          className="library-topbar-action is-primary"
-          data-topbar-new-study="true"
-          onClick={onOpenPrimaryCreate}
-        >
-          <Plus size={14} aria-hidden="true" />
-          <span>
-            {currentFolderId === 'hosts'
-              ? lt('Add Cloud Host', '添加云主机')
-              : lt('New Study Set', '新建学习集')}
-          </span>
-        </button>
+        {(currentFolderId === 'root' || currentFolderId === 'hosts') && (
+          <button
+            type="button"
+            className="library-topbar-action is-primary"
+            data-topbar-add-host="true"
+            onClick={onOpenAddHost}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>{lt('Add Cloud Host', '添加云主机')}</span>
+          </button>
+        )}
       </div>
     </header>
   );

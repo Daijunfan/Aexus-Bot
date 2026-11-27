@@ -15,7 +15,7 @@ export type HostModalState = {
 };
 
 export type AccessDialogState = {
-  target: 'reader' | 'host';
+  target: 'host';
   workspace?: string;
   resourceIds?: string[];
 } | null;
@@ -24,17 +24,6 @@ export type FolderDialogState = {
   kind: 'mkdir' | 'rename';
   node?: AssetNode;
   initialValue: string;
-} | null;
-
-export type StudySetRenameState = {
-  id: string;
-  initialTitle: string;
-} | null;
-
-export type AddBookModalState = {
-  path: string;
-  name: string;
-  defaultSetId: string;
 } | null;
 
 export type ToastState = {
