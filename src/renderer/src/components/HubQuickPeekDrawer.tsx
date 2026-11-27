@@ -1,6 +1,29 @@
 import '../styles/hub-bridge.css'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ExternalLink,
+  FileText,
+  GitMerge,
+  GripVertical,
+  Library,
+  Loader2,
+  MessageSquare,
+  Pin,
+  PinOff,
+  X,
+} from 'lucide-react'
 import {
   hubEntityDomain,
   hubEntityKey,
@@ -15,25 +38,26 @@ import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
 import { hasVisibleModalDialog } from '../chat/useMessageSurfaceVisible'
 import { interfaceLanguage, useI18n } from '../i18n'
 import {
-  closeHubQuickPeek,
-  useHubQuickPeek,
-  type HubQuickPeekRequest,
-} from '../navigation/hubActivityStore'
-import {
+  closeHubSplit,
   fetchHubEntityPreview,
+  getHubSplitOrigin,
   openHubEntity,
   peekCachedHubEntityPreview,
+  pinHubSplit,
+  setHubSplitWidth,
+  useHubSplitState,
   type HubEntityPreview,
+  type HubNavigationOrigin,
 } from '../navigation/hubRouter'
 import { isImeComposing } from '../utils/clientPlatform'
-import { Icon } from './Icon'
 import { ProvenancePill } from './ProvenancePill'
 
 const EXIT_DURATION_MS = 165
+const DEFAULT_PINNED_WIDTH_RATIO = 0.42
 
 function renderInlineWithProvenance(
   line: string,
-  origin: HubQuickPeekRequest['origin'],
+  origin: HubNavigationOrigin | undefined,
 ): ReactNode[] {
   const linkRe = /\[([^\]]+)\]\(([^)\s]+)\)/g
   const parts: ReactNode[] = []
@@ -67,7 +91,7 @@ function renderInlineWithProvenance(
           onClick={() => void api.call('external.open', { url: safeHref }).catch(() => {})}
         >
           <span>{linkText || safeHref}</span>
-          <Icon name="link-external" />
+          <ExternalLink size={12} strokeWidth={1.8} />
         </button>,
       )
     } else {
@@ -82,7 +106,10 @@ function renderInlineWithProvenance(
   return parts.length > 0 ? parts : [line]
 }
 
-function renderPeekBody(raw: string | undefined, origin: HubQuickPeekRequest['origin']): ReactNode {
+function renderSplitBody(
+  raw: string | undefined,
+  origin: HubNavigationOrigin | undefined,
+): ReactNode {
   if (!raw || !raw.trim()) return null
   const lines = raw.replace(/\r\n?/g, '\n').split('\n')
   const nodes: ReactNode[] = []
@@ -165,16 +192,49 @@ function renderPeekBody(raw: string | undefined, origin: HubQuickPeekRequest['or
   return <div className="hub-peek-content">{nodes}</div>
 }
 
-export function HubQuickPeekDrawer() {
+function renderDomainIcon(ref: HubEntityRef): ReactNode {
+  if (ref.kind === 'chat') return <MessageSquare size={13} strokeWidth={1.9} />
+  if (ref.kind === 'reader') return <BookOpen size={13} strokeWidth={1.9} />
+  if (ref.kind === 'library') return <Library size={13} strokeWidth={1.9} />
+  return <FileText size={13} strokeWidth={1.9} />
+}
+
+function entityContextPills(ref: HubEntityRef, isZh: boolean): string[] {
+  const pills: string[] = []
+  if (ref.kind === 'reader') {
+    if (ref.page) pills.push(`P.${ref.page}`)
+    if (ref.cardId) pills.push(isZh ? '脑图卡片' : 'Study Card')
+    else if (ref.studySetId) pills.push(isZh ? '精读脑图集' : 'Study Set')
+  } else if (ref.kind === 'mission') {
+    if (ref.blockId) pills.push(isZh ? '锚点块' : 'Block Anchor')
+    if (ref.scheduleId) pills.push(isZh ? '定时任务' : 'Schedule')
+    if (ref.missionId) pills.push('Mission')
+  } else if (ref.kind === 'library') {
+    if (ref.section === 'saved-clips') pills.push(isZh ? '已收藏情报' : 'Saved Clips')
+    else if (ref.section) pills.push(ref.section)
+  } else if (ref.kind === 'chat') {
+    if (ref.conversation.startsWith('channel:')) pills.push(isZh ? '情报原帖' : 'Channel Post')
+    else if (ref.conversation.startsWith('group:')) pills.push(isZh ? '协作组' : 'Group')
+    else pills.push('Bot')
+  }
+  return pills
+}
+
+export function HubSplitStage() {
   useI18n()
   const isZh = interfaceLanguage() === 'zh-CN'
-  const activeRequest = useHubQuickPeek()
-  const [renderedRequest, setRenderedRequest] = useState<HubQuickPeekRequest | null>(activeRequest)
-  const [phase, setPhase] = useState<'idle' | 'enter' | 'exit'>(activeRequest ? 'enter' : 'idle')
+  const splitState = useHubSplitState()
+  const activeRef = splitState.open ? splitState.ref : null
+  const activeOrigin = activeRef ? getHubSplitOrigin() : undefined
+
+  const [renderedRef, setRenderedRef] = useState<HubEntityRef | null>(activeRef)
+  const [renderedOrigin, setRenderedOrigin] = useState<HubNavigationOrigin | undefined>(activeOrigin)
+  const [phase, setPhase] = useState<'idle' | 'enter' | 'exit'>(activeRef ? 'enter' : 'idle')
   const [preview, setPreview] = useState<HubEntityPreview | null>(() =>
-    activeRequest ? peekCachedHubEntityPreview(activeRequest.ref) : null,
+    activeRef ? peekCachedHubEntityPreview(activeRef) : null,
   )
   const [loading, setLoading] = useState(false)
+  const [resizing, setResizing] = useState(false)
   const [busyAction, setBusyAction] = useState<'ask' | 'study' | 'mission' | null>(null)
   const [doneState, setDoneState] = useState<{ study?: boolean; mission?: boolean }>({})
   const drawerRef = useRef<HTMLElement | null>(null)
@@ -182,32 +242,36 @@ export function HubQuickPeekDrawer() {
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const activeKeyRef = useRef('')
 
-  const entityKey = activeRequest ? hubEntityKey(activeRequest.ref) : ''
-  activeKeyRef.current = activeRequest ? entityKey : ''
+  const entityKey = activeRef ? hubEntityKey(activeRef) : ''
+  activeKeyRef.current = activeRef ? entityKey : ''
 
   useEffect(() => {
-    if (activeRequest) {
-      if (!renderedRequest && typeof document !== 'undefined') {
+    if (activeRef) {
+      if (!renderedRef && typeof document !== 'undefined') {
         const activeEl = document.activeElement
         previousFocusRef.current = activeEl instanceof HTMLElement ? activeEl : null
       }
-      setRenderedRequest(activeRequest)
+      setRenderedRef(activeRef)
+      setRenderedOrigin(activeOrigin)
       setBusyAction(null)
       setDoneState({})
-      if (typeof window !== 'undefined') {
+      if (!splitState.pinned && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('shell:overlay-open'))
       }
       const raf = requestAnimationFrame(() => {
         setPhase('enter')
-        closeBtnRef.current?.focus({ preventScroll: true })
+        if (!splitState.pinned) {
+          closeBtnRef.current?.focus({ preventScroll: true })
+        }
       })
       return () => cancelAnimationFrame(raf)
     }
 
-    if (!renderedRequest) return
+    if (!renderedRef) return
     setPhase('exit')
     const timer = setTimeout(() => {
-      setRenderedRequest(null)
+      setRenderedRef(null)
+      setRenderedOrigin(undefined)
       setPhase('idle')
       const prev = previousFocusRef.current
       previousFocusRef.current = null
@@ -218,11 +282,11 @@ export function HubQuickPeekDrawer() {
       }
     }, EXIT_DURATION_MS)
     return () => clearTimeout(timer)
-  }, [activeRequest, entityKey])
+  }, [activeRef, entityKey, splitState.pinned])
 
   useEffect(() => {
-    if (!activeRequest) return
-    const targetRef = activeRequest.ref
+    if (!activeRef) return
+    const targetRef = activeRef
     const cached = peekCachedHubEntityPreview(targetRef)
     setPreview(cached)
     if (cached && (cached.body || cached.excerpt)) {
@@ -243,24 +307,46 @@ export function HubQuickPeekDrawer() {
     return () => {
       alive = false
     }
-  }, [activeRequest, entityKey])
+  }, [activeRef, entityKey])
 
+  // Keyboard Esc closes the split stage only when unpinned.
   useEffect(() => {
-    if (!activeRequest) return
+    if (!activeRef || splitState.pinned) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.key !== 'Escape') return
       if (hasVisibleModalDialog(drawerRef.current)) return
       event.preventDefault()
       event.stopPropagation()
-      closeHubQuickPeek()
+      closeHubSplit()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [activeRequest])
+  }, [activeRef, splitState.pinned])
 
-  const currentReq = activeRequest ?? renderedRequest
-  const ref: HubEntityRef | null = currentReq?.ref ?? null
+  const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || typeof window === 'undefined') return
+    event.preventDefault()
+    event.stopPropagation()
+    setResizing(true)
+    const onMove = (moveEvent: PointerEvent) => {
+      const vw = Math.max(320, window.innerWidth)
+      const nextRatio = (vw - moveEvent.clientX) / vw
+      setHubSplitWidth(nextRatio)
+    }
+    const onUp = () => {
+      setResizing(false)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const ref: HubEntityRef | null = activeRef ?? renderedRef
+  const origin = activeRef ? activeOrigin : renderedOrigin
 
   const derived = useMemo(() => {
     if (!ref) return null
@@ -278,22 +364,47 @@ export function HubQuickPeekDrawer() {
             ? 'Mission · 议题推进'
             : 'Mission · Issue Page'
     const viewName = domain === 'bots' ? 'Bots' : domain === 'library' ? 'Library' : 'Mission'
-    const domainIcon =
-      domain === 'bots' ? 'comment-discussion' : domain === 'library' ? 'book' : 'notebook'
     const title = preview?.title || hubEntitySummaryLabel(ref, isZh)
     const bodyText = preview?.body || preview?.excerpt || ('quote' in ref && ref.quote ? ref.quote : '')
-    return { domain, domainLabel, viewName, domainIcon, title, bodyText }
+    const contextPills = entityContextPills(ref, isZh)
+    return { domain, domainLabel, viewName, title, bodyText, contextPills }
   }, [ref, preview, isZh])
 
-  if (!currentReq || !ref || !derived || typeof document === 'undefined') return null
+  if (!ref || !derived || typeof document === 'undefined') return null
 
   const canSaveToStudy = !(ref.kind === 'reader' && ref.studySetId && ref.cardId)
   const canSaveToMission = ref.kind !== 'mission'
   const quoteHighlight =
     'quote' in ref && ref.quote && preview?.body && preview.body !== ref.quote ? ref.quote : ''
+  const widthPct = `${Math.round(splitState.widthRatio * 1000) / 10}%`
+
+  const backdropStyle: CSSProperties | undefined = splitState.pinned
+    ? {
+        backgroundColor: 'transparent',
+        pointerEvents: 'none',
+        padding: 0,
+      }
+    : undefined
+
+  const drawerStyle: CSSProperties = splitState.pinned
+    ? {
+        pointerEvents: 'auto',
+        width: `clamp(320px, ${widthPct}, 72vw)`,
+        height: '100dvh',
+        maxHeight: '100dvh',
+        borderRadius: '14px 0 0 14px',
+        borderRight: 'none',
+        borderTop: 'none',
+        borderBottom: 'none',
+        transition: resizing ? 'none' : undefined,
+      }
+    : {
+        width: `clamp(360px, ${widthPct}, calc(100vw - 24px))`,
+        transition: resizing ? 'none' : undefined,
+      }
 
   const handleOpenFull = () => {
-    void openHubEntity(ref, { mode: 'jump', origin: currentReq.origin })
+    void openHubEntity(ref, { mode: 'jump', origin })
   }
 
   const handleAskBot = async () => {
@@ -307,7 +418,7 @@ export function HubQuickPeekDrawer() {
         url: preview?.url,
         sourceRef: ref,
         channelPost: preview?.channelPost,
-        origin: currentReq.origin,
+        origin,
       })
     } finally {
       if (activeKeyRef.current === runKey) {
@@ -379,27 +490,81 @@ export function HubQuickPeekDrawer() {
   return createPortal(
     <div
       className="hub-peek-backdrop"
+      style={backdropStyle}
       data-phase={phase === 'enter' ? 'enter' : 'exit'}
       data-hub-peek-open={phase === 'enter' ? 'true' : 'false'}
+      data-hub-split-pinned={splitState.pinned ? 'true' : 'false'}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          closeHubQuickPeek()
+        if (!splitState.pinned && event.target === event.currentTarget) {
+          closeHubSplit()
         }
       }}
     >
       <aside
         ref={drawerRef}
         className="hub-peek-drawer"
+        style={drawerStyle}
         role="complementary"
-        aria-label={isZh ? `原位速览：${derived.title}` : `Quick Peek: ${derived.title}`}
+        aria-label={isZh ? `双栏共读：${derived.title}` : `Co-Read Split: ${derived.title}`}
         onMouseDown={(event) => event.stopPropagation()}
       >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={isZh ? '拖拽调整双栏宽度' : 'Drag to resize split pane'}
+          title={isZh ? '拖拽调整宽度 · 双击恢复 42%' : 'Drag to resize · Double-click to reset to 42%'}
+          onPointerDown={handleResizePointerDown}
+          onDoubleClick={() => setHubSplitWidth(DEFAULT_PINNED_WIDTH_RATIO)}
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 10,
+            cursor: 'col-resize',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 4,
+            opacity: resizing ? 0.9 : 0.35,
+          }}
+        >
+          <GripVertical size={12} strokeWidth={1.8} />
+        </div>
+
         <header className="hub-peek-header">
           <span className="hub-peek-domain-badge" data-domain={derived.domain}>
-            <Icon name={derived.domainIcon} />
+            {renderDomainIcon(ref)}
             <span>{derived.domainLabel}</span>
           </span>
           <div className="hub-peek-header-actions">
+            <button
+              type="button"
+              className="hub-peek-icon-btn"
+              data-hub-split-pin={splitState.pinned ? 'true' : 'false'}
+              aria-pressed={splitState.pinned}
+              onClick={() => pinHubSplit(!splitState.pinned)}
+              title={
+                splitState.pinned
+                  ? isZh
+                    ? '取消固定分屏'
+                    : 'Unpin co-read split'
+                  : isZh
+                    ? '固定为右侧 42% 双栏共读'
+                    : 'Pin as 42% co-read split'
+              }
+              aria-label={splitState.pinned ? (isZh ? '取消固定分屏' : 'Unpin split') : isZh ? '固定双栏共读' : 'Pin split'}
+              style={
+                splitState.pinned
+                  ? {
+                      color: 'var(--accent, #2563eb)',
+                      backgroundColor: 'color-mix(in srgb, var(--accent, #2563eb) 14%, transparent)',
+                    }
+                  : undefined
+              }
+            >
+              {splitState.pinned ? <PinOff size={14} strokeWidth={1.9} /> : <Pin size={14} strokeWidth={1.9} />}
+            </button>
             <button
               type="button"
               className="hub-peek-icon-btn"
@@ -407,18 +572,26 @@ export function HubQuickPeekDrawer() {
               title={isZh ? `在 ${derived.viewName} 中全屏打开` : `Open in ${derived.viewName}`}
               aria-label={isZh ? `在 ${derived.viewName} 中打开` : `Open in ${derived.viewName}`}
             >
-              <Icon name="arrow-up-right" />
+              <ArrowUpRight size={15} strokeWidth={1.9} />
             </button>
             <button
               ref={closeBtnRef}
               type="button"
               className="hub-peek-icon-btn"
               data-hub-peek-close="true"
-              onClick={() => closeHubQuickPeek()}
-              title={isZh ? '关闭速览 (Esc)' : 'Close Quick Peek (Esc)'}
-              aria-label={isZh ? '关闭速览' : 'Close Quick Peek'}
+              onClick={() => closeHubSplit()}
+              title={
+                splitState.pinned
+                  ? isZh
+                    ? '关闭分屏'
+                    : 'Close Split Stage'
+                  : isZh
+                    ? '关闭速览 (Esc)'
+                    : 'Close Split Stage (Esc)'
+              }
+              aria-label={isZh ? '关闭分屏' : 'Close Split Stage'}
             >
-              <Icon name="close" />
+              <X size={15} strokeWidth={1.9} />
             </button>
           </div>
         </header>
@@ -426,8 +599,17 @@ export function HubQuickPeekDrawer() {
         <div className="hub-peek-body">
           <h2 className="hub-peek-title">{derived.title}</h2>
 
-          {(preview?.subtitle || preview?.authorName || preview?.meta || preview?.url) && (
+          {(preview?.subtitle ||
+            preview?.authorName ||
+            preview?.meta ||
+            preview?.url ||
+            derived.contextPills.length > 0) && (
             <div className="hub-peek-meta-row">
+              {derived.contextPills.map((pill, i) => (
+                <span key={`ctx-${i}`} className="hub-peek-tag">
+                  {pill}
+                </span>
+              ))}
               {preview?.subtitle && <span>{preview.subtitle}</span>}
               {preview?.authorName && preview.authorName !== preview.subtitle && (
                 <span>· {preview.authorName}</span>
@@ -440,7 +622,7 @@ export function HubQuickPeekDrawer() {
                   onClick={() => void api.call('external.open', { url: preview.url! }).catch(() => {})}
                 >
                   <span>{isZh ? '查看原文' : 'Source Link'}</span>
-                  <Icon name="link-external" />
+                  <ExternalLink size={12} strokeWidth={1.8} />
                 </button>
               )}
             </div>
@@ -459,7 +641,7 @@ export function HubQuickPeekDrawer() {
               <div className="hub-peek-skeleton-line" style={{ width: '68%' }} />
             </div>
           ) : derived.bodyText ? (
-            renderPeekBody(derived.bodyText, currentReq.origin)
+            renderSplitBody(derived.bodyText, origin)
           ) : (
             <p className="hub-peek-meta-row">
               {isZh
@@ -488,7 +670,11 @@ export function HubQuickPeekDrawer() {
               disabled={busyAction !== null}
               onClick={() => void handleAskBot()}
             >
-              <Icon name={busyAction === 'ask' ? 'loading' : 'comment-discussion'} />
+              {busyAction === 'ask' ? (
+                <Loader2 size={13} strokeWidth={2} className="spin" />
+              ) : (
+                <MessageSquare size={13} strokeWidth={1.9} />
+              )}
               <span>{isZh ? '交由 Bot 解读' : 'Ask Bot'}</span>
             </button>
 
@@ -501,7 +687,13 @@ export function HubQuickPeekDrawer() {
                 disabled={busyAction !== null || Boolean(doneState.study)}
                 onClick={() => void handleSaveToStudy()}
               >
-                <Icon name={doneState.study ? 'check' : busyAction === 'study' ? 'loading' : 'git-merge'} />
+                {doneState.study ? (
+                  <Check size={13} strokeWidth={2.2} />
+                ) : busyAction === 'study' ? (
+                  <Loader2 size={13} strokeWidth={2} className="spin" />
+                ) : (
+                  <GitMerge size={13} strokeWidth={1.9} />
+                )}
                 <span>{doneState.study ? (isZh ? '已入精读' : 'In Study') : isZh ? '摘录上树' : 'To Study'}</span>
               </button>
             )}
@@ -515,7 +707,13 @@ export function HubQuickPeekDrawer() {
                 disabled={busyAction !== null || Boolean(doneState.mission)}
                 onClick={() => void handleSaveToMission()}
               >
-                <Icon name={doneState.mission ? 'check' : busyAction === 'mission' ? 'loading' : 'notebook'} />
+                {doneState.mission ? (
+                  <Check size={13} strokeWidth={2.2} />
+                ) : busyAction === 'mission' ? (
+                  <Loader2 size={13} strokeWidth={2} className="spin" />
+                ) : (
+                  <FileText size={13} strokeWidth={1.9} />
+                )}
                 <span>{doneState.mission ? (isZh ? '已推议题' : 'In Mission') : isZh ? '推入议题' : 'To Mission'}</span>
               </button>
             )}
@@ -527,8 +725,9 @@ export function HubQuickPeekDrawer() {
             data-hub-peek-action="open-full"
             onClick={handleOpenFull}
           >
+            <ArrowUpRight size={14} strokeWidth={2} />
             <span>
-              {isZh ? `↗ 在 ${derived.viewName} 中打开完整视图` : `↗ Open Full View in ${derived.viewName}`}
+              {isZh ? `在 ${derived.viewName} 中打开完整视图` : `Open Full View in ${derived.viewName}`}
             </span>
           </button>
         </footer>
@@ -538,4 +737,6 @@ export function HubQuickPeekDrawer() {
   )
 }
 
-export default HubQuickPeekDrawer
+/** Backward-compatible export for lazy shell consumers (`App.tsx`). */
+export const HubQuickPeekDrawer = HubSplitStage
+export default HubSplitStage

@@ -1,5 +1,44 @@
 import type { ChannelPost } from '../../../shared/channels'
 import type { MessageQuote } from '../../../shared/message-quotes'
+import {
+  formatHubEntityUri,
+  hubEntityDomain,
+  hubEntityKey,
+  hubEntitySummaryLabel,
+  isHubEntityUri,
+  parseHubEntityUri,
+  type HubEntityRef,
+  type HubNavigationIntent,
+  type HubSplitState,
+  type HubViewDomain,
+} from '../../../shared/hub-entity'
+import { api } from '../api'
+import { emitAmbientFeedback } from '../chat/ambientFeedback'
+import { interfaceLanguage } from '../i18n'
+import {
+  closeHubQuickPeek,
+  closeHubSplit,
+  consumeHubRouteTarget,
+  dispatchHubRouteIntent,
+  getHubQuickPeek,
+  getHubRouteTarget,
+  getHubSplitOrigin,
+  getHubSplitState,
+  HubNavigationStore,
+  openHubQuickPeek,
+  openHubSplit,
+  pinHubSplit,
+  recordHubHistoryLocation,
+  setHubSplitWidth,
+  subscribeHubRouteTargets,
+  subscribeHubSplitState,
+  useHubQuickPeek,
+  useHubRouteTarget,
+  useHubSplitState,
+  type HubNavigationOrigin,
+  type HubQuickPeekRequest,
+  type OpenHubSplitOptions,
+} from './hubActivityStore'
 
 type MessengerReferencePreview = {
   id?: string
@@ -10,20 +49,6 @@ type MessengerReferencePreview = {
   authorName?: string
   quote?: MessageQuote
 }
-import {
-  formatHubEntityUri,
-  hubEntityDomain,
-  hubEntityKey,
-  hubEntitySummaryLabel,
-  isHubEntityUri,
-  parseHubEntityUri,
-  type HubEntityRef,
-  type HubViewDomain,
-} from '../../../shared/hub-entity'
-import { api } from '../api'
-import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { interfaceLanguage } from '../i18n'
-import { closeHubQuickPeek, openHubQuickPeek, recordHubHistoryLocation } from './hubActivityStore'
 
 export {
   formatHubEntityUri,
@@ -33,7 +58,32 @@ export {
   isHubEntityUri,
   parseHubEntityUri,
   type HubEntityRef,
+  type HubNavigationIntent,
+  type HubSplitState,
   type HubViewDomain,
+  // Deterministic reactive navigation store & hooks
+  HubNavigationStore,
+  useHubRouteTarget,
+  consumeHubRouteTarget,
+  getHubRouteTarget,
+  dispatchHubRouteIntent,
+  subscribeHubRouteTargets,
+  useHubSplitState,
+  getHubSplitState,
+  getHubSplitOrigin,
+  openHubSplit,
+  pinHubSplit,
+  closeHubSplit,
+  setHubSplitWidth,
+  subscribeHubSplitState,
+  // Backward-compatible Quick Peek wrappers
+  openHubQuickPeek,
+  closeHubQuickPeek,
+  getHubQuickPeek,
+  useHubQuickPeek,
+  type HubNavigationOrigin,
+  type HubQuickPeekRequest,
+  type OpenHubSplitOptions,
 }
 
 export const HUB_OPEN_ENTITY_EVENT = 'aexus:open-hub-entity'
@@ -56,17 +106,20 @@ export type HubEntityPreview = {
 
 export type OpenHubEntityOptions = {
   mode?: 'jump' | 'peek'
+  openSplit?: boolean
+  pinned?: boolean
+  widthRatio?: number
+  sourceDomain?: HubViewDomain
+  highlightQuote?: string
   recordHistory?: boolean
-  origin?: {
-    label: string
-    onReturn?: () => void
-  }
+  origin?: HubNavigationOrigin
 }
 
 export type HubOpenEntityEventDetail = {
   ref?: HubEntityRef
   uri?: string
   mode?: 'jump' | 'peek'
+  openSplit?: boolean
   origin?: OpenHubEntityOptions['origin']
 }
 
@@ -378,16 +431,32 @@ async function loadHubEntityPreviewUncached(ref: HubEntityRef): Promise<HubEntit
     }
   }
 
+  if (ref.section === 'saved-clips') {
+    const saved = await api
+      .call<{ posts?: ChannelPost[] }>('channel.posts', { saved: true, limit: 8 })
+      .catch(() => null)
+    const posts = Array.isArray(saved?.posts) ? saved.posts : []
+    const clipSummary = posts
+      .map((p) => {
+        const t = trimText(p.title || p.body, 110)
+        return t ? `• ${t}` : ''
+      })
+      .filter(Boolean)
+      .join('\n')
+    return {
+      title: fallbackTitle,
+      subtitle: isZh ? 'Library · 已收藏情报' : 'Library · Saved Clips',
+      meta: isZh ? `${posts.length} 条收藏情报` : `${posts.length} saved clips`,
+      excerpt: summarizeExcerpt(clipSummary, 420) || undefined,
+      body: clipSummary || undefined,
+      domain,
+      fetchedAt: Date.now(),
+    }
+  }
+
   return {
     title: fallbackTitle,
-    subtitle:
-      ref.section === 'saved-clips'
-        ? isZh
-          ? 'Library · 已收藏情报'
-          : 'Library · Saved Clips'
-        : isZh
-          ? 'Library · 知识馆藏'
-          : 'Library · Knowledge Shelf',
+    subtitle: isZh ? 'Library · 知识馆藏' : 'Library · Knowledge Shelf',
     excerpt: ref.query
       ? isZh
         ? `检索词：${ref.query}`
@@ -441,23 +510,34 @@ export function prefetchHubEntityPreview(ref: HubEntityRef): void {
 }
 
 export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOptions): Promise<void> {
-  if (options?.mode === 'peek') {
+  if (options?.mode === 'peek' || options?.openSplit) {
     prefetchHubEntityPreview(ref)
-    openHubQuickPeek({ ref, origin: options.origin })
+    openHubSplit(ref, {
+      pinned: options.pinned,
+      widthRatio: options.widthRatio,
+      sourceDomain: options.sourceDomain,
+      origin: options.origin,
+    })
     return
   }
-  closeHubQuickPeek()
+
+  // Only dismiss unpinned overlay split when jumping to a full view; preserve pinned co-reading split.
+  if (!getHubSplitState().pinned) {
+    closeHubSplit()
+  }
+
   const isZh = interfaceLanguage() === 'zh-CN'
+  const domain = hubEntityDomain(ref)
+
+  // Publish deterministic reactive route intent before switching views so target views consume it
+  // either immediately (if already mounted) or on mount without sessionStorage or window event races.
+  dispatchHubRouteIntent(ref, {
+    domain,
+    highlightQuote: options?.highlightQuote,
+    openSplit: false,
+  })
 
   if (ref.kind === 'chat') {
-    const payload = {
-      conversation: ref.conversation,
-      ...(ref.messageId ? { messageId: ref.messageId } : {}),
-      ...(ref.quote ? { quote: { text: ref.quote, offset: ref.quoteOffset ?? 0 } } : {}),
-    }
-    try {
-      sessionStorage.setItem('aexus.chatTargetJump', JSON.stringify(payload))
-    } catch {}
     const isInbox = ref.conversation === 'inbox'
     const sep = ref.conversation.indexOf(':')
     const prefix = sep > 0 ? ref.conversation.slice(0, sep) : 'employee'
@@ -474,25 +554,10 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
               : { employee: rawId }),
       })
       .catch(() => {})
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('aexus:jump-chat-message', { detail: payload }))
-    }
   } else if (ref.kind === 'reader') {
     const isAssetNode = Boolean(
       ref.assetPath && ref.assetPath.includes('|') && !ref.documentId && !ref.studySetId && !ref.cardId,
     )
-    const detail = {
-      ...(ref.documentId ? { documentId: ref.documentId } : {}),
-      ...(ref.studySetId ? { studySetId: ref.studySetId } : {}),
-      ...(ref.cardId ? { cardId: ref.cardId } : {}),
-      ...(ref.assetPath ? { path: ref.assetPath } : {}),
-      ...(ref.page ? { page: ref.page } : {}),
-      ...(ref.quote ? { quote: ref.quote } : {}),
-      ...(ref.openCoRead ? { openCoRead: true } : {}),
-    }
-    try {
-      sessionStorage.setItem('aexus.readerTargetJump', JSON.stringify(detail))
-    } catch {}
     await api
       .call('view.open', {
         kind: 'library',
@@ -500,28 +565,7 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
         ...(ref.documentId ? { readerDocumentId: ref.documentId } : {}),
       })
       .catch(() => {})
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('aexus:jump-reader-document', { detail }))
-    }
   } else if (ref.kind === 'library') {
-    const resolvedFolderId =
-      ref.folderId ||
-      (ref.section === 'saved-clips'
-        ? 'saved-clips'
-        : ref.section === 'reader'
-          ? 'study-sets'
-          : ref.section === 'hosts'
-            ? 'hosts'
-            : ref.section === 'overview'
-              ? 'root'
-              : undefined)
-    if (resolvedFolderId) {
-      try {
-        sessionStorage.setItem('aexus.libraryTargetFolderId', resolvedFolderId)
-        if (ref.title) sessionStorage.setItem('aexus.libraryTargetFolderLabel', ref.title)
-        else sessionStorage.removeItem('aexus.libraryTargetFolderLabel')
-      } catch {}
-    }
     const viewSection =
       ref.section === 'hosts'
         ? 'hosts'
@@ -540,39 +584,8 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
         ...(ref.query ? { libraryQuery: ref.query } : {}),
       })
       .catch(() => {})
-    if (resolvedFolderId && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('aexus:library-open-folder', {
-          detail: { folderId: resolvedFolderId, label: ref.title },
-        }),
-      )
-    }
   } else if (ref.kind === 'mission') {
-    const effectivePageId =
-      ref.pageId || (!ref.scheduleId && !ref.missionId ? 'home' : undefined)
-    try {
-      if (effectivePageId) sessionStorage.setItem('aexus.missionTargetPageId', effectivePageId)
-      else sessionStorage.removeItem('aexus.missionTargetPageId')
-      if (ref.blockId) sessionStorage.setItem('aexus.missionTargetBlockId', ref.blockId)
-      else sessionStorage.removeItem('aexus.missionTargetBlockId')
-      if (ref.scheduleId) sessionStorage.setItem('aexus.missionTargetScheduleId', ref.scheduleId)
-      else sessionStorage.removeItem('aexus.missionTargetScheduleId')
-      if (ref.missionId) sessionStorage.setItem('aexus.missionTargetMissionId', ref.missionId)
-      else sessionStorage.removeItem('aexus.missionTargetMissionId')
-    } catch {}
     await api.call('view.open', { kind: 'plan' }).catch(() => {})
-    if ((effectivePageId || ref.scheduleId || ref.missionId) && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('aexus:jump-mission-page', {
-          detail: {
-            ...(effectivePageId ? { pageId: effectivePageId } : {}),
-            ...(ref.blockId ? { blockId: ref.blockId } : {}),
-            ...(ref.scheduleId ? { scheduleId: ref.scheduleId } : {}),
-            ...(ref.missionId ? { missionId: ref.missionId } : {}),
-          },
-        }),
-      )
-    }
   }
 
   if (options?.recordHistory !== false) {
@@ -595,6 +608,9 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
   }
 }
 
+/** Alias kept for ergonomics and cross-track compatibility. */
+export const navigateHubEntity = openHubEntity
+
 export async function openHubEntityUri(uri: string, options?: OpenHubEntityOptions): Promise<boolean> {
   const parsed = parseHubEntityUri(uri)
   if (!parsed) return false
@@ -610,7 +626,11 @@ function ensureGlobalHubEntityEventListener(): void {
     if (!detail) return
     const targetRef = detail.ref ?? (detail.uri ? parseHubEntityUri(detail.uri) : null)
     if (!targetRef) return
-    void openHubEntity(targetRef, { mode: detail.mode, origin: detail.origin })
+    void openHubEntity(targetRef, {
+      mode: detail.mode,
+      openSplit: detail.openSplit,
+      origin: detail.origin,
+    })
   })
 }
 

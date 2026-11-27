@@ -539,3 +539,61 @@ export async function librarySearch(args: {
 function randomFallbackId(match: Record<string, any>): string {
   return String(match.id ?? match.path ?? Math.random().toString(36).slice(2));
 }
+
+export type FastLibraryIndexHit = {
+  id: string;
+  title: string;
+  subtitle: string;
+  snippet?: string;
+  modifiedAt: number;
+  assetNodeId: string;
+  canOpenInReader: boolean;
+  score: number;
+};
+
+/**
+ * Synchronous, sub-5ms query against the local SQLite WAL library search index.
+ * Triggers a background refresh if roots are stale without blocking the hot Cmd+K path.
+ */
+export function queryLibrarySearchIndexFast(query: string, limit = 24): FastLibraryIndexHit[] {
+  const trimmed = query.trim();
+  const { descriptors } = collectDomainRoots();
+  const eligibleLocal = descriptors.filter((d) => !d.remote);
+  if (!eligibleLocal.length) return [];
+
+  // Keep index fresh asynchronously without stalling the <15ms hot query.
+  void syncLocalRoots(eligibleLocal).catch(() => {});
+
+  const descriptorById = new Map(eligibleLocal.map((d) => [d.assetId, d]));
+  const indexedHits = queryIndexedLocalRoots({
+    rootIds: eligibleLocal.map((d) => d.assetId),
+    query: trimmed,
+    includeFiles: true,
+    includeContent: Boolean(trimmed),
+    limit: Math.max(1, Math.min(60, limit)),
+  });
+
+  const out: FastLibraryIndexHit[] = [];
+  const seen = new Set<string>();
+  for (const hit of indexedHits) {
+    const desc = descriptorById.get(hit.rootId);
+    if (!desc) continue;
+    const assetNodeId = `${desc.assetId}|${encodeURIComponent(hit.relPath)}`;
+    if (seen.has(assetNodeId)) continue;
+    seen.add(assetNodeId);
+    const subtitle = hit.matchedContent && hit.line
+      ? `${desc.ownerLabel} · Line ${hit.line} · ${hit.relPath}`
+      : `${desc.domainLabel} · ${desc.ownerLabel} · ${hit.relPath}`;
+    out.push({
+      id: `${hit.matchedContent ? 'content' : 'file'}:${assetNodeId}`,
+      title: hit.name,
+      subtitle,
+      snippet: hit.snippet,
+      modifiedAt: hit.modifiedAt,
+      assetNodeId,
+      canOpenInReader: isReaderCompatibleFile(hit.name),
+      score: hit.score,
+    });
+  }
+  return out;
+}

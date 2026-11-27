@@ -1,11 +1,19 @@
 import { useSyncExternalStore } from 'react'
-import { hubEntityKey, type HubEntityRef, type HubViewDomain } from '../../../shared/hub-entity'
+import {
+  hubEntityDomain,
+  hubEntityKey,
+  type HubEntityRef,
+  type HubNavigationIntent,
+  type HubSplitState,
+  type HubViewDomain,
+} from '../../../shared/hub-entity'
 
 /**
  * Leaf cross-view reactive bus (0 view imports -> 0 circular dependencies):
  * 1. Cross-view live Bot/Schedule activity pulse (`GlobalActivityPill` & `TeamViews` badges)
  * 2. Dynamic view-scoped `⌘K` context actions (`GlobalCommandPalette`)
- * 3. Non-destructive `<HubQuickPeekDrawer />` state & fine-grained history reporting
+ * 3. Deterministic `HubNavigationStore` route intents & `<HubSplitStage />` co-reading split state
+ * 4. Fine-grained history reporting
  */
 
 export type HubLiveActivity = {
@@ -29,13 +37,24 @@ export type HubContextAction = {
   run: () => void | Promise<unknown>
 }
 
+export type HubNavigationOrigin = {
+  label: string
+  onReturn?: () => void
+}
+
 export type HubQuickPeekRequest = {
   ref: HubEntityRef
-  origin?: {
-    label: string
-    onReturn?: () => void
-  }
+  origin?: HubNavigationOrigin
 }
+
+export type OpenHubSplitOptions = {
+  pinned?: boolean
+  widthRatio?: number
+  sourceDomain?: HubViewDomain
+  origin?: HubNavigationOrigin
+}
+
+// --- Cross-View Live Activities ---
 
 const activityBuckets = new Map<string, HubLiveActivity[]>()
 let cachedActivities: HubLiveActivity[] = []
@@ -136,35 +155,203 @@ export function useHubContextActions(): HubContextAction[] {
   return useSyncExternalStore(subscribeContextActions, getHubContextActions, getHubContextActions)
 }
 
-// --- Non-Destructive Quick Peek State ---
+// --- Deterministic Reactive HubNavigationStore (Route Intents + Split Stage) ---
 
-let activePeek: HubQuickPeekRequest | null = null
-const peekListeners = new Set<() => void>()
+const DEFAULT_SPLIT_WIDTH_RATIO = 0.42
+const MIN_SPLIT_WIDTH_RATIO = 0.25
+const MAX_SPLIT_WIDTH_RATIO = 0.72
 
-export function openHubQuickPeek(request: HubQuickPeekRequest): void {
-  activePeek = request
-  for (const listener of peekListeners) listener()
+function clampSplitWidthRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_WIDTH_RATIO
+  return Math.max(MIN_SPLIT_WIDTH_RATIO, Math.min(MAX_SPLIT_WIDTH_RATIO, Math.round(ratio * 1000) / 1000))
 }
 
-export function closeHubQuickPeek(): void {
-  if (activePeek === null) return
-  activePeek = null
-  for (const listener of peekListeners) listener()
+let nextIntentId = 0
+
+const routeTargets: Record<HubViewDomain, HubNavigationIntent | null> = {
+  bots: null,
+  library: null,
+  mission: null,
+}
+const routeListeners = new Set<() => void>()
+
+function notifyRouteListeners(): void {
+  for (const listener of routeListeners) listener()
 }
 
-export function getHubQuickPeek(): HubQuickPeekRequest | null {
-  return activePeek
+export function dispatchHubRouteIntent(
+  entityRef: HubEntityRef,
+  options?: {
+    domain?: HubViewDomain
+    highlightQuote?: string
+    openSplit?: boolean
+  },
+): HubNavigationIntent {
+  const domain = options?.domain ?? hubEntityDomain(entityRef)
+  const highlightQuote =
+    options?.highlightQuote ?? ('quote' in entityRef && typeof entityRef.quote === 'string' ? entityRef.quote : undefined)
+  const intent: HubNavigationIntent = {
+    intentId: ++nextIntentId,
+    domain,
+    entityRef,
+    ...(highlightQuote ? { highlightQuote } : {}),
+    ...(options?.openSplit !== undefined ? { openSplit: options.openSplit } : {}),
+    timestamp: Date.now(),
+  }
+  routeTargets[domain] = intent
+  notifyRouteListeners()
+  return intent
 }
 
-function subscribeQuickPeek(listener: () => void): () => void {
-  peekListeners.add(listener)
+export function getHubRouteTarget(domain: HubViewDomain): HubNavigationIntent | null {
+  return routeTargets[domain]
+}
+
+export function consumeHubRouteTarget(domain: HubViewDomain, intentId: number): void {
+  const current = routeTargets[domain]
+  if (!current || current.intentId !== intentId) return
+  routeTargets[domain] = null
+  notifyRouteListeners()
+}
+
+export function subscribeHubRouteTargets(listener: () => void): () => void {
+  routeListeners.add(listener)
   return () => {
-    peekListeners.delete(listener)
+    routeListeners.delete(listener)
   }
 }
 
+export function useHubRouteTarget(domain: HubViewDomain): HubNavigationIntent | null {
+  return useSyncExternalStore(
+    subscribeHubRouteTargets,
+    () => routeTargets[domain],
+    () => routeTargets[domain],
+  )
+}
+
+// --- Co-Reading Split Stage State (supersedes Quick Peek overlay) ---
+
+let splitState: HubSplitState = {
+  open: false,
+  pinned: false,
+  widthRatio: DEFAULT_SPLIT_WIDTH_RATIO,
+  ref: null,
+  sourceDomain: undefined,
+}
+let splitOrigin: HubNavigationOrigin | undefined
+let cachedQuickPeek: HubQuickPeekRequest | null = null
+const splitListeners = new Set<() => void>()
+
+function syncQuickPeekProjection(): void {
+  if (splitState.open && splitState.ref) {
+    cachedQuickPeek = splitOrigin ? { ref: splitState.ref, origin: splitOrigin } : { ref: splitState.ref }
+  } else {
+    cachedQuickPeek = null
+  }
+}
+
+function notifySplitListeners(): void {
+  syncQuickPeekProjection()
+  for (const listener of splitListeners) listener()
+}
+
+export function openHubSplit(ref: HubEntityRef, opts?: OpenHubSplitOptions): void {
+  const nextPinned = opts?.pinned ?? splitState.pinned
+  const nextWidthRatio = opts?.widthRatio !== undefined ? clampSplitWidthRatio(opts.widthRatio) : splitState.widthRatio
+  const nextSourceDomain = opts?.sourceDomain ?? splitState.sourceDomain
+  splitOrigin = opts?.origin
+  splitState = {
+    open: true,
+    pinned: nextPinned,
+    widthRatio: nextWidthRatio,
+    ref,
+    ...(nextSourceDomain ? { sourceDomain: nextSourceDomain } : {}),
+  }
+  notifySplitListeners()
+}
+
+export function pinHubSplit(pinned: boolean): void {
+  if (splitState.pinned === pinned) return
+  splitState = {
+    ...splitState,
+    pinned,
+    ...(pinned && splitState.widthRatio < 0.3 ? { widthRatio: DEFAULT_SPLIT_WIDTH_RATIO } : {}),
+  }
+  notifySplitListeners()
+}
+
+export function closeHubSplit(): void {
+  if (!splitState.open && splitState.ref === null) return
+  splitOrigin = undefined
+  splitState = {
+    open: false,
+    pinned: false,
+    widthRatio: splitState.widthRatio,
+    ref: null,
+    sourceDomain: undefined,
+  }
+  notifySplitListeners()
+}
+
+export function setHubSplitWidth(ratio: number): void {
+  const clamped = clampSplitWidthRatio(ratio)
+  if (clamped === splitState.widthRatio) return
+  splitState = {
+    ...splitState,
+    widthRatio: clamped,
+  }
+  notifySplitListeners()
+}
+
+export function getHubSplitState(): HubSplitState {
+  return splitState
+}
+
+export function getHubSplitOrigin(): HubNavigationOrigin | undefined {
+  return splitOrigin
+}
+
+export function subscribeHubSplitState(listener: () => void): () => void {
+  splitListeners.add(listener)
+  return () => {
+    splitListeners.delete(listener)
+  }
+}
+
+export function useHubSplitState(): HubSplitState {
+  return useSyncExternalStore(subscribeHubSplitState, getHubSplitState, getHubSplitState)
+}
+
+export const HubNavigationStore = {
+  dispatch: dispatchHubRouteIntent,
+  getRouteTarget: getHubRouteTarget,
+  consume: consumeHubRouteTarget,
+  subscribeRoutes: subscribeHubRouteTargets,
+  getSplitState: getHubSplitState,
+  getSplitOrigin: getHubSplitOrigin,
+  openSplit: openHubSplit,
+  pinSplit: pinHubSplit,
+  closeSplit: closeHubSplit,
+  setSplitWidth: setHubSplitWidth,
+  subscribeSplit: subscribeHubSplitState,
+} as const
+
+// --- Legacy Quick Peek wrappers (backed by HubSplitState) ---
+
+export function openHubQuickPeek(request: HubQuickPeekRequest): void {
+  openHubSplit(request.ref, { origin: request.origin })
+}
+
+export function closeHubQuickPeek(): void {
+  closeHubSplit()
+}
+
+export function getHubQuickPeek(): HubQuickPeekRequest | null {
+  return cachedQuickPeek
+}
+
 export function useHubQuickPeek(): HubQuickPeekRequest | null {
-  return useSyncExternalStore(subscribeQuickPeek, getHubQuickPeek, getHubQuickPeek)
+  return useSyncExternalStore(subscribeHubSplitState, getHubQuickPeek, getHubQuickPeek)
 }
 
 // --- Fine-grained Cross-View History Reporting ---
