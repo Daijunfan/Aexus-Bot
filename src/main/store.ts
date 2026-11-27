@@ -142,8 +142,35 @@ function isRevisionConflictError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === STORE_REVISION_CONFLICT_CODE)
 }
 
-function cloneCachedStore(src: Store): Store {
-  return structuredClone(src)
+/**
+ * Fast specialized plain-data deep clone for Store slices.
+ * Avoids V8 structuredClone ValueSerializer/ValueDeserializer buffer overhead
+ * while preserving 100% immutability isolation for callers.
+ */
+function fastClonePlain<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    const len = value.length
+    const out = new Array(len)
+    for (let i = 0; i < len; i++) {
+      const item = value[i]
+      out[i] = item !== null && typeof item === 'object' ? fastClonePlain(item) : item
+    }
+    return out as unknown as T
+  }
+  const src = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  const keys = Object.keys(src)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    const v = src[k]
+    out[k] = v !== null && typeof v === 'object' ? fastClonePlain(v) : v
+  }
+  return out as T
+}
+
+function cloneCachedStore(src: Readonly<Store>): Store {
+  return fastClonePlain(src as Store)
 }
 
 function statKey(filePath: string): FileStatKey {
@@ -202,12 +229,12 @@ function ensureUiPreferencesCached(fallbackRaw?: Partial<Preferences>): {
     }
     const raw = JSON.parse(readFileSync(UI_PREFS_FILE, 'utf8'))
     const rawPrefs = raw && typeof raw === 'object' && raw.preferences && typeof raw.preferences === 'object' ? raw.preferences : raw
-    const data: UiPreferencesFileData = {
+    const data: UiPreferencesFileData = deepFreeze({
       version: 1,
       revision: typeof raw?.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 0,
       preferences: pickUiPreferences(rawPrefs),
-    }
-    cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data: structuredClone(data) }
+    })
+    cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data }
     cachedReadOnlyStore = null
     return { exists: true, key, revision: data.revision, preferences: cachedUiPrefsEntry.data.preferences }
   } catch (error) {
@@ -222,7 +249,7 @@ function readUiPreferencesRecord(fallbackRaw?: Partial<Preferences>): { exists: 
   return {
     exists: entry.exists,
     revision: entry.revision,
-    preferences: entry.exists ? structuredClone(entry.preferences) : entry.preferences,
+    preferences: entry.exists ? fastClonePlain(entry.preferences) : entry.preferences,
   }
 }
 
@@ -265,11 +292,11 @@ function writeUiPreferencesPatch(
     cachedReadOnlyStore = null
     try {
       const key = statKey(UI_PREFS_FILE)
-      cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data: structuredClone(nextData) }
+      cachedUiPrefsEntry = { file: UI_PREFS_FILE, ...key, data: deepFreeze(fastClonePlain(nextData)) }
     } catch {
       cachedUiPrefsEntry = null
     }
-    return { revision: nextData.revision, preferences: structuredClone(nextData.preferences), changed: uiChanged }
+    return { revision: nextData.revision, preferences: fastClonePlain(nextData.preferences), changed: uiChanged }
   }
 }
 
@@ -337,7 +364,8 @@ function ensureCoreStoreCached(): { exists: boolean; key: FileStatKey | null; ho
         sidebarWidth: normalizedSidebarWidth(raw.preferences?.sidebarWidth),
       },
     }
-    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText, parsed: structuredClone(parsed), rawObject: structuredClone(raw) }
+    const frozenParsed = deepFreeze(parsed)
+    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText, parsed: frozenParsed, rawObject: raw }
     cachedReadOnlyStore = null
     return { exists: true, key, hostsKey, parsed: cachedStoreEntry.parsed }
   } catch (error) {
@@ -355,6 +383,7 @@ function readCoreStore(): Store {
 /**
  * Zero-copy O(1) read-only snapshot fast path.
  * Rebuilds the combined Store only when `(coreFileStatKey, uiPrefsStatKey)` or in-memory writes change.
+ * Never performs a full-store structuredClone because `coreEntry.parsed` is already deeply frozen.
  */
 export function readStoreReadOnly(): Readonly<Store> {
   const coreEntry = ensureCoreStoreCached()
@@ -371,17 +400,17 @@ export function readStoreReadOnly(): Readonly<Store> {
   ) {
     return cachedReadOnlyStore.store
   }
-  const coreSnapshot = coreEntry.exists ? cloneCachedStore(coreEntry.parsed) : { sessions: [] }
+  const coreBase = coreEntry.exists ? coreEntry.parsed : EMPTY_CORE_STORE
   const { preferences, preferencesRevision } = combineStorePreferencesFromUi(
-    coreSnapshot.preferences,
-    coreSnapshot.fullAccessDefaultApplied,
+    coreBase.preferences,
+    coreBase.fullAccessDefaultApplied,
     uiEntry.preferences,
     uiEntry.revision,
   )
-  const combined: Store = deepFreeze({
-    ...coreSnapshot,
+  const combined: Store = Object.freeze({
+    ...coreBase,
     preferencesRevision,
-    preferences,
+    preferences: deepFreeze(preferences),
   })
   cachedReadOnlyStore = {
     coreFile: FILE,
@@ -507,10 +536,10 @@ export function writeStore(store: Store, options?: { forcePreferenceChange?: boo
   try {
     const key = statKey(FILE)
     const hostsKey = statKeyOrNull(HOSTS_FILE)
-    const savedClone = structuredClone(saved)
+    const savedClone = fastClonePlain(saved)
     const rawTeamSettings: Record<string, TeamSettings> = {}
     const hydratedSessions = savedClone.sessions.map((card) => hydrateSession(card as Record<string, any>, rawTeamSettings))
-    const nextParsed: Store = {
+    const nextParsed: Store = deepFreeze({
       revision: savedClone.revision ?? 0,
       avatarCatalog: savedClone.avatarCatalog,
       fullAccessDefaultApplied: savedClone.fullAccessDefaultApplied,
@@ -524,8 +553,8 @@ export function writeStore(store: Store, options?: { forcePreferenceChange?: boo
           savedClone.preferences?.defaultPermissionMode ?? (savedClone.fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
         sidebarWidth: normalizedSidebarWidth(savedClone.preferences?.sidebarWidth),
       },
-    }
-    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText: serialized, parsed: structuredClone(nextParsed), rawObject: savedClone }
+    })
+    cachedStoreEntry = { file: FILE, ...key, hostsKey, rawText: serialized, parsed: nextParsed, rawObject: savedClone }
   } catch {
     cachedStoreEntry = null
   }
@@ -688,7 +717,8 @@ export function updateEmployee(id: string, patch: Partial<StoredSession>): Store
 }
 
 export function getPreferences(): Preferences {
-  return readStore().preferences ?? mergePreferences()
+  const prefs = readStoreReadOnly().preferences
+  return prefs ? fastClonePlain(prefs) : mergePreferences()
 }
 
 export function setPreferences(patch: PreferencesPatch): Preferences {
@@ -786,8 +816,8 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
   // completely decoupled from core employee records in sessions.json.
   let uiChanged = false
   if (hasUi) {
-    const coreSnapshot = readCoreStore()
-    const uiResult = writeUiPreferencesPatch(uiPatch, coreSnapshot.preferences)
+    const coreEntry = ensureCoreStoreCached()
+    const uiResult = writeUiPreferencesPatch(uiPatch, coreEntry.parsed.preferences)
     uiChanged = uiResult.changed
   }
 
@@ -810,16 +840,18 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
 
   // UI-only preference update: never touched sessions.json or bumped its revision.
   // Broadcast a lightweight non-authority preference change so desktop zoom and UI clients stay live-synced.
-  const latest = readStore()
-  const rev = latest.revision ?? 0
-  notifyStoreListeners(latest, {
-    baseRevision: rev,
-    revision: rev,
-    fields: ['preferences'],
-    employeeIds: [],
-    authority: false,
-    members: false,
-    inbox: false,
-  })
-  return latest.preferences ?? mergePreferences()
+  const latestReadOnly = readStoreReadOnly()
+  const rev = latestReadOnly.revision ?? 0
+  if (listeners.size > 0) {
+    notifyStoreListeners(latestReadOnly as Store, {
+      baseRevision: rev,
+      revision: rev,
+      fields: ['preferences'],
+      employeeIds: [],
+      authority: false,
+      members: false,
+      inbox: false,
+    })
+  }
+  return latestReadOnly.preferences ? fastClonePlain(latestReadOnly.preferences) : mergePreferences()
 }

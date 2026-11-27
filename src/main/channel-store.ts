@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {DatabaseSync,type SQLInputValue,type StatementSync} from 'node:sqlite'
 import {APP_HOME} from '../shared/protocol'
 import {memoryChannelDatabase,metadataMutation,metadataTransaction,closeChannelPersistence} from './channel-persistence'
 import type {ChannelEvent,ChannelPost,ChannelMedia,ChannelDocument} from '../shared/channels'
+import type {HubAgentPresetId,HubPostSynthesis} from '../shared/hub-agent'
 import {withoutSummaryHeading} from '../shared/channel-filter'
 export const directory=path.join(APP_HOME,'channels'),mediaDirectory=path.join(directory,'media')
 export type Row=Record<string,any>
@@ -65,6 +67,9 @@ export function db(){
  CREATE TABLE IF NOT EXISTS channel_avatars(channel_id TEXT PRIMARY KEY REFERENCES channels(id),name TEXT NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,sha256 TEXT NOT NULL,updated_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS collector_activity(collector_id TEXT PRIMARY KEY REFERENCES collectors(id),last_seen_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS collector_sync(collector_id TEXT PRIMARY KEY REFERENCES collectors(id) ON DELETE CASCADE,delivered_revision INTEGER NOT NULL,applied_revision INTEGER,applied_at INTEGER);
+ CREATE TABLE IF NOT EXISTS channel_stats(channel_id TEXT PRIMARY KEY,enabled_source_count INTEGER NOT NULL DEFAULT 0,active_post_count INTEGER NOT NULL DEFAULT 0,saved_post_count INTEGER NOT NULL DEFAULT 0,unread_count INTEGER NOT NULL DEFAULT 0,first_unread_id TEXT,first_unread_kind TEXT,last_post_id TEXT,last_post_title TEXT,last_post_at INTEGER,last_post_source_name TEXT,last_msg_id TEXT,updated_at INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS post_syntheses(id TEXT PRIMARY KEY,post_id TEXT NOT NULL,channel_id TEXT NOT NULL,employee_id TEXT NOT NULL,employee_name TEXT,session_id TEXT,preset TEXT,summary_md TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS post_syntheses_post_updated ON post_syntheses(post_id,updated_at DESC);
 `)
  const columns=new Set((connection.prepare('PRAGMA table_info(channels)').all() as {name:string}[]).map(row=>row.name));if(!columns.has('admin_ids'))connection.exec("ALTER TABLE channels ADD COLUMN admin_ids TEXT NOT NULL DEFAULT '[]'");if(!columns.has('revision'))connection.exec('ALTER TABLE channels ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
  // Existing content has unknown user-reading history, not fabricated timestamps or retroactive unread.
@@ -77,6 +82,23 @@ export function db(){
  connection.exec('CREATE TABLE IF NOT EXISTS channel_file_imports(post_id TEXT NOT NULL,file_id TEXT NOT NULL,sha256 TEXT NOT NULL,path TEXT NOT NULL,saved_at INTEGER NOT NULL,PRIMARY KEY(post_id,file_id))');
  connection=memoryChannelDatabase(connection)
  connection.exec('UPDATE posts SET expires_at=9007199254740991 WHERE state=\'active\';UPDATE media SET expires_at=9007199254740991;')
+ connection.exec(`
+  CREATE TEMP TRIGGER IF NOT EXISTS stats_channel_insert AFTER INSERT ON channels BEGIN
+   INSERT OR IGNORE INTO channel_stats(channel_id,enabled_source_count,active_post_count,saved_post_count,unread_count,updated_at) VALUES(NEW.id,0,0,0,0,NEW.created_at);
+  END;
+  CREATE TEMP TRIGGER IF NOT EXISTS stats_channel_message_insert AFTER INSERT ON channel_messages BEGIN
+   INSERT OR IGNORE INTO channel_stats(channel_id,enabled_source_count,active_post_count,saved_post_count,unread_count,updated_at) VALUES(NEW.channel_id,0,0,0,0,NEW.created_at);
+   UPDATE channel_stats
+   SET
+    last_msg_id=NEW.id,
+    unread_count=unread_count+CASE WHEN json_extract(NEW.author,'$.kind')='agent' AND NOT EXISTS(SELECT 1 FROM channel_user_reads r WHERE r.entry_id=NEW.id) THEN 1 ELSE 0 END,
+    first_unread_id=CASE WHEN first_unread_id IS NULL AND json_extract(NEW.author,'$.kind')='agent' AND NOT EXISTS(SELECT 1 FROM channel_user_reads r WHERE r.entry_id=NEW.id) THEN NEW.id ELSE first_unread_id END,
+    first_unread_kind=CASE WHEN first_unread_id IS NULL AND json_extract(NEW.author,'$.kind')='agent' AND NOT EXISTS(SELECT 1 FROM channel_user_reads r WHERE r.entry_id=NEW.id) THEN 'message' ELSE first_unread_kind END,
+    updated_at=NEW.created_at
+   WHERE channel_id=NEW.channel_id;
+  END;
+ `)
+ backfillChannelStats(connection)
  connection.exec('DELETE FROM content_dirty')
  return connection
 }
@@ -86,7 +108,7 @@ export const canonicalChannelId=(id:string)=>String(one('SELECT channel_id FROM 
 export const run=(sql:string,...values:SQLInputValue[])=>{const memory=db(),result=stmt(sql).run(...values);metadataMutation(memory,sql);return result}
 export const revision=(key='revision')=>Number(one('SELECT value FROM metadata WHERE key=?',key)!.value)
 export function transaction<T>(work:()=>T):T{return metadataTransaction(db(),work)}
-export function changed(kind:ChannelEvent['kind'],details:Omit<ChannelEvent,'kind'|'revision'>={}){run("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='revision'");const content=['posts','messages','reads','avatars','source-order'].includes(kind);if(!content)run("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='config_revision'");emit({kind,revision:revision(content?'revision':'config_revision'),...details})}
+export function changed(kind:ChannelEvent['kind'],details:Omit<ChannelEvent,'kind'|'revision'>={}){run("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='revision'");const content=['posts','messages','reads','avatars','source-order','syntheses'].includes(kind);if(!content)run("UPDATE metadata SET value=CAST(value AS INTEGER)+1 WHERE key='config_revision'");emit({kind,revision:revision(content?'revision':'config_revision'),...details})}
 
 const channelFailure=(message:string,code:string,status:number)=>Object.assign(Error(message),{code,status})
 const channelKey=(id:unknown)=>{if(typeof id!=='string'||!id.trim()||id!==id.trim())throw Error('Provide a valid post ID');return id}
@@ -151,3 +173,290 @@ export function projectChannelPosts(rows:Row[]):ChannelPost[]{
 }
 export const postSelect='SELECT p.*,s.channel_id,s.name AS source_name,s.plugin FROM posts p JOIN sources s ON s.id=p.source_id'
 export function liveChannelPost(id:unknown){const row=one(postSelect+' WHERE p.id=?',channelKey(id));if(!row)throw channelFailure('Unknown news item','POST_NOT_FOUND',404);if(row.state!=='active'||row.saved_at===null&&row.expires_at<=Date.now())throw channelFailure('This news item was deleted or expired','POST_GONE',410);return row}
+
+/** Backfill materialized channel_stats in a single batch SQL pass on DB open/migration. */
+export function backfillChannelStats(target?:DatabaseSync,now=Date.now()):void{
+ const database=target??db()
+ database.prepare(`
+  INSERT OR REPLACE INTO channel_stats(
+   channel_id,enabled_source_count,active_post_count,saved_post_count,unread_count,
+   first_unread_id,first_unread_kind,last_post_id,last_post_title,last_post_at,
+   last_post_source_name,last_msg_id,updated_at
+  )
+  WITH
+   src_counts AS (
+    SELECT channel_id,SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END) AS enabled_source_count
+    FROM sources GROUP BY channel_id
+   ),
+   post_agg AS (
+    SELECT channel_id,active_post_count,saved_post_count,id AS last_post_id,title AS last_post_title,published_at AS last_post_at,source_name AS last_post_source_name
+    FROM (
+     SELECT
+      s.channel_id,
+      COUNT(*) OVER (PARTITION BY s.channel_id) AS active_post_count,
+      SUM(CASE WHEN p.saved_at IS NOT NULL THEN 1 ELSE 0 END) OVER (PARTITION BY s.channel_id) AS saved_post_count,
+      ROW_NUMBER() OVER (PARTITION BY s.channel_id ORDER BY p.published_at DESC,p.id DESC) AS rn,
+      p.id,p.title,p.published_at,s.name AS source_name
+     FROM posts p JOIN sources s ON s.id=p.source_id
+     WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?)
+    ) WHERE rn=1
+   ),
+   unread_agg AS (
+    SELECT channel_id,unread_count,id AS first_unread_id,kind AS first_unread_kind
+    FROM (
+     SELECT
+      channel_id,id,kind,time,
+      COUNT(*) OVER (PARTITION BY channel_id) AS unread_count,
+      ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY time ASC,id COLLATE BINARY ASC) AS rn
+     FROM (
+      SELECT s.channel_id,p.id,'news' AS kind,p.published_at AS time
+      FROM posts p JOIN sources s ON s.id=p.source_id
+      LEFT JOIN channel_user_reads r ON r.entry_id=p.id
+      WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND r.entry_id IS NULL
+      UNION ALL
+      SELECT m.channel_id,m.id,'message' AS kind,m.created_at AS time
+      FROM channel_messages m
+      LEFT JOIN channel_user_reads r ON r.entry_id=m.id
+      WHERE json_extract(m.author,'$.kind')='agent' AND r.entry_id IS NULL
+     )
+    ) WHERE rn=1
+   ),
+   msg_agg AS (
+    SELECT channel_id,id AS last_msg_id
+    FROM (
+     SELECT channel_id,id,ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY sequence DESC) AS rn
+     FROM channel_messages
+    ) WHERE rn=1
+   )
+  SELECT
+   c.id,
+   COALESCE(sc.enabled_source_count,0),
+   COALESCE(pa.active_post_count,0),
+   COALESCE(pa.saved_post_count,0),
+   COALESCE(ua.unread_count,0),
+   ua.first_unread_id,
+   ua.first_unread_kind,
+   pa.last_post_id,
+   pa.last_post_title,
+   pa.last_post_at,
+   pa.last_post_source_name,
+   ma.last_msg_id,
+   ?
+  FROM channels c
+  LEFT JOIN src_counts sc ON sc.channel_id=c.id
+  LEFT JOIN post_agg pa ON pa.channel_id=c.id
+  LEFT JOIN unread_agg ua ON ua.channel_id=c.id
+  LEFT JOIN msg_agg ma ON ma.channel_id=c.id
+ `).run(now,now,now)
+}
+
+/** Recompute materialized stats for a single channel (used on head/tail removal or channel consolidation). */
+export function recomputeChannelStats(channelId:string,now=Date.now()):void{
+ const src=stmt('SELECT COALESCE(SUM(CASE WHEN enabled=1 THEN 1 ELSE 0 END),0) AS n FROM sources WHERE channel_id=?').get(channelId) as Row
+ const counts=stmt("SELECT COUNT(*) AS active_count,COALESCE(SUM(CASE WHEN p.saved_at IS NOT NULL THEN 1 ELSE 0 END),0) AS saved_count FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?)").get(channelId,now) as Row
+ const lastPost=stmt("SELECT p.id,p.title,p.published_at,s.name AS source_name FROM posts p JOIN sources s ON s.id=p.source_id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) ORDER BY p.published_at DESC,p.id DESC LIMIT 1").get(channelId,now) as Row|undefined
+ const unread=stmt("SELECT id,kind,COUNT(*) OVER() AS count FROM (SELECT p.id,'news' AS kind,p.published_at AS time FROM posts p JOIN sources s ON s.id=p.source_id LEFT JOIN channel_user_reads r ON r.entry_id=p.id WHERE s.channel_id=? AND p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND r.entry_id IS NULL UNION ALL SELECT m.id,'message' AS kind,m.created_at AS time FROM channel_messages m LEFT JOIN channel_user_reads r ON r.entry_id=m.id WHERE m.channel_id=? AND json_extract(m.author,'$.kind')='agent' AND r.entry_id IS NULL) ORDER BY time ASC,id COLLATE BINARY ASC LIMIT 1").get(channelId,now,channelId) as Row|undefined
+ const lastMsg=stmt('SELECT id FROM channel_messages WHERE channel_id=? ORDER BY sequence DESC LIMIT 1').get(channelId) as Row|undefined
+ stmt(`INSERT OR REPLACE INTO channel_stats(
+  channel_id,enabled_source_count,active_post_count,saved_post_count,unread_count,
+  first_unread_id,first_unread_kind,last_post_id,last_post_title,last_post_at,
+  last_post_source_name,last_msg_id,updated_at
+ ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  channelId,
+  Number(src?.n??0),
+  Number(counts?.active_count??0),
+  Number(counts?.saved_count??0),
+  Number(unread?.count??0),
+  unread?.id??null,
+  unread?.kind??null,
+  lastPost?.id??null,
+  lastPost?.title??null,
+  lastPost?.published_at??null,
+  lastPost?.source_name??null,
+  lastMsg?.id??null,
+  now
+ )
+}
+
+function entryTimeForStats(entryId:string,kind:string):number|null{
+ if(kind==='message'){
+  const row=stmt('SELECT created_at AS time FROM channel_messages WHERE id=?').get(entryId) as Row|undefined
+  return row?Number(row.time):null
+ }
+ const row=stmt('SELECT published_at AS time FROM posts WHERE id=?').get(entryId) as Row|undefined
+ return row?Number(row.time):null
+}
+
+/** O(1) incremental channel_stats update on post insert or update. */
+export function onChannelStatsPostUpsert(args:{channelId:string;postId:string;title:string;publishedAt:number;sourceName:string;isNew:boolean;now?:number}):void{
+ const now=args.now??Date.now()
+ const current=stmt('SELECT * FROM channel_stats WHERE channel_id=?').get(args.channelId) as Row|undefined
+ if(!current){recomputeChannelStats(args.channelId,now);return}
+ if(!args.isNew){
+  if(current.last_post_id===args.postId){
+   stmt('UPDATE channel_stats SET last_post_title=?,last_post_source_name=?,updated_at=? WHERE channel_id=?').run(args.title,args.sourceName,now,args.channelId)
+  }
+  return
+ }
+ const updateLast=!current.last_post_id||args.publishedAt>Number(current.last_post_at)||(args.publishedAt===Number(current.last_post_at)&&args.postId>String(current.last_post_id))
+ let nextFirstId=current.first_unread_id as string|null
+ let nextFirstKind=current.first_unread_kind as string|null
+ if(!nextFirstId){
+  nextFirstId=args.postId
+  nextFirstKind='news'
+ }else{
+  const firstTime=entryTimeForStats(nextFirstId,String(nextFirstKind??'news'))
+  if(firstTime===null||args.publishedAt<firstTime||(args.publishedAt===firstTime&&args.postId<nextFirstId)){
+   nextFirstId=args.postId
+   nextFirstKind='news'
+  }
+ }
+ stmt(`UPDATE channel_stats SET
+  active_post_count=active_post_count+1,
+  unread_count=unread_count+1,
+  first_unread_id=?,
+  first_unread_kind=?,
+  last_post_id=?,
+  last_post_title=?,
+  last_post_at=?,
+  last_post_source_name=?,
+  updated_at=?
+  WHERE channel_id=?`).run(
+  nextFirstId,
+  nextFirstKind,
+  updateLast?args.postId:current.last_post_id,
+  updateLast?args.title:current.last_post_title,
+  updateLast?args.publishedAt:current.last_post_at,
+  updateLast?args.sourceName:current.last_post_source_name,
+  now,
+  args.channelId
+ )
+}
+
+/** Incremental channel_stats update on post delete/expiry. */
+export function onChannelStatsPostRemoved(channelId:string,postId:string,wasSaved:boolean,wasUnread:boolean,now=Date.now()):void{
+ const current=stmt('SELECT last_post_id,first_unread_id FROM channel_stats WHERE channel_id=?').get(channelId) as Row|undefined
+ if(!current||current.last_post_id===postId||(wasUnread&&current.first_unread_id===postId)){
+  recomputeChannelStats(channelId,now)
+  return
+ }
+ stmt('UPDATE channel_stats SET active_post_count=MAX(0,active_post_count-1),saved_post_count=MAX(0,saved_post_count-?),unread_count=MAX(0,unread_count-?),updated_at=? WHERE channel_id=?').run(
+  wasSaved?1:0,
+  wasUnread?1:0,
+  now,
+  channelId
+ )
+}
+
+/** O(1) incremental channel_stats update on post save toggle. */
+export function onChannelStatsSaveToggle(channelId:string,savedDelta:number,now=Date.now()):void{
+ if(!savedDelta)return
+ const res=stmt('UPDATE channel_stats SET saved_post_count=MAX(0,saved_post_count+?),updated_at=? WHERE channel_id=?').run(savedDelta,now,channelId)
+ if(!res.changes)recomputeChannelStats(channelId,now)
+}
+
+/** Incremental channel_stats update on source add/toggle/rename/move. */
+export function onChannelStatsSourceChange(channelId:string,now=Date.now(),sourceRenamed?:{sourceId:string;name:string}):void{
+ const current=stmt('SELECT last_post_id FROM channel_stats WHERE channel_id=?').get(channelId) as Row|undefined
+ if(!current){recomputeChannelStats(channelId,now);return}
+ const enabled=Number((stmt('SELECT COUNT(*) AS n FROM sources WHERE channel_id=? AND enabled=1').get(channelId) as Row)?.n??0)
+ if(sourceRenamed&&current.last_post_id){
+  const match=stmt('SELECT 1 FROM posts WHERE id=? AND source_id=?').get(current.last_post_id,sourceRenamed.sourceId)
+  if(match){
+   stmt('UPDATE channel_stats SET enabled_source_count=?,last_post_source_name=?,updated_at=? WHERE channel_id=?').run(enabled,sourceRenamed.name,now,channelId)
+   return
+  }
+ }
+ stmt('UPDATE channel_stats SET enabled_source_count=?,updated_at=? WHERE channel_id=?').run(enabled,now,channelId)
+}
+
+/** Incremental channel_stats update on user read acknowledgment. */
+export function onChannelStatsAcknowledge(channelId:string,summary:{unreadCount:number;firstUnread?:{id:string;kind:'news'|'message'}},now=Date.now()):void{
+ const res=stmt('UPDATE channel_stats SET unread_count=?,first_unread_id=?,first_unread_kind=?,updated_at=? WHERE channel_id=?').run(
+  summary.unreadCount,
+  summary.firstUnread?.id??null,
+  summary.firstUnread?.kind??null,
+  now,
+  channelId
+ )
+ if(!res.changes)recomputeChannelStats(channelId,now)
+}
+
+function projectPostSynthesis(row:Row):HubPostSynthesis{
+ return {
+  id:String(row.id),
+  postId:String(row.post_id),
+  channelId:String(row.channel_id),
+  employeeId:String(row.employee_id),
+  ...(row.employee_name?{employeeName:String(row.employee_name)}:{}),
+  ...(row.session_id?{sessionId:String(row.session_id)}:{}),
+  ...(row.preset?{preset:String(row.preset) as HubAgentPresetId}:{}),
+  summaryMd:String(row.summary_md),
+  status:row.status as HubPostSynthesis['status'],
+  createdAt:Number(row.created_at),
+  updatedAt:Number(row.updated_at),
+ }
+}
+
+export type UpsertPostSynthesisInput={
+ id?:string
+ postId:string
+ channelId:string
+ employeeId:string
+ employeeName?:string
+ sessionId?:string
+ preset?:HubAgentPresetId
+ summaryMd:string
+ status:'streaming'|'done'|'error'
+}
+
+export function upsertPostSynthesis(input:UpsertPostSynthesisInput):HubPostSynthesis{
+ const now=Date.now()
+ const id=input.id&&input.id.trim()?input.id.trim():'syn_'+randomUUID()
+ const existing=one('SELECT created_at FROM post_syntheses WHERE id=?',id)
+ const createdAt=existing?Number(existing.created_at):now
+ run(
+  `INSERT INTO post_syntheses(id,post_id,channel_id,employee_id,employee_name,session_id,preset,summary_md,status,created_at,updated_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?)
+   ON CONFLICT(id) DO UPDATE SET
+    employee_id=excluded.employee_id,
+    employee_name=COALESCE(excluded.employee_name,post_syntheses.employee_name),
+    session_id=COALESCE(excluded.session_id,post_syntheses.session_id),
+    preset=COALESCE(excluded.preset,post_syntheses.preset),
+    summary_md=excluded.summary_md,
+    status=excluded.status,
+    updated_at=excluded.updated_at`,
+  id,
+  input.postId,
+  input.channelId,
+  input.employeeId,
+  input.employeeName??null,
+  input.sessionId??null,
+  input.preset??null,
+  input.summaryMd,
+  input.status,
+  createdAt,
+  now
+ )
+ return projectPostSynthesis(one('SELECT * FROM post_syntheses WHERE id=?',id)!)
+}
+
+export function listPostSyntheses(postId:string):HubPostSynthesis[]{
+ return all('SELECT * FROM post_syntheses WHERE post_id=? ORDER BY updated_at DESC,id DESC',postId).map(projectPostSynthesis)
+}
+
+export function getLatestSynthesesByPostIds(postIds:string[]):Map<string,HubPostSynthesis>{
+ const map=new Map<string,HubPostSynthesis>()
+ if(!postIds.length)return map
+ const unique=[...new Set(postIds)]
+ const rows=all(
+  `SELECT * FROM (
+    SELECT ps.*,ROW_NUMBER() OVER (PARTITION BY ps.post_id ORDER BY ps.updated_at DESC,ps.id DESC) AS rn
+    FROM post_syntheses ps
+    WHERE ps.post_id IN (SELECT value FROM json_each(?))
+  ) WHERE rn=1`,
+  JSON.stringify(unique)
+ )
+ for(const row of rows)map.set(String(row.post_id),projectPostSynthesis(row))
+ return map
+}

@@ -1,8 +1,13 @@
 import { useSyncExternalStore } from 'react'
-import type { Session } from '../../../shared/types'
+import type { Block, Item, Session } from '../../../shared/types'
+import type { SessionDeltaEvent } from '../../../shared/session-delta'
 import { retainEqual } from '../snapshot'
 
 type Listener = () => void
+type SnapshotFallbackFetcher = (sessionId: string) => Promise<Session | undefined>
+type SessionWithDeltaRevision = Session & { deltaRevision?: number }
+
+const HEALTHY_DELTA_WINDOW_MS = 2500
 
 /**
  * Granular external session store backed by `useSyncExternalStore`.
@@ -16,10 +21,154 @@ export class SessionExternalStore {
   private byId = new Map<string, Session>()
   private byCardId = new Map<string, Session>()
   private fullById = new Map<string, Session>()
+  private deltaRevisions = new Map<string, number>()
+  private healthyDeltaUntil = new Map<string, number>()
+  private inFlightGapRecovery = new Set<string>()
+  private gapListeners = new Set<(sessionId: string) => void>()
+  private snapshotFetcher?: SnapshotFallbackFetcher
 
   private summaryListeners = new Set<Listener>()
   private sessionListeners = new Map<string, Set<Listener>>()
   private cardListeners = new Map<string, Set<Listener>>()
+
+  setSnapshotFetcher(fetcher?: SnapshotFallbackFetcher): void {
+    this.snapshotFetcher = fetcher
+  }
+
+  onDeltaGap(listener: (sessionId: string) => void): () => void {
+    this.gapListeners.add(listener)
+    return () => {
+      this.gapListeners.delete(listener)
+    }
+  }
+
+  /** Returns true while this session is receiving contiguous, healthy `session:delta` frames. */
+  isDeltaStreamingHealthy(sessionId: string | undefined): boolean {
+    if (!sessionId) return false
+    return (this.healthyDeltaUntil.get(sessionId) ?? 0) > Date.now()
+  }
+
+  getDeltaRevision(sessionId: string): number | undefined {
+    return this.deltaRevisions.get(sessionId)
+  }
+
+  private triggerSnapshotFallback(sessionId: string): void {
+    this.healthyDeltaUntil.delete(sessionId)
+    for (const listener of this.gapListeners) {
+      try {
+        listener(sessionId)
+      } catch {}
+    }
+    if (this.inFlightGapRecovery.has(sessionId)) return
+    const fetcher =
+      this.snapshotFetcher ??
+      (typeof window !== 'undefined' && typeof (window as any).agents?.call === 'function'
+        ? (sid: string) => (window as any).agents.call('session.snapshot', { id: sid }) as Promise<Session | undefined>
+        : undefined)
+    if (!fetcher) return
+    this.inFlightGapRecovery.add(sessionId)
+    void fetcher(sessionId)
+      .then((snapshot) => {
+        if (snapshot && snapshot.id === sessionId) {
+          this.applyFullSnapshot(snapshot)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.inFlightGapRecovery.delete(sessionId)
+      })
+  }
+
+  /**
+   * Apply an incremental `session:delta` event in-place, updating only the affected
+   * turn/item reference. Automatically triggers a fallback `session.snapshot` if a
+   * revision gap is detected.
+   */
+  applyDelta(event: SessionDeltaEvent): boolean {
+    const sid = event?.sessionId
+    if (!sid) return false
+    const currentRev = this.deltaRevisions.get(sid)
+    if (currentRev !== undefined && event.baseRevision !== currentRev) {
+      this.triggerSnapshotFallback(sid)
+      return false
+    }
+    const existing = this.fullById.get(sid) ?? this.byId.get(sid)
+    if (!existing) {
+      this.triggerSnapshotFallback(sid)
+      return false
+    }
+    if (currentRev === undefined && event.baseRevision > 0) {
+      const snapRev = (existing as SessionWithDeltaRevision).deltaRevision
+      if (snapRev !== event.baseRevision) {
+        this.triggerSnapshotFallback(sid)
+        return false
+      }
+    }
+
+    const cardId = existing.cardId ?? sid
+    let summaryChanged = false
+
+    if (event.op === 'append-text') {
+      const chunk = event.textDelta ?? ''
+      const prevItems = existing.items ?? []
+      const nextItems = prevItems.slice()
+      const idx =
+        event.itemIndex !== undefined && event.itemIndex >= 0
+          ? Math.min(event.itemIndex, nextItems.length)
+          : Math.max(0, nextItems.length - 1)
+      const target = nextItems[idx]
+      if (target && target.role === 'assistant') {
+        const blocks = target.blocks.slice()
+        const lastBlock = blocks[blocks.length - 1]
+        if (lastBlock && lastBlock.kind === 'text') {
+          blocks[blocks.length - 1] = { ...lastBlock, text: lastBlock.text + chunk }
+        } else {
+          blocks.push({ kind: 'text', text: chunk } as Block)
+        }
+        nextItems[idx] = { ...target, blocks }
+      } else {
+        const created: Item = {
+          role: 'assistant',
+          id: `delta_${event.nextRevision}`,
+          blocks: [{ kind: 'text', text: chunk }],
+        }
+        if (idx < nextItems.length) nextItems[idx] = created
+        else nextItems.push(created)
+      }
+      this.fullById.set(sid, { ...existing, items: nextItems })
+    } else if (event.op === 'upsert-item') {
+      if (event.item !== undefined) {
+        const prevItems = existing.items ?? []
+        const nextItems = prevItems.slice()
+        const idx =
+          event.itemIndex !== undefined && event.itemIndex >= 0 ? event.itemIndex : nextItems.length
+        if (idx < nextItems.length) nextItems[idx] = event.item as Item
+        else nextItems.push(event.item as Item)
+        this.fullById.set(sid, { ...existing, items: nextItems })
+      }
+    } else if (event.op === 'status') {
+      const nextBusy = event.status === 'running'
+      const nextFull: Session = {
+        ...existing,
+        busy: nextBusy,
+        ...(event.status !== 'error' ? { error: undefined } : {}),
+      }
+      this.fullById.set(sid, nextFull)
+      const prevSummary = this.byId.get(sid)
+      if (prevSummary && prevSummary.busy !== nextBusy) {
+        const nextSummary = { ...prevSummary, busy: nextBusy }
+        this.summaries = this.summaries.map((item) => (item.id === sid ? nextSummary : item))
+        this.rebuildIndexes()
+        summaryChanged = true
+      }
+    }
+
+    this.deltaRevisions.set(sid, event.nextRevision)
+    this.healthyDeltaUntil.set(sid, Date.now() + HEALTHY_DELTA_WINDOW_MS)
+    if (summaryChanged) this.notifySummary()
+    this.notifySession(sid, cardId)
+    return true
+  }
 
   private notifySummary() {
     for (const listener of this.summaryListeners) listener()
@@ -109,6 +258,8 @@ export class SessionExternalStore {
       if (!existing && !this.fullById.has(sid)) return
       const cardId = existing?.cardId ?? payload.cardId ?? sid
       this.fullById.delete(sid)
+      this.deltaRevisions.delete(sid)
+      this.healthyDeltaUntil.delete(sid)
       this.summaries = this.summaries.filter((item) => item.id !== sid)
       this.rebuildIndexes()
       this.notifySummary()
@@ -149,6 +300,10 @@ export class SessionExternalStore {
   applyFullSnapshot(snapshot: Session): void {
     const sid = snapshot.id
     const cardId = snapshot.cardId ?? sid
+    const rev = (snapshot as SessionWithDeltaRevision).deltaRevision
+    if (typeof rev === 'number' && Number.isFinite(rev)) {
+      this.deltaRevisions.set(sid, rev)
+    }
     const prevFull = this.fullById.get(sid)
     const nextFull = retainEqual(prevFull, snapshot)
     const fullChanged = nextFull !== prevFull
@@ -233,11 +388,26 @@ export class SessionExternalStore {
     this.byId.clear()
     this.byCardId.clear()
     this.fullById.clear()
+    this.deltaRevisions.clear()
+    this.healthyDeltaUntil.clear()
+    this.inFlightGapRecovery.clear()
     this.notifySummary()
   }
 }
 
 export const sessionStore = new SessionExternalStore()
+
+/**
+ * Subscribe the singleton `sessionStore` to `session:delta` IPC / WebSocket events
+ * automatically in renderer environments so incremental deltas apply immediately.
+ */
+if (typeof window !== 'undefined' && typeof (window as any).agents?.onEvent === 'function') {
+  ;(window as any).agents.onEvent((event: { channel?: string; payload?: unknown }) => {
+    if (event?.channel === 'session:delta' && event.payload) {
+      sessionStore.applyDelta(event.payload as SessionDeltaEvent)
+    }
+  })
+}
 
 export function useSessionSummaries(): Session[] {
   return useSyncExternalStore(sessionStore.subscribeSummaries, sessionStore.getSummaryList, sessionStore.getSummaryList)
