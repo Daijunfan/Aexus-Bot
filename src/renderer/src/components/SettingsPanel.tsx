@@ -21,7 +21,7 @@ import {DEFAULT_PREFERENCES,DEFAULT_VIEW_APPEARANCE,PRESENTATION_VIEWS,COLOR_THE
 import '../styles/view-preferences.css'
 import '../styles/creation-forms.css'
 
-const viewLabels:Record<PresentationView,string>={library:'Library',messages:'Bots',plan:'Mission'},viewIcons:Record<PresentationView,string>={library:'library',messages:'comment-discussion',plan:'checklist'}
+const viewLabels:Record<PresentationView,string>={library:'Library',messages:'Bots',plan:'Records'},viewIcons:Record<PresentationView,string>={library:'library',messages:'comment-discussion',plan:'checklist'}
 const themeChoices:Preferences['theme'][]=[...COLOR_THEMES,...THEMES.filter(theme=>!COLOR_THEMES.some(color=>color===theme))]
 type EmployeeDefaults=Pick<Preferences,'defaultPermissionMode'|'employeeWorkspacesRoot'>
 const employeeDefaults:EmployeeDefaults={defaultPermissionMode:DEFAULT_PREFERENCES.defaultPermissionMode,employeeWorkspacesRoot:DEFAULT_PREFERENCES.employeeWorkspacesRoot}

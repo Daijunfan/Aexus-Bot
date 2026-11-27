@@ -1653,7 +1653,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
     if (planBranch) {
       rawWorkspaces.push({
         id: 'plan',
-        title: lt('Mission Pages & Exports', 'Mission 页面与导出'),
+        title: lt('Records Pages & Exports', 'Records 页面与导出'),
         subtitle: lt('Notebook folders & exported files', '规划文档目录与导出产物'),
         count: notebookPageCount ?? planBranch.fileCount,
         variety: 'notebook',

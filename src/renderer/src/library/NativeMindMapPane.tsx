@@ -2338,7 +2338,7 @@ export function NativeMindMapPane(props: {
           ),
           detail: createdPage.title,
           action: {
-            label: lt('Open in Mission', '打开 Notebook 页面'),
+            label: lt('Open in Records', '打开 Records 页面'),
             onClick: () => {
               void (async () => {
                 try {
@@ -4813,8 +4813,8 @@ export function NativeMindMapPane(props: {
               data-batch-to-notebook="true"
               disabled={busy}
               title={lt(
-                'Convert selected nodes & subtrees into a structured Mission Notebook outline page',
-                '一键将框选子树导出为结构化 Mission Notebook 大纲页面',
+                'Convert selected nodes & subtrees into a structured Records outline page',
+                '一键将框选子树导出为结构化 Records 大纲页面',
               )}
               onClick={() => void handleConvertSubtreeToNotebook([...effectiveBatchIds])}
             >

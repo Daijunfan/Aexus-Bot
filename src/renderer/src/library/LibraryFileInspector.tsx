@@ -646,7 +646,7 @@ export function LibraryFileInspector({
             className={`library-topbar-action coread-mission-btn${pushedMission ? ' is-pushed' : ''}`}
             data-file-inspector-push-mission="true"
             disabled={loading || pushingMission}
-            title={lt('Push file excerpt to Mission Today', '将当前文件摘录一键推入 Mission 今日情报手记')}
+            title={lt('Push file excerpt to Records Today', '将当前文件摘录一键推入 Records 今日情报手记')}
             onClick={() => void handlePushFileToMission()}
           >
             {pushingMission ? (
@@ -661,7 +661,7 @@ export function LibraryFileInspector({
                 ? lt('Pushing…', '推入中…')
                 : pushedMission
                   ? lt('Pushed', '已推入')
-                  : lt('Push to Mission', '推入 Mission')}
+                  : lt('Push to Records', '推入 Records')}
             </span>
           </button>
           <LibraryBotActivityDock

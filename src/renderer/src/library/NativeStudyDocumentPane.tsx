@@ -4453,7 +4453,7 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
                         data-excerpt-push-mission="true"
                         className="nsp-excerpt-note nsp-excerpt-mission"
                         disabled={submittingExcerpt || pushingMission}
-                        title={lt('Push selection to Mission Today Brief with provenance link', '一键推入 Mission 今日简报（保留页码溯源）')}
+                        title={lt('Push selection to Records Today Brief with provenance link', '一键推入 Records 今日简报（保留页码溯源）')}
                         onClick={() => {
                           const text = pendingSelection.text.trim()
                           if (!text) return
@@ -4477,7 +4477,7 @@ export const NativeStudyDocumentPane = memo(function NativeStudyDocumentPane(pro
                         }}
                       >
                         <NotebookText size={11} />
-                        <span>{pushingMission ? lt('Pushing…', '推入中…') : lt('Mission', '推入议题')}</span>
+                        <span>{pushingMission ? lt('Pushing…', '推入中…') : lt('Records', '推入议题')}</span>
                       </button>
                     )}
                     {onAskAgentOnSelection && (pendingSelection.text || pendingSelection.selection?.rects?.length) && (

@@ -270,7 +270,7 @@ export function Search() {
               </div>
               <div className="search-result-content">
                 <strong>{highlight(page.title || mt('Untitled', '无标题'))}</strong>
-                <small>{page.path || (workspace!.name === 'mission-notebook' || workspace!.name === '我的工作空间' ? mt('Mission Workspace', '规划空间') : workspace!.name)}</small>
+                <small>{page.path || (workspace!.name === 'mission-notebook' || workspace!.name === '我的工作空间' ? mt('Records Workspace', '规划空间') : workspace!.name)}</small>
                 {page.excerpt && <p className="search-excerpt">{highlight(page.excerpt)}</p>}
               </div>
               <span className="search-result-date">{relativeDate(page.updatedAt)}</span>

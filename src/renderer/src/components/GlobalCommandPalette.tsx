@@ -364,7 +364,7 @@ const SECTION_LABELS: Record<CommandSection, string> = {
   messages: 'Chat History',
   hosts: 'Cloud Hosts',
   tasks: 'Scheduled Tasks',
-  mission: 'Mission Pages',
+  mission: 'Records Pages',
   channels: 'Channels',
   navigation: 'Navigation',
   actions: 'Quick Actions',
@@ -1018,7 +1018,7 @@ function GlobalCommandPaletteContent({
       if (hit.scope === 'mission' || ref.kind === 'mission') {
         section = 'mission';
         icon = 'notebook';
-        badge = uiText('Mission');
+        badge = uiText('Records');
       } else if (hit.scope === 'channels') {
         section = 'channels';
         icon = 'broadcast';
@@ -1169,7 +1169,7 @@ function GlobalCommandPaletteContent({
       {
         id: 'nav:mission',
         section: 'navigation',
-        title: uiText('Mission'),
+        title: uiText('Records'),
         subtitle: uiText('Notebook pages, databases & schedules'),
         keywords: 'mission plan notebook docs tasks schedules',
         icon: 'calendar',
@@ -1177,7 +1177,7 @@ function GlobalCommandPaletteContent({
         feedback: {
           icon: 'calendar',
           tone: 'info',
-          label: uiText('Switched to {0}', [uiText('Mission')]),
+          label: uiText('Switched to {0}', [uiText('Records')]),
           durationMs: 1500,
         },
         run: () => {
@@ -1654,12 +1654,12 @@ function GlobalCommandPaletteContent({
               aria-label={
                 isZh
                   ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
-                  : 'Search files, Study, chats, Mission, commands, or paste a URL to clip…'
+                  : 'Search files, Study, chats, Records, commands, or paste a URL to clip…'
               }
               placeholder={
                 isZh
                   ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
-                  : 'Search files, Study, chats, Mission, commands, or paste a URL to clip…'
+                  : 'Search files, Study, chats, Records, commands, or paste a URL to clip…'
               }
               value={query}
               onCompositionStart={() => {

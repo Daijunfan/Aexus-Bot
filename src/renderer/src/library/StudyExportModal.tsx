@@ -139,10 +139,10 @@ const FORMAT_SPECS: FormatSpec[] = [
   {
     id: 'mission-page',
     ext: '',
-    en: 'Send to Mission Notebook Page',
-    zh: '一键生成 Mission 笔记页面',
-    descEn: 'Create a structured Mission Notebook page from this study tree',
-    descZh: '在 Mission 视图直接生成结构化精读笔记页，随时联动 Agent 任务',
+    en: 'Send to Records Page',
+    zh: '一键生成 Records 笔记页面',
+    descEn: 'Create a structured Records page from this study tree',
+    descZh: '在 Records 视图直接生成结构化精读笔记页，随时联动 Agent 任务',
     icon: NotebookText,
   },
 ];
@@ -265,8 +265,8 @@ export function StudyExportModal(props: {
           },
         });
         const msg = lt(
-          `Created Mission page "${createdPage.title}"`,
-          `已在 Mission 创建结构化精读页面「${createdPage.title}」`,
+          `Created Records page "${createdPage.title}"`,
+          `已在 Records 创建结构化精读页面「${createdPage.title}」`,
         );
         setSavedResult({ label: msg, missionPageId: createdPage.id });
         onExported?.(msg);
@@ -646,7 +646,7 @@ export function StudyExportModal(props: {
               {busy
                 ? lt('Exporting…', '正在导出…')
                 : format === 'mission-page'
-                  ? lt('Create Mission Page', '生成 Mission 笔记页')
+                  ? lt('Create Records Page', '生成 Records 笔记页')
                   : lt('Export Now', '立即导出')}
             </span>
           </button>

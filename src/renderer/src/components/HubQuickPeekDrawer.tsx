@@ -208,7 +208,7 @@ function entityContextPills(ref: HubEntityRef, isZh: boolean): string[] {
   } else if (ref.kind === 'mission') {
     if (ref.blockId) pills.push(isZh ? '锚点块' : 'Block Anchor')
     if (ref.scheduleId) pills.push(isZh ? '定时任务' : 'Schedule')
-    if (ref.missionId) pills.push('Mission')
+    if (ref.missionId) pills.push('Records')
   } else if (ref.kind === 'library') {
     if (ref.section === 'saved-clips') pills.push(isZh ? '已收藏情报' : 'Saved Clips')
     else if (ref.section) pills.push(ref.section)
@@ -361,9 +361,9 @@ export function HubSplitStage() {
             ? 'Library · 知识馆藏'
             : 'Library · Study & Shelf'
           : isZh
-            ? 'Mission · 议题推进'
-            : 'Mission · Issue Page'
-    const viewName = domain === 'bots' ? 'Bots' : domain === 'library' ? 'Library' : 'Mission'
+            ? 'Records · 议题推进'
+            : 'Records · Issue Page'
+    const viewName = domain === 'bots' ? 'Bots' : domain === 'library' ? 'Library' : 'Records'
     const title = preview?.title || hubEntitySummaryLabel(ref, isZh)
     const bodyText = preview?.body || preview?.excerpt || ('quote' in ref && ref.quote ? ref.quote : '')
     const contextPills = entityContextPills(ref, isZh)
@@ -714,7 +714,7 @@ export function HubSplitStage() {
                 ) : (
                   <FileText size={13} strokeWidth={1.9} />
                 )}
-                <span>{doneState.mission ? (isZh ? '已推议题' : 'In Mission') : isZh ? '推入议题' : 'To Mission'}</span>
+                <span>{doneState.mission ? (isZh ? '已推议题' : 'In Records') : isZh ? '推入议题' : 'To Records'}</span>
               </button>
             )}
           </div>

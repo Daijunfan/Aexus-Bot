@@ -797,7 +797,7 @@ export const PrivateComposer = memo(function PrivateComposer({
         <div className="composer-mission-banner" data-persistent-mission-banner="true" role="status">
           <Icon name="target" />
           <span>
-            {uiText('Next message will create a persistent Mission (30m follow-up, auto-pauses after 3 reminders with no progress).')}
+            {uiText('Next message will create a persistent Records goal (30m follow-up, auto-pauses after 3 reminders with no progress).')}
           </span>
           <button type="button" onClick={() => setPersistentMission(false)}>
             {uiText('Cancel')}
@@ -911,7 +911,7 @@ export const PrivateComposer = memo(function PrivateComposer({
                 data-persistent-mission-toggle="true"
                 aria-pressed={persistentMission}
                 disabled={!liveActive}
-                title={uiText('When enabled, this message creates a persistent Mission supervised every 30 minutes (pause or stop anytime).')}
+                title={uiText('When enabled, this message creates a persistent Records goal supervised every 30 minutes (pause or stop anytime).')}
                 onClick={() => setPersistentMission((v) => !v)}
               >
                 <Icon name="target" />

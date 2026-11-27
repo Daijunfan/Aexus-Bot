@@ -204,7 +204,7 @@ export function localizedSearchDomain(domain: LibrarySearchDomain): string {
     case 'reader':
       return lt('Study', '文献脑图');
     case 'notebook':
-      return lt('Mission', 'Mission');
+      return lt('Records', 'Records');
     case 'files':
       return lt('File', '文件');
     case 'content':
@@ -311,11 +311,11 @@ export function localizedSearchSubtitle(raw: string | undefined | null): string 
     .replace(/ \/ Media(?= · |$)/g, ' / 媒体')
     .replace(/^Private Chat Attachment · /, '私聊附件 · ')
     .replace(/^Private Chat · /, '私聊 · ')
-    .replace(/^Mission Notebook · Database$/, 'Mission 页面 · 数据库')
-    .replace(/^Mission Notebook · Page$/, 'Mission 页面 · 页面')
-    .replace(/^Mission Notebook · Mission Exports · /, 'Mission 页面 · 导出产物 · ')
-    .replace(/^Mission Notebook · Mission Notebook · /, 'Mission 页面 · ')
-    .replace(/^Mission Notebook · /, 'Mission 页面 · ')
+    .replace(/^Mission Notebook · Database$/, 'Records 页面 · 数据库')
+    .replace(/^Mission Notebook · Page$/, 'Records 页面 · 页面')
+    .replace(/^Mission Notebook · Mission Exports · /, 'Records 页面 · 导出产物 · ')
+    .replace(/^Mission Notebook · Mission Notebook · /, 'Records 页面 · ')
+    .replace(/^Mission Notebook · /, 'Records 页面 · ')
     .replace(/^(?:Study Reader|Aexus Study) Card · Study Set$/, '精读脑图卡片 · 学习集')
     .replace(/^(?:Study Reader|Aexus Study) Card · /, '精读脑图卡片 · ')
     .replace(/^(?:Study Reader|Aexus Study) Mindmap · (\d+) cards$/, '精读脑图 · $1 张卡片')

@@ -213,7 +213,7 @@ export async function openBotsConversation(
 ): Promise<void> {
   if (target.employeeId || target.chatId) {
     const conversation = target.employeeId ? `employee:${target.employeeId}` : `group:${target.chatId}`
-    const originLabel = origin?.pageTitle?.trim() || mt('Mission', 'Mission 议题')
+    const originLabel = origin?.pageTitle?.trim() || mt('Records', 'Records 议题')
     await openHubEntity(
       { kind: 'chat', conversation },
       {
@@ -413,7 +413,7 @@ export function useMissionAgentTasks(options: {
       emitAmbientFeedback({
         icon: 'check',
         tone: 'success',
-        label: mt('Written back to Mission', '已回写至 Mission 页面'),
+        label: mt('Written back to Records', '已回写至 Records 页面'),
       })
       return res
     },
@@ -876,8 +876,8 @@ export function MissionBotActivityDock({
         icon: 'check',
         tone: 'success',
         label: mt(
-          `${task.employeeTitle || 'Bot'} updated Mission`,
-          `${task.employeeTitle || 'AI 员工'} 已回写 Mission`,
+          `${task.employeeTitle || 'Bot'} updated Records`,
+          `${task.employeeTitle || 'AI 员工'} 已回写 Records`,
         ),
         detail: task.appliedArtifacts?.createdPageTitle || task.source.pageTitle || task.label,
       })
@@ -977,7 +977,7 @@ export function MissionBotActivityDock({
         className={`mbb-dock-trigger${runningCount > 0 ? ' has-running' : ''}`}
         data-mission-bot-dock="true"
         aria-expanded={open}
-        title={mt('Live Mission ↔ Bots Tasks', 'Mission ↔ Bots 实时协作动态')}
+        title={mt('Live Records ↔ Bots Tasks', 'Records ↔ Bots 实时协作动态')}
         onClick={() => setOpen((v) => !v)}
       >
         {runningCount > 0 ? <Loader2 size={13} className="mbb-spin" /> : <Sparkles size={13} />}
@@ -996,13 +996,13 @@ export function MissionBotActivityDock({
             className="mbb-dock-panel"
             data-mission-bot-dock-panel="true"
             role="dialog"
-            aria-label={mt('Mission AI Team Activity', 'Mission AI 团队联动动态')}
+            aria-label={mt('Records AI Team Activity', 'Records AI 团队联动动态')}
             style={{ top: panelPos.top, right: panelPos.right }}
           >
             <div className="mbb-dock-head">
               <div className="mbb-dock-head-title">
                 <Sparkles size={14} />
-                <span>{mt('Mission ↔ Bots Activity', 'Mission ↔ Bots 实时联动')}</span>
+                <span>{mt('Records ↔ Bots Activity', 'Records ↔ Bots 实时联动')}</span>
               </div>
               <button
                 type="button"
@@ -1017,7 +1017,7 @@ export function MissionBotActivityDock({
               {tasks.length === 0 ? (
                 <div className="mbb-dock-empty">
                   <Bot size={22} />
-                  <strong>{mt('No live Mission ↔ Bots tasks yet', '暂无 Mission ↔ Bots 联动任务')}</strong>
+                  <strong>{mt('No live Records ↔ Bots tasks yet', '暂无 Records ↔ Bots 联动任务')}</strong>
                   <span>
                     {mt(
                       'Select text, click ✨ AI Co-Write on any page, delegate a to-do from Home, or batch-process database rows.',

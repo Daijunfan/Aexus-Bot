@@ -342,7 +342,7 @@ export const Sidebar = memo(function Sidebar({
     >
       <div className="mission-sidebar-head">
         <div className="mission-sidebar-brand">
-          <strong>{mt('Mission', 'Mission 规划')}</strong>
+          <strong>{mt('Records', 'Records 规划')}</strong>
         </div>
         <div className="mission-sidebar-head-actions">
           <IconButton

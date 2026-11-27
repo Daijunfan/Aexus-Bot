@@ -305,8 +305,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               <p className="library-page-header-subtitle">
                 {pageHeaderInfo.subtitle ||
                   lt(
-                    'Bookmarked channel intel and conversation excerpts ready for AI analysis or Mission.',
-                    '来自频道与会话的收藏情报，可一键派给 AI 员工分析或推入 Mission。',
+                    'Bookmarked channel intel and conversation excerpts ready for AI analysis or Records.',
+                    '来自频道与会话的收藏情报，可一键派给 AI 员工分析或推入 Records。',
                   )}
               </p>
             </div>
@@ -418,8 +418,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             <strong>{lt('No saved clips yet', '暂无已收藏情报')}</strong>
             <span>
               {lt(
-                'Bookmark valuable channel posts or conversation messages to curate them here for quick AI follow-up or Mission publishing.',
-                '在频道或会话中收藏重要情报后，它们会自动沉淀于此，方便随时问 Bot 或推入 Mission。',
+                'Bookmark valuable channel posts or conversation messages to curate them here for quick AI follow-up or Records publishing.',
+                '在频道或会话中收藏重要情报后，它们会自动沉淀于此，方便随时问 Bot 或推入 Records。',
               )}
             </span>
           </div>
@@ -527,7 +527,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                         onClick={() => onPushSavedClipToMission(clip)}
                       >
                         <NotebookText size={13} aria-hidden="true" />
-                        <span>{lt('Push to Mission', '推入 Mission')}</span>
+                        <span>{lt('Push to Records', '推入 Records')}</span>
                       </button>
                     )}
                     {(onOpenSavedClip || clip.url) && (

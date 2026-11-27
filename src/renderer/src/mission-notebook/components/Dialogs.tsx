@@ -664,7 +664,7 @@ export function HistoryDialog() {
         <EmptyState
           icon={<History size={32} />}
           title={mt('No history versions yet', '还没有历史版本')}
-          description={mt('Click "Save Checkpoint" above anytime, or keep editing — Mission automatically snapshots versions every 5 minutes (up to 60 versions).', '点击上方「保存快照」即可立即记录当前版本；编辑时也会每 5 分钟自动保留一个版本（最多 60 个）。')}
+          description={mt('Click "Save Checkpoint" above anytime, or keep editing — Records automatically snapshots versions every 5 minutes (up to 60 versions).', '点击上方「保存快照」即可立即记录当前版本；编辑时也会每 5 分钟自动保留一个版本（最多 60 个）。')}
         />
       )}
     </Modal>
@@ -737,7 +737,7 @@ export function ImportDialog() {
       <div className="modal-body">
         <p className="muted">
           {mt(
-            'Supports Markdown (.md), plain text (.txt), HTML (.html), CSV (.csv → smart multi-view database with inferred column types), and Mission page JSON (.json).',
+            'Supports Markdown (.md), plain text (.txt), HTML (.html), CSV (.csv → smart multi-view database with inferred column types), and Records page JSON (.json).',
             '支持 Markdown (.md)、纯文本 (.txt)、网页 (.html)、CSV（自动推断字段类型并生成表格/看板/日历多视图数据库）以及页面 JSON (.json)。',
           )}
         </p>
@@ -899,7 +899,7 @@ export function ExportDialog() {
               <AppSelect value={format} onChange={(e) => setFormat(e.target.value)}>
                 <option value="md">Markdown (.md)</option>
                 <option value="html">{mt('Web page (.html)', '网页 (.html)')}</option>
-                {window.native && <option value="json">{mt('Full Mission page (.json)', '完整页面结构 (.json)')}</option>}
+                {window.native && <option value="json">{mt('Full Records page (.json)', '完整页面结构 (.json)')}</option>}
                 {Boolean(csvTargetPage) && <option value="csv">{mt('CSV database (.csv)', 'CSV 数据表 (.csv)')}</option>}
                 <option value="pdf">{mt('Print / Save as PDF', '打印 / 导出 PDF')}</option>
               </AppSelect>
@@ -958,7 +958,7 @@ export function HelpDialog() {
     ['⌘ T', mt('New tab', '新建标签页')],
     ['⌘ Click page', mt('Open in new tab', '在新标签页打开')],
     ['⌘ K', mt('Global search & commands', '全局搜索与命令面板')],
-    ['⌘ P', mt('Search all Mission pages', '搜索所有 Mission 页面')],
+    ['⌘ P', mt('Search all Records pages', '搜索所有 Records 页面')],
     ['⌘ F', mt('Find in current page', '在当前页面中查找')],
     ['⌘ \\', mt('Expand / collapse sidebar', '展开 / 收起侧边栏')],
     ['⌘ [ / ⌘ ]', mt('Back / forward', '后退 / 前进')],

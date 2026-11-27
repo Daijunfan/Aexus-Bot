@@ -3,7 +3,7 @@ import { describeNewsEventRule, isNewsEventRule, ruleHasBatchingOrFilters } from
 import { interfaceLocale, translate as uiText } from '../i18n'
 
 export function scheduleLabel(job: Pick<ScheduledJob, 'rule'>) {
-  if ('mission' in job && job.mission) return uiText('Mission · reminders until success')
+  if ('mission' in job && job.mission) return uiText('Records · reminders until success')
   const rule = job.rule
   if (rule.kind === 'event') {
     if (isNewsEventRule(rule) && (rule.event === 'news.arrived' || ruleHasBatchingOrFilters(rule))) {

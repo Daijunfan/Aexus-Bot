@@ -600,8 +600,8 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
             data-hub-action="mission"
             data-triage-action="to-mission"
             disabled={flowBusy !== null}
-            aria-label={isZh ? '入议题 (M)' : 'To Mission (M)'}
-            title={isZh ? '推入今日 Mission 议题 (M)' : 'Push to Mission (M)'}
+            aria-label={isZh ? '入议题 (M)' : 'To Records (M)'}
+            title={isZh ? '推入今日 Records (M)' : 'Push to Records (M)'}
             onClick={(event) => {
               event.stopPropagation()
               void pushPostToMission()
@@ -609,7 +609,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
             style={capsuleBtnStyle}
           >
             <NotebookPen size={13} />
-            <span>{isZh ? '入议题' : 'Mission'}</span>
+            <span>{isZh ? '入议题' : 'Records'}</span>
             <kbd style={kbdStyle}>M</kbd>
           </button>
           <button
@@ -839,7 +839,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
             <ProvenancePill
               compact
               entity={{ kind: 'mission', pageId: pushedMissionPageId }}
-              label={isZh ? '已入今日 Mission' : 'In Mission Today'}
+              label={isZh ? '已入今日 Records' : 'In Records Today'}
             />
           )}
         </div>

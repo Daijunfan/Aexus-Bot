@@ -257,10 +257,10 @@ export async function pushEntityToMission(opts: PushEntityToMissionOptions): Pro
         source: 'mission',
         icon: 'notebook',
         tone: 'success',
-        label: uiText('Saved to Mission Today'),
+        label: uiText('Saved to Records Today'),
         detail: plainTitle,
         action: {
-          label: uiText('Open in Mission'),
+          label: uiText('Open in Records'),
           onClick: () => openMissionPageFromToast(targetPageId, plainTitle),
         },
       })
@@ -350,10 +350,10 @@ export async function saveChatSnippetToMission(opts: SaveChatSnippetToMissionOpt
         source: 'mission',
         icon: 'notebook',
         tone: 'success',
-        label: uiText('Saved to Mission Today'),
+        label: uiText('Saved to Records Today'),
         detail: plainSourceTitle,
         action: {
-          label: uiText('Open in Mission'),
+          label: uiText('Open in Records'),
           onClick: () => openMissionPageFromToast(targetPageId, plainSourceTitle),
         },
       })

@@ -71,7 +71,7 @@ export function ProvenancePill({
       ? 'Bots'
       : domain === 'library'
         ? 'Library'
-        : 'Mission'
+        : 'Records'
   const modSym = clientModSymbol()
   const tooltip =
     defaultMode === 'peek'

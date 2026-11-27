@@ -163,7 +163,7 @@ export function NotebookAccessDialog({
   };
 
   return (
-    <Modal title={mt('Mission Notebook page permissions', 'Mission 笔记本页面授权')} onClose={onClose} wide className="notebook-access-modal">
+    <Modal title={mt('Records page permissions', 'Records 页面授权')} onClose={onClose} wide className="notebook-access-modal">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '4px 2px' }}>
         <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
           {mt(

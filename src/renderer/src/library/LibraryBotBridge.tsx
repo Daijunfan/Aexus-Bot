@@ -1587,11 +1587,11 @@ export function LibrarySelectionBotBar(props: {
             type="button"
             className="lbb-sel-action-btn coread-mission-btn"
             data-sel-push-mission="true"
-            title={lt('Push selected item to Mission Today', '将选中条目一键推入 Mission 今日情报手记')}
+            title={lt('Push selected item to Records Today', '将选中条目一键推入 Records 今日情报手记')}
             onClick={() => onPushToMission(target)}
           >
             <NotebookText size={12} />
-            <span>{lt('Push to Mission', '推入 Mission')}</span>
+            <span>{lt('Push to Records', '推入 Records')}</span>
           </button>
         )}
       </div>

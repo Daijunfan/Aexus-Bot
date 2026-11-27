@@ -109,7 +109,7 @@ export const LibrarySearchResults = memo(
               ['files', lt('Files', '文件名')],
               ['content', lt('Full Text', '全文内容')],
               ['reader', lt('Books & Cards', '文献与脑图')],
-              ['notebook', lt('Mission Pages', 'Mission 页面')],
+              ['notebook', lt('Records Pages', 'Records 页面')],
               ['conversations', lt('Conversations', '会话记录')],
               ['hosts', lt('Cloud Hosts', '云主机')],
             ] as Array<['all' | LibrarySearchDomain, string]>

@@ -270,7 +270,7 @@ export const MindMapToolbar = memo(function MindMapToolbar({
             data-mindmap-export="true"
             className="mn-icon-btn"
             onClick={onOpenExport}
-            title={lt('Export Study Set / Send to Mission', '导出学习集 / 发送到任务页')}
+            title={lt('Export Study Set / Send to Records', '导出学习集 / 发送到 Records')}
             aria-label={lt('Export Study Set', '导出学习集')}
           >
             <Download size={14} />

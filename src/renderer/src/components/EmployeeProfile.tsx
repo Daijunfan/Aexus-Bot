@@ -27,7 +27,7 @@ import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
 
 type ProfileView='agent'|'messages'|'plan'
 type Section=ProfileView|'edit'
-const tabs=[['agent','Overview','person'],['messages','Message','comment-discussion'],['plan','Mission','calendar']] as const
+const tabs=[['agent','Overview','person'],['messages','Message','comment-discussion'],['plan','Records','calendar']] as const
 const date=(value:string|null,zone?:string)=>value?new Date(value).toLocaleString(interfaceLocale(),{timeZone:zone,month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):uiText('No upcoming run')
 
 /** Shared employee profile in Agent workbench and Messages. Discovery never starts an engine. */

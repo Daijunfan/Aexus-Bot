@@ -809,7 +809,7 @@ export function Editor({
       }
       const hostPageId = committedPageIdRef.current;
       const originLabel =
-        getCurrentPage(hostPageId)?.title?.trim() || page.title?.trim() || mt('Mission', 'Mission 议题');
+        getCurrentPage(hostPageId)?.title?.trim() || page.title?.trim() || mt('Records', 'Records 议题');
       void openHubEntity(parsedHub, {
         mode: metaOrCtrl ? 'jump' : 'peek',
         origin: {
@@ -1428,7 +1428,7 @@ export function Editor({
       },
       {
         title: mt('Run workflow', '运行工作流'),
-        subtext: mt('Dispatch an AI employee, create a Mission or schedule a workflow', '一键派发 AI 员工、创建督办目标或定时工作流'),
+        subtext: mt('Dispatch an AI employee, create a persistent goal or schedule a workflow', '一键派发 AI 员工、创建督办目标或定时工作流'),
         aliases: ['workflow', '工作流', 'agent', 'ai'],
         group: mt('Advanced', '高级块'),
         icon: <Zap size={18} />,

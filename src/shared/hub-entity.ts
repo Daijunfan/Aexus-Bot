@@ -385,5 +385,5 @@ export function hubEntitySummaryLabel(ref: HubEntityRef, isZh = false): string {
     if (ref.section === 'saved-clips') return isZh ? '已收藏情报' : 'Saved Clips'
     return isZh ? '知识馆藏' : 'Library'
   }
-  return isZh ? 'Mission 议题' : 'Mission Page'
+  return isZh ? 'Records 议题' : 'Records Page'
 }

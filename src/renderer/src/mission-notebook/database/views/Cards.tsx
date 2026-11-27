@@ -569,7 +569,7 @@ export function FeedView(props: ViewProps) {
   const rawWorkspaceName = workspace?.name?.trim();
   const friendlyWorkspaceName =
     !rawWorkspaceName || rawWorkspaceName === 'mission-notebook' || rawWorkspaceName === '我的工作空间'
-      ? mt('Mission Workspace', '规划空间')
+      ? mt('Records Workspace', '规划空间')
       : rawWorkspaceName;
   const author = workspace?.settings.authorName?.trim() || friendlyWorkspaceName;
   const toggle = (row: Page, path: number[], checked: boolean) => {

@@ -2807,7 +2807,7 @@ export function NativeStudyStudio(props: {
       },
       {
         id: 'library-studio:push-mission',
-        title: lt('Push current document to Mission', '将当前文献推入 Mission 议题'),
+        title: lt('Push current document to Records', '将当前文献推入 Records 议题'),
         subtitle: docTitle,
         keywords: 'mission brief task 议题 简报',
         icon: 'notebook',
@@ -3114,11 +3114,11 @@ export function NativeStudyStudio(props: {
               type="button"
               className="library-studio-btn"
               data-studio-push-mission="true"
-              title={lt('Push this document to Mission Today Brief', '一键将当前文献推入 Mission 今日简报')}
+              title={lt('Push this document to Records Today Brief', '一键将当前文献推入 Records 今日简报')}
               onClick={() => void handlePushActiveDocToMission()}
             >
               <NotebookText size={14} />
-              <span>{lt('Mission', '推入议题')}</span>
+              <span>{lt('Records', '推入议题')}</span>
             </button>
           )}
           {!isStudyMode && activeDoc && !editMode && (
@@ -3200,7 +3200,7 @@ export function NativeStudyStudio(props: {
               className="library-studio-btn"
               data-studio-export="true"
               aria-label={lt('Export', '导出')}
-              title={lt('Export Study Set / Send to Mission', '导出学习集 / 生成 Mission 笔记页')}
+              title={lt('Export Study Set / Send to Records', '导出学习集 / 生成 Records 笔记页')}
               onClick={() => {
                 setAccessOpen(false)
                 setExportOpen(true)

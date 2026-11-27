@@ -364,7 +364,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
                 </span>
                 <span className="global-activity-row-copy">
                   <strong>{item.title}</strong>
-                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Mission'))}</small>
+                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Records'))}</small>
                 </span>
                 <Icon name="chevron-right" />
               </button>

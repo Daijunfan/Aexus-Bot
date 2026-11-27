@@ -285,11 +285,11 @@ export function buildPageContextPrompt(
   pageTitle: string,
 ): string {
   const clean = prompt.trim();
-  const marker = mt(`[Mission page context · Page ID: ${pageId}]`, `[Mission 页面上下文 · Page ID: ${pageId}]`);
+  const marker = mt(`[Records page context · Page ID: ${pageId}]`, `[Records 页面上下文 · Page ID: ${pageId}]`);
   if (!pageId || clean.includes(pageId)) return clean;
   const title = pageTitle || mt('Untitled', '无标题');
   return `${clean}\n\n${marker}\n${mt(
-    `Work on the Mission notebook page "${title}" (pageId: ${pageId}). Use the notebook tools to read the latest content when needed, and write the execution result or key notes back to that page.`,
-    `请结合 Mission 笔记本页面「${title}」(pageId: ${pageId}) 开展工作，必要时使用 notebook 工具读取最新内容并将执行结果或关键记录补充写入该页面。`,
+    `Work on the Records page "${title}" (pageId: ${pageId}). Use the notebook tools to read the latest content when needed, and write the execution result or key notes back to that page.`,
+    `请结合 Records 笔记本页面「${title}」(pageId: ${pageId}) 开展工作，必要时使用 notebook 工具读取最新内容并将执行结果或关键记录补充写入该页面。`,
   )}`;
 }

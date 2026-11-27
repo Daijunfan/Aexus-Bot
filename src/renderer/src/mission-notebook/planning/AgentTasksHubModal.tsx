@@ -135,7 +135,7 @@ export function AgentTasksHubModal({
     const id = hostLoc?.hostPageId || fallbackPageId;
     if (!id) return null;
     const found = workspace?.pages.find((p) => p.id === id && !p.trashedAt);
-    return found ? { id: found.id, title: found.title || mt('Mission page', 'Mission 页面'), inDb: Boolean(hostLoc) } : null;
+    return found ? { id: found.id, title: found.title || mt('Records page', 'Records 页面'), inDb: Boolean(hostLoc) } : null;
   };
 
   const empName = (id: string) => employees.find((e) => e.id === id)?.title || mt('Removed employee', '已移除员工');
@@ -293,7 +293,7 @@ export function AgentTasksHubModal({
                       `可将全部 ${totalCount} 项现有任务手动汇总保存到一个新页面`,
                     )}
               </strong>
-              <small>{mt('Creates a Mission page with task table + schedule calendar + status board database views', '将自动创建包含「任务总表 + 排期日历 + 状态看板」多数据库视图的 Mission 页面')}</small>
+              <small>{mt('Creates a Records page with task table + schedule calendar + status board database views', '将自动创建包含「任务总表 + 排期日历 + 状态看板」多数据库视图的 Records 页面')}</small>
             </div>
           </div>
           <div className="planner-hub-import-controls">

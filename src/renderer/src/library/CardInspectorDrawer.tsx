@@ -821,7 +821,7 @@ export function CardInspectorDrawer(props: {
             className={`coread-mission-btn${pushedMission ? ' is-pushed' : ''}`}
             data-inspector-push-mission="true"
             disabled={pushingMission}
-            title={lt('Push card excerpt & note to Mission Today', '将卡片摘录与笔记一键推入 Mission 今日情报手记')}
+            title={lt('Push card excerpt & note to Records Today', '将卡片摘录与笔记一键推入 Records 今日情报手记')}
             onClick={() => void handlePushCardToMission()}
           >
             {pushingMission ? (
@@ -832,7 +832,7 @@ export function CardInspectorDrawer(props: {
               <NotebookText size={11} />
             )}
             <span>
-              {pushedMission ? lt('Pushed', '已推入') : lt('Push to Mission', '推入 Mission')}
+              {pushedMission ? lt('Pushed', '已推入') : lt('Push to Records', '推入 Records')}
             </span>
           </button>
           <button
@@ -1588,8 +1588,8 @@ export function CardInspectorDrawer(props: {
               <NotebookText size={12} />
               <span>
                 {missionTrace.missionPageTitle
-                  ? lt('Jump to Mission page', '跳转到 Mission 页面') + ' · ' + missionTrace.missionPageTitle
-                  : lt('Jump to Mission page', '跳转到 Mission 页面')}
+                  ? lt('Jump to Records page', '跳转到 Records 页面') + ' · ' + missionTrace.missionPageTitle
+                  : lt('Jump to Records page', '跳转到 Records 页面')}
               </span>
               <ArrowUpRight size={13} />
             </button>

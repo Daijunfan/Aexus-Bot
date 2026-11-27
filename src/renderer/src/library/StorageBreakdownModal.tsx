@@ -37,7 +37,7 @@ const DOMAIN_DESC_ZH: Record<LibraryDomainId, string> = {
   privateChats: '本机独立存储的私聊附件、录音与消息归档',
   groupsAndChannels: '群组共享项目目录、已发布附件与频道归档',
   reader: 'PDF / EPUB / DOCX / MOBI 精读书库、脑图摘录与 FSRS 闪卡',
-  notebook: 'Mission 富文本规划页、多视图数据库与导出产物',
+  notebook: 'Records 富文本规划页、多视图数据库与导出产物',
   shared: '跨团队公共共享资料与参考文档目录',
   hosts: 'SSH 远程云主机、SFTP 远端目录与连接指纹',
 };

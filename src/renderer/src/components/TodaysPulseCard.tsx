@@ -336,7 +336,7 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
                     <ProvenancePill
                       compact
                       entity={{ kind: 'mission', pageId: missionPageId }}
-                      label={isZh ? '已写入今日 Mission 手记' : 'Saved to Mission Today'}
+                      label={isZh ? '已写入今日 Records 手记' : 'Saved to Records Today'}
                     />
                   ) : (
                     <button
@@ -356,7 +356,7 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
                       }}
                     >
                       <NotebookPen size={12} />
-                      <span>{isZh ? '写入今日 Mission 手记' : 'Save to Mission Today'}</span>
+                      <span>{isZh ? '写入今日 Records 手记' : 'Save to Records Today'}</span>
                     </button>
                   )}
                 </div>

@@ -185,7 +185,7 @@ export function MessageLibrary({store}:{store:Store}){
      {hasText&&filter!=='media'&&<div className="hub-flow-actions message-result-hub-actions" role="group" aria-label={isZh?'跨视图流转':'Cross-view actions'}>
       <button type="button" className="hub-flow-btn" data-hub-action="ask-bot" disabled={rowBusy} onClick={()=>void handleAskBot(message)}><Icon name="robot"/><span>{isZh?'解读':'Ask Bot'}</span></button>
       <button type="button" className="hub-flow-btn" data-hub-action="to-mindmap" disabled={rowBusy} onClick={()=>void handlePinToMindMap(message)}><Icon name="git-merge"/><span>{isZh?'入精读':'To Library'}</span></button>
-      <button type="button" className="hub-flow-btn" data-hub-action="to-mission" disabled={rowBusy} onClick={()=>void handleSaveToMission(message)}><Icon name="notebook"/><span>{isZh?'推议题':'To Mission'}</span></button>
+      <button type="button" className="hub-flow-btn" data-hub-action="to-mission" disabled={rowBusy} onClick={()=>void handleSaveToMission(message)}><Icon name="notebook"/><span>{isZh?'推议题':'To Records'}</span></button>
      </div>}
     </article>
    })}

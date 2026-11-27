@@ -403,7 +403,7 @@ export const HomeView = memo(function HomeView({
       if (target.kind === 'library') {
         return target.librarySection === 'hosts' ? uiText('Cloud Hosts') : uiText('Library')
       }
-      if (target.kind === 'plan') return uiText('Mission')
+      if (target.kind === 'plan') return uiText('Records')
       if (target.employee) {
         return store.sessions.find((c) => c.id === target.employee)?.title ?? 'Bots'
       }
@@ -716,7 +716,7 @@ export const HomeView = memo(function HomeView({
     view.returnTo?.kind === 'library'
       ? 'Back to Library'
       : view.returnTo?.kind === 'plan'
-        ? 'Back to Mission'
+        ? 'Back to Records'
         : 'Back to Bots'
 
   useDialogFocus('.office-panel', !!panel || !!cloning)

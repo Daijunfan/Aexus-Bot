@@ -535,7 +535,7 @@ export default function App({
     recordHubHistoryLocation({
       kind: 'mission',
       pageId: page ? page.id : 'home',
-      title: page ? page.title || mt('Untitled', '无标题') : mt('Mission Overview', 'Mission 概览'),
+      title: page ? page.title || mt('Untitled', '无标题') : mt('Records Overview', 'Records 概览'),
     });
   }, [active, !!ws, page?.id, page?.title]);
 
@@ -551,7 +551,7 @@ export default function App({
         title: mt(`Ask AI Bot to Collaborate on "${pageLabel}"`, `派 AI 员工协写「${pageLabel}」`),
         subtitle: mt('Summarize, expand, review, or generate subpage', '总结、扩写、审阅或生成汇报子页'),
         keywords: 'ai bot collaborate summarize mission cowrite 协写 总结',
-        badge: 'Mission',
+        badge: 'Records',
         run: () => {
           openMissionBotComposer({
             title: mt('AI Co-Write & Collaborate', 'AI 员工协写与协作'),
@@ -577,9 +577,9 @@ export default function App({
       actions.push({
         id: `mission:schedule:${targetPage.id}`,
         title: mt(`Deploy Scheduled / Event Bot on "${pageLabel}"`, `为「${pageLabel}」布置定时/事件巡检 Bot`),
-        subtitle: mt('Auto-writes Bot briefings back to this Mission page', '执行完成后自动将简报与溯源回写至当前议题页'),
+        subtitle: mt('Auto-writes Bot briefings back to this Records page', '执行完成后自动将简报与溯源回写至当前议题页'),
         keywords: 'schedule watch monitor recurring cron event 定时 巡检 督办',
-        badge: 'Mission',
+        badge: 'Records',
         run: () => setModal({ type: 'page-task-composer', pageId: targetPage.id }),
       });
       actions.push({
@@ -587,7 +587,7 @@ export default function App({
         title: mt(`Archive "${pageLabel}" to Library Reader`, `将「${pageLabel}」归档沉淀至 Library 阅读器`),
         subtitle: mt('Export clean Markdown directly into Library Study Shelf', '一键导出并沉淀为 Library 可伴读文献'),
         keywords: 'library reader archive export study 归档 沉淀 阅读器',
-        badge: 'Mission → Library',
+        badge: 'Records → Library',
         run: async () => {
           const { title, documentId } = await sendMissionPageToStudyLibrary(targetPage, ws);
           emitAmbientFeedback({
@@ -610,7 +610,7 @@ export default function App({
           title: mt(`Materialize "${pageLabel}" into Study MindMap`, `将「${pageLabel}」转化为 Library 思维导图`),
           subtitle: mt('Preserves mission:// / aexus:// block provenance on every card', '所有导图节点自动保留双向溯源锚点'),
           keywords: 'mindmap study cards library 思维导图 脑图',
-          badge: 'Mission → Library',
+          badge: 'Records → Library',
           run: async () => {
             const { studySetId, rootCardId, title } = await materializePageToStudyMindMap(targetPage);
             emitAmbientFeedback({
@@ -631,7 +631,7 @@ export default function App({
       title: mt("Open Today's Intelligence Brief", '打开今日情报手记'),
       subtitle: mt('Jump to or create today’s cross-view brief page', '直达或创建今日跨视图情报汇总页'),
       keywords: 'today daily brief 今日 手记 简报',
-      badge: 'Mission',
+      badge: 'Records',
       run: () => {
         const existing = findTodayDailyPage(ws.pages);
         if (existing) navigate(existing.id);
@@ -643,10 +643,10 @@ export default function App({
     });
     actions.push({
       id: 'mission:new-page',
-      title: mt('New Mission Topic Page', '新建 Mission 议题页面'),
+      title: mt('New Records Topic Page', '新建 Records 议题页面'),
       shortcut: `${mod}N`,
       keywords: 'new page create mission 新建 议题 页面',
-      badge: 'Mission',
+      badge: 'Records',
       run: () => {
         create();
       },
@@ -733,7 +733,7 @@ export default function App({
 
   useEffect(() => {
     if (!embeddedHost) {
-      document.title = page ? `${page.title || mt('Untitled', '无标题')} — Mission` : mt('Mission Notebook', 'Mission 笔记本');
+      document.title = page ? `${page.title || mt('Untitled', '无标题')} — Records` : mt('Records Notebook', 'Records 笔记本');
     }
     setFind(false);
   }, [embeddedHost, page?.id]);
@@ -994,7 +994,7 @@ export default function App({
     return (
       <div className="startup-state">
         <CircleAlert size={32} />
-        <h2>{mt('Could not load Mission workspace', '无法读取规划空间')}</h2>
+        <h2>{mt('Could not load Records workspace', '无法读取规划空间')}</h2>
         <p>{loadError}</p>
         <button className="primary-button" onClick={() => void load()}>
           {mt('Retry', '重试')}
@@ -1006,7 +1006,7 @@ export default function App({
     return (
       <div className="startup-state">
         <LoaderCircle className="spin" size={26} />
-        <p>{mt('Opening Mission workspace…', '正在打开规划空间…')}</p>
+        <p>{mt('Opening Records workspace…', '正在打开规划空间…')}</p>
       </div>
     );
   }
@@ -1146,7 +1146,7 @@ export default function App({
                     <span key="root-home">
                       <button onClick={() => navigate(null)}>
                         <House size={13} />
-                        <span>{mt('Mission', '概览')}</span>
+                        <span>{mt('Records', '概览')}</span>
                       </button>
                       <i>/</i>
                     </span>

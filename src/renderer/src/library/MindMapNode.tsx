@@ -536,8 +536,8 @@ export const MindMapNode = memo(function MindMapNode({
             className="mn-mission-trace-pill"
             data-mission-trace={missionTrace.missionPageId}
             title={lt(
-              `Jump to Mission Notebook page (${missionTrace.missionPageTitle || 'Notebook'})`,
-              `回跳至 Mission 笔记页（${missionTrace.missionPageTitle || '笔记页'}）`,
+              `Jump to Records page (${missionTrace.missionPageTitle || 'Notebook'})`,
+              `回跳至 Records 笔记页（${missionTrace.missionPageTitle || '笔记页'}）`,
             )}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
@@ -546,7 +546,7 @@ export const MindMapNode = memo(function MindMapNode({
             }}
           >
             <NotebookText size={10} />
-            <span>{sliceUtf16Safe(missionTrace.missionPageTitle || lt('Mission', '笔记页'), 18)}</span>
+            <span>{sliceUtf16Safe(missionTrace.missionPageTitle || lt('Records', '笔记页'), 18)}</span>
             <ArrowUpRight size={10} />
           </button>
         )}

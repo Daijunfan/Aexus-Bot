@@ -438,7 +438,7 @@ export const ChannelPostActions = memo(function ChannelPostActions({
               onClick={() => void pushToMission()}
             >
               <Icon name="notebook" />
-              {isZh ? '推入 Mission 议题' : 'Push to Mission'}
+              {isZh ? '推入 Records 议题' : 'Push to Records'}
             </button>
           )}
           {(selectedCopy || hasText || hasAttachments) && (

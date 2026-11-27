@@ -440,7 +440,7 @@ export const InlineBotSynthesisCard = memo(function InlineBotSynthesisCard({
           <ProvenancePill
             compact
             entity={{ kind: 'mission', pageId: missionPageId }}
-            label={isZh ? '已推入今日 Mission' : 'In Today Mission'}
+            label={isZh ? '已推入今日 Records' : 'In Today Records'}
           />
         ) : (
           <button
@@ -463,7 +463,7 @@ export const InlineBotSynthesisCard = memo(function InlineBotSynthesisCard({
             }}
           >
             <NotebookPen size={12} />
-            <span>{isZh ? (busyAction === 'mission' ? '推入中…' : '推入今日 Mission 议题') : 'Push to Mission'}</span>
+            <span>{isZh ? (busyAction === 'mission' ? '推入中…' : '推入今日 Records') : 'Push to Records'}</span>
           </button>
         )}
       </footer>

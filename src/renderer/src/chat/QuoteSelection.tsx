@@ -928,11 +928,11 @@ function SelectionToolbar({
         data-quote-action="mission"
         disabled={busyAction !== null}
         onClick={onMission}
-        aria-label={isZh ? '收入手记' : 'To Mission'}
-        title={isZh ? '追加至 Mission 今日手记' : 'Save excerpt to Mission Today'}
+        aria-label={isZh ? '收入手记' : 'To Records'}
+        title={isZh ? '追加至 Records 今日手记' : 'Save excerpt to Records Today'}
       >
         <Icon name={busyAction === 'mission' ? 'loading' : 'notebook'} />
-        <span>{isZh ? '收入手记' : 'To Mission'}</span>
+        <span>{isZh ? '收入手记' : 'To Records'}</span>
       </button>
     </div>
   )

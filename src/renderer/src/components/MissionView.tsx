@@ -163,7 +163,7 @@ const MissionViewInner = memo(function MissionViewInner({
       data-view-frozen={!active ? 'true' : undefined}
       /* Keep-alive compositor freeze (avoids contentVisibility: 'hidden' DisplayLock layout teardown on switch) */
       style={!active ? { ...contentColors, contain: 'layout style paint' } : contentColors}
-      aria-label={language === 'zh-CN' ? 'Mission 笔记本' : 'Mission Notebook'}
+      aria-label={language === 'zh-CN' ? 'Records 笔记本' : 'Records Notebook'}
       hidden={!active}
       inert={!active}
     >

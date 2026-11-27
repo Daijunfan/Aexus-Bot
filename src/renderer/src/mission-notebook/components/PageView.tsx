@@ -687,7 +687,7 @@ export const PageView = memo(function PageView({
                 data-page-send-library="true"
                 disabled={archivingLibrary}
                 onClick={() => void archiveCurrentPageToLibrary()}
-                title={mt('Archive this Mission page to Library Reader', '将当前议题归档沉淀至 Library 阅读器')}
+                title={mt('Archive this Records page to Library Reader', '将当前议题归档沉淀至 Library 阅读器')}
               >
                 <BookOpen size={12} />
                 <span>{mt('To Library', '入库 Library')}</span>

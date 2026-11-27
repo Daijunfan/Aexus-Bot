@@ -34,7 +34,7 @@ const ACTION_TYPE_LABELS: Record<string, [string, string]> = {
   open: ['Open page', '打开页面'],
   trash: ['Move to trash', '移到回收站'],
   agent: ['Dispatch AI employee', '派发 AI 员工执行'],
-  mission: ['Create persistent Mission', '创建持续督办目标'],
+  mission: ['Create persistent goal', '创建持续督办目标'],
   schedule: ['Create schedule / event workflow', '创建定时/事件工作流'],
 };
 
@@ -1139,7 +1139,7 @@ export function ActionPreview({ preview }: { preview: any }) {
         if (effect.type === 'mission_create') {
           return (
             <p key={index}>
-              {mt('Create Mission "', '创建督办目标「')}<b>{effect.name}</b>{mt(`" (${effect.missionType} · ${effect.employeeIds.join(', ')})`, `」（${effect.missionType} · ${effect.employeeIds.join(', ')}）`)}
+              {mt('Create persistent goal "', '创建督办目标「')}<b>{effect.name}</b>{mt(`" (${effect.missionType} · ${effect.employeeIds.join(', ')})`, `」（${effect.missionType} · ${effect.employeeIds.join(', ')}）`)}
             </p>
           );
         }

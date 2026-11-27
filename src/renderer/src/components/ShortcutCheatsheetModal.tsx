@@ -104,7 +104,7 @@ export function ShortcutCheatsheetModal({
           { id: 'cmdk', label: uiText('Global search & commands'), keys: [mod, 'K'], keywords: 'spotlight omni search find jump' },
           { id: 'view-lib', label: uiText('Switch to Library'), keys: [mod, '1'], keywords: 'reader study files' },
           { id: 'view-bots', label: uiText('Switch to Bots'), keys: [mod, '2'], keywords: 'chat channels messages' },
-          { id: 'view-mission', label: uiText('Switch to Mission'), keys: [mod, '3'], keywords: 'plan tasks notebook' },
+          { id: 'view-mission', label: uiText('Switch to Records'), keys: [mod, '3'], keywords: 'plan tasks notebook' },
           { id: 'nav-back', label: uiText('Navigate back'), keys: [mod, '['], keywords: 'history previous alt left' },
           { id: 'nav-fwd', label: uiText('Navigate forward'), keys: [mod, ']'], keywords: 'history next alt right' },
           { id: 'zen', label: uiText('Toggle focus mode'), keys: [mod, '⇧', '\\'], keywords: 'zen distraction free fullscreen' },
@@ -122,7 +122,7 @@ export function ShortcutCheatsheetModal({
           { id: 'peek-post', label: bi('Quick Peek focused post', '原位侧滑速览情报'), keys: ['Space'], keywords: 'drawer preview peek' },
           { id: 'save-post', label: bi('Bookmark channel article', '收藏 / 取消收藏频道文章'), keys: ['S'], keywords: 'star saved clips' },
           { id: 'to-study', label: bi('Pin post to Study MindMap', '一键摘录至精读脑图'), keys: ['L'], keywords: 'library study mindmap excerpt' },
-          { id: 'to-mission', label: bi('Push post to Mission Today', '一键推入今日议题手记'), keys: ['M'], keywords: 'mission daily brief todo' },
+          { id: 'to-mission', label: bi('Push post to Records Today', '一键推入今日议题手记'), keys: ['M'], keywords: 'mission records daily brief todo' },
           { id: 'ask-bot', label: bi('Ask Bot to analyze post', '交由 Bot 深度解读'), keys: ['B'], keywords: 'ai assistant quote analyze' },
         ],
       },
@@ -142,12 +142,12 @@ export function ShortcutCheatsheetModal({
       },
       {
         id: 'library-mission',
-        title: uiText('Library & Mission'),
+        title: uiText('Library & Records'),
         icon: 'library',
         matchesViews: ['library', 'plan'],
         rows: [
           { id: 'quick-look', label: uiText('Quick Look selected file'), keys: ['Space'], keywords: 'preview pdf image asset' },
-          { id: 'mission-find', label: uiText('Quick find Mission pages'), keys: [mod, 'P'], keywords: 'notebook page jump' },
+          { id: 'mission-find', label: uiText('Quick find Records pages'), keys: [mod, 'P'], keywords: 'notebook page jump' },
           { id: 'prov-peek', label: bi('Peek or jump provenance pill', '速览或跳转双向溯源胶囊'), keys: [bi('Click', '单击'), `${mod}+Click`], keywords: 'aexus trace source backlink' },
           { id: 'lib-sidebar', label: uiText('Toggle sidebar'), keys: [mod, '\\'], keywords: 'collapse tree shelf' },
           { id: 'zoom', label: uiText('Zoom in / out / reset'), keys: [mod, '+ / - / 0'], keywords: 'scale font size' },
@@ -182,7 +182,7 @@ export function ShortcutCheatsheetModal({
   if (!open) return null
 
   const activeViewLabel =
-    presentation === 'library' ? 'Library' : presentation === 'plan' ? 'Mission' : 'Bots'
+    presentation === 'library' ? 'Library' : presentation === 'plan' ? 'Records' : 'Bots'
 
   return (
     <div

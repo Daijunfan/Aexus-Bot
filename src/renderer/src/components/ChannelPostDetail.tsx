@@ -424,8 +424,8 @@ export function ChannelPostDetail({
                   data-detail-action="to-mission"
                   data-done={pushedMission ? 'true' : undefined}
                   disabled={flowBusy !== null}
-                  aria-label={isZh ? '推入 Mission 议题' : 'Push to Mission'}
-                  title={isZh ? '推入 Mission 议题' : 'Push to Mission'}
+                  aria-label={isZh ? '推入 Records 议题' : 'Push to Records'}
+                  title={isZh ? '推入 Records 议题' : 'Push to Records'}
                   onClick={() => void handlePushMission()}
                 >
                   <Icon name={flowBusy === 'mission' ? 'loading' : pushedMission ? 'check' : 'notebook'} />

@@ -408,10 +408,10 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
       <div className="task-record-bar-info">
         <Zap size={14} />
         <strong>{loadError
-          ? mt('Unable to load linked Mission', '无法加载关联督办任务')
+          ? mt('Unable to load linked goal', '无法加载关联督办任务')
           : loaded && !mission
-            ? mt('Linked Mission removed', '关联督办任务已移除')
-            : mt('Persistent Mission linked', '持续督办目标已关联')}</strong>
+            ? mt('Linked goal removed', '关联督办任务已移除')
+            : mt('Persistent goal linked', '持续督办目标已关联')}</strong>
         {badge && <span className={`planner-status-badge tone-${badge.tone}`}>{badge.label}</span>}
         {mission && <small>{formatMissionRule(mission)}</small>}
         {loadError && (
@@ -477,8 +477,8 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
                   );
                   notify(
                     isPaused
-                      ? mt('Mission reminders resumed', '已恢复持续督办提醒')
-                      : mt('Mission reminders paused', '已暂停持续督办提醒'),
+                      ? mt('Goal reminders resumed', '已恢复持续督办提醒')
+                      : mt('Goal reminders paused', '已暂停持续督办提醒'),
                   );
                   await loadTarget();
                 } catch (e) {
@@ -529,7 +529,7 @@ export function TaskRecordControlBar({ page }: { page: Page }) {
             }
           >
             <Edit3 size={13} />
-            <span>{mt('Edit Mission settings', '编辑督办配置')}</span>
+            <span>{mt('Edit goal settings', '编辑督办配置')}</span>
           </button>
           <button
             type="button"

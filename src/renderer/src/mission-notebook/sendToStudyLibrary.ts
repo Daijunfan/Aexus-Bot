@@ -15,7 +15,7 @@ function safeStudyFileName(rawTitle: string): string {
       .trim(),
     88,
   );
-  return `${cleaned || 'Mission Note'}.md`;
+  return `${cleaned || 'Records Note'}.md`;
 }
 
 const VALID_STUDY_COLORS = new Set([
@@ -695,8 +695,8 @@ export async function materializePageToStudyMindMap(
   const setTitle = sliceUtf16Safe(pageTitle, 180);
   const description =
     tree.root.todoTotal > 0
-      ? `Materialized from Mission Notebook "${pageTitle}" (${tree.root.todoDone}/${tree.root.todoTotal} tasks completed)`
-      : `Materialized from Mission Notebook "${pageTitle}"`;
+      ? `Materialized from Records "${pageTitle}" (${tree.root.todoDone}/${tree.root.todoTotal} tasks completed)`
+      : `Materialized from Records "${pageTitle}"`;
 
   const createdSet = (await hostCall('reader.call', {
     method: 'study.create',

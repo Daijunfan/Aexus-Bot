@@ -611,11 +611,11 @@ function VisualCardItem({
                       data-vc-flow="mission"
                       data-done={flowDone.mission ? 'true' : undefined}
                       disabled={flowBusy !== null || Boolean(flowDone.mission)}
-                      title={isZh ? '推入 Mission 今日情报手记' : 'Push card digest to Mission Today'}
+                      title={isZh ? '推入 Records 今日情报手记' : 'Push card digest to Records Today'}
                       onClick={() => void handlePinCardToMission()}
                     >
                       <Icon name={flowDone.mission ? 'check' : flowBusy === 'mission' ? 'loading' : 'notebook'} />
-                      <span>{flowDone.mission ? (isZh ? '已推议题' : 'In Mission') : isZh ? '推议题' : 'To Mission'}</span>
+                      <span>{flowDone.mission ? (isZh ? '已推议题' : 'In Records') : isZh ? '推议题' : 'To Records'}</span>
                     </button>
                   )}
                 </div>

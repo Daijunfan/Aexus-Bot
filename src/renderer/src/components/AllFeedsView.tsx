@@ -312,7 +312,7 @@ export const AllFeedsView = memo(function AllFeedsView({
                 <b>·</b>
                 <span>{isZh ? `${displayedEntries.length} 条动态` : `${displayedEntries.length} items`}</span>
                 <b>·</b>
-                <span>{isZh ? 'J/K 浏览 · B 问 Bot · L 入精读 · M 入议题' : 'J/K Nav · B Bot · L Study · M Mission'}</span>
+                <span>{isZh ? 'J/K 浏览 · B 问 Bot · L 入精读 · M 入议题' : 'J/K Nav · B Bot · L Study · M Records'}</span>
               </small>
             </span>
           </div>

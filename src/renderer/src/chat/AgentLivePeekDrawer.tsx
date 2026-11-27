@@ -474,8 +474,8 @@ export function AgentLivePeekDrawer({
               className="agent-peek-icon-btn"
               data-peek-save-mission="true"
               disabled={!latestDigest?.text || savingFlow !== null}
-              title={isZh ? '推入 Mission 今日议题' : 'Push latest insight to Mission'}
-              aria-label={isZh ? '推入 Mission 今日议题' : 'Push latest insight to Mission'}
+              title={isZh ? '推入今日 Records' : 'Push latest insight to Records'}
+              aria-label={isZh ? '推入今日 Records' : 'Push latest insight to Records'}
               onClick={() => void handlePushToMission()}
             >
               <Icon name={savingFlow === 'mission' ? 'loading' : savedMission ? 'check' : 'notebook'} />

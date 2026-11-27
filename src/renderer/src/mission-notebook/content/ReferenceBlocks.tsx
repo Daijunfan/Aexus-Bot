@@ -101,7 +101,7 @@ export const Bookmark = createReactBlockSpec(
           ? mt('Bots Provenance · Click to Peek, ⌘+Click to Jump', 'Bots 溯源 · 单击速览，⌘+单击直达原帖')
           : hubDomain === 'library'
             ? mt('Library Provenance · Click to Peek, ⌘+Click to Jump', 'Library 溯源 · 单击速览，⌘+单击定位原文')
-            : mt('Mission Page Link', 'Mission 议题引用')
+            : mt('Records Page Link', 'Records 议题引用')
         : block.props.url || mt('Save a link, title, and description', '保存链接、标题和说明');
 
       return (
@@ -138,7 +138,7 @@ export const Bookmark = createReactBlockSpec(
                   navigate(parsedHubRef.pageId, parsedHubRef.blockId, wantJump ? 'new' : undefined);
                   return;
                 }
-                const originLabel = hostPage?.title?.trim() || mt('Mission', 'Mission 议题');
+                const originLabel = hostPage?.title?.trim() || mt('Records', 'Records 议题');
                 void openHubEntity(parsedHubRef, {
                   mode: wantJump ? 'jump' : 'peek',
                   origin: {

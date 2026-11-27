@@ -213,8 +213,8 @@ export const EntryActions = memo(function EntryActions({
       type="button"
       className="is-push-mission"
       data-push-mission-entry={entry.id}
-      title={lt('Push to Mission', '推入 Mission')}
-      aria-label={lt('Push to Mission', '推入 Mission')}
+      title={lt('Push to Records', '推入 Records')}
+      aria-label={lt('Push to Records', '推入 Records')}
       onClick={() => onPushToMissionEntry(entry)}
     >
       <NotebookText size={13} />

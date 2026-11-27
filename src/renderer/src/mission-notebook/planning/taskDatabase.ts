@@ -51,7 +51,7 @@ export function taskKindLabels(): Record<TaskKind, string> {
     once: mt('One-time', '定时单次'),
     repeat: mt('Recurring', '重复周期'),
     event: mt('Event-driven', '事件驱动'),
-    mission: mt('Persistent Mission', '持续督办'),
+    mission: mt('Persistent Goal', '持续督办'),
   };
 }
 
@@ -1411,7 +1411,7 @@ export function syncPatchedTaskRowToCore(
       if (isCompletedTaskStatus(st) && mission.status !== 'succeeded') {
         mission = (await hostCall('mission.complete', {
           id: mission.id,
-          result: mt('Marked complete from the Mission database view', '已在 Mission 数据库视图标记完成'),
+          result: mt('Marked complete from the Records database view', '已在 Records 数据库视图标记完成'),
           expectedRevision: mission.revision,
         })) as Mission;
       } else if (isPausedTaskStatus(st) && (mission.status === 'open' || mission.status === 'failed')) {

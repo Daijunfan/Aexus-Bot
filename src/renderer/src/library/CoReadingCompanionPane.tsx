@@ -1014,7 +1014,7 @@ export function CoReadingCompanionPane(props: {
                       className={`coread-mission-btn${isPushedToMission ? ' is-pushed' : ''}`}
                       data-coread-push-mission={task.id}
                       disabled={pushingMissionId === task.id}
-                      title={lt('Push this Co-Reading insight to Mission Today', '将此伴读结论一键推入 Mission 今日情报手记')}
+                      title={lt('Push this Co-Reading insight to Records Today', '将此伴读结论一键推入 Records 今日情报手记')}
                       onClick={() => void handlePushToMission(task, displayReply)}
                     >
                       {pushingMissionId === task.id ? (
@@ -1026,8 +1026,8 @@ export function CoReadingCompanionPane(props: {
                       )}
                       <span>
                         {isPushedToMission
-                          ? lt('Pushed to Mission', '已推入 Mission')
-                          : lt('Push to Mission', '推入 Mission')}
+                          ? lt('Pushed to Records', '已推入 Records')
+                          : lt('Push to Records', '推入 Records')}
                       </span>
                     </button>
                   )}

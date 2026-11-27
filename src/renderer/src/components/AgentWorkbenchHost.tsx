@@ -53,7 +53,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
           view.returnTo?.kind === 'library'
             ? 'Back to Library'
             : view.returnTo?.kind === 'plan'
-              ? 'Back to Mission'
+              ? 'Back to Records'
               : 'Back to conversation'
         }
         ariaLabel="Close conversation"

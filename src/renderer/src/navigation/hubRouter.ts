@@ -310,7 +310,7 @@ async function loadHubEntityPreviewUncached(ref: HubEntityRef): Promise<HubEntit
             : undefined
         return {
           title,
-          subtitle: isZh ? 'Mission 议题手记' : 'Mission Issue Page',
+          subtitle: isZh ? 'Records 议题手记' : 'Records Issue Page',
           meta: countMeta,
           excerpt: summarizeExcerpt(md, 420),
           body: md,
@@ -321,7 +321,7 @@ async function loadHubEntityPreviewUncached(ref: HubEntityRef): Promise<HubEntit
     }
     return {
       title: fallbackTitle,
-      subtitle: isZh ? 'Mission 空间' : 'Mission Workspace',
+      subtitle: isZh ? 'Records 空间' : 'Records Workspace',
       domain,
       fetchedAt: Date.now(),
     }

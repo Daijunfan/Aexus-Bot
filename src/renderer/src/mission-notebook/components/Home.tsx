@@ -202,9 +202,9 @@ export const Home = memo(function Home() {
             id: `mission:${m.id}`,
             rawId: String(m.id),
             kind: 'mission',
-            title: String(m.name || m.title || m.goal || mt('Supervised Mission', '持续督办目标')),
+            title: String(m.name || m.title || m.goal || mt('Supervised Goal', '持续督办目标')),
             status: String(m.status || 'active'),
-            meta: mt('Persistent Mission', '持续督办'),
+            meta: mt('Persistent Goal', '持续督办'),
             boundPageId,
             ...(empId ? { employeeId: String(empId) } : {}),
           });
@@ -448,7 +448,7 @@ export const Home = memo(function Home() {
         <header className="mission-home-hero">
           <div className="mission-hero-main">
             <span className="mission-hero-date">{formattedTodaySubtitle()}</span>
-            <h1>{`${timeAwareGreeting()} · ${mt('Mission Hub', 'Mission 议题中枢')}`}</h1>
+            <h1>{`${timeAwareGreeting()} · ${mt('Records Hub', 'Records 议题中枢')}`}</h1>
             <p>
               {mt(
                 'Synthesize high-signal clips from Bots & Library with clickable provenance, track topics, and run 24/7 Bot monitors.',
@@ -720,7 +720,7 @@ export const Home = memo(function Home() {
             <header className="mission-bento-head">
               <div className="mission-bento-title">
                 <Bot size={15} />
-                <strong>{mt('AI Agent Mission Radar', 'AI 员工任务雷达')}</strong>
+                <strong>{mt('AI Agent Records Radar', 'AI 员工任务雷达')}</strong>
               </div>
               <div className="mission-bento-pills">
                 <button
@@ -751,7 +751,7 @@ export const Home = memo(function Home() {
                   task.source.databaseTitle ||
                   task.parsedPayload?.summary ||
                   task.prompt ||
-                  mt('Synced with Mission', '已与 Mission 同步');
+                  mt('Synced with Records', '已与 Records 同步');
                 return (
                   <div key={task.id} className="mbb-radar-row" data-home-live-bot-task={task.id}>
                     <span
@@ -844,7 +844,7 @@ export const Home = memo(function Home() {
                       </button>
                     ) : (
                       <span className="mission-radar-badge">
-                        {pulse.kind === 'mission' ? mt('Mission', '督办') : mt('Schedule', '定时')}
+                        {pulse.kind === 'mission' ? mt('Goal', '督办') : mt('Schedule', '定时')}
                       </span>
                     )}
                   </div>
@@ -975,7 +975,7 @@ export const Home = memo(function Home() {
         ) : (
           <EmptyState
             icon={<FileText size={30} />}
-            title={mt('Start your first Mission page', '创建第一个规划页面')}
+            title={mt('Start your first Records page', '创建第一个规划页面')}
             description={mt(
               'Every page can hold rich notes and multiple live Agent task database views.',
               '每个页面都可以包含富文本笔记与多个实时联动的 Agent 任务数据库视图。',

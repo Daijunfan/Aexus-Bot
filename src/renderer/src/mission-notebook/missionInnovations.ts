@@ -461,7 +461,7 @@ export function getStarterBlueprints(): StarterBlueprint[] {
             id: crypto.randomUUID(),
             type: 'mermaid',
             props: {
-              code: 'flowchart LR\n  Channels["Bots & Channels"] --> Library["Library Deep Read"]\n  Library --> Mission["Mission Topic Hub"]\n  Mission --> Scheduler["24/7 Bot Write-Back"]',
+              code: 'flowchart LR\n  Channels["Bots & Channels"] --> Library["Library Deep Read"]\n  Library --> Records["Records Topic Hub"]\n  Records --> Scheduler["24/7 Bot Write-Back"]',
             },
           },
           { id: crypto.randomUUID(), type: 'heading', props: { level: 2 }, content: mt('Trade-offs & Options', '方案对比') },
@@ -491,7 +491,7 @@ export function getStarterBlueprints(): StarterBlueprint[] {
       icon: 'icon:Database:blue',
       withTaskDatabase: true,
       pageData: () => ({
-        title: mt('Mission Execution Board', 'Mission 议题追踪看板'),
+        title: mt('Records Execution Board', 'Records 议题追踪看板'),
         icon: 'icon:Database:blue',
         color: 'white',
         fullWidth: true,
