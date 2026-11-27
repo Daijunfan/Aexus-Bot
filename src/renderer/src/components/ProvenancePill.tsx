@@ -1,5 +1,6 @@
 import '../styles/hub-bridge.css'
 import { useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react'
+import { ArrowUpRight, BookOpen, FileText, Library, MessageSquare } from 'lucide-react'
 import {
   hubEntityDomain,
   hubEntitySummaryLabel,
@@ -9,11 +10,11 @@ import {
 import { interfaceLanguage, useI18n } from '../i18n'
 import {
   openHubEntity,
+  openHubSplit,
   prefetchHubEntityPreview,
   type OpenHubEntityOptions,
 } from '../navigation/hubRouter'
 import { clientModSymbol, isPrimaryModEvent } from '../utils/clientPlatform'
-import { Icon } from './Icon'
 
 export type ProvenancePillProps = {
   entity?: HubEntityRef
@@ -23,6 +24,13 @@ export type ProvenancePillProps = {
   defaultMode?: 'peek' | 'jump'
   compact?: boolean
   className?: string
+}
+
+function renderDomainIcon(ref: HubEntityRef) {
+  if (ref.kind === 'chat') return <MessageSquare size={12} strokeWidth={1.9} />
+  if (ref.kind === 'reader') return <BookOpen size={12} strokeWidth={1.9} />
+  if (ref.kind === 'library') return <Library size={12} strokeWidth={1.9} />
+  return <FileText size={12} strokeWidth={1.9} />
 }
 
 export function ProvenancePill({
@@ -58,8 +66,6 @@ export function ProvenancePill({
 
   const domain = hubEntityDomain(resolvedRef)
   const displayLabel = label?.trim() || hubEntitySummaryLabel(resolvedRef, isZh)
-  const domainIcon =
-    domain === 'bots' ? 'comment-discussion' : domain === 'library' ? 'book' : 'notebook'
   const viewName =
     domain === 'bots'
       ? 'Bots'
@@ -70,8 +76,8 @@ export function ProvenancePill({
   const tooltip =
     defaultMode === 'peek'
       ? isZh
-        ? `单击原位速览 · ${modSym}单击在 ${viewName} 中打开`
-        : `Click to Quick Peek · ${modSym}Click to open in ${viewName}`
+        ? `单击右侧共读分屏 · Shift/${modSym}单击在 ${viewName} 中打开完整视图`
+        : `Click for Co-Read Split · Shift/${modSym}Click to open full view in ${viewName}`
       : isZh
         ? `在 ${viewName} 中打开：${displayLabel}`
         : `Open in ${viewName}: ${displayLabel}`
@@ -91,21 +97,28 @@ export function ProvenancePill({
     }
   }
 
+  const triggerOpen = (jumpFull: boolean) => {
+    cancelPrefetch()
+    if (jumpFull || defaultMode === 'jump') {
+      void openHubEntity(resolvedRef, { mode: 'jump', origin })
+    } else {
+      prefetchHubEntityPreview(resolvedRef)
+      openHubSplit(resolvedRef, { origin })
+    }
+  }
+
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    cancelPrefetch()
-    const mode = isPrimaryModEvent(event) ? 'jump' : defaultMode
-    void openHubEntity(resolvedRef, { mode, origin })
+    triggerOpen(event.shiftKey || isPrimaryModEvent(event))
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.defaultPrevented) return
-    if ((event.key === 'Enter' || event.key === ' ') && isPrimaryModEvent(event)) {
+    if ((event.key === 'Enter' || event.key === ' ') && (event.shiftKey || isPrimaryModEvent(event))) {
       event.preventDefault()
       event.stopPropagation()
-      cancelPrefetch()
-      void openHubEntity(resolvedRef, { mode: 'jump', origin })
+      triggerOpen(true)
     }
   }
 
@@ -125,11 +138,11 @@ export function ProvenancePill({
       onClick={handleClick}
     >
       <span className="hub-provenance-pill-icon" aria-hidden="true">
-        <Icon name={domainIcon} />
+        {renderDomainIcon(resolvedRef)}
       </span>
       <span className="hub-provenance-pill-label">{displayLabel}</span>
       <span className="hub-provenance-pill-arrow" aria-hidden="true">
-        ↗
+        <ArrowUpRight size={11} strokeWidth={2} />
       </span>
     </button>
   )

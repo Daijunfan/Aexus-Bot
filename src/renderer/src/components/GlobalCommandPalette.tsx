@@ -1,16 +1,14 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { retainEqual } from '../snapshot';
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
+import type { HubSearchItem, HubSearchResult, HubSearchScope } from '../../../shared/hub-agent';
 import type { LibrarySearchItem, LibrarySearchResponse } from '../../../shared/library-api';
 import { plainMessagePreview, type MessengerMessage, type MessengerResults } from '../../../shared/messenger';
-import type { PlanQuery, PlanRow } from '../../../shared/plan';
 import {
   presentationForView,
   THEME_LABELS,
   type Preferences,
 } from '../../../shared/preferences';
-import type { CloudHost } from '../../../shared/remote';
 import { employeeReady, type Session, type Store, type StoredSession } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
@@ -19,21 +17,19 @@ import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../c
 import { useSelectionMotion } from '../chat/useSelectionMotion';
 import { sliceUtf16Safe } from '../chat/utf16Safe';
 import { interfaceLanguage, interfaceLocale, translate as uiText, useI18n } from '../i18n';
-import { openSearchHitInLibrary } from '../library/openChannelInLibrary';
-import { ensureNativeMissionAdapter } from '../mission-notebook/hostAdapter';
 import { useHubContextActions } from '../navigation/hubActivityStore';
+import { openHubEntity } from '../navigation/hubRouter';
 import { CanvasMotion } from '../office/motion';
 import { useSessionSummaries } from '../state/sessionStore';
 import { clientModSymbol, isClientMac, isImeComposing } from '../utils/clientPlatform';
-import { scheduleLabel } from '../utils/scheduleLabel';
 import { ChannelAvatar } from './ChannelNewsCard';
 import { Icon } from './Icon';
 import { MessageListAvatar, useMessageAvatarMotion } from './MessageListAvatar';
-import { useMessengerActions } from './useMessenger';
 
 type Action = (cmd: string, args?: Record<string, unknown>) => Promise<any>;
 
 type CommandSection =
+  | 'clipper'
   | 'context'
   | 'recent'
   | 'people'
@@ -49,23 +45,6 @@ type CommandSection =
   | 'themes';
 
 type SearchScope = 'all' | 'files' | 'study' | 'messages' | 'hosts' | 'tasks' | 'mission' | 'commands';
-
-type MissionPageSummary = {
-  id: string;
-  title: string;
-  icon?: string | null;
-  parentId?: string | null;
-  trashedAt?: number | null;
-};
-
-type StudySetBrief = {
-  id: string;
-  title: string;
-  description?: string;
-  cardCount?: number;
-  documentCount?: number;
-  deletedAt?: number | null;
-};
 
 type CommandItem = {
   id: string;
@@ -83,7 +62,7 @@ type CommandItem = {
   employee?: StoredSession;
   employeeState?: 'idle' | 'working' | 'attention';
   channel?: ChannelView;
-  /** Pre-scored relevance from Core omni-search (`library.search` / `messenger.search`). */
+  /** Pre-scored relevance from Core `hub.search` (or fallback omni-search). */
   backendScore?: number;
   /** Exclude ephemeral deep-search hits from persisted MRU if desired. */
   ephemeral?: boolean;
@@ -103,163 +82,198 @@ function indexCommandItem(item: CommandItem): CommandItem {
   return item;
 }
 
-type WarmPaletteState = {
-  missionPages: MissionPageSummary[];
-  cloudHosts: CloudHost[];
-  studySets: StudySetBrief[];
-  planRows: PlanRow[];
-};
-
-const warmPaletteState: WarmPaletteState = {
-  missionPages: [],
-  cloudHosts: [],
-  studySets: [],
-  planRows: [],
-};
-const WARM_PALETTE_TTL_MS = 15_000;
-let warmPaletteFetchedAt = 0;
-let warmPaletteInvalidationAttached = false;
-let warmPaletteInflight: Promise<WarmPaletteState> | null = null;
-
-function ensurePaletteInvalidationListener(): void {
-  if (warmPaletteInvalidationAttached || typeof window === 'undefined') return;
-  warmPaletteInvalidationAttached = true;
-  api.onEvent((event) => {
-    if (
-      event.channel === 'store:changed' ||
-      event.channel === 'hosts:changed' ||
-      event.channel === 'notebook:changed' ||
-      event.channel === 'schedule:changed' ||
-      event.channel === 'mission:changed'
-    ) {
-      warmPaletteFetchedAt = 0;
-    }
-  });
-}
-
-function fetchPaletteBaseIndexes(force = false): Promise<WarmPaletteState> {
-  ensurePaletteInvalidationListener();
-  if (!force && warmPaletteFetchedAt > 0 && Date.now() - warmPaletteFetchedAt < WARM_PALETTE_TTL_MS) {
-    return Promise.resolve({ ...warmPaletteState });
-  }
-  if (warmPaletteInflight) return warmPaletteInflight;
-  const p = Promise.allSettled([
-    api.call<{ pages?: MissionPageSummary[] }>('notebook.call', { method: 'workspace.get', params: {} }),
-    api.call<CloudHost[]>('host.list', {}),
-    api.call<{ sets?: StudySetBrief[]; studySets?: StudySetBrief[] }>('reader.call', {
-      method: 'study.list',
-      params: {},
-    }),
-    api.call<PlanQuery>('plan.query', { filter: { archived: 'all' }, limit: 120 }),
-  ])
-    .then(([pagesRes, hostsRes, setsRes, planRes]) => {
-      if (pagesRes.status === 'fulfilled') {
-        const pages = Array.isArray(pagesRes.value?.pages)
-          ? pagesRes.value.pages.filter((pg) => !pg.trashedAt && pg.id)
-          : [];
-        warmPaletteState.missionPages = retainEqual(warmPaletteState.missionPages, pages);
-      }
-      if (hostsRes.status === 'fulfilled' && Array.isArray(hostsRes.value)) {
-        warmPaletteState.cloudHosts = retainEqual(warmPaletteState.cloudHosts, hostsRes.value);
-      }
-      if (setsRes.status === 'fulfilled') {
-        const rawSets = setsRes.value?.sets ?? setsRes.value?.studySets ?? [];
-        const nextSets = Array.isArray(rawSets) ? rawSets.filter((s) => !s.deletedAt && s.id) : [];
-        warmPaletteState.studySets = retainEqual(warmPaletteState.studySets, nextSets);
-      }
-      if (planRes.status === 'fulfilled' && Array.isArray(planRes.value?.rows)) {
-        warmPaletteState.planRows = retainEqual(warmPaletteState.planRows, planRes.value.rows);
-      }
-      warmPaletteFetchedAt = Date.now();
-      return { ...warmPaletteState };
-    })
-    .finally(() => {
-      warmPaletteInflight = null;
-    });
-  warmPaletteInflight = p;
-  return p;
-}
-
+/**
+ * Lightweight no-op kept for shell warmup compatibility — eager 4-way IPC pre-fetches
+ * have been removed in favor of on-demand `<15ms` `hub.search`.
+ */
 export function warmCommandPaletteIndexes(): void {
   try {
     getShortDateFormatter(interfaceLocale());
   } catch {
     /* ignore locale init errors */
   }
-  void fetchPaletteBaseIndexes().catch(() => {});
 }
 
 const MRU_STORAGE_KEY = 'aexus.commandPalette.mru.v1';
 const MAX_MRU_STORED = 8;
 const MAX_MRU_VISIBLE = 4;
-const MISSION_TARGET_PAGE_KEY = 'aexus.missionTargetPageId';
-const MISSION_TARGET_BLOCK_KEY = 'aexus.missionTargetBlockId';
-const MISSION_TARGET_SCHEDULE_KEY = 'aexus.missionTargetScheduleId';
-const MISSION_TARGET_MISSION_KEY = 'aexus.missionTargetMissionId';
-let missionNavNonce = 0;
-let cleanupMissionNavWatcher: (() => void) | null = null;
 
-function cancelPendingMissionNav(clearStorage = true): void {
-  missionNavNonce += 1;
-  cleanupMissionNavWatcher?.();
-  cleanupMissionNavWatcher = null;
-  if (clearStorage) {
-    try {
-      sessionStorage.removeItem(MISSION_TARGET_PAGE_KEY);
-      sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
-      sessionStorage.removeItem(MISSION_TARGET_SCHEDULE_KEY);
-      sessionStorage.removeItem(MISSION_TARGET_MISSION_KEY);
-    } catch {
-      /* ignore storage access errors */
-    }
+/** Tracks whether backend `hub.search` IPC command is wired in this runtime. */
+let hubSearchIpcAvailable: boolean | null = null;
+
+function extractHttpUrl(raw: string): { url: string; host: string; label: string } | null {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const lowerHost = host.toLowerCase();
+    const label = lowerHost.includes('arxiv.org')
+      ? 'ArXiv'
+      : lowerHost === 'x.com' || lowerHost.includes('twitter.com')
+        ? 'X / Tweet'
+        : lowerHost.includes('mp.weixin.qq.com')
+          ? 'WeChat'
+          : lowerHost.includes('youtube.com') || lowerHost === 'youtu.be'
+            ? 'YouTube'
+            : lowerHost.includes('github.com')
+              ? 'GitHub'
+              : host;
+    return { url: parsed.toString(), host, label };
+  } catch {
+    return null;
   }
 }
 
-function watchMissionManualNav(nonce: number): void {
-  cleanupMissionNavWatcher?.();
-  cleanupMissionNavWatcher = null;
-  if (typeof document === 'undefined') return;
-  const adapter = ensureNativeMissionAdapter();
-  const onInteract = (event: Event) => {
-    if (nonce !== missionNavNonce) {
-      cleanupMissionNavWatcher?.();
-      cleanupMissionNavWatcher = null;
-      return;
-    }
-    if (event instanceof KeyboardEvent && ['Meta', 'Control', 'Alt', 'Shift'].includes(event.key)) {
-      return;
-    }
-    const target = event.target instanceof Element ? event.target : null;
-    if (
-      !target ||
-      target.closest('[role="dialog"], .spotlight-backdrop, .spotlight-dialog, .modal-overlay') ||
-      !(target.closest('.mission-workspace') || target.closest('.company-navigation, .header-history-nav'))
-    ) {
-      return;
-    }
-    cancelPendingMissionNav(true);
+function mapPaletteScopeToHubScope(scope: SearchScope): HubSearchScope {
+  if (scope === 'messages') return 'messages';
+  if (scope === 'mission') return 'mission';
+  if (scope === 'files' || scope === 'study') return 'library';
+  return 'all';
+}
+
+function mapFallbackLibraryItem(hit: LibrarySearchItem): HubSearchItem {
+  if (hit.domain === 'notebook' && hit.pageId) {
+    return {
+      id: `mission:${hit.pageId}`,
+      scope: 'mission',
+      title: hit.title || 'Untitled',
+      subtitle: hit.subtitle,
+      snippet: hit.snippet,
+      updatedAt: hit.modifiedAt,
+      score: hit.score,
+      entityRef: {
+        kind: 'mission',
+        pageId: hit.pageId,
+        title: hit.title,
+      },
+    };
+  }
+  if (hit.domain === 'reader') {
+    return {
+      id: hit.id,
+      scope: 'library',
+      title: hit.title,
+      subtitle: hit.subtitle,
+      snippet: hit.snippet,
+      updatedAt: hit.modifiedAt,
+      score: hit.score,
+      entityRef: {
+        kind: 'reader',
+        ...(hit.documentId ? { documentId: hit.documentId } : {}),
+        ...(hit.studySetId ? { studySetId: hit.studySetId } : {}),
+        ...(hit.cardId ? { cardId: hit.cardId } : {}),
+        ...(hit.assetPath ? { assetPath: hit.assetPath } : {}),
+        title: hit.title,
+      },
+    };
+  }
+  if (hit.domain === 'hosts' && hit.hostId) {
+    return {
+      id: hit.id,
+      scope: 'library',
+      title: hit.title,
+      subtitle: hit.subtitle,
+      snippet: hit.snippet,
+      updatedAt: hit.modifiedAt,
+      score: hit.score,
+      entityRef: {
+        kind: 'library',
+        section: 'hosts',
+        hostId: hit.hostId,
+        title: hit.title,
+      },
+    };
+  }
+  const assetNodeId = hit.assetId && hit.assetPath ? `${hit.assetId}|${encodeURIComponent(hit.assetPath)}` : undefined;
+  return {
+    id: `lib:${hit.id}`,
+    scope: 'library',
+    title: hit.title,
+    subtitle: hit.subtitle,
+    snippet: hit.snippet,
+    updatedAt: hit.modifiedAt,
+    score: hit.score,
+    entityRef: hit.canOpenInReader && assetNodeId
+      ? { kind: 'reader', assetPath: assetNodeId, title: hit.title }
+      : { kind: 'library', section: 'files', ...(assetNodeId ? { folderId: assetNodeId } : {}), title: hit.title },
   };
-  const offReady = !adapter.isReady()
-    ? adapter.onReady(() => {
-        if (nonce === missionNavNonce) {
-          cleanupMissionNavWatcher?.();
-          cleanupMissionNavWatcher = null;
-        }
-      })
-    : undefined;
-  const timer = window.setTimeout(() => {
-    if (nonce === missionNavNonce) {
-      cleanupMissionNavWatcher?.();
-      cleanupMissionNavWatcher = null;
+}
+
+function mapFallbackMessage(msg: MessengerMessage): HubSearchItem {
+  const isChannel = msg.conversation.startsWith('channel:');
+  const preview = plainMessagePreview(msg.text || '') || msg.news?.title || msg.files?.[0]?.name || 'Message';
+  const title = preview.length > 90 ? `${sliceUtf16Safe(preview, 0, 90)}…` : sliceUtf16Safe(preview, 0, 90);
+  const channelId = isChannel ? msg.conversation.slice('channel:'.length) : undefined;
+  return {
+    id: `msg:${msg.conversation}:${msg.id}`,
+    scope: isChannel ? 'channels' : 'messages',
+    title,
+    subtitle: [msg.conversationTitle, msg.author, formatShortTime(msg.createdAt)].filter(Boolean).join(' · '),
+    updatedAt: msg.createdAt ?? undefined,
+    score: 85,
+    entityRef: {
+      kind: 'chat',
+      conversation: msg.conversation,
+      messageId: msg.id,
+      ...(channelId ? { channelId } : {}),
+      title: msg.conversationTitle || title,
+    },
+  };
+}
+
+async function queryHubSearchWithFallback(
+  query: string,
+  scope: HubSearchScope,
+  limit = 36,
+): Promise<HubSearchResult> {
+  const startedAt = performance.now();
+  if (hubSearchIpcAvailable !== false) {
+    try {
+      const res = await api.call<HubSearchResult>('hub.search', { query, scope, limit });
+      if (res && Array.isArray(res.items)) {
+        hubSearchIpcAvailable = true;
+        return res;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/unknown|not found|unsupported|invalid command|hub\.search/i.test(msg)) {
+        hubSearchIpcAvailable = false;
+      }
     }
-  }, 15000);
-  document.addEventListener('pointerdown', onInteract, true);
-  document.addEventListener('keydown', onInteract, true);
-  cleanupMissionNavWatcher = () => {
-    document.removeEventListener('pointerdown', onInteract, true);
-    document.removeEventListener('keydown', onInteract, true);
-    window.clearTimeout(timer);
-    offReady?.();
+  }
+
+  // Graceful fallback until `hub.search` IPC command is wired in main process.
+  const wantLib = scope === 'all' || scope === 'library' || scope === 'mission';
+  const wantMsg = scope === 'all' || scope === 'messages' || scope === 'channels';
+  const [libRes, msgRes] = await Promise.allSettled([
+    wantLib
+      ? api.call<LibrarySearchResponse>('library.search', { query, limit: Math.min(36, limit) })
+      : Promise.resolve(null),
+    wantMsg
+      ? api.call<MessengerResults>('messenger.search', { query, limit: Math.min(24, limit) })
+      : Promise.resolve(null),
+  ]);
+
+  const items: HubSearchItem[] = [];
+  if (libRes.status === 'fulfilled' && Array.isArray(libRes.value?.items)) {
+    for (const hit of libRes.value.items) {
+      const mapped = mapFallbackLibraryItem(hit);
+      if (scope === 'all' || mapped.scope === scope) items.push(mapped);
+    }
+  }
+  if (msgRes.status === 'fulfilled' && Array.isArray(msgRes.value?.messages)) {
+    for (const msg of msgRes.value.messages) {
+      const mapped = mapFallbackMessage(msg);
+      if (scope === 'all' || mapped.scope === scope) items.push(mapped);
+    }
+  }
+  items.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return {
+    query,
+    items: items.slice(0, limit),
+    tookMs: Math.max(0, Math.round((performance.now() - startedAt) * 100) / 100),
   };
 }
 
@@ -341,6 +355,7 @@ function fuzzyScoreItem(
 }
 
 const SECTION_LABELS: Record<CommandSection, string> = {
+  clipper: 'URL Clipper',
   context: 'Current View',
   recent: 'Recent',
   people: 'People & Groups',
@@ -357,12 +372,9 @@ const SECTION_LABELS: Record<CommandSection, string> = {
 };
 
 const IDLE_SECTION_ORDER: Array<Exclude<CommandSection, 'recent'>> = [
+  'clipper',
   'context',
   'people',
-  'study',
-  'tasks',
-  'hosts',
-  'mission',
   'channels',
   'navigation',
   'actions',
@@ -381,6 +393,7 @@ const SCOPE_OPTIONS: Array<{ id: SearchScope; label: string; zhLabel: string }> 
 ];
 
 function sectionMatchesScope(section: Exclude<CommandSection, 'recent'>, scope: SearchScope): boolean {
+  if (section === 'clipper') return true;
   if (scope === 'all') return true;
   if (section === 'context') return scope === 'commands';
   if (scope === 'files') return section === 'files';
@@ -393,13 +406,12 @@ function sectionMatchesScope(section: Exclude<CommandSection, 'recent'>, scope: 
   return true;
 }
 
-function fileIconName(kind: string, title: string): string {
+function fileIconName(title: string): string {
   if (/\.pdf$/i.test(title)) return 'file-pdf';
-  if (kind === 'image') return 'file-media';
-  if (kind === 'code') return 'code';
-  if (kind === 'audio') return 'music';
-  if (kind === 'video') return 'play-circle';
-  if (kind === 'folder') return 'folder';
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(title)) return 'file-media';
+  if (/\.(ts|tsx|js|jsx|py|rs|go|java|cpp|c|sh|json|yaml|yml)$/i.test(title)) return 'code';
+  if (/\.(mp3|wav|m4a|ogg)$/i.test(title)) return 'music';
+  if (/\.(mp4|mov|webm|mkv)$/i.test(title)) return 'play-circle';
   return 'file-text';
 }
 
@@ -601,17 +613,12 @@ function GlobalCommandPaletteContent({
   const liveSessions = useSessionSummaries();
   const sessions = propSessions ?? liveSessions;
   const hubContextActions = useHubContextActions();
-  const messenger = useMessengerActions();
   const animate = useMessageAvatarMotion();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [missionPages, setMissionPages] = useState<MissionPageSummary[]>(() => warmPaletteState.missionPages);
-  const [cloudHosts, setCloudHosts] = useState<CloudHost[]>(() => warmPaletteState.cloudHosts);
-  const [studySets, setStudySets] = useState<StudySetBrief[]>(() => warmPaletteState.studySets);
-  const [planRows, setPlanRows] = useState<PlanRow[]>(() => warmPaletteState.planRows);
-  const [libraryHits, setLibraryHits] = useState<LibrarySearchItem[]>([]);
-  const [messageHits, setMessageHits] = useState<MessengerMessage[]>([]);
+  const [hubHits, setHubHits] = useState<HubSearchItem[]>([]);
+  const [lastSearchMs, setLastSearchMs] = useState<number | null>(null);
   const [remoteSearching, setRemoteSearching] = useState(false);
   const [mruIds, setMruIds] = useState<string[]>(() => loadMruIds());
   const isZh = interfaceLanguage() === 'zh-CN';
@@ -639,6 +646,8 @@ function GlobalCommandPaletteContent({
   const currentTheme =
     store.preferences?.viewAppearance?.[activeMode]?.theme ?? store.preferences?.theme ?? 'white';
 
+  const detectedUrl = useMemo(() => extractHttpUrl(query), [query]);
+
   const recordMru = useCallback((id: string) => {
     setMruIds((prev) => {
       const next = [id, ...prev.filter((entry) => entry !== id)].slice(0, MAX_MRU_STORED);
@@ -654,76 +663,9 @@ function GlobalCommandPaletteContent({
     inputRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const navigateMissionTarget = useCallback(
-    (kind: 'page' | 'schedule' | 'mission', id: string) => {
-      if (kind === 'page') {
-        try {
-          sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
-        } catch {}
-      }
-      const storageKey =
-        kind === 'page'
-          ? MISSION_TARGET_PAGE_KEY
-          : kind === 'mission'
-            ? MISSION_TARGET_MISSION_KEY
-            : MISSION_TARGET_SCHEDULE_KEY;
-      const command =
-        kind === 'page'
-          ? `open-page:${id}`
-          : kind === 'mission'
-            ? `open-mission:${id}`
-            : `open-schedule:${id}`;
-      const myNonce = ++missionNavNonce;
-      const adapter = ensureNativeMissionAdapter();
-      if (view.kind === 'plan' && adapter.isReady()) {
-        cleanupMissionNavWatcher?.();
-        cleanupMissionNavWatcher = null;
-        try {
-          sessionStorage.removeItem(storageKey);
-        } catch {}
-        adapter.dispatchCommand(command);
-        return;
-      }
-      try {
-        sessionStorage.setItem(storageKey, id);
-      } catch {}
-      watchMissionManualNav(myNonce);
-      if (view.kind === 'plan') return;
-      void act('view.select', { id: 'plan' }).then(() => {
-        if (myNonce !== missionNavNonce) return;
-        try {
-          if (sessionStorage.getItem(storageKey) !== id) {
-            cleanupMissionNavWatcher?.();
-            cleanupMissionNavWatcher = null;
-            return;
-          }
-        } catch {
-          return;
-        }
-        if (document.querySelector('.mission-workspace[hidden]')) {
-          cleanupMissionNavWatcher?.();
-          cleanupMissionNavWatcher = null;
-          return;
-        }
-        if (adapter.isReady()) {
-          try {
-            sessionStorage.removeItem(storageKey);
-          } catch {}
-          cleanupMissionNavWatcher?.();
-          cleanupMissionNavWatcher = null;
-          adapter.dispatchCommand(command);
-        }
-      });
-    },
-    [act, view.kind],
-  );
-
   const executeItem = useCallback(
     (item: CommandItem) => {
       executedRef.current = true;
-      if (!item.id.startsWith('page:') && !item.id.startsWith('task:')) {
-        cancelPendingMissionNav(true);
-      }
       if (item.id.startsWith('theme:')) committedThemeRef.current = true;
       if (item.id === 'act:shortcuts') {
         handoffShortcutsRef.current = true;
@@ -742,7 +684,7 @@ function GlobalCommandPaletteContent({
     [recordMru],
   );
 
-  // Preload fast local indexes on open (Mission pages, Cloud Hosts, Study Sets, Scheduled Tasks)
+  // Focus input on mount without firing any eager IPC pre-fetches.
   useEffect(() => {
     executedRef.current = false;
     handoffShortcutsRef.current = false;
@@ -750,18 +692,8 @@ function GlobalCommandPaletteContent({
     originalThemeRef.current = document.documentElement.dataset.theme ?? null;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    let alive = true;
-
-    void fetchPaletteBaseIndexes().then((fresh) => {
-      if (!alive) return;
-      setMissionPages((prev) => retainEqual(prev, fresh.missionPages));
-      setCloudHosts((prev) => retainEqual(prev, fresh.cloudHosts));
-      setStudySets((prev) => retainEqual(prev, fresh.studySets));
-      setPlanRows((prev) => retainEqual(prev, fresh.planRows));
-    });
 
     return () => {
-      alive = false;
       cancelAnimationFrame(frame);
       if (scopeRafRef.current !== null) {
         cancelAnimationFrame(scopeRafRef.current);
@@ -776,8 +708,7 @@ function GlobalCommandPaletteContent({
     };
   }, []);
 
-  // Handle 135ms exit-animation lifecycle: immediately rollback uncommitted theme preview on close,
-  // and reset execution/theme flags + refocus input if reopened (`closing: true -> false`) before unmount.
+  // Handle 135ms exit-animation lifecycle cleanly.
   useEffect(() => {
     const prevClosing = wasClosingRef.current;
     wasClosingRef.current = closing;
@@ -801,8 +732,8 @@ function GlobalCommandPaletteContent({
     }
   }, [closing]);
 
-  // Debounced deep omni-search across Library files/content, Aexus Study cards/docs, Mission full-text & all Chat History
-  // Paused while IME Pinyin composition is uncommitted, and dispatched immediately on composition commit.
+  // On-demand unified `hub.search` (with graceful client fallback if IPC isn't wired yet).
+  // Paused while IME composition is uncommitted, and dispatched immediately on composition commit.
   useEffect(() => {
     let timer: number | undefined;
     const invalidate = () => {
@@ -820,28 +751,32 @@ function GlobalCommandPaletteContent({
         ? rawTrimmed.slice(1).trim()
         : rawTrimmed;
     const seq = ++searchSeqRef.current;
-    if (!trimmed || isCommandPrefix) {
+    if (!trimmed || isCommandPrefix || detectedUrl) {
       justCommittedImeRef.current = false;
-      setLibraryHits([]);
-      setMessageHits([]);
+      setHubHits([]);
+      setLastSearchMs(null);
       setRemoteSearching(false);
       return invalidate;
     }
     setRemoteSearching(true);
     const runImmediately = justCommittedImeRef.current;
     justCommittedImeRef.current = false;
+    const hubScope: HubSearchScope =
+      rawTrimmed.startsWith('@')
+        ? 'messages'
+        : rawTrimmed.startsWith('#')
+          ? 'mission'
+          : mapPaletteScopeToHubScope(scope);
+
     const fireSearch = () => {
       if (composingRef.current || closing) {
         setRemoteSearching(false);
         return;
       }
-      void Promise.allSettled([
-        api.call<LibrarySearchResponse>('library.search', { query: trimmed, limit: 45 }),
-        api.call<MessengerResults>('messenger.search', { query: trimmed, limit: 24 }),
-      ]).then(([libRes, msgRes]) => {
+      void queryHubSearchWithFallback(trimmed, hubScope, 36).then((res) => {
         if (seq !== searchSeqRef.current) return;
-        setLibraryHits(libRes.status === 'fulfilled' && Array.isArray(libRes.value?.items) ? libRes.value.items : []);
-        setMessageHits(msgRes.status === 'fulfilled' && Array.isArray(msgRes.value?.messages) ? msgRes.value.messages : []);
+        setHubHits(res.items);
+        setLastSearchMs(res.tookMs);
         setRemoteSearching(false);
       });
     };
@@ -849,9 +784,9 @@ function GlobalCommandPaletteContent({
       fireSearch();
       return invalidate;
     }
-    timer = window.setTimeout(fireSearch, 110);
+    timer = window.setTimeout(fireSearch, 45);
     return invalidate;
-  }, [query, isComposing, closing]);
+  }, [query, scope, isComposing, closing, detectedUrl]);
 
   const sessionStatusSignature = useMemo(
     () =>
@@ -862,6 +797,91 @@ function GlobalCommandPaletteContent({
   );
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+
+  const clipperItems = useMemo<CommandItem[]>(() => {
+    if (!detectedUrl) return [];
+    const clipAction: CommandItem = {
+      id: `clip:url:${detectedUrl.url}`,
+      section: 'clipper',
+      title: isZh
+        ? `剪藏链接到 Convergence Hub / Library`
+        : `Clip URL to Convergence Hub / Library`,
+      subtitle: `${detectedUrl.label} · ${detectedUrl.url}`,
+      keywords: `${detectedUrl.url} ${detectedUrl.host} ${detectedUrl.label} clip import url article web library`,
+      icon: 'cloud-download',
+      badge: detectedUrl.label,
+      badgeTone: 'accent',
+      backendScore: 1500,
+      ephemeral: true,
+      run: () => {
+        onClose();
+        emitAmbientFeedback({
+          icon: 'cloud-download',
+          tone: 'accent',
+          dedupeKey: 'hub-url-clip',
+          label: isZh ? `正在剪藏 ${detectedUrl.label}…` : `Clipping ${detectedUrl.label}…`,
+          durationMs: 2400,
+        });
+        void api
+          .call<{ title?: string; path?: string; documentId?: string }>('reader.call', {
+            method: 'web.import',
+            params: { url: detectedUrl.url, folder: '.' },
+          })
+          .then((imported) => {
+            emitAmbientFeedback({
+              icon: 'check',
+              tone: 'success',
+              dedupeKey: 'hub-url-clip',
+              label: imported?.title
+                ? isZh
+                  ? `已剪藏「${imported.title}」`
+                  : `Clipped "${imported.title}"`
+                : isZh
+                  ? '已剪藏至 Library 精读书库'
+                  : 'Clipped URL to Library',
+              durationMs: 4200,
+              action: {
+                label: isZh ? '打开精读' : 'Open in Library',
+                onClick: () =>
+                  void openHubEntity(
+                    imported?.documentId
+                      ? { kind: 'reader', documentId: imported.documentId, title: imported.title }
+                      : { kind: 'library', section: 'reader', title: imported?.title || detectedUrl.label },
+                    { mode: 'jump' },
+                  ),
+              },
+            });
+          })
+          .catch((err) => {
+            emitAmbientFeedback({
+              icon: 'warning',
+              tone: 'error',
+              dedupeKey: 'hub-url-clip',
+              label: isZh ? '剪藏失败' : 'Clip failed',
+              detail: err instanceof Error ? err.message : String(err),
+              durationMs: 4200,
+            });
+          });
+      },
+    };
+
+    const openExternalAction: CommandItem = {
+      id: `clip:open:${detectedUrl.url}`,
+      section: 'clipper',
+      title: isZh ? '在浏览器中打开链接' : 'Open URL in Browser',
+      subtitle: detectedUrl.url,
+      keywords: `${detectedUrl.url} open browser external`,
+      icon: 'link-external',
+      backendScore: 1200,
+      ephemeral: true,
+      run: () => {
+        onClose();
+        void api.call('external.open', { url: detectedUrl.url }).catch(() => {});
+      },
+    };
+
+    return [clipAction, openExternalAction].map(indexCommandItem);
+  }, [detectedUrl, isZh, onClose]);
 
   const peopleAndChannelItems = useMemo<CommandItem[]>(() => {
     const liveMap = new Map(sessionsRef.current.map((s) => [s.cardId ?? s.id, s]));
@@ -901,7 +921,11 @@ function GlobalCommandPaletteContent({
         },
         run: () => {
           onClose();
-          void act('view.open', { kind: ready ? 'messages' : 'initialization', employee: card.id });
+          if (ready) {
+            void openHubEntity({ kind: 'chat', conversation: `employee:${card.id}`, title: card.title }, { mode: 'jump' });
+          } else {
+            void act('view.open', { kind: 'initialization', employee: card.id });
+          }
         },
       });
     }
@@ -925,7 +949,7 @@ function GlobalCommandPaletteContent({
         },
         run: () => {
           onClose();
-          void act('view.open', { kind: 'messages', chatId: group.id });
+          void openHubEntity({ kind: 'chat', conversation: `group:${group.id}`, title: group.name }, { mode: 'jump' });
         },
       });
     }
@@ -949,7 +973,10 @@ function GlobalCommandPaletteContent({
         },
         run: () => {
           onClose();
-          void act('view.open', { kind: 'messages', channelId: channel.id });
+          void openHubEntity(
+            { kind: 'chat', conversation: `channel:${channel.id}`, channelId: channel.id, title: channel.name },
+            { mode: 'jump' },
+          );
         },
       });
     }
@@ -980,354 +1007,78 @@ function GlobalCommandPaletteContent({
     [hubContextActions, onClose, isZh],
   );
 
-  const workspaceBaseSlice = useMemo(() => {
+  const hubSearchCommandItems = useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = [];
-    // 4. Preloaded Aexus Study Sets (instant 0ms match + idle browse)
-    const preloadedSetIds = new Set<string>();
-    for (const set of studySets) {
-      preloadedSetIds.add(set.id);
-      const count = Math.max(0, Number(set.cardCount ?? 0) || 0);
-      list.push({
-        id: `study-set:${set.id}`,
-        section: 'study',
-        title: set.title?.trim() || uiText('Study Set'),
-        subtitle: `${uiText('Aexus Study')} · ${uiText(count === 1 ? '{0} card' : '{0} cards', [count])}`,
-        snippet: set.description?.trim() || undefined,
-        keywords: `${set.title} ${set.description ?? ''} study set mindmap flashcard fsrs reader`,
-        icon: 'layers',
-        badge: uiText('Study Set'),
-        feedback: {
-          icon: 'layers',
-          tone: 'info',
-          label: uiText('Opened {0}', [set.title]),
-          durationMs: 1600,
-        },
-        run: () => {
-          onClose();
-          void openSearchHitInLibrary({
-            id: `reader-study:${set.id}`,
-            domain: 'reader',
-            title: set.title,
-            subtitle: uiText('Aexus Study'),
-            kind: 'document',
-            studySetId: set.id,
-            storage: 'local',
-            score: 90,
-            canOpenInReader: true,
-          });
-        },
-      });
-    }
+    for (const hit of hubHits) {
+      const ref = hit.entityRef;
+      let section: Exclude<CommandSection, 'recent'> = 'files';
+      let icon = 'file-text';
+      let badge: string | undefined;
 
-    // 5. Preloaded Cloud Hosts (instant 0ms match + idle browse)
-    const preloadedHostIds = new Set<string>();
-    for (const host of cloudHosts) {
-      preloadedHostIds.add(host.id);
-      const online = Boolean(host.status?.connected);
-      list.push({
-        id: `host:${host.id}`,
-        section: 'hosts',
-        title: host.name,
-        subtitle: `${host.host} · ${host.defaultDirectory || '~'}`,
-        snippet: host.notes || host.vm?.notes || undefined,
-        keywords: `${host.name} ${host.host} ${host.os} ${host.distribution ?? ''} ${host.defaultDirectory} ${(host.tags ?? []).join(' ')} ${host.notes ?? ''} ${host.vm?.name ?? ''} ssh cloud host server`,
-        icon: 'server-environment',
-        badge: online ? uiText('Online') : uiText('SSH'),
-        badgeTone: online ? 'busy' : 'accent',
-        feedback: {
-          icon: 'server-environment',
-          tone: 'info',
-          label: uiText('Opened {0}', [host.name]),
-          durationMs: 1600,
-        },
-        run: () => {
-          onClose();
-          void openSearchHitInLibrary({
-            id: `host:${host.id}`,
-            domain: 'hosts',
-            title: host.name,
-            subtitle: `${host.os} · ${host.host}`,
-            kind: 'folder',
-            hostId: host.id,
-            storage: 'remote',
-            score: 90,
-          });
-        },
-      });
-    }
-
-    // 6. Preloaded Scheduled Tasks & Persistent Missions (instant 0ms match + idle browse)
-    for (const row of planRows) {
-      const isMission = Boolean(row.mission);
-      const assignee = row.employee?.title || row.target?.title || '';
-      const statusLabel =
-        row.status === 'running'
-          ? uiText('Running')
-          : row.status === 'attention'
-            ? uiText('Attention')
-            : row.status === 'paused'
-              ? uiText('Paused')
-              : row.status === 'completed'
-                ? uiText('Completed')
-                : isMission
-                  ? uiText('Mission')
-                  : uiText('Scheduled');
-      const statusTone: CommandItem['badgeTone'] =
-        row.status === 'running' ? 'busy' : row.status === 'attention' ? 'approval' : 'accent';
-      const nextDate = formatShortTime(row.nextAt);
-      const subtitle = [assignee, scheduleLabel(row), nextDate].filter(Boolean).join(' · ');
-      const promptSnippet = row.action?.prompt?.replace(/\s+/g, ' ').trim();
-      list.push({
-        id: `task:${row.id}`,
-        section: 'tasks',
-        title: row.name,
-        subtitle: subtitle || uiText(isMission ? 'Mission' : 'Schedule'),
-        snippet: promptSnippet ? sliceUtf16Safe(promptSnippet, 0, 140) : undefined,
-        keywords: `${row.name} ${assignee} ${row.action?.prompt ?? ''} ${row.plan?.notes ?? ''} ${(row.plan?.tags ?? []).join(' ')} ${row.status} ${row.rule?.kind ?? ''} schedule task mission cron plan`,
-        icon: isMission ? 'target' : row.rule?.kind === 'event' ? 'radio-tower' : 'calendar',
-        badge: statusLabel,
-        badgeTone: statusTone,
-        feedback: {
-          icon: 'calendar',
-          tone: 'info',
-          label: uiText('Opened {0}', [row.name]),
-          durationMs: 1600,
-        },
-        run: () => {
-          onClose();
-          if (row.mission?.id) {
-            navigateMissionTarget('mission', row.mission.id);
-          } else {
-            navigateMissionTarget('schedule', row.id);
-          }
-        },
-      });
-    }
-
-    return { items: list.map(indexCommandItem), preloadedSetIds, preloadedHostIds };
-  }, [studySets, cloudHosts, planRows, onClose, navigateMissionTarget, isZh]);
-
-  const missionAndDeepItems = useMemo<CommandItem[]>(() => {
-    const list: CommandItem[] = [];
-    const { preloadedSetIds, preloadedHostIds } = workspaceBaseSlice;
-    // 7. Mission Notebook Pages (preloaded titles + enriched by live full-text hits!)
-    const pageById = new Map(missionPages.map((p) => [p.id, p]));
-    const notebookSnippetByPageId = new Map<string, LibrarySearchItem>();
-    for (const hit of libraryHits) {
-      if (hit.domain === 'notebook' && hit.pageId && !notebookSnippetByPageId.has(hit.pageId)) {
-        notebookSnippetByPageId.set(hit.pageId, hit);
+      if (hit.scope === 'mission' || ref.kind === 'mission') {
+        section = 'mission';
+        icon = 'notebook';
+        badge = uiText('Mission');
+      } else if (hit.scope === 'channels') {
+        section = 'channels';
+        icon = 'broadcast';
+        badge = uiText('Channel');
+      } else if (hit.scope === 'messages' || ref.kind === 'chat') {
+        section = 'messages';
+        icon = ref.kind === 'chat' && ref.conversation.startsWith('group:') ? 'organization' : 'comment-discussion';
+        badge =
+          ref.kind === 'chat' && ref.conversation.startsWith('group:')
+            ? uiText('Group')
+            : uiText('Private');
+      } else if (ref.kind === 'reader') {
+        section = 'study';
+        icon = ref.cardId ? 'note' : ref.studySetId ? 'layers' : 'book';
+        badge = ref.cardId ? uiText('Study Card') : ref.studySetId ? uiText('Study Set') : uiText('Document');
+      } else if (ref.kind === 'library' && ref.section === 'hosts') {
+        section = 'hosts';
+        icon = 'server-environment';
+        badge = uiText('SSH');
+      } else {
+        section = 'files';
+        icon = fileIconName(hit.title);
+        badge = uiText('File');
       }
-    }
-    const seenMissionPageIds = new Set<string>();
-    for (const mp of missionPages) {
-      seenMissionPageIds.add(mp.id);
-      const parentTitle = mp.parentId ? pageById.get(mp.parentId)?.title : '';
-      const emoji =
-        mp.icon && !mp.icon.startsWith('lucide:') && !mp.icon.startsWith('http') && mp.icon.length <= 4
-          ? mp.icon
-          : undefined;
-      const title = mp.title?.trim() || uiText('Untitled');
-      const liveHit = notebookSnippetByPageId.get(mp.id);
-      list.push({
-        id: `page:${mp.id}`,
-        section: 'mission',
-        title,
-        subtitle: parentTitle ? `${uiText('Mission')} · ${parentTitle}` : uiText('Mission Notebook'),
-        snippet: liveHit?.snippet,
-        keywords: `${title} ${parentTitle} ${liveHit?.snippet ?? ''} mission notebook page doc note`,
-        icon: 'notebook',
-        emoji,
-        backendScore: liveHit ? 140 + liveHit.score * 1.6 : undefined,
-        feedback: {
-          icon: 'notebook',
-          tone: 'info',
-          label: uiText('Opened {0}', [title]),
-          durationMs: 1600,
-        },
-        run: () => {
-          onClose();
-          navigateMissionTarget('page', mp.id);
-        },
-      });
-    }
-    for (const [pageId, liveHit] of notebookSnippetByPageId) {
-      if (seenMissionPageIds.has(pageId)) continue;
-      list.push({
-        id: `page:${pageId}`,
-        section: 'mission',
-        title: liveHit.title || uiText('Untitled'),
-        subtitle: uiText('Mission Notebook'),
-        snippet: liveHit.snippet,
-        keywords: `${liveHit.title} ${liveHit.snippet ?? ''} mission notebook page`,
-        icon: 'notebook',
-        backendScore: 140 + liveHit.score * 1.6,
-        ephemeral: true,
-        feedback: {
-          icon: 'notebook',
-          tone: 'info',
-          label: uiText('Opened {0}', [liveHit.title || uiText('Untitled')]),
-          durationMs: 1600,
-        },
-        run: () => {
-          onClose();
-          navigateMissionTarget('page', pageId);
-        },
-      });
-    }
 
-    // 8. Deep Omni-Search: Library Files, Full-Text Content, Aexus Study Cards & Docs, Private Attachments
-    const seenFileKeys = new Set<string>();
-    // Prefer content hits over plain filename hits when both match the same file so line + snippet show.
-    const sortedLibHits = [...libraryHits].sort((a, b) => {
-      if (a.domain === 'content' && b.domain === 'files') return -1;
-      if (a.domain === 'files' && b.domain === 'content') return 1;
-      return b.score - a.score;
-    });
+      const timeSuffix = hit.updatedAt ? formatShortTime(hit.updatedAt) : '';
+      const subtitle =
+        hit.subtitle && timeSuffix && !hit.subtitle.includes(timeSuffix)
+          ? `${hit.subtitle} · ${timeSuffix}`
+          : hit.subtitle || timeSuffix || undefined;
 
-    for (const hit of sortedLibHits) {
-      if (hit.domain === 'files' || hit.domain === 'content') {
-        const dedupKey = `${hit.assetId ?? ''}|${hit.assetPath ?? hit.title}`;
-        if (seenFileKeys.has(dedupKey)) continue;
-        seenFileKeys.add(dedupKey);
-        list.push({
-          id: `lib:${hit.id}`,
-          section: 'files',
-          title: hit.title,
-          subtitle: hit.subtitle,
-          snippet: hit.snippet,
-          keywords: `${hit.title} ${hit.assetPath ?? ''} ${hit.subtitle} ${hit.snippet ?? ''} file library`,
-          icon: fileIconName(hit.kind, hit.title),
-          badge: hit.line ? uiText('Line {0}', [hit.line]) : uiText('File'),
-          backendScore: 135 + hit.score * 1.7,
-          ephemeral: true,
-          feedback: {
-            icon: fileIconName(hit.kind, hit.title),
-            tone: 'info',
-            label: uiText('Opened {0}', [hit.title]),
-            durationMs: 1600,
-          },
-          run: () => {
-            onClose();
-            void openSearchHitInLibrary(hit);
-          },
-        });
-      } else if (hit.domain === 'reader') {
-        if (hit.studySetId && !hit.cardId && preloadedSetIds.has(hit.studySetId)) continue;
-        const isCard = Boolean(hit.cardId || hit.id.startsWith('reader-card:'));
-        const isSet = Boolean(hit.studySetId && !isCard);
-        list.push({
-          id: `study:${hit.id}`,
-          section: 'study',
-          title: hit.title,
-          subtitle: hit.subtitle,
-          snippet: hit.snippet,
-          keywords: `${hit.title} ${hit.subtitle} ${hit.snippet ?? ''} study reader card mindmap document`,
-          icon: isCard ? 'note' : isSet ? 'layers' : 'book',
-          badge: isCard ? uiText('Study Card') : isSet ? uiText('Study Set') : uiText('Document'),
-          backendScore: 150 + hit.score * 1.7,
-          ephemeral: true,
-          feedback: {
-            icon: isCard ? 'note' : 'book',
-            tone: 'info',
-            label: uiText('Opened {0}', [hit.title]),
-            durationMs: 1600,
-          },
-          run: () => {
-            onClose();
-            void openSearchHitInLibrary(hit);
-          },
-        });
-      } else if (hit.domain === 'hosts' && hit.hostId && !preloadedHostIds.has(hit.hostId)) {
-        list.push({
-          id: `host:${hit.hostId}`,
-          section: 'hosts',
-          title: hit.title,
-          subtitle: hit.subtitle,
-          snippet: hit.snippet,
-          keywords: `${hit.title} ${hit.subtitle} ${hit.snippet ?? ''} cloud host ssh`,
-          icon: 'server-environment',
-          badge: uiText('SSH'),
-          backendScore: 145 + hit.score * 1.6,
-          ephemeral: true,
-          run: () => {
-            onClose();
-            void openSearchHitInLibrary(hit);
-          },
-        });
-      } else if (hit.domain === 'conversations' && hit.id.startsWith('direct-file:') && hit.conversation) {
-        list.push({
-          id: `att:${hit.id}`,
-          section: 'messages',
-          title: hit.title,
-          subtitle: hit.subtitle,
-          keywords: `${hit.title} ${hit.subtitle} attachment file chat`,
-          icon: fileIconName(hit.kind, hit.title),
-          badge: uiText('Attachment'),
-          backendScore: 140 + hit.score * 1.5,
-          ephemeral: true,
-          run: () => {
-            onClose();
-            if (hit.messageId && messenger) {
-              void messenger.navigate({ conversation: hit.conversation!, id: hit.messageId });
-            } else if (hit.employeeId) {
-              void act('view.open', { kind: 'messages', employee: hit.employeeId });
-            }
-          },
-        });
-      }
-    }
-
-    // 9. Deep Omni-Search: All Chat History (Private Chats, Group Chats & Channel Posts via messenger.search)
-    for (const msg of messageHits) {
-      const preview = plainMessagePreview(msg.text || '') || msg.news?.title || msg.files?.[0]?.name || uiText('Message');
-      const kindBadge = msg.conversation.startsWith('group:')
-        ? uiText('Group')
-        : msg.conversation.startsWith('channel:')
-          ? uiText('Channel')
-          : uiText('Private');
-      const timeText = formatShortTime(msg.createdAt);
-      const subtitle = [msg.conversationTitle, msg.author, timeText].filter(Boolean).join(' · ');
       list.push({
-        id: `msg:${msg.conversation}:${msg.id}`,
-        section: 'messages',
-        title: preview.length > 90 ? `${sliceUtf16Safe(preview, 0, 90)}…` : sliceUtf16Safe(preview, 0, 90),
+        id: `hub:${hit.id}`,
+        section,
+        title: hit.title,
         subtitle,
-        keywords: `${preview} ${msg.conversationTitle} ${msg.author} message chat history`,
-        icon: msg.conversation.startsWith('group:')
-          ? 'organization'
-          : msg.conversation.startsWith('channel:')
-            ? 'broadcast'
-            : 'comment-discussion',
-        badge: kindBadge,
-        backendScore: 225,
+        snippet: hit.snippet,
+        keywords: `${hit.title} ${hit.subtitle ?? ''} ${hit.snippet ?? ''} ${hit.scope}`,
+        icon,
+        badge,
+        backendScore: 140 + (hit.score ?? 75) * 1.7,
         ephemeral: true,
         feedback: {
-          icon: 'comment-discussion',
+          icon,
           tone: 'info',
-          label: uiText('Opened {0}', [msg.conversationTitle]),
+          label: uiText('Opened {0}', [hit.title]),
           durationMs: 1600,
         },
         run: () => {
           onClose();
-          if (messenger) {
-            void messenger.navigate({ conversation: msg.conversation, id: msg.id });
-          } else {
-            const [kind, id] = msg.conversation.split(':');
-            void act('view.open', {
-              kind: 'messages',
-              ...(kind === 'group' ? { chatId: id } : kind === 'channel' ? { channelId: id } : { employee: id }),
-            });
-          }
+          void openHubEntity(ref, { mode: 'jump' });
         },
       });
     }
-
     return list.map(indexCommandItem);
-  }, [missionPages, libraryHits, messageHits, workspaceBaseSlice, onClose, navigateMissionTarget, messenger, act, isZh]);
+  }, [hubHits, onClose, isZh]);
 
   const commandAndThemeItems = useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = [];
-    // 10. Navigation
+    // Navigation
     if (canBack && onBack) {
       list.push({
         id: 'nav:back',
@@ -1393,7 +1144,7 @@ function GlobalCommandPaletteContent({
         },
         run: () => {
           onClose();
-          void act('view.open', { kind: 'library', librarySection: 'hosts' });
+          void openHubEntity({ kind: 'library', section: 'hosts', title: uiText('Cloud Hosts') }, { mode: 'jump' });
         },
       },
       {
@@ -1436,7 +1187,7 @@ function GlobalCommandPaletteContent({
       },
     );
 
-    // 11. Quick Actions
+    // Quick Actions
     list.push(
       {
         id: 'act:focus',
@@ -1461,6 +1212,27 @@ function GlobalCommandPaletteContent({
         run: () => {
           onClose();
           void act('view.open', { kind: 'employee' });
+        },
+      },
+      {
+        id: 'act:settings-compute-hosts',
+        section: 'actions',
+        title: isZh ? '设置 · 算力与云主机' : 'Settings · Compute & Cloud Hosts',
+        subtitle: isZh
+          ? '管理 SSH 云主机、远程算力与连接权限'
+          : 'Manage SSH cloud hosts, remote compute & access',
+        keywords: 'settings compute cloud hosts ssh remote server gpu machine 算力 云主机 设置',
+        icon: 'server-environment',
+        badge: isZh ? '设置' : 'Settings',
+        feedback: {
+          icon: 'server-environment',
+          tone: 'info',
+          label: isZh ? '已打开算力与云主机设置' : 'Opened Compute & Cloud Hosts',
+          durationMs: 1600,
+        },
+        run: () => {
+          onClose();
+          void act('view.open', { kind: 'settings', settings: 'hosts' });
         },
       },
       {
@@ -1525,7 +1297,7 @@ function GlobalCommandPaletteContent({
       },
     );
 
-    // 12. Instant Theme Switcher
+    // Instant Theme Switcher
     for (const preset of QUICK_THEMES) {
       const label = uiText(THEME_LABELS[preset.id]);
       const isCurrent = currentTheme === preset.id;
@@ -1574,13 +1346,13 @@ function GlobalCommandPaletteContent({
 
   const items = useMemo<CommandItem[]>(
     () => [
+      ...clipperItems,
       ...contextActionItems,
       ...peopleAndChannelItems,
-      ...workspaceBaseSlice.items,
-      ...missionAndDeepItems,
+      ...hubSearchCommandItems,
       ...commandAndThemeItems,
     ],
-    [contextActionItems, peopleAndChannelItems, workspaceBaseSlice.items, missionAndDeepItems, commandAndThemeItems],
+    [clipperItems, contextActionItems, peopleAndChannelItems, hubSearchCommandItems, commandAndThemeItems],
   );
 
   const { filtered, sections, scopeCounts } = useMemo(() => {
@@ -1630,7 +1402,6 @@ function GlobalCommandPaletteContent({
       const flat: CommandItem[] = [];
       const grouped: Array<{ section: CommandSection; entries: Array<{ item: CommandItem; flatIndex: number }> }> = [];
 
-      // Surface active view context actions right at the top when idle.
       if (scope === 'all' || scope === 'commands') {
         const ctxMatches = items.filter((item) => item.section === 'context').slice(0, 4);
         if (ctxMatches.length) {
@@ -1657,9 +1428,18 @@ function GlobalCommandPaletteContent({
       }
 
       for (const sec of IDLE_SECTION_ORDER) {
-        if (sec === 'context') continue;
+        if (sec === 'context' || sec === 'clipper') continue;
         if (!sectionMatchesScope(sec, scope)) continue;
-        const cap = scope !== 'all' ? 12 : sec === 'themes' ? 4 : sec === 'people' ? 5 : sec === 'navigation' || sec === 'actions' ? 5 : 3;
+        const cap =
+          scope !== 'all'
+            ? 12
+            : sec === 'themes'
+              ? 4
+              : sec === 'people'
+                ? 5
+                : sec === 'navigation' || sec === 'actions'
+                  ? 5
+                  : 3;
         const matches = items
           .filter((item) => item.section === sec && !item.ephemeral && !recentSet.has(item.id))
           .slice(0, cap);
@@ -1707,7 +1487,6 @@ function GlobalCommandPaletteContent({
       )
       .sort((a, b) => b.score - a.score);
 
-    // Group by section while preserving global relevance order (section with highest top hit comes first!)
     const bySection = new Map<Exclude<CommandSection, 'recent'>, Array<{ item: CommandItem; score: number }>>();
     for (const entry of scopedMatched) {
       const bucket = bySection.get(entry.item.section);
@@ -1872,8 +1651,16 @@ function GlobalCommandPaletteContent({
               aria-expanded="true"
               aria-controls={listId}
               aria-activedescendant={filtered[activeIndex] ? `${listId}-${activeIndex}` : undefined}
-              aria-label={uiText('Search files, Study cards, chats, hosts, tasks, or commands…')}
-              placeholder={uiText('Search files, Study cards, chats, hosts, tasks, or commands…')}
+              aria-label={
+                isZh
+                  ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
+                  : 'Search files, Study, chats, Mission, commands, or paste a URL to clip…'
+              }
+              placeholder={
+                isZh
+                  ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
+                  : 'Search files, Study, chats, Mission, commands, or paste a URL to clip…'
+              }
               value={query}
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -2010,6 +1797,7 @@ function GlobalCommandPaletteContent({
               {isSearching ? (
                 <span className="spotlight-result-count">
                   {uiText(filtered.length === 1 ? '{0} result' : '{0} results', [filtered.length])}
+                  {lastSearchMs !== null ? ` · ${lastSearchMs}ms` : ''}
                 </span>
               ) : (
                 <>
