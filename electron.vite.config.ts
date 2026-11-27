@@ -68,7 +68,6 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
           'plugin-host': resolve(__dirname, 'src/renderer/plugin-host.html'),
-          'mission-notebook': resolve(__dirname, 'src/renderer/mission-notebook.html'),
         },
         output: {
           manualChunks: rendererManualChunks,

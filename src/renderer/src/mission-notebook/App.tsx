@@ -188,31 +188,6 @@ function PeekOverlay({
   );
 }
 
-function ToastBanner({
-  toast,
-  onUndo,
-}: {
-  toast: { message: string; undo?: () => void | boolean; kind?: 'info' | 'error' };
-  onUndo: () => void;
-}) {
-  const toastRef = useSurfaceMotion<HTMLDivElement>('toast');
-  return (
-    <div
-      ref={toastRef}
-      className={`toast${toast.kind === 'error' ? ' toast-error' : ''}`}
-      role={toast.kind === 'error' ? 'alert' : 'status'}
-    >
-      {toast.kind === 'error' ? <CircleAlert size={16} /> : <Check size={16} />}
-      <span>{toast.message}</span>
-      {toast.undo && (
-        <button onClick={onUndo}>
-          {mt('Undo', '撤销')}
-        </button>
-      )}
-    </div>
-  );
-}
-
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: string }> {
   state = { error: '' };
   static getDerivedStateFromError(error: Error) {
@@ -267,7 +242,6 @@ export default function App({
     setting,
     setModal,
     modal,
-    toast,
     notify,
     setPageMenu,
     pageMenu,
@@ -285,7 +259,6 @@ export default function App({
       : false,
   );
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [homeMode, setHomeMode] = useState<'dashboard' | 'graph'>('dashboard');
   const [zenFocus, setZenFocus] = useState(false);
   const [splitPageId, setSplitPageId] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState<number>(52);
@@ -1073,8 +1046,6 @@ export default function App({
         {(narrowViewport ? mobileDrawerOpen : !ws.settings.sidebarHidden && !zenFocus) && (
           <Sidebar
             drawer={narrowViewport}
-            homeMode={homeMode}
-            onHomeModeChange={setHomeMode}
             onCloseDrawer={() => setMobileDrawerOpen(false)}
           />
         )}
@@ -1196,7 +1167,7 @@ export default function App({
                 ) : (
                   <span className="breadcrumb-current">
                     <House size={15} />
-                    <span>{homeMode === 'graph' ? mt('Knowledge Graph', '知识星图') : mt('Overview', '概览主页')}</span>
+                    <span>{mt('Overview', '概览主页')}</span>
                   </span>
                 )}
               </div>
@@ -1399,7 +1370,7 @@ export default function App({
             ) : page ? (
               <PageView key={page.id} page={page} theme={theme} />
             ) : (
-              <Home mode={homeMode} onModeChange={setHomeMode} />
+              <Home />
             )}
           </Suspense>
         </main>
@@ -1460,16 +1431,6 @@ export default function App({
           )}
         </Suspense>
         <MissionBotGlobalHost active={active} />
-        {toast && (
-          <ToastBanner
-            key={toast.message}
-            toast={toast}
-            onUndo={() => {
-              const handled = toast.undo?.();
-              if (handled !== true) notify(mt('Undone', '操作已撤销'));
-            }}
-          />
-        )}
       </div>
     </AppearanceTheme.Provider>
   );

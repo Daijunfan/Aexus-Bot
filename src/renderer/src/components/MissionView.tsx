@@ -7,10 +7,22 @@ import { contentColorStyle } from '../mission-notebook/appearance';
 import { preloadNativePage } from '../mission-notebook/components/loadContent';
 import { ensureNativeMissionAdapter } from '../mission-notebook/hostAdapter';
 import { WorkspaceProvider } from '../mission-notebook/store';
-import { MISSION_TARGET_BLOCK_KEY, MISSION_TARGET_JUMP_EVENT, MISSION_TARGET_JUMP_KEY } from '../chat/MessageVisualCard';
+import { MISSION_TARGET_JUMP_EVENT } from '../chat/MessageVisualCard';
+import {
+  HUB_OPEN_ENTITY_EVENT,
+  parseHubEntityUri,
+  type HubOpenEntityEventDetail,
+} from '../navigation/hubRouter';
 import { useI18n } from '../i18n';
 
-const DARK_THEMES = new Set(['black', 'space', 'midnight', 'sage']);
+const DARK_THEMES = new Set(['black', 'space', 'midnight', 'sage', 'graphite']);
+
+type MissionRouteTarget = {
+  pageId?: string;
+  blockId?: string;
+  scheduleId?: string;
+  missionId?: string;
+};
 
 type MissionViewProps = {
   store: Store;
@@ -29,12 +41,14 @@ const MissionViewInner = memo(function MissionViewInner({
   const adapter = useMemo(() => ensureNativeMissionAdapter(), []);
 
   const planAppearance = store.preferences?.viewAppearance?.plan;
+  const shellTheme = store.preferences?.shellTheme;
   const planThemeName = planAppearance?.theme ?? store.preferences?.theme ?? 'black';
-  const isDark = DARK_THEMES.has(planThemeName);
+  const isDark = shellTheme ? shellTheme === 'dark' : DARK_THEMES.has(planThemeName);
   const contentColors = useMemo(() => contentColorStyle(isDark ? 'dark' : 'light'), [isDark]);
 
   const activeRef = useRef(active);
   activeRef.current = active;
+  const pendingTargetRef = useRef<MissionRouteTarget | null>(null);
   const lastDispatchedJumpRef = useRef<{ cmd: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -55,95 +69,70 @@ const MissionViewInner = memo(function MissionViewInner({
       adapter.dispatchCommand(cmd);
     };
 
-    const dispatchPageJumpOnce = (pageId: string, blockId?: string | null) => {
-      if (pageId === 'home') {
-        dispatchAdapterCommandOnce('home');
+    const dispatchTarget = (target: MissionRouteTarget) => {
+      if (target.pageId) {
+        if (target.pageId === 'home') {
+          dispatchAdapterCommandOnce('home');
+        } else {
+          const cleanBlock = target.blockId?.trim() || '';
+          const cmd = cleanBlock ? `open-page:${target.pageId}#${cleanBlock}` : `open-page:${target.pageId}`;
+          dispatchAdapterCommandOnce(cmd);
+        }
+      }
+      if (target.scheduleId) dispatchAdapterCommandOnce(`open-schedule:${target.scheduleId}`);
+      if (target.missionId) dispatchAdapterCommandOnce(`open-mission:${target.missionId}`);
+    };
+
+    const applyOrQueueTarget = (raw: MissionRouteTarget) => {
+      const target: MissionRouteTarget = {
+        pageId: typeof raw.pageId === 'string' && raw.pageId.trim() ? raw.pageId.trim() : undefined,
+        blockId: typeof raw.blockId === 'string' && raw.blockId.trim() ? raw.blockId.trim() : undefined,
+        scheduleId: typeof raw.scheduleId === 'string' && raw.scheduleId.trim() ? raw.scheduleId.trim() : undefined,
+        missionId: typeof raw.missionId === 'string' && raw.missionId.trim() ? raw.missionId.trim() : undefined,
+      };
+      if (!target.pageId && !target.scheduleId && !target.missionId) return;
+      if (!activeRef.current || !adapter.isReady()) {
+        pendingTargetRef.current = target;
         return;
       }
-      const cleanBlock = typeof blockId === 'string' && blockId.trim() ? blockId.trim() : '';
-      const cmd = cleanBlock ? `open-page:${pageId}#${cleanBlock}` : `open-page:${pageId}`;
-      dispatchAdapterCommandOnce(cmd);
+      pendingTargetRef.current = null;
+      dispatchTarget(target);
     };
 
     const flushPendingNavigation = () => {
-      if (!activeRef.current || !adapter.isReady()) return;
-      try {
-        const pendingPageId = sessionStorage.getItem(MISSION_TARGET_JUMP_KEY);
-        const pendingBlockId = sessionStorage.getItem(MISSION_TARGET_BLOCK_KEY);
-        if (pendingPageId) {
-          sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
-          sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
-          dispatchPageJumpOnce(pendingPageId, pendingBlockId);
-        }
-        const pendingScheduleId = sessionStorage.getItem('aexus.missionTargetScheduleId');
-        if (pendingScheduleId) {
-          sessionStorage.removeItem('aexus.missionTargetScheduleId');
-          dispatchAdapterCommandOnce(`open-schedule:${pendingScheduleId}`);
-        }
-        const pendingMissionId = sessionStorage.getItem('aexus.missionTargetMissionId');
-        if (pendingMissionId) {
-          sessionStorage.removeItem('aexus.missionTargetMissionId');
-          dispatchAdapterCommandOnce(`open-mission:${pendingMissionId}`);
-        }
-      } catch {
-        /* Ignore storage errors. */
-      }
+      if (!activeRef.current || !adapter.isReady() || !pendingTargetRef.current) return;
+      const target = pendingTargetRef.current;
+      pendingTargetRef.current = null;
+      dispatchTarget(target);
+    };
+
+    const onHubEntityEvent = (event: Event) => {
+      const detail = (event as CustomEvent<HubOpenEntityEventDetail | undefined>).detail;
+      if (!detail || detail.mode === 'peek') return;
+      const ref = detail.ref ?? (detail.uri ? parseHubEntityUri(detail.uri) : null);
+      if (!ref || ref.kind !== 'mission') return;
+      applyOrQueueTarget({
+        pageId: ref.pageId || (!ref.scheduleId && !ref.missionId ? 'home' : undefined),
+        blockId: ref.blockId,
+        scheduleId: ref.scheduleId,
+        missionId: ref.missionId,
+      });
     };
 
     const onJumpEvent = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{
-          pageId?: string;
-          blockId?: string;
-          scheduleId?: string;
-          missionId?: string;
-        }>
-      ).detail;
-      const pageId = typeof detail?.pageId === 'string' ? detail.pageId.trim() : '';
-      const blockId = typeof detail?.blockId === 'string' && detail.blockId.trim() ? detail.blockId.trim() : '';
-      const scheduleId = typeof detail?.scheduleId === 'string' ? detail.scheduleId.trim() : '';
-      const missionId = typeof detail?.missionId === 'string' ? detail.missionId.trim() : '';
-      if (!pageId && !scheduleId && !missionId) return;
-
-      if (!activeRef.current || !adapter.isReady()) {
-        try {
-          if (pageId) {
-            sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, pageId);
-            if (blockId) {
-              sessionStorage.setItem(MISSION_TARGET_BLOCK_KEY, blockId);
-            } else {
-              sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
-            }
-          }
-          if (scheduleId) sessionStorage.setItem('aexus.missionTargetScheduleId', scheduleId);
-          if (missionId) sessionStorage.setItem('aexus.missionTargetMissionId', missionId);
-        } catch {
-          /* Ignore storage errors. */
-        }
-        return;
-      }
-      try {
-        if (pageId) {
-          sessionStorage.removeItem(MISSION_TARGET_JUMP_KEY);
-          sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY);
-        }
-        if (scheduleId) sessionStorage.removeItem('aexus.missionTargetScheduleId');
-        if (missionId) sessionStorage.removeItem('aexus.missionTargetMissionId');
-      } catch {
-        /* Ignore storage errors. */
-      }
-      if (pageId) dispatchPageJumpOnce(pageId, blockId || undefined);
-      if (scheduleId) dispatchAdapterCommandOnce(`open-schedule:${scheduleId}`);
-      if (missionId) dispatchAdapterCommandOnce(`open-mission:${missionId}`);
+      const detail = (event as CustomEvent<MissionRouteTarget | undefined>).detail;
+      if (detail) applyOrQueueTarget(detail);
     };
 
     const offReady = adapter.onReady(flushPendingNavigation);
+    window.addEventListener(HUB_OPEN_ENTITY_EVENT, onHubEntityEvent);
     window.addEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
     if (active && adapter.isReady()) {
       flushPendingNavigation();
     }
     return () => {
       offReady();
+      window.removeEventListener(HUB_OPEN_ENTITY_EVENT, onHubEntityEvent);
       window.removeEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
     };
   }, [active, adapter, view.revision]);
@@ -175,6 +164,7 @@ const MissionViewInner = memo(function MissionViewInner({
     prev.view === next.view &&
     prev.act === next.act &&
     prev.store.preferences?.language === next.store.preferences?.language &&
+    prev.store.preferences?.shellTheme === next.store.preferences?.shellTheme &&
     prev.store.preferences?.theme === next.store.preferences?.theme &&
     prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
     prev.store.preferences?.viewAppearance?.plan?.theme ===

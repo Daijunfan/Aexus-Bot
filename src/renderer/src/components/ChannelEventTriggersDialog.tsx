@@ -15,7 +15,7 @@ import { interfaceLocale, useI18n } from '../i18n'
 import { EmployeePortrait } from './EmployeePortrait'
 import { Icon } from './Icon'
 import { MessageWorkspace } from './MessageWorkspace'
-import { PlanEditor, type PlanEventPreset } from './PlanEditor'
+import { HubTaskRuleModal, type HubTaskRuleEventPreset } from './HubTaskRuleModal'
 import { emptyNewsConditionDraft } from './NewsEventRuleBuilder'
 import '../styles/news-event-builder.css'
 
@@ -42,7 +42,7 @@ export function ChannelEventTriggersDialog({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{ job?: ScheduledJob; preset?: PlanEventPreset } | null>(null)
+  const [editing, setEditing] = useState<{ job?: ScheduledJob; preset?: HubTaskRuleEventPreset } | null>(null)
   const seq = useRef(0)
 
   const defaultEmployeeId = useMemo(() => {
@@ -52,7 +52,7 @@ export function ChannelEventTriggersDialog({
     return reader?.id ?? secretary?.id ?? people[0]?.id ?? ''
   }, [store.sessions, channel.readerIds, channel.adminIds])
 
-  const buildAuthorPreset = (src: { id: string; name: string; platform: ChannelSource['plugin']; locator: string }): PlanEventPreset => ({
+  const buildAuthorPreset = (src: { id: string; name: string; platform: ChannelSource['plugin']; locator: string }): HubTaskRuleEventPreset => ({
     name: lt(`Watch ${src.name}`, `实时监听博主 · ${src.name}`).slice(0, 160),
     employeeId: defaultEmployeeId,
     prompt: lt(
@@ -77,7 +77,7 @@ export function ChannelEventTriggersDialog({
     },
   })
 
-  const buildChannelCountPreset = (count: number): PlanEventPreset => ({
+  const buildChannelCountPreset = (count: number): HubTaskRuleEventPreset => ({
     name: lt(`${channel.name} · Every ${count} posts`, `${channel.name} · 每满 ${count} 条实时汇总`).slice(0, 160),
     employeeId: defaultEmployeeId,
     prompt: lt(
@@ -100,7 +100,7 @@ export function ChannelEventTriggersDialog({
     },
   })
 
-  const buildGlobalCountPreset = (count: number): PlanEventPreset => ({
+  const buildGlobalCountPreset = (count: number): HubTaskRuleEventPreset => ({
     name: lt(`All News · Every ${count} posts`, `全库新闻 · 每新增 ${count} 条实时推送`).slice(0, 160),
     employeeId: defaultEmployeeId,
     prompt: lt(
@@ -412,10 +412,11 @@ export function ChannelEventTriggersDialog({
       </div>
 
       {editing && (
-        <PlanEditor
+        <HubTaskRuleModal
           key={editing.job ? `${editing.job.id}:${editing.job.revision}` : `new:${editing.preset?.name ?? 'custom'}`}
           job={editing.job}
           eventPreset={editing.preset}
+          initialMode="event"
           store={store}
           timezone={Intl.DateTimeFormat().resolvedOptions().timeZone}
           onClose={() => setEditing(null)}

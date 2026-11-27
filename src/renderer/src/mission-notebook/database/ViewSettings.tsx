@@ -819,8 +819,6 @@ export function ViewSettings({
   );
 }
 
-const PRIMARY_VIEW_TYPES = new Set<ViewType>(['table', 'board', 'calendar', 'feed']);
-
 export function CreateViewDialog({
   onCreate,
   onClose,
@@ -829,10 +827,8 @@ export function CreateViewDialog({
   onClose: () => void;
 }) {
   useI18n();
-  const [type, setType] = useState<ViewType>('table');
+  const [type, setType] = useState<ViewType>('list');
   const [name, setName] = useState('');
-  const primaryTypes = viewTypes.filter((item) => PRIMARY_VIEW_TYPES.has(item.type));
-  const secondaryTypes = viewTypes.filter((item) => !PRIMARY_VIEW_TYPES.has(item.type));
   return (
     <Modal title={mt('New view', '新建视图')} onClose={onClose} className="create-view-modal">
       <form
@@ -851,7 +847,7 @@ export function CreateViewDialog({
           onChange={(e) => setName(e.target.value)}
         />
         <div className="create-view-grid">
-          {primaryTypes.map((item) => (
+          {viewTypes.map((item) => (
             <button
               type="button"
               key={item.type}
@@ -861,31 +857,6 @@ export function CreateViewDialog({
               <item.icon size={24} />
               <strong>{viewTypeLabel(item.type)}</strong>
               <small>{viewTypeDescription(item.type)}</small>
-            </button>
-          ))}
-          <div
-            style={{
-              gridColumn: '1 / -1',
-              fontSize: 11,
-              fontWeight: 600,
-              color: 'var(--muted)',
-              padding: '6px 2px 2px',
-              letterSpacing: '0.02em',
-            }}
-          >
-            {mt('More layouts', '更多布局')}
-          </div>
-          {secondaryTypes.map((item) => (
-            <button
-              type="button"
-              key={item.type}
-              className={type === item.type ? 'selected' : ''}
-              style={{ padding: '8px 10px', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 0 }}
-              title={viewTypeDescription(item.type)}
-              onClick={() => setType(item.type)}
-            >
-              <item.icon size={16} />
-              <strong style={{ fontSize: 12.5 }}>{viewTypeLabel(item.type)}</strong>
             </button>
           ))}
         </div>

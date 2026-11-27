@@ -74,12 +74,39 @@ function accentTokens(accent: string, background: string, ink: string) {
   };
 }
 export function contentColorStyle(theme: Tone): CSSProperties {
-  return Object.fromEntries(
+  const blockTokens = Object.fromEntries(
     Object.entries(blockBackgrounds).flatMap(([color, tones]) => [
       [`--content-${color}-text`, iconColors[color as keyof typeof iconColors][theme]],
       [`--content-${color}-background`, tones[theme]],
     ]),
-  ) as CSSProperties;
+  );
+  return {
+    ...blockTokens,
+    '--sidebar': 'var(--bg-alt)',
+    '--menu': 'var(--bg-elev)',
+    '--app-canvas': 'var(--bg)',
+    '--app-ink': 'var(--fg)',
+    '--text': 'var(--fg)',
+    '--muted': 'var(--fg-dim)',
+    '--subtle': 'var(--fg-dim)',
+    '--line': 'var(--border-soft)',
+    '--strong-line': 'var(--border)',
+    '--hover': 'color-mix(in srgb, var(--accent) 8%, var(--bg))',
+    '--selected': 'color-mix(in srgb, var(--accent) 16%, var(--bg))',
+    '--theme-accent': 'var(--accent)',
+    '--theme-card': 'var(--bg-elev)',
+    '--blue': 'var(--accent)',
+    '--blue-hover': 'color-mix(in srgb, var(--accent) 85%, var(--fg))',
+    '--accent-solid': 'var(--accent)',
+    '--accent-contrast': 'var(--button-ink, #ffffff)',
+    '--agent-canvas': 'var(--bg-elev)',
+    '--agent-ink': 'var(--fg)',
+    '--agent-muted': 'var(--fg-dim)',
+    '--agent-link': 'var(--accent)',
+    '--agent-soft': 'var(--bg-alt)',
+    '--agent-line': 'var(--border-soft)',
+    '--agent-strong-line': 'var(--border)',
+  } as CSSProperties;
 }
 function hasCustomAppAppearance(a: AppAppearance | null | undefined): boolean {
   return Boolean(
@@ -89,6 +116,9 @@ function hasCustomAppAppearance(a: AppAppearance | null | undefined): boolean {
   );
 }
 export function appAppearanceStyle(a: AppAppearance | null | undefined, theme: Tone): Record<string, string> {
+  if (!hasCustomAppAppearance(a) && (!a?.agentColor || a.agentColor === 'default')) {
+    return contentColorStyle(theme) as Record<string, string>;
+  }
   const { bg, sidebar, accent, companion } = themeSurface(a, theme),
     ink = theme === 'dark' ? '#d4d4d4' : '#37352f';
   const agent = appearanceColor(a?.agentColor, theme) || bg;

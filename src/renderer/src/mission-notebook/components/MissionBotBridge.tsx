@@ -27,6 +27,13 @@ import {
   type NotebookAgentWriteBackMode,
   type NotebookAgentWriteBackTarget,
 } from '../../../../shared/notebook-agent'
+import type {
+  HubAgentDispatchRequest,
+  HubAgentDispatchResult,
+  HubAgentPresetId,
+  HubContextSource,
+  HubWriteBackTarget,
+} from '../../../../shared/hub-agent'
 import { api } from '../../api'
 import { emitAmbientFeedback } from '../../chat/ambientFeedback'
 import { EmployeePortrait } from '../../components/EmployeePortrait'
@@ -92,6 +99,94 @@ export function saveLastMissionBotId(id: string): void {
   try {
     localStorage.setItem(LAST_MISSION_BOT_KEY, id)
   } catch {}
+}
+
+export function toHubContextSource(source: NotebookAgentSource): HubContextSource {
+  const excerpt = source.selectedText || source.todoText || source.captureText
+  if (source.blockId && source.pageId) {
+    return {
+      kind: 'mission-block',
+      pageId: source.pageId,
+      blockId: source.blockId,
+      title: source.pageTitle,
+      excerpt,
+      entityRef: { kind: 'mission', pageId: source.pageId, blockId: source.blockId, title: source.pageTitle },
+    }
+  }
+  if (source.pageId) {
+    return {
+      kind: 'mission-page',
+      pageId: source.pageId,
+      title: source.pageTitle,
+      excerpt,
+      entityRef: { kind: 'mission', pageId: source.pageId, title: source.pageTitle },
+    }
+  }
+  return {
+    kind: 'text-selection',
+    text: excerpt || source.pageTitle || '',
+    title: source.pageTitle,
+  }
+}
+
+export function toHubWriteBackTarget(target: NotebookAgentWriteBackTarget): HubWriteBackTarget {
+  return target === 'chat-only' ? 'direct-chat' : 'mission-brief'
+}
+
+export function toHubAgentPreset(action: NotebookAgentAction): HubAgentPresetId {
+  if (action === 'page.summarize') return 'summarize-facts'
+  if (action === 'page.review') return 'verify-sources'
+  return 'custom'
+}
+
+export async function dispatchMissionHubAgent(
+  request: HubAgentDispatchRequest,
+): Promise<HubAgentDispatchResult> {
+  try {
+    const selectedText = request.source.excerpt ?? request.source.text
+    const source: NotebookAgentSource =
+      request.source.kind === 'mission-block'
+        ? {
+            kind: 'block',
+            pageId: request.source.pageId,
+            blockId: request.source.blockId,
+            pageTitle: request.source.title,
+            selectedText,
+          }
+        : request.source.kind === 'mission-page'
+          ? {
+              kind: 'page',
+              pageId: request.source.pageId,
+              pageTitle: request.source.title,
+              selectedText,
+            }
+          : {
+              kind: 'selection',
+              pageId: request.source.pageId,
+              blockId: request.source.blockId,
+              pageTitle: request.source.title,
+              selectedText,
+            }
+    const action: NotebookAgentAction =
+      request.preset === 'summarize-facts'
+        ? 'page.summarize'
+        : request.preset === 'verify-sources'
+          ? 'page.review'
+          : 'custom'
+    const writeBackTarget: NotebookAgentWriteBackTarget =
+      request.writeBack === 'direct-chat' ? 'chat-only' : 'page-append'
+    const task = await callNotebookAgent<NotebookAgentTask>('notebook.agent-dispatch', {
+      action,
+      source,
+      employeeId: request.employeeId || loadLastMissionBotId() || undefined,
+      prompt: request.prompt,
+      writeBackTarget,
+      writeBackMode: 'auto',
+    })
+    return { ok: true, sessionId: task?.id, employeeId: request.employeeId }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
 }
 
 export async function callNotebookAgent<T = any>(
