@@ -11,14 +11,6 @@ import { recordHubHistoryLocation } from '../navigation/hubActivityStore'
 import { openHubEntity, prefetchHubEntityPreview } from '../navigation/hubRouter'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { MessageImage } from './MessageImage'
-import { pushEntityToMission } from './saveToMission'
-import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
-
-export const READER_TARGET_JUMP_KEY = 'aexus.readerTargetJump'
-export const READER_TARGET_JUMP_EVENT = 'aexus:jump-reader-document'
-export const MISSION_TARGET_JUMP_KEY = 'aexus.missionTargetPageId'
-export const MISSION_TARGET_BLOCK_KEY = 'aexus.missionTargetBlockId'
-export const MISSION_TARGET_JUMP_EVENT = 'aexus:jump-mission-page'
 
 function jumpTargetToHubRef(jump: VisualCardJumpTarget | undefined, fallbackTitle?: string): HubEntityRef | null {
   if (!jump) return null
@@ -29,21 +21,6 @@ function jumpTargetToHubRef(jump: VisualCardJumpTarget | undefined, fallbackTitl
         conversation: `channel:${jump.channelId}`,
         channelId: jump.channelId,
         ...(jump.postId ? { messageId: jump.postId } : {}),
-        title: jump.label || fallbackTitle,
-      }
-    case 'notebook-page':
-      return {
-        kind: 'mission',
-        pageId: jump.pageId,
-        ...(jump.blockId ? { blockId: jump.blockId } : {}),
-        title: jump.label || fallbackTitle,
-      }
-    case 'reader-document':
-      return {
-        kind: 'reader',
-        ...(jump.documentId ? { documentId: jump.documentId } : {}),
-        ...(jump.studySetId ? { studySetId: jump.studySetId } : {}),
-        ...(jump.page ? { page: jump.page } : {}),
         title: jump.label || fallbackTitle,
       }
     case 'employee-chat':
@@ -61,7 +38,7 @@ function jumpTargetToHubRef(jump: VisualCardJumpTarget | undefined, fallbackTitl
     case 'library-section':
       return {
         kind: 'library',
-        section: jump.section === 'reader' ? 'reader' : jump.section === 'hosts' ? 'hosts' : 'files',
+        section: jump.section === 'hosts' ? 'hosts' : 'files',
         title: jump.label || fallbackTitle,
       }
     default:
@@ -72,7 +49,7 @@ function jumpTargetToHubRef(jump: VisualCardJumpTarget | undefined, fallbackTitl
 function isPeekableJump(jump: VisualCardJumpTarget | undefined): boolean {
   if (!jump) return false
   if (jump.kind === 'channel-post') return Boolean(jump.postId)
-  return jump.kind === 'notebook-page' || jump.kind === 'reader-document'
+  return false
 }
 
 function summarizeCardDigest(card: VisualCardData): string {
@@ -130,41 +107,13 @@ async function performCardJump(
       if (messenger) {
         await messenger.navigate({ conversation: 'channel:' + jump.channelId, id: jump.postId })
       } else {
-        await api.call('view.open', { kind: 'messages', channelId: jump.channelId })
+        await api.call('view.open', { kind: 'news', channelId: jump.channelId })
       }
       recordAfterOpen()
       return
-    case 'notebook-page': {
-      const detail = { pageId: jump.pageId, ...(jump.blockId ? { blockId: jump.blockId } : {}) }
-      try {
-        sessionStorage.setItem(MISSION_TARGET_JUMP_KEY, jump.pageId)
-        if (jump.blockId) sessionStorage.setItem(MISSION_TARGET_BLOCK_KEY, jump.blockId)
-        else sessionStorage.removeItem(MISSION_TARGET_BLOCK_KEY)
-      } catch {}
-      await api.call('view.open', { kind: 'plan' })
-      window.dispatchEvent(new CustomEvent(MISSION_TARGET_JUMP_EVENT, { detail }))
-      recordAfterOpen()
-      emitReturnToast()
-      return
-    }
     case 'external-notion':
       await api.call('external.open', { url: jump.url })
       return
-    case 'reader-document': {
-      const detail = { documentId: jump.documentId, page: jump.page, studySetId: jump.studySetId }
-      try {
-        sessionStorage.setItem(READER_TARGET_JUMP_KEY, JSON.stringify(detail))
-      } catch {}
-      await api.call('view.open', {
-        kind: 'library',
-        librarySection: 'reader',
-        ...(jump.documentId ? { readerDocumentId: jump.documentId } : {}),
-      })
-      window.dispatchEvent(new CustomEvent(READER_TARGET_JUMP_EVENT, { detail }))
-      recordAfterOpen()
-      emitReturnToast()
-      return
-    }
     case 'employee-chat':
       await api.call('view.open', { kind: jump.workbench ? 'conversation' : 'messages', employee: jump.employeeId })
       recordAfterOpen()
@@ -174,9 +123,11 @@ async function performCardJump(
       recordAfterOpen()
       return
     case 'library-section':
-      await api.call('view.open', { kind: 'library', librarySection: jump.section })
+      await api.call('view.open', { kind: 'library', librarySection: jump.section === 'hosts' ? 'hosts' : 'files' })
       recordAfterOpen()
       emitReturnToast()
+      return
+    default:
       return
   }
 }
@@ -318,8 +269,6 @@ function VisualCardItem({
   const messenger = useMessenger()
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [flowBusy, setFlowBusy] = useState<'study' | 'mission' | null>(null)
-  const [flowDone, setFlowDone] = useState<{ study?: boolean; mission?: boolean }>({})
   const [error, setError] = useState('')
   const [localApproval, setLocalApproval] = useState(card.approval)
   const hoverPeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -341,8 +290,6 @@ function VisualCardItem({
   }, [employee, group, messageId, card.title])
 
   const peekRef = useMemo(() => (isPeekableJump(card.jump) ? jumpTargetToHubRef(card.jump, card.title) : null), [card.jump, card.title])
-  const digestText = useMemo(() => (!approval && card.kind !== 'storage-approval' ? summarizeCardDigest(card) : ''), [approval, card])
-  const canFlowToHub = Boolean(digestText && !approval && card.kind !== 'storage-approval')
 
   const handleApproval = async (decision: 'approve' | 'deny', executeNow = false) => {
     if (!approval || busy) return
@@ -388,47 +335,7 @@ function VisualCardItem({
     })
   }
 
-  const handlePinCardToStudy = async () => {
-    if (!digestText || flowBusy || flowDone.study) return
-    setFlowBusy('study')
-    try {
-      const conv = group ? `group:${group}` : employee ? `employee:${employee}` : undefined
-      await saveSnippetToStudyMindMap({
-        text: digestText,
-        title: card.title,
-        sourceTitle: card.subtitle || card.title,
-        authorName: employee || 'Bot',
-        conversation: conv,
-        messageId,
-        tags: card.tags,
-      })
-      setFlowDone((prev) => ({ ...prev, study: true }))
-    } catch {
-      /* toast handled */
-    } finally {
-      setFlowBusy(null)
-    }
-  }
-
-  const handlePinCardToMission = async () => {
-    if (!digestText || flowBusy || flowDone.mission) return
-    setFlowBusy('mission')
-    try {
-      const source = originRef ?? jumpTargetToHubRef(card.jump, card.title) ?? { kind: 'chat', conversation: 'employee:bot', title: card.title }
-      await pushEntityToMission({
-        title: card.title,
-        snippet: digestText,
-        sourceRef: source,
-      })
-      setFlowDone((prev) => ({ ...prev, mission: true }))
-    } catch {
-      /* toast handled */
-    } finally {
-      setFlowBusy(null)
-    }
-  }
-
-  const showFooter = Boolean(card.jump || card.secondaryJump || card.tags?.length || canFlowToHub)
+  const showFooter = Boolean(card.jump || card.secondaryJump || card.tags?.length)
 
   return (
     <section
@@ -588,38 +495,6 @@ function VisualCardItem({
               </div>
             )}
             <div className="vc-footer-actions">
-              {canFlowToHub && (
-                <div className="vc-hub-flow-group">
-                  {card.jump?.kind !== 'reader-document' && (
-                    <button
-                      type="button"
-                      className="hub-flow-btn"
-                      data-vc-flow="mindmap"
-                      data-done={flowDone.study ? 'true' : undefined}
-                      disabled={flowBusy !== null || Boolean(flowDone.study)}
-                      title={isZh ? '摘录卡片摘要至 Library 精读脑图' : 'Pin card digest to Study MindMap'}
-                      onClick={() => void handlePinCardToStudy()}
-                    >
-                      <Icon name={flowDone.study ? 'check' : flowBusy === 'study' ? 'loading' : 'git-merge'} />
-                      <span>{flowDone.study ? (isZh ? '已入精读' : 'In Study') : isZh ? '入精读' : 'To Study'}</span>
-                    </button>
-                  )}
-                  {card.jump?.kind !== 'notebook-page' && (
-                    <button
-                      type="button"
-                      className="hub-flow-btn"
-                      data-vc-flow="mission"
-                      data-done={flowDone.mission ? 'true' : undefined}
-                      disabled={flowBusy !== null || Boolean(flowDone.mission)}
-                      title={isZh ? '推入 Records 今日情报手记' : 'Push card digest to Records Today'}
-                      onClick={() => void handlePinCardToMission()}
-                    >
-                      <Icon name={flowDone.mission ? 'check' : flowBusy === 'mission' ? 'loading' : 'notebook'} />
-                      <span>{flowDone.mission ? (isZh ? '已推议题' : 'In Records') : isZh ? '推议题' : 'To Records'}</span>
-                    </button>
-                  )}
-                </div>
-              )}
               {peekRef && (
                 <button
                   type="button"

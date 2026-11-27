@@ -1,14 +1,9 @@
 import { memo, useCallback, useState } from 'react'
-import { Bot, ChevronDown, ChevronUp, GitMerge, MessageSquarePlus, NotebookPen, Sparkles, X } from 'lucide-react'
+import { Bot, ChevronDown, ChevronUp, MessageSquarePlus, Sparkles, X } from 'lucide-react'
 import type { ChannelPost } from '../../../shared/channels'
 import type { HubAgentPresetId, HubPostSynthesis } from '../../../shared/hub-agent'
 import { interfaceLanguage, useI18n } from '../i18n'
 import { openHubQuickPeek } from '../navigation/hubActivityStore'
-import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
-import { pushEntityToMission } from '../chat/saveToMission'
-import { formatChannelAuthor } from './ChannelAvatar'
-import { ProvenancePill } from './ProvenancePill'
 
 const PRESET_LABELS: Record<HubAgentPresetId, { zh: string; en: string }> = {
   'summarize-facts': { zh: '提炼三点核心事实', en: '3 Core Facts' },
@@ -24,8 +19,6 @@ export type InlineBotSynthesisCardProps = {
   defaultCollapsed?: boolean
   onDismiss?: () => void
   onFollowUp?: (synthesis: HubPostSynthesis) => void
-  onPinnedStudy?: (ref: { setId: string; cardId?: string; title: string }) => void
-  onPushedMission?: (pageId: string) => void
 }
 
 /**
@@ -103,19 +96,13 @@ export const BotSummaryStrip = memo(function BotSummaryStrip({
  */
 export const InlineBotSynthesisCard = memo(function InlineBotSynthesisCard({
   synthesis,
-  post,
   defaultCollapsed = false,
   onDismiss,
   onFollowUp,
-  onPinnedStudy,
-  onPushedMission,
 }: InlineBotSynthesisCardProps) {
   useI18n()
   const isZh = interfaceLanguage() === 'zh-CN'
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
-  const [busyAction, setBusyAction] = useState<'study' | 'mission' | null>(null)
-  const [studyRef, setStudyRef] = useState<{ setId: string; cardId?: string; title: string } | null>(null)
-  const [missionPageId, setMissionPageId] = useState<string | null>(null)
 
   const presetLabel = synthesis.preset
     ? isZh
@@ -139,83 +126,6 @@ export const InlineBotSynthesisCard = memo(function InlineBotSynthesisCard({
       },
     })
   }, [onFollowUp, synthesis, isZh])
-
-  const handlePinMindMap = useCallback(async () => {
-    if (busyAction || !synthesis.summaryMd.trim()) return
-    setBusyAction('study')
-    try {
-      const authorLabel = post
-        ? formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
-        : synthesis.employeeName || 'Bot'
-      const combinedText = [
-        `[${synthesis.employeeName || 'Bot'} · ${presetLabel}]`,
-        synthesis.summaryMd.trim(),
-        post?.title ? `\n原文：${post.title}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-      const res = await saveSnippetToStudyMindMap({
-        text: combinedText,
-        title: post?.title?.trim() ? `${post.title.trim()} · ${presetLabel}` : presetLabel,
-        sourceTitle: post?.sourceName || synthesis.employeeName || 'Bot Synthesis',
-        authorName: authorLabel,
-        conversation: post ? `channel:${post.channelId}` : `employee:${synthesis.employeeId}`,
-        messageId: post?.id,
-        channelId: post?.channelId,
-        channelPostId: post?.id,
-        url: post?.url || undefined,
-      })
-      setStudyRef(res)
-      onPinnedStudy?.(res)
-    } catch (err) {
-      emitAmbientFeedback({
-        source: 'error',
-        tone: 'error',
-        icon: 'warning',
-        label: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusyAction(null)
-    }
-  }, [busyAction, synthesis, post, presetLabel, onPinnedStudy])
-
-  const handlePushMission = useCallback(async () => {
-    if (busyAction || !synthesis.summaryMd.trim()) return
-    setBusyAction('mission')
-    try {
-      const title = post?.title?.trim() || `${synthesis.employeeName || 'Bot'} · ${presetLabel}`
-      const pageId = await pushEntityToMission({
-        title,
-        authorName: synthesis.employeeName || 'Bot',
-        snippet: synthesis.summaryMd.trim(),
-        sourceRef: post
-          ? {
-              kind: 'chat',
-              conversation: `channel:${post.channelId}`,
-              channelId: post.channelId,
-              messageId: post.id,
-              title,
-            }
-          : {
-              kind: 'chat',
-              conversation: `employee:${synthesis.employeeId}`,
-              title,
-            },
-        externalUrl: post?.url || undefined,
-      })
-      setMissionPageId(pageId)
-      onPushedMission?.(pageId)
-    } catch (err) {
-      emitAmbientFeedback({
-        source: 'error',
-        tone: 'error',
-        icon: 'warning',
-        label: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusyAction(null)
-    }
-  }, [busyAction, synthesis, post, presetLabel, onPushedMission])
 
   if (collapsed && synthesis.status !== 'streaming') {
     return <BotSummaryStrip synthesis={synthesis} onExpand={() => setCollapsed(false)} />
@@ -404,68 +314,6 @@ export const InlineBotSynthesisCard = memo(function InlineBotSynthesisCard({
           <MessageSquarePlus size={12} />
           <span>{isZh ? '追问 (右侧伴读)' : 'Follow up (Co-read)'}</span>
         </button>
-
-        {studyRef ? (
-          <ProvenancePill
-            compact
-            entity={{ kind: 'reader', studySetId: studyRef.setId, cardId: studyRef.cardId, title: studyRef.title }}
-            label={isZh ? '已固化至精读脑图' : 'Pinned to MindMap'}
-          />
-        ) : (
-          <button
-            type="button"
-            data-synthesis-action="pin-mindmap"
-            disabled={busyAction !== null || !synthesis.summaryMd.trim()}
-            onClick={() => void handlePinMindMap()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              padding: '4px 9px',
-              borderRadius: 7,
-              border: '1px solid rgba(148, 163, 184, 0.22)',
-              background: 'rgba(30, 41, 59, 0.9)',
-              color: '#e2e8f0',
-              fontSize: 11.5,
-              cursor: busyAction !== null ? 'wait' : 'pointer',
-              opacity: !synthesis.summaryMd.trim() ? 0.5 : 1,
-            }}
-          >
-            <GitMerge size={12} />
-            <span>{isZh ? (busyAction === 'study' ? '固化中…' : '固化至精读脑图') : 'Pin to MindMap'}</span>
-          </button>
-        )}
-
-        {missionPageId ? (
-          <ProvenancePill
-            compact
-            entity={{ kind: 'mission', pageId: missionPageId }}
-            label={isZh ? '已推入今日 Records' : 'In Today Records'}
-          />
-        ) : (
-          <button
-            type="button"
-            data-synthesis-action="push-mission"
-            disabled={busyAction !== null || !synthesis.summaryMd.trim()}
-            onClick={() => void handlePushMission()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              padding: '4px 9px',
-              borderRadius: 7,
-              border: '1px solid rgba(148, 163, 184, 0.22)',
-              background: 'rgba(30, 41, 59, 0.9)',
-              color: '#e2e8f0',
-              fontSize: 11.5,
-              cursor: busyAction !== null ? 'wait' : 'pointer',
-              opacity: !synthesis.summaryMd.trim() ? 0.5 : 1,
-            }}
-          >
-            <NotebookPen size={12} />
-            <span>{isZh ? (busyAction === 'mission' ? '推入中…' : '推入今日 Records') : 'Push to Records'}</span>
-          </button>
-        )}
       </footer>
     </section>
   )

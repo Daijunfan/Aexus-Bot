@@ -170,8 +170,8 @@ let nextIntentId = 0
 
 const routeTargets: Record<HubViewDomain, HubNavigationIntent | null> = {
   bots: null,
+  news: null,
   library: null,
-  mission: null,
 }
 const routeListeners = new Set<() => void>()
 

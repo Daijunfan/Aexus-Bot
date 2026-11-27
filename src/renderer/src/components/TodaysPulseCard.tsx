@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, Flame, NotebookPen, Radio, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronUp, Flame, Radio, Sparkles } from 'lucide-react'
 import {
   CHANNEL_PLATFORM_NAMES,
   CHANNEL_PLUGINS,
@@ -11,9 +11,7 @@ import type { HubPostSynthesis } from '../../../shared/hub-agent'
 import { employeeReady, type StoredSession } from '../../../shared/types'
 import { interfaceLanguage, useI18n } from '../i18n'
 import { dispatchHubAgent } from './HubBotDispatcher'
-import { pushEntityToMission } from '../chat/saveToMission'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { ProvenancePill } from './ProvenancePill'
 
 export type TodaysPulseCardProps = {
   pulse: ChannelPulseSummary
@@ -41,7 +39,6 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
   const [collapsed, setCollapsed] = useState(false)
   const [brief, setBrief] = useState<HubPostSynthesis | null>(null)
   const [briefBusy, setBriefBusy] = useState(false)
-  const [missionPageId, setMissionPageId] = useState<string | null>(null)
 
   const secretary = useMemo(() => {
     const ready = sessions.filter((s) => !s.deleting && employeeReady(s))
@@ -70,7 +67,6 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
       return
     }
     setBriefBusy(true)
-    setMissionPageId(null)
     setCollapsed(false)
 
     const topItems = entries.slice(0, 15).map((entry, idx) => {
@@ -118,21 +114,6 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
       setBriefBusy(false)
     }
   }, [briefBusy, secretary, entries, pulse, sessions, isZh])
-
-  const pushBriefToMission = useCallback(async () => {
-    if (!brief?.summaryMd.trim()) return
-    const pageId = await pushEntityToMission({
-      title: isZh ? '秘书每日情报简报 · Today Pulse' : 'Secretary Daily Brief · Today Pulse',
-      authorName: brief.employeeName || secretary?.title || 'Secretary',
-      snippet: brief.summaryMd.trim(),
-      sourceRef: {
-        kind: 'chat',
-        conversation: 'channel:__converged__',
-        title: isZh ? '汇合流 · All Feeds' : 'All Feeds',
-      },
-    })
-    setMissionPageId(pageId)
-  }, [brief, secretary, isZh])
 
   return (
     <section
@@ -330,37 +311,6 @@ export const TodaysPulseCard = memo(function TodaysPulseCard({
               <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap', maxHeight: 280, overflowY: 'auto' }}>
                 {brief.summaryMd || (isZh ? '正在汇总过去 24 小时的跨源信号…' : 'Synthesizing 24h cross-platform signals…')}
               </div>
-              {brief.status === 'done' && (
-                <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {missionPageId ? (
-                    <ProvenancePill
-                      compact
-                      entity={{ kind: 'mission', pageId: missionPageId }}
-                      label={isZh ? '已写入今日 Records 手记' : 'Saved to Records Today'}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void pushBriefToMission()}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        padding: '4px 9px',
-                        borderRadius: 7,
-                        border: '1px solid rgba(148, 163, 184, 0.25)',
-                        background: 'rgba(30, 41, 59, 0.9)',
-                        color: '#e2e8f0',
-                        fontSize: 11.5,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <NotebookPen size={12} />
-                      <span>{isZh ? '写入今日 Records 手记' : 'Save to Records Today'}</span>
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
         </div>

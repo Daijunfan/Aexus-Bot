@@ -11,8 +11,6 @@ import { hasVisibleModalDialog, isSurfaceNodeActive, useIsMessageSurfaceVisible 
 import { resolveSessionPresence } from './LivePresenceBar'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { playMessageMotion } from './surfaceMotion'
-import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
-import { saveChatSnippetToMission } from './saveToMission'
 
 type Props = {
   employeeId: string
@@ -45,9 +43,6 @@ export function AgentLivePeekDrawer({
   const [steering, setSteering] = useState(false)
   const [interrupting, setInterrupting] = useState(false)
   const [closing, setClosing] = useState(false)
-  const [savingFlow, setSavingFlow] = useState<'study' | 'mission' | null>(null)
-  const [savedStudy, setSavedStudy] = useState(false)
-  const [savedMission, setSavedMission] = useState(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const drawerRef = useRef<HTMLElement>(null)
@@ -161,8 +156,6 @@ export function AgentLivePeekDrawer({
 
   useEffect(() => {
     stickToBottomRef.current = true
-    setSavedStudy(false)
-    setSavedMission(false)
     setLoading(true)
     setItems([])
     void refreshTranscript()
@@ -272,72 +265,6 @@ export function AgentLivePeekDrawer({
     [toolBlocks],
   )
   const visibleBlocks = tab === 'tools' ? toolBlocks : assistantBlocks
-
-  const latestDigest = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i]
-      if (item.role !== 'assistant') continue
-      const textParts = item.blocks
-        .filter((b): b is Extract<Block, { kind: 'text' }> => b.kind === 'text' && Boolean(b.text?.trim()))
-        .map((b) => b.text.trim())
-      if (textParts.length > 0) {
-        return { messageId: item.id, text: textParts.join('\n\n') }
-      }
-      const toolSummaries = item.blocks
-        .filter((b): b is Extract<Block, { kind: 'tool' }> => b.kind === 'tool')
-        .map((b) => {
-          const detail = typeof b.result === 'string' && b.result.trim() ? `: ${b.result.trim().slice(0, 160)}` : ''
-          return `- ${b.name}${detail}`
-        })
-      if (toolSummaries.length > 0) {
-        return { messageId: item.id, text: toolSummaries.join('\n') }
-      }
-    }
-    return null
-  }, [items])
-
-  const handleSaveToStudy = async () => {
-    if (!latestDigest?.text || savingFlow) return
-    setSavingFlow('study')
-    setError('')
-    try {
-      const botName = employee?.title || employeeId
-      await saveSnippetToStudyMindMap({
-        text: latestDigest.text,
-        title: `${botName} · ${isZh ? '实时研判摘录' : 'Live Insight'}`,
-        sourceTitle: botName,
-        authorName: botName,
-        conversation: `employee:${employeeId}`,
-        messageId: latestDigest.messageId,
-      })
-      setSavedStudy(true)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSavingFlow(null)
-    }
-  }
-
-  const handlePushToMission = async () => {
-    if (!latestDigest?.text || savingFlow) return
-    setSavingFlow('mission')
-    setError('')
-    try {
-      const botName = employee?.title || employeeId
-      await saveChatSnippetToMission({
-        sourceTitle: botName,
-        authorName: botName,
-        text: latestDigest.text,
-        conversation: `employee:${employeeId}`,
-        messageId: latestDigest.messageId,
-      })
-      setSavedMission(true)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setSavingFlow(null)
-    }
-  }
 
   const handleInterrupt = async () => {
     if (interrupting || !liveSession?.busy) return
@@ -458,28 +385,6 @@ export function AgentLivePeekDrawer({
                 <Icon name="primitive-square" />
               </button>
             )}
-            <button
-              type="button"
-              className="agent-peek-icon-btn"
-              data-peek-save-library="true"
-              disabled={!latestDigest?.text || savingFlow !== null}
-              title={isZh ? '摘录最新结论至精读脑图' : 'Save latest insight to Study MindMap'}
-              aria-label={isZh ? '摘录最新结论至精读脑图' : 'Save latest insight to Study MindMap'}
-              onClick={() => void handleSaveToStudy()}
-            >
-              <Icon name={savingFlow === 'study' ? 'loading' : savedStudy ? 'check' : 'git-merge'} />
-            </button>
-            <button
-              type="button"
-              className="agent-peek-icon-btn"
-              data-peek-save-mission="true"
-              disabled={!latestDigest?.text || savingFlow !== null}
-              title={isZh ? '推入今日 Records' : 'Push latest insight to Records'}
-              aria-label={isZh ? '推入今日 Records' : 'Push latest insight to Records'}
-              onClick={() => void handlePushToMission()}
-            >
-              <Icon name={savingFlow === 'mission' ? 'loading' : savedMission ? 'check' : 'notebook'} />
-            </button>
             {onOpenPrivate && (
               <button
                 type="button"

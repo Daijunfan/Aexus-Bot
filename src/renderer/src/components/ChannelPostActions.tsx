@@ -17,8 +17,6 @@ import { formatChannelAuthor } from './ChannelAvatar'
 import { Icon } from './Icon'
 import { useMessageExpression, type ReactionAcknowledgement } from '../chat/messageExpressionMotion'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
-import { saveChatSnippetToMission } from '../chat/saveToMission'
 import { askBotWithContext } from '../chat/askBotWithContext'
 
 export type OpenChannelActionsMenu = (trigger: HTMLElement) => void
@@ -177,13 +175,13 @@ export const ChannelPostActions = memo(function ChannelPostActions({
       emitAmbientFeedback({ icon: 'check', tone: 'success', label: uiText('Copied to clipboard') })
     })
 
-  const ensureMessagesView = (channelId: string) => {
+  const ensureMessagesView = () => {
     if (
       typeof document !== 'undefined' &&
       document.documentElement.dataset.presentation &&
       document.documentElement.dataset.presentation !== 'messages'
     ) {
-      void api.call('view.open', { kind: 'messages', channelId }).catch(() => {})
+      void api.call('view.open', { kind: 'messages' }).catch(() => {})
     }
   }
 
@@ -195,7 +193,7 @@ export const ChannelPostActions = memo(function ChannelPostActions({
         text: [value.title, value.body, value.url].filter(Boolean).join('\n\n'),
         images: postPhotos(value).length,
       })
-      ensureMessagesView(post.channelId)
+      ensureMessagesView()
     })
 
   const quoteToChat = () =>
@@ -207,7 +205,7 @@ export const ChannelPostActions = memo(function ChannelPostActions({
         text: [value.title, value.body, value.url].filter(Boolean).join('\n\n'),
         images: postPhotos(value).length,
       })
-      ensureMessagesView(post.channelId)
+      ensureMessagesView()
     })
 
   const resolveSnippetAndOffset = (value: ChannelPost) => {
@@ -266,40 +264,6 @@ export const ChannelPostActions = memo(function ChannelPostActions({
                 textOnly,
               )
           : undefined,
-      })
-    })
-
-  const pinToMindMap = () =>
-    run(async () => {
-      const value = await complete()
-      const { excerpt, snippet, foundIdx, author } = resolveSnippetAndOffset(value)
-      if (!snippet) throw Error('Empty article')
-      await saveSnippetToStudyMindMap({
-        text: snippet,
-        quoteOffset: foundIdx >= 0 ? foundIdx : undefined,
-        title: !excerpt && value.title?.trim() ? value.title.trim() : undefined,
-        sourceTitle: value.sourceName || author,
-        authorName: author,
-        conversation: 'channel:' + value.channelId,
-        messageId: value.id,
-        channelId: value.channelId,
-        channelPostId: value.id,
-        url: value.url || undefined,
-      })
-    })
-
-  const pushToMission = () =>
-    run(async () => {
-      const value = await complete()
-      const { snippet, author } = resolveSnippetAndOffset(value)
-      if (!snippet) throw Error('Empty article')
-      await saveChatSnippetToMission({
-        sourceTitle: value.title?.trim() || value.sourceName || author,
-        authorName: author,
-        text: snippet,
-        conversation: 'channel:' + value.channelId,
-        messageId: value.id,
-        url: value.url || undefined,
       })
     })
 
@@ -417,28 +381,6 @@ export const ChannelPostActions = memo(function ChannelPostActions({
             <button role="menuitem" data-channel-action="ask-bot" disabled={busy} onClick={() => void askBot()}>
               <Icon name="comment-discussion" />
               {isZh ? (selectedCopy ? '将所选交给 Bot 研判' : '交给 Bot 研判') : selectedCopy ? 'Ask Bot about selection' : 'Ask Bot'}
-            </button>
-          )}
-          {(selectedCopy || hasText) && (
-            <button
-              role="menuitem"
-              data-channel-action="pin-to-mindmap"
-              disabled={busy}
-              onClick={() => void pinToMindMap()}
-            >
-              <Icon name="git-merge" />
-              {isZh ? '摘录至精读脑图' : 'Pin to MindMap'}
-            </button>
-          )}
-          {(selectedCopy || hasText) && (
-            <button
-              role="menuitem"
-              data-channel-action="push-to-mission"
-              disabled={busy}
-              onClick={() => void pushToMission()}
-            >
-              <Icon name="notebook" />
-              {isZh ? '推入 Records 议题' : 'Push to Records'}
             </button>
           )}
           {(selectedCopy || hasText || hasAttachments) && (

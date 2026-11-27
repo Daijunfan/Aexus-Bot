@@ -146,12 +146,6 @@ export const PrivateComposer = memo(function PrivateComposer({
     error: string
   } | null>(null)
   const [cmdIndex, setCmdIndex] = useState(0)
-  const [persistentMission, setPersistentMission] = useState(false)
-  const isSecretary = employee.managementRole === 'secretary'
-
-  useEffect(() => {
-    setPersistentMission(false)
-  }, [employee.id])
 
   const imageInput = useRef<HTMLInputElement>(null)
   const currentEmployee = useRef<string | null>(employee.id)
@@ -454,7 +448,7 @@ export const PrivateComposer = memo(function PrivateComposer({
       snapshot.clientMessageId = crypto.randomUUID()
       delete snapshot.sourceView
     }
-    const outgoingSourceView = messageMode ? 'messages' : viewReturnToKind === 'plan' ? 'plan' : undefined
+    const outgoingSourceView = messageMode ? 'messages' : viewReturnToKind === 'news' ? 'news' : undefined
     if (!slash && outgoingSourceView) snapshot.sourceView ??= outgoingSourceView
     else delete snapshot.sourceView
     drafts.current[id] = snapshot.text
@@ -479,7 +473,6 @@ export const PrivateComposer = memo(function PrivateComposer({
       }
       cancelMotion = messageMode && !active.busy && !slash ? prepareMessageSend(text) : undefined
       const declaredSourceView = messageMode ? undefined : slash ? outgoingSourceView : snapshot.sourceView
-      const trackAsMission = messageMode && isSecretary && persistentMission && !slash
       const sent = await api.call<{ sent?: boolean }>(
         messageMode ? 'direct.send' : steering ? 'session.steer' : active.busy ? 'session.enqueue' : 'session.send',
         {
@@ -487,7 +480,6 @@ export const PrivateComposer = memo(function PrivateComposer({
             ? {
                 employee: employee.id,
                 mode: steering ? 'steer' : active.busy ? 'enqueue' : 'send',
-                ...(trackAsMission ? { persistentMission: true } : {}),
               }
             : { id: active.id }),
           text,
@@ -510,7 +502,6 @@ export const PrivateComposer = memo(function PrivateComposer({
         onError(uiText('The request was not accepted. Your draft is retained.'))
         return
       }
-      if (trackAsMission) setPersistentMission(false)
       cancelMotion = undefined
       if (messageMode) privateMessagesRefresh()
       const retained = slash && (images.length || files.length) ? privateDraftFor(id, { text: '', images, files }) : undefined
@@ -793,17 +784,6 @@ export const PrivateComposer = memo(function PrivateComposer({
           composer.current?.focus()
         }}
       />
-      {messageMode && isSecretary && persistentMission && (
-        <div className="composer-mission-banner" data-persistent-mission-banner="true" role="status">
-          <Icon name="target" />
-          <span>
-            {uiText('Next message will create a persistent Records goal (30m follow-up, auto-pauses after 3 reminders with no progress).')}
-          </span>
-          <button type="button" onClick={() => setPersistentMission(false)}>
-            {uiText('Cancel')}
-          </button>
-        </div>
-      )}
       <div
         className={`composer-box task-composer${messageMode ? ' message-inline-composer' : ''}${active.busy ? ' is-busy' : ''}`}
       >
@@ -903,20 +883,6 @@ export const PrivateComposer = memo(function PrivateComposer({
             )}
             {messageMode && (
               <ComposerTools input={composer} value={input} onChange={changeInput} disabled={!liveActive} />
-            )}
-            {messageMode && isSecretary && (
-              <button
-                type="button"
-                className={`composer-mission-toggle${persistentMission ? ' is-active' : ''}`}
-                data-persistent-mission-toggle="true"
-                aria-pressed={persistentMission}
-                disabled={!liveActive}
-                title={uiText('When enabled, this message creates a persistent Records goal supervised every 30 minutes (pause or stop anytime).')}
-                onClick={() => setPersistentMission((v) => !v)}
-              >
-                <Icon name="target" />
-                <span>{uiText('Persistent goal')}</span>
-              </button>
             )}
           </div>
           {input.length >= 240 && (

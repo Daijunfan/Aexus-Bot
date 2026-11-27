@@ -64,18 +64,18 @@ export const TeamViews = memo(function TeamViews({
   const hubActivities = useHubActivities()
   const domainPulse = useMemo(() => {
     let library: 'running' | 'attention' | null = null
-    let mission: 'running' | 'attention' | null = null
+    let news: 'running' | 'attention' | null = null
     for (const item of hubActivities) {
       if (item.status === 'completed') continue
       if (item.domain === 'library') {
         if (item.status === 'attention') library = 'attention'
         else if (!library) library = 'running'
-      } else if (item.domain === 'mission') {
-        if (item.status === 'attention') mission = 'attention'
-        else if (!mission) mission = 'running'
+      } else if (item.domain === 'news') {
+        if (item.status === 'attention') news = 'attention'
+        else if (!news) news = 'running'
       }
     }
-    return { library, mission }
+    return { library, news }
   }, [hubActivities])
   const modKey = clientModSymbol()
 
@@ -140,7 +140,7 @@ export const TeamViews = memo(function TeamViews({
       ro.observe(child)
     }
     return () => ro.disconnect()
-  }, [activeMode, language, unread, channelUnread, domainPulse.library, domainPulse.mission])
+  }, [activeMode, language, unread, channelUnread, domainPulse.library, domainPulse.news])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -182,8 +182,8 @@ export const TeamViews = memo(function TeamViews({
         const pulse =
           mode.id === 'library'
             ? domainPulse.library
-            : mode.id === 'plan'
-              ? domainPulse.mission
+            : mode.id === 'news'
+              ? domainPulse.news
               : null
         return (
           <button
@@ -204,12 +204,10 @@ export const TeamViews = memo(function TeamViews({
                 {unread > 99 ? '99+' : unread}
               </b>
             )}
-            {mode.id === 'messages' && unread === 0 && channelUnread > 0 && (
-              <i
-                className="nav-activity-dot nav-channel-dot"
-                data-tone="accent"
-                aria-label={uiText('{0} unread updates', [channelUnread])}
-              />
+            {mode.id === 'news' && channelUnread > 0 && (
+              <b className="nav-unread" aria-label={uiText('{0} unread updates', [channelUnread])}>
+                {channelUnread > 99 ? '99+' : channelUnread}
+              </b>
             )}
             {pulse && <i className="nav-activity-dot" data-tone={pulse} aria-hidden="true" />}
           </button>

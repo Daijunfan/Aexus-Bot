@@ -9,7 +9,9 @@ import { AudioDock } from './chat/AudioDock'
 import { translate as uiText, useI18n, setInterfaceLanguage } from './i18n'
 import { MessengerProvider, useMessengerActions, useMessengerSelection, useMessengerUI } from './components/useMessenger'
 import { MessageView } from './components/MessageView'
+import { NewsView } from './components/NewsView'
 import { useChannelCatalog } from './components/useChannels'
+import { CONVERGED_CHANNEL_ID } from '../../shared/channels'
 import type { GroupDraft } from './components/GroupConversation'
 import { useChatCatalog } from './components/useChatCatalog'
 import { PrivateConversation, composerDraftCache, type ComposerDraftCache } from './components/PrivateConversation'
@@ -26,12 +28,10 @@ import { VIEW_MUTATIONS } from '../../shared/app-views'
 import type { ViewState } from '../../shared/view'
 
 let cachedLibraryView: ComponentType<any> | null = null
-let cachedMissionView: ComponentType<any> | null = null
 let cachedChannelConversation: ComponentType<any> | null = null
 let cachedGroupConversation: ComponentType<any> | null = null
 
 let libraryPromise: Promise<{ default: ComponentType<any> }> | null = null
-let missionPromise: Promise<{ default: ComponentType<any> }> | null = null
 let channelPromise: Promise<{ default: ComponentType<any> }> | null = null
 let groupPromise: Promise<{ default: ComponentType<any> }> | null = null
 
@@ -39,11 +39,6 @@ const loadLibraryView = () =>
   (libraryPromise ??= import('./components/LibraryView').then((m) => {
     cachedLibraryView = m.LibraryView
     return { default: m.LibraryView }
-  }))
-const loadMissionView = () =>
-  (missionPromise ??= import('./components/MissionView').then((m) => {
-    cachedMissionView = m.MissionView
-    return { default: m.MissionView }
   }))
 const loadChannelConversation = () =>
   (channelPromise ??= import('./components/ChannelConversation').then((m) => {
@@ -57,7 +52,6 @@ const loadGroupConversation = () =>
   }))
 
 const LazyLibraryView = lazy(loadLibraryView)
-const LazyMissionView = lazy(loadMissionView)
 const LazyChannelConversation = lazy(loadChannelConversation)
 const LazyGroupConversation = lazy(loadGroupConversation)
 const LazyHubQuickPeekDrawer = lazy(() => import('./components/HubQuickPeekDrawer'))
@@ -90,21 +84,6 @@ function sameViewExceptRevision(a: ViewState, b: ViewState): boolean {
     return false
   }
   return true
-}
-
-function hasPendingMissionTarget(): boolean {
-  try {
-    return (
-      typeof sessionStorage !== 'undefined' &&
-      Boolean(
-        sessionStorage.getItem('aexus.missionTargetPageId') ||
-          sessionStorage.getItem('aexus.missionTargetScheduleId') ||
-          sessionStorage.getItem('aexus.missionTargetMissionId'),
-      )
-    )
-  } catch {
-    return false
-  }
 }
 
 function AudioDockShellObserver({ appRef }: { appRef: RefObject<HTMLDivElement | null> }) {
@@ -232,12 +211,11 @@ function AppContent() {
     return () => media.removeEventListener('change', applyShellTheme)
   }, [shellThemePref, mergedPreferences.themeColor])
 
-  const messageMode = view.kind === 'messages' || (view.kind === 'settings' && view.returnTo?.kind === 'messages')
   const embeddedAgentConversation = view.kind === 'conversation' && view.returnTo?.kind === 'messages'
   const standaloneConversation =
-    view.kind === 'conversation' && (view.returnTo?.kind === 'plan' || view.returnTo?.kind === 'library')
+    view.kind === 'conversation' && (view.returnTo?.kind === 'news' || view.returnTo?.kind === 'library')
   const libraryActive = presentation === 'library' && !standaloneConversation
-  const missionActive = presentation === 'plan' && !standaloneConversation
+  const newsActive = presentation === 'news' && !standaloneConversation
   const inMessageView = presentation === 'messages' && !standaloneConversation
 
   const serverViewRevisionRef = useRef(-1)
@@ -247,7 +225,7 @@ function AppContent() {
   const showView = useCallback((state: ViewState, force = false) => {
     setView((previous) => {
       if (!force && state.revision < previous.revision) return previous
-      if (sameViewExceptRevision(previous, state) && !(state.kind === 'plan' && hasPendingMissionTarget())) {
+      if (sameViewExceptRevision(previous, state)) {
         return previous
       }
       return state
@@ -351,46 +329,6 @@ function AppContent() {
         if (viewedSession.current && event.payload?.sessionId === viewedSession.current) {
           scheduleViewedSnapshot(viewedSession.current)
         }
-      } else if (event.channel === 'schedule:run') {
-        const run = event.payload as {
-          id?: string
-          jobName?: string
-          status?: string
-          trigger?: string
-          triggerSummary?: string
-          event?: { type?: string }
-          action?: { employeeId?: string }
-        } | undefined
-        if (
-          run?.id &&
-          run.status === 'running' &&
-          run.trigger === 'event' &&
-          (run.event?.type === 'news.arrived' || run.event?.type === 'channel.posted')
-        ) {
-          const empId = run.action?.employeeId
-          const empName = storeRef.current.sessions.find((s) => s.id === empId)?.title || run.jobName || 'Agent'
-          emitAmbientFeedback({
-            icon: 'radio-tower',
-            tone: 'accent',
-            source: 'mission',
-            dedupeKey: 'news-trigger:' + run.id,
-            label: uiText('Real-time news triggered {0}', [empName]),
-            detail: run.triggerSummary || run.jobName,
-            durationMs: 5200,
-            queue: true,
-            ...(empId
-              ? {
-                  targetConversation: 'employee:' + empId,
-                  action: {
-                    label: uiText('Open chat'),
-                    onClick: () => {
-                      void api.call('view.open', { kind: 'conversation', employee: empId })
-                    },
-                  },
-                }
-              : {}),
-          })
-        }
       } else if (event.channel.startsWith('session:')) {
         // Fallback for non-patch session events (e.g. session:result/session:end) without flooding session.list
         const sid = event.payload?.sessionId as string | undefined
@@ -419,18 +357,26 @@ function AppContent() {
   storeRef.current = store
   const viewRef = useRef(view)
   viewRef.current = view
-  const lastMessageNavRef = useRef<Pick<ViewState, 'employee' | 'chatId' | 'channelId' | 'sourceId'>>({})
+  const lastMessageNavRef = useRef<Pick<ViewState, 'employee' | 'chatId'>>({})
   if (view.kind === 'messages') {
     lastMessageNavRef.current = {
       employee: view.employee,
       chatId: view.chatId,
-      channelId: view.channelId,
-      sourceId: view.sourceId,
     }
   } else if (view.kind === 'conversation' && view.returnTo?.kind === 'messages') {
     lastMessageNavRef.current = {
       employee: view.returnTo.employee ?? view.employee,
       chatId: view.returnTo.chatId,
+    }
+  }
+  const lastNewsNavRef = useRef<Pick<ViewState, 'channelId' | 'sourceId'>>({})
+  if (view.kind === 'news') {
+    lastNewsNavRef.current = {
+      channelId: view.channelId,
+      sourceId: view.sourceId,
+    }
+  } else if (view.kind === 'conversation' && view.returnTo?.kind === 'news') {
+    lastNewsNavRef.current = {
       channelId: view.returnTo.channelId,
       sourceId: view.returnTo.sourceId,
     }
@@ -459,7 +405,7 @@ function AppContent() {
                 ...prevVa,
                 ...(incomingVa.messages ? { messages: { ...(prevVa.messages ?? {}), ...incomingVa.messages } } : {}),
                 ...(incomingVa.library ? { library: { ...(prevVa.library ?? {}), ...incomingVa.library } } : {}),
-                ...(incomingVa.plan ? { plan: { ...(prevVa.plan ?? {}), ...incomingVa.plan } } : {}),
+                ...(incomingVa.news ? { news: { ...(prevVa.news ?? {}), ...incomingVa.news } } : {}),
               }
             : prevPrefs.viewAppearance
           return {
@@ -488,16 +434,15 @@ function AppContent() {
               ...prevView,
               kind: 'library',
               librarySection: prevView.librarySection ?? 'files',
-              missionNavigationOpen: false,
-              planNavigationOpen: false,
             })
-          } else if (modeId === 'plan' && prevView.kind !== 'plan') {
+          } else if (modeId === 'news' && prevView.kind !== 'news') {
             appliedOptimistic = true
             showView({
               ...prevView,
-              kind: 'plan',
-              missionNavigationOpen: false,
-              planNavigationOpen: false,
+              kind: 'news',
+              ...lastNewsNavRef.current,
+              employee: undefined,
+              chatId: undefined,
             })
           } else if (modeId === 'messages' && prevView.kind !== 'messages') {
             appliedOptimistic = true
@@ -505,60 +450,59 @@ function AppContent() {
               ...prevView,
               kind: 'messages',
               ...lastMessageNavRef.current,
-              missionNavigationOpen: false,
-              planNavigationOpen: false,
+              channelId: undefined,
+              sourceId: undefined,
             })
           }
         } else if (cmd === 'view.open' && args?.kind === 'library') {
           const section =
             (args.librarySection as ViewState['librarySection']) ??
-            (args.readerDocumentId || args.readerWorkspace ? 'reader' : prevView.librarySection ?? 'files')
+            prevView.librarySection ??
+            'files'
           const nextView: ViewState = {
             ...prevView,
             kind: 'library',
             librarySection: section,
-            readerWorkspace: typeof args.readerWorkspace === 'string' ? args.readerWorkspace : undefined,
-            readerDocumentId: typeof args.readerDocumentId === 'string' ? args.readerDocumentId : undefined,
             libraryHostId: typeof args.libraryHostId === 'string' ? args.libraryHostId : undefined,
             libraryQuery: typeof args.libraryQuery === 'string' ? args.libraryQuery : undefined,
             details: false,
             tools: undefined,
             settings: undefined,
             returnTo: undefined,
-            missionNavigationOpen: false,
-            planNavigationOpen: false,
           }
           if (!sameViewExceptRevision(prevView, nextView)) {
             appliedOptimistic = true
             showView(nextView)
           }
-        } else if (cmd === 'view.open' && args?.kind === 'plan') {
-          const nextPlanViewId = typeof args.planViewId === 'string' ? args.planViewId : undefined
-          if (prevView.kind !== 'plan' || prevView.planViewId !== nextPlanViewId) {
+        } else if (cmd === 'view.open' && args?.kind === 'news') {
+          const nextChannelId = typeof args.channelId === 'string' ? args.channelId : undefined
+          const nextSourceId = typeof args.sourceId === 'string' ? args.sourceId : undefined
+          if (
+            prevView.kind !== 'news' ||
+            prevView.channelId !== nextChannelId ||
+            prevView.sourceId !== nextSourceId
+          ) {
             appliedOptimistic = true
             showView({
               ...prevView,
-              kind: 'plan',
-              planViewId: nextPlanViewId,
+              kind: 'news',
+              channelId: nextChannelId,
+              sourceId: nextSourceId,
+              employee: undefined,
+              chatId: undefined,
               details: false,
               tools: undefined,
               settings: undefined,
               returnTo: undefined,
-              missionNavigationOpen: false,
-              planNavigationOpen: false,
             })
           }
         } else if (cmd === 'view.open' && args?.kind === 'messages') {
           const nextEmployee = typeof args.employee === 'string' ? args.employee : undefined
           const nextChatId = typeof args.chatId === 'string' ? args.chatId : undefined
-          const nextChannelId = typeof args.channelId === 'string' ? args.channelId : undefined
-          const nextSourceId = typeof args.sourceId === 'string' ? args.sourceId : undefined
           if (
             prevView.kind !== 'messages' ||
             prevView.employee !== nextEmployee ||
-            prevView.chatId !== nextChatId ||
-            prevView.channelId !== nextChannelId ||
-            prevView.sourceId !== nextSourceId
+            prevView.chatId !== nextChatId
           ) {
             appliedOptimistic = true
             showView({
@@ -566,12 +510,10 @@ function AppContent() {
               kind: 'messages',
               employee: nextEmployee,
               chatId: nextChatId,
-              channelId: nextChannelId,
-              sourceId: nextSourceId,
+              channelId: undefined,
+              sourceId: undefined,
               details: false,
               tools: undefined,
-              missionNavigationOpen: false,
-              planNavigationOpen: false,
             })
           }
         } else if (cmd === 'view.open' && args?.kind === 'conversation' && typeof args.employee === 'string') {
@@ -581,16 +523,18 @@ function AppContent() {
             const returnTo =
               prevView.kind === 'library'
                 ? { kind: 'library' as const, librarySection: prevView.librarySection }
-                : prevView.kind === 'plan'
-                  ? { kind: 'plan' as const, planViewId: prevView.planViewId }
+                : prevView.kind === 'news'
+                  ? {
+                      kind: 'news' as const,
+                      ...(prevView.channelId
+                        ? { channelId: prevView.channelId, ...(prevView.sourceId ? { sourceId: prevView.sourceId } : {}) }
+                        : {}),
+                    }
                   : prevView.kind === 'messages'
                     ? {
                         kind: 'messages' as const,
                         employee: prevView.employee,
                         ...(prevView.chatId ? { chatId: prevView.chatId } : {}),
-                        ...(prevView.channelId
-                          ? { channelId: prevView.channelId, ...(prevView.sourceId ? { sourceId: prevView.sourceId } : {}) }
-                          : {}),
                       }
                     : prevView.returnTo
             showView({
@@ -611,16 +555,18 @@ function AppContent() {
           const returnTo =
             prevView.kind === 'library'
               ? { kind: 'library' as const, librarySection: prevView.librarySection }
-              : prevView.kind === 'plan'
-                ? { kind: 'plan' as const, planViewId: prevView.planViewId }
+              : prevView.kind === 'news'
+                ? {
+                    kind: 'news' as const,
+                    ...(prevView.channelId
+                      ? { channelId: prevView.channelId, ...(prevView.sourceId ? { sourceId: prevView.sourceId } : {}) }
+                      : {}),
+                  }
                 : prevView.kind === 'messages'
                   ? {
                       kind: 'messages' as const,
                       employee: prevView.employee,
                       ...(prevView.chatId ? { chatId: prevView.chatId } : {}),
-                      ...(prevView.channelId
-                        ? { channelId: prevView.channelId, ...(prevView.sourceId ? { sourceId: prevView.sourceId } : {}) }
-                        : {}),
                     }
                   : prevView.returnTo
           showView({
@@ -639,11 +585,11 @@ function AppContent() {
               librarySection: rt.librarySection ?? 'files',
               ...(prevView.shared ? { shared: prevView.shared } : {}),
             })
-          } else if (rt?.kind === 'plan') {
+          } else if (rt?.kind === 'news') {
             showView({
               revision: prevView.revision,
-              kind: 'plan',
-              planViewId: rt.planViewId,
+              kind: 'news',
+              ...(rt.channelId ? { channelId: rt.channelId, ...(rt.sourceId ? { sourceId: rt.sourceId } : {}) } : {}),
               ...(prevView.shared ? { shared: prevView.shared } : {}),
             })
           } else if (rt?.kind === 'messages') {
@@ -652,7 +598,6 @@ function AppContent() {
               kind: 'messages',
               employee: rt.employee,
               ...(rt.chatId ? { chatId: rt.chatId } : {}),
-              ...(rt.channelId ? { channelId: rt.channelId, ...(rt.sourceId ? { sourceId: rt.sourceId } : {}) } : {}),
               ...(prevView.shared ? { shared: prevView.shared } : {}),
             })
           } else {
@@ -715,13 +660,11 @@ function AppContent() {
   }, [store.preferences?.pageZoom, act])
 
   const standaloneAgentConversation = view.kind === 'conversation' && !embeddedAgentConversation
-  const retainedMessageNav = useMemo<Pick<ViewState, 'employee' | 'chatId' | 'channelId' | 'sourceId'>>(() => {
+  const retainedMessageNav = useMemo<Pick<ViewState, 'employee' | 'chatId'>>(() => {
     if (view.kind === 'messages') {
       return {
         employee: view.employee,
         chatId: view.chatId,
-        channelId: view.channelId,
-        sourceId: view.sourceId,
       }
     }
     if (embeddedAgentConversation) {
@@ -738,11 +681,19 @@ function AppContent() {
     view.kind,
     view.employee,
     view.chatId,
-    view.channelId,
-    view.sourceId,
     embeddedAgentConversation,
     standaloneAgentConversation,
   ])
+
+  const retainedNewsNav = useMemo<Pick<ViewState, 'channelId' | 'sourceId'>>(() => {
+    if (view.kind === 'news') {
+      return {
+        channelId: view.channelId,
+        sourceId: view.sourceId,
+      }
+    }
+    return lastNewsNavRef.current
+  }, [view.kind, view.channelId, view.sourceId])
 
   const activeConversationEmployee =
     view.kind === 'conversation' ? view.employee : retainedMessageNav.employee
@@ -766,7 +717,7 @@ function AppContent() {
       setSelectedCardId(activeEmployeeCard.id)
       return
     }
-    if (view.kind === 'library' || view.kind === 'plan') {
+    if (view.kind === 'library' || view.kind === 'news') {
       if (selectedCardId && store.sessions.some((c) => c.id === selectedCardId && !c.deleting) && viewedSession.current === null) {
         return
       }
@@ -831,28 +782,22 @@ function AppContent() {
   )
   const audioDockElement = useMemo(() => <AudioDock />, [])
 
-  // On-demand heavy view mounting + single-slot LRU background idle hibernation (15s default).
+  // On-demand heavy view mounting + background idle hibernation (15s default).
   const [messageMounted, setMessageMounted] = useState(inMessageView)
+  const [newsMounted, setNewsMounted] = useState(newsActive)
   const [libraryMounted, setLibraryMounted] = useState(libraryActive)
-  const [missionMounted, setMissionMounted] = useState(missionActive)
-
-  const releaseLibraryMemory = useCallback(() => {
-    if (cachedLibraryView) {
-      void import('./library/NativeStudyDocumentPane')
-        .then((m) => m.clearRetainedPdfSessions?.())
-        .catch(() => {})
-    }
-  }, [])
 
   useEffect(() => {
     if (inMessageView) setMessageMounted(true)
   }, [inMessageView])
 
   useEffect(() => {
+    if (newsActive) setNewsMounted(true)
+  }, [newsActive])
+
+  useEffect(() => {
     if (libraryActive) {
       setLibraryMounted(true)
-      // Single-slot LRU: activating Library immediately evicts inactive Mission.
-      setMissionMounted(false)
       return
     }
     if (!libraryMounted) return
@@ -862,41 +807,20 @@ function AppContent() {
     )
     const timer = window.setTimeout(() => {
       setLibraryMounted(false)
-      releaseLibraryMemory()
     }, idleMs)
     return () => window.clearTimeout(timer)
-  }, [libraryActive, libraryMounted, releaseLibraryMemory])
-
-  useEffect(() => {
-    if (missionActive) {
-      setMissionMounted(true)
-      // Single-slot LRU: activating Mission immediately evicts inactive Library.
-      setLibraryMounted((wasMounted) => {
-        if (wasMounted) releaseLibraryMemory()
-        return false
-      })
-      return
-    }
-    if (!missionMounted) return
-    const idleMs = Math.max(
-      200,
-      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 15_000,
-    )
-    const timer = window.setTimeout(() => {
-      setMissionMounted(false)
-    }, idleMs)
-    return () => window.clearTimeout(timer)
-  }, [missionActive, missionMounted, releaseLibraryMemory])
+  }, [libraryActive, libraryMounted])
 
   const showMessage = inMessageView || messageMounted
+  const showNews = newsActive || newsMounted
   const showLibrary = libraryActive || libraryMounted
-  const showMission = missionActive || missionMounted
   const viewFallback = useMemo(() => <div style={{ flex: 1, minWidth: 0, minHeight: 0, background: 'var(--bg)' }} />, [])
 
   const handleSelectChannel = useCallback(
-    (id: string, sourceId?: string) => act('view.open', { kind: 'messages', channelId: id, ...(sourceId ? { sourceId } : {}) }),
+    (id: string, sourceId?: string) => act('view.open', { kind: 'news', channelId: id, ...(sourceId ? { sourceId } : {}) }),
     [act],
   )
+  const handleBackToAllFeeds = useCallback(() => void act('view.open', { kind: 'news', channelId: CONVERGED_CHANNEL_ID }), [act])
   const handleRefreshCatalogs = useCallback(() => {
     void chatCatalog.refresh()
     void channelCatalog.refresh()
@@ -936,9 +860,10 @@ function AppContent() {
       onDismiss: () => setError((prev) => (prev === error ? '' : prev)),
     })
   }, [error])
-  const activeChannel = retainedMessageNav.channelId
-    ? channelCatalog.channels.find((channel) => channel.id === retainedMessageNav.channelId)
-    : undefined
+  const activeChannel =
+    retainedNewsNav.channelId && retainedNewsNav.channelId !== CONVERGED_CHANNEL_ID
+      ? channelCatalog.channels.find((channel) => channel.id === retainedNewsNav.channelId)
+      : undefined
   const activeGroup = retainedMessageNav.chatId
     ? chatCatalog.groups.find((group) => group.id === retainedMessageNav.chatId)
     : undefined
@@ -946,37 +871,46 @@ function AppContent() {
   const channelCompRef = useRef<ComponentType<any> | null>(null)
   const groupCompRef = useRef<ComponentType<any> | null>(null)
   const libraryCompRef = useRef<ComponentType<any> | null>(null)
-  const missionCompRef = useRef<ComponentType<any> | null>(null)
   if (activeChannel && !channelCompRef.current) channelCompRef.current = cachedChannelConversation ?? LazyChannelConversation
   if (activeGroup && !groupCompRef.current) groupCompRef.current = cachedGroupConversation ?? LazyGroupConversation
   if (showLibrary && !libraryCompRef.current) libraryCompRef.current = cachedLibraryView ?? LazyLibraryView
-  if (showMission && !missionCompRef.current) missionCompRef.current = cachedMissionView ?? LazyMissionView
   const ChannelComp = channelCompRef.current ?? LazyChannelConversation
   const GroupComp = groupCompRef.current ?? LazyGroupConversation
   const LibraryComp = libraryCompRef.current ?? LazyLibraryView
-  const MissionComp = missionCompRef.current ?? LazyMissionView
+
+  const newsStageChild = useMemo(() => {
+    if (!retainedNewsNav.channelId || retainedNewsNav.channelId === CONVERGED_CHANNEL_ID) return undefined
+    return activeChannel ? (
+      <Suspense fallback={viewFallback}>
+        <ChannelComp
+          key={retainedNewsNav.channelId + '/' + (retainedNewsNav.sourceId ?? '')}
+          sourceId={retainedNewsNav.sourceId}
+          store={store}
+          channel={activeChannel}
+          onBack={handleBackToAllFeeds}
+        />
+      </Suspense>
+    ) : (
+      <div className="message-welcome">
+        <h2>{channelCatalog.ready ? uiText('Channel unavailable') : uiText('Loading channel…')}</h2>
+        <p>{channelCatalog.error}</p>
+        <button onClick={handleBackToAllFeeds}>{uiText('Back to conversations')}</button>
+      </div>
+    )
+  }, [
+    retainedNewsNav.channelId,
+    retainedNewsNav.sourceId,
+    activeChannel,
+    store,
+    channelCatalog.ready,
+    channelCatalog.error,
+    handleBackToAllFeeds,
+    viewFallback,
+    ChannelComp,
+  ])
 
   const messageStageChild = useMemo(() => {
     if (embeddedAgentConversation) return conversationNode || undefined
-    if (retainedMessageNav.channelId) {
-      return activeChannel ? (
-        <Suspense fallback={viewFallback}>
-          <ChannelComp
-            key={retainedMessageNav.channelId + '/' + (retainedMessageNav.sourceId ?? '')}
-            sourceId={retainedMessageNav.sourceId}
-            store={store}
-            channel={activeChannel}
-            onBack={closeConversation}
-          />
-        </Suspense>
-      ) : (
-        <div className="message-welcome">
-          <h2>{channelCatalog.ready ? uiText('Channel unavailable') : uiText('Loading channel…')}</h2>
-          <p>{channelCatalog.error}</p>
-          <button onClick={closeConversation}>{uiText('Back to conversations')}</button>
-        </div>
-      )
-    }
     if (retainedMessageNav.chatId) {
       return activeGroup ? (
         <Suspense fallback={viewFallback}>
@@ -1003,21 +937,15 @@ function AppContent() {
     embeddedAgentConversation,
     standaloneAgentConversation,
     conversationNode,
-    retainedMessageNav.channelId,
-    retainedMessageNav.sourceId,
     retainedMessageNav.chatId,
-    activeChannel,
     activeGroup,
     store,
     sessions,
-    channelCatalog.ready,
-    channelCatalog.error,
     chatCatalog.ready,
     chatCatalog.error,
     closeConversation,
     handlePrivateFromGroup,
     viewFallback,
-    ChannelComp,
     GroupComp,
   ])
 
@@ -1028,7 +956,7 @@ function AppContent() {
           <div
             ref={appRef}
             className={`app in-office ${view.pluginId ? 'in-plugin' : ''} ${inMessageView ? 'in-messages' : ''}`}
-            data-mounted-views={[showMessage && 'messages', showLibrary && 'library', showMission && 'mission'].filter(Boolean).join(',')}
+            data-mounted-views={[showMessage && 'messages', showNews && 'news', showLibrary && 'library'].filter(Boolean).join(',')}
           >
             <AudioDockShellObserver appRef={appRef} />
             <MessengerShellState appRef={appRef} />
@@ -1045,10 +973,6 @@ function AppContent() {
                 <MessageView
                   active={inMessageView}
                   store={store}
-                  channels={channelCatalog.channels}
-                  channelId={retainedMessageNav.channelId}
-                  sourceId={retainedMessageNav.sourceId}
-                  onChannel={handleSelectChannel}
                   groups={chatCatalog.groups}
                   groupError={chatCatalog.error}
                   onRefresh={handleRefreshCatalogs}
@@ -1063,14 +987,22 @@ function AppContent() {
                   {messageStageChild}
                 </MessageView>
               )}
+              {showNews && (
+                <NewsView
+                  active={newsActive}
+                  store={store}
+                  channels={channelCatalog.channels}
+                  channelId={retainedNewsNav.channelId}
+                  sourceId={retainedNewsNav.sourceId}
+                  onChannel={handleSelectChannel}
+                  onRefresh={handleRefreshCatalogs}
+                >
+                  {newsStageChild}
+                </NewsView>
+              )}
               {showLibrary && (
                 <Suspense fallback={libraryActive ? viewFallback : null}>
                   <LibraryComp store={store} view={view} act={act} active={libraryActive} />
-                </Suspense>
-              )}
-              {showMission && (
-                <Suspense fallback={missionActive ? viewFallback : null}>
-                  <MissionComp store={store} view={view} act={act} active={missionActive} />
                 </Suspense>
               )}
             </HomeView>

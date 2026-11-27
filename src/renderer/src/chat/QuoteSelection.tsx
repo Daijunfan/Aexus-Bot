@@ -6,8 +6,6 @@ import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { Icon } from '../components/Icon'
 import { selectedQuote } from './quoteTextRange'
 import { askBotWithContext } from './askBotWithContext'
-import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
-import { saveChatSnippetToMission } from './saveToMission'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { hasVisibleModalDialog, isSurfaceNodeActive } from './useMessageSurfaceVisible'
 
@@ -28,8 +26,6 @@ export type QuoteSelectionProps = {
   conversation?: string
   sourceTitle?: string
   defaultAuthorName?: string
-  onSaveToMindMap?: (id: string, quote: MessageQuote) => void | Promise<unknown>
-  onSaveToMission?: (id: string, quote: MessageQuote) => void | Promise<unknown>
   identity?: string
   enabled?: boolean
 }
@@ -203,8 +199,6 @@ export function QuoteSelection({
   conversation,
   sourceTitle,
   defaultAuthorName,
-  onSaveToMindMap,
-  onSaveToMission,
   identity,
   enabled = true,
 }: QuoteSelectionProps) {
@@ -218,17 +212,13 @@ export function QuoteSelection({
   const messageMapRef = useRef(messageMap)
   const quoteCb = useRef(onQuote)
   const askBotCb = useRef(onAskBot)
-  const mindMapCb = useRef(onSaveToMindMap)
-  const missionCb = useRef(onSaveToMission)
   messageMapRef.current = messageMap
   quoteCb.current = onQuote
   askBotCb.current = onAskBot
-  mindMapCb.current = onSaveToMindMap
-  missionCb.current = onSaveToMission
 
   const cache = useRef<{ source: string; text: string } | null>(null)
   const [value, setValue] = useState<SelectionState | null>(null)
-  const [busyAction, setBusyAction] = useState<'ask' | 'mindmap' | 'mission' | null>(null)
+  const [busyAction, setBusyAction] = useState<'ask' | null>(null)
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(() => container.current)
   const activeRef = useRef(false)
   const selectionEpochRef = useRef(0)
@@ -696,81 +686,6 @@ export function QuoteSelection({
     }
   }
 
-  const handlePinMindMap = async () => {
-    if (busyAction) return
-    const snap = value
-    const myEpoch = selectionEpochRef.current
-    setBusyAction('mindmap')
-    try {
-      if (mindMapCb.current) {
-        await mindMapCb.current(snap.id, snap.quote)
-      } else {
-        const { matched, resolvedSourceTitle, resolvedAuthor, resolvedChannelId } = resolveContext(snap.id)
-        await saveSnippetToStudyMindMap({
-          text: snap.quote.text,
-          quoteOffset: snap.quote?.offset,
-          title: matched?.title,
-          sourceTitle: resolvedSourceTitle,
-          authorName: resolvedAuthor,
-          conversation,
-          messageId: snap.id,
-          ...(resolvedChannelId ? { channelId: resolvedChannelId, channelPostId: snap.id } : {}),
-          ...(matched?.url ? { url: matched.url } : {}),
-        })
-      }
-      if (myEpoch === selectionEpochRef.current) {
-        dismissSelection()
-      }
-    } catch (error) {
-      if (myEpoch === selectionEpochRef.current) {
-        setBusyAction(null)
-      }
-      emitAmbientFeedback({
-        source: 'error',
-        dedupeKey: 'mindmap-save-error',
-        tone: 'error',
-        icon: 'warning',
-        label: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }
-
-  const handleSaveMission = async () => {
-    if (busyAction) return
-    const snap = value
-    const myEpoch = selectionEpochRef.current
-    setBusyAction('mission')
-    try {
-      if (missionCb.current) {
-        await missionCb.current(snap.id, snap.quote)
-      } else {
-        const { matched, resolvedSourceTitle, resolvedAuthor } = resolveContext(snap.id)
-        await saveChatSnippetToMission({
-          sourceTitle: resolvedSourceTitle,
-          authorName: resolvedAuthor,
-          text: snap.quote.text,
-          conversation,
-          messageId: snap.id,
-          url: matched?.url,
-        })
-      }
-      if (myEpoch === selectionEpochRef.current) {
-        dismissSelection()
-      }
-    } catch (error) {
-      if (myEpoch === selectionEpochRef.current) {
-        setBusyAction(null)
-      }
-      emitAmbientFeedback({
-        source: 'error',
-        dedupeKey: 'mission-save-error',
-        tone: 'error',
-        icon: 'warning',
-        label: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }
-
   const hasQuote = Boolean(onQuote)
 
   return createPortal(
@@ -781,8 +696,6 @@ export function QuoteSelection({
       busyAction={busyAction}
       onQuote={handleQuote}
       onAskBot={() => void handleAskBot()}
-      onMindMap={() => void handlePinMindMap()}
-      onMission={() => void handleSaveMission()}
     />,
     document.body,
   )
@@ -795,17 +708,13 @@ function SelectionToolbar({
   busyAction,
   onQuote,
   onAskBot,
-  onMindMap,
-  onMission,
 }: {
   state: SelectionState
   hasQuote: boolean
   showAskBot: boolean
-  busyAction: 'ask' | 'mindmap' | 'mission' | null
+  busyAction: 'ask' | null
   onQuote: () => void
   onAskBot: () => void
-  onMindMap: () => void
-  onMission: () => void
 }) {
   useI18n()
   const isZh = interfaceLanguage() === 'zh-CN'
@@ -908,32 +817,6 @@ function SelectionToolbar({
           <span>{isZh ? '问 Bot' : 'Ask Bot'}</span>
         </button>
       )}
-      {(hasQuote || showAskBot) && <span className="quote-capsule-sep" aria-hidden="true" />}
-      <button
-        type="button"
-        className="quote-capsule-btn is-mindmap"
-        data-quote-action="mindmap"
-        disabled={busyAction !== null}
-        onClick={onMindMap}
-        aria-label={isZh ? '摘录上树' : 'To MindMap'}
-        title={isZh ? '摘录至精读脑图并保留双向溯源锚点' : 'Pin excerpt to Study MindMap with provenance trace'}
-      >
-        <Icon name={busyAction === 'mindmap' ? 'loading' : 'git-merge'} />
-        <span>{isZh ? '摘录上树' : 'To MindMap'}</span>
-      </button>
-      <span className="quote-capsule-sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="quote-capsule-btn is-mission"
-        data-quote-action="mission"
-        disabled={busyAction !== null}
-        onClick={onMission}
-        aria-label={isZh ? '收入手记' : 'To Records'}
-        title={isZh ? '追加至 Records 今日手记' : 'Save excerpt to Records Today'}
-      >
-        <Icon name={busyAction === 'mission' ? 'loading' : 'notebook'} />
-        <span>{isZh ? '收入手记' : 'To Records'}</span>
-      </button>
     </div>
   )
 }

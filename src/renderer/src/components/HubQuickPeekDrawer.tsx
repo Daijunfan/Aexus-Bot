@@ -11,17 +11,14 @@ import {
 import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
-  BookOpen,
-  Check,
   ExternalLink,
-  FileText,
-  GitMerge,
   GripVertical,
   Library,
   Loader2,
   MessageSquare,
   Pin,
   PinOff,
+  Radio,
   X,
 } from 'lucide-react'
 import {
@@ -33,8 +30,6 @@ import {
 } from '../../../shared/hub-entity'
 import { api } from '../api'
 import { askBotWithContext } from '../chat/askBotWithContext'
-import { pushEntityToMission } from '../chat/saveToMission'
-import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
 import { hasVisibleModalDialog } from '../chat/useMessageSurfaceVisible'
 import { interfaceLanguage, useI18n } from '../i18n'
 import {
@@ -193,23 +188,16 @@ function renderSplitBody(
 }
 
 function renderDomainIcon(ref: HubEntityRef): ReactNode {
-  if (ref.kind === 'chat') return <MessageSquare size={13} strokeWidth={1.9} />
-  if (ref.kind === 'reader') return <BookOpen size={13} strokeWidth={1.9} />
-  if (ref.kind === 'library') return <Library size={13} strokeWidth={1.9} />
-  return <FileText size={13} strokeWidth={1.9} />
+  if (ref.kind === 'chat') {
+    if (ref.channelId || ref.conversation.startsWith('channel:')) return <Radio size={13} strokeWidth={1.9} />
+    return <MessageSquare size={13} strokeWidth={1.9} />
+  }
+  return <Library size={13} strokeWidth={1.9} />
 }
 
 function entityContextPills(ref: HubEntityRef, isZh: boolean): string[] {
   const pills: string[] = []
-  if (ref.kind === 'reader') {
-    if (ref.page) pills.push(`P.${ref.page}`)
-    if (ref.cardId) pills.push(isZh ? '脑图卡片' : 'Study Card')
-    else if (ref.studySetId) pills.push(isZh ? '精读脑图集' : 'Study Set')
-  } else if (ref.kind === 'mission') {
-    if (ref.blockId) pills.push(isZh ? '锚点块' : 'Block Anchor')
-    if (ref.scheduleId) pills.push(isZh ? '定时任务' : 'Schedule')
-    if (ref.missionId) pills.push('Records')
-  } else if (ref.kind === 'library') {
+  if (ref.kind === 'library') {
     if (ref.section === 'saved-clips') pills.push(isZh ? '已收藏情报' : 'Saved Clips')
     else if (ref.section) pills.push(ref.section)
   } else if (ref.kind === 'chat') {
@@ -235,8 +223,7 @@ export function HubSplitStage() {
   )
   const [loading, setLoading] = useState(false)
   const [resizing, setResizing] = useState(false)
-  const [busyAction, setBusyAction] = useState<'ask' | 'study' | 'mission' | null>(null)
-  const [doneState, setDoneState] = useState<{ study?: boolean; mission?: boolean }>({})
+  const [busyAction, setBusyAction] = useState<'ask' | null>(null)
   const drawerRef = useRef<HTMLElement | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -254,7 +241,6 @@ export function HubSplitStage() {
       setRenderedRef(activeRef)
       setRenderedOrigin(activeOrigin)
       setBusyAction(null)
-      setDoneState({})
       if (!splitState.pinned && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('shell:overlay-open'))
       }
@@ -354,16 +340,16 @@ export function HubSplitStage() {
     const domainLabel =
       domain === 'bots'
         ? isZh
-          ? 'Bots · 会话与情报'
-          : 'Bots · Feed & Chat'
-        : domain === 'library'
+          ? 'Bots · 会话'
+          : 'Bots · Chat'
+        : domain === 'news'
           ? isZh
-            ? 'Library · 知识馆藏'
-            : 'Library · Study & Shelf'
+            ? 'News · 情报频道'
+            : 'News · Feeds'
           : isZh
-            ? 'Records · 议题推进'
-            : 'Records · Issue Page'
-    const viewName = domain === 'bots' ? 'Bots' : domain === 'library' ? 'Library' : 'Records'
+            ? 'Library · 知识馆藏'
+            : 'Library · Files & Clips'
+    const viewName = domain === 'bots' ? 'Bots' : domain === 'news' ? 'News' : 'Library'
     const title = preview?.title || hubEntitySummaryLabel(ref, isZh)
     const bodyText = preview?.body || preview?.excerpt || ('quote' in ref && ref.quote ? ref.quote : '')
     const contextPills = entityContextPills(ref, isZh)
@@ -372,8 +358,6 @@ export function HubSplitStage() {
 
   if (!ref || !derived || typeof document === 'undefined') return null
 
-  const canSaveToStudy = !(ref.kind === 'reader' && ref.studySetId && ref.cardId)
-  const canSaveToMission = ref.kind !== 'mission'
   const quoteHighlight =
     'quote' in ref && ref.quote && preview?.body && preview.body !== ref.quote ? ref.quote : ''
   const widthPct = `${Math.round(splitState.widthRatio * 1000) / 10}%`
@@ -420,66 +404,6 @@ export function HubSplitStage() {
         channelPost: preview?.channelPost,
         origin,
       })
-    } finally {
-      if (activeKeyRef.current === runKey) {
-        setBusyAction(null)
-      }
-    }
-  }
-
-  const handleSaveToStudy = async () => {
-    if (busyAction || doneState.study) return
-    const text = (derived.bodyText || derived.title).trim()
-    if (!text) return
-    const runKey = hubEntityKey(ref)
-    setBusyAction('study')
-    try {
-      await saveSnippetToStudyMindMap({
-        text,
-        title: derived.title,
-        sourceTitle: preview?.subtitle || derived.domainLabel,
-        authorName: preview?.authorName || derived.viewName,
-        ...(ref.kind === 'chat'
-          ? {
-              conversation: ref.conversation,
-              messageId: ref.messageId,
-              channelId: ref.channelId,
-              ...(ref.channelId && ref.messageId ? { channelPostId: ref.messageId } : {}),
-            }
-          : {}),
-        url: preview?.url,
-      })
-      if (activeKeyRef.current === runKey) {
-        setDoneState((prev) => ({ ...prev, study: true }))
-      }
-    } catch {
-      /* toast emitted by helper */
-    } finally {
-      if (activeKeyRef.current === runKey) {
-        setBusyAction(null)
-      }
-    }
-  }
-
-  const handleSaveToMission = async () => {
-    if (busyAction || doneState.mission) return
-    const snippet = (derived.bodyText || derived.title).trim()
-    if (!snippet) return
-    const runKey = hubEntityKey(ref)
-    setBusyAction('mission')
-    try {
-      await pushEntityToMission({
-        title: derived.title,
-        authorName: preview?.authorName,
-        snippet,
-        sourceRef: ref,
-        externalUrl: preview?.url,
-      })
-      if (activeKeyRef.current === runKey) {
-        setDoneState((prev) => ({ ...prev, mission: true }))
-      }
-    } catch {
-      /* toast emitted by helper */
     } finally {
       if (activeKeyRef.current === runKey) {
         setBusyAction(null)
@@ -677,46 +601,6 @@ export function HubSplitStage() {
               )}
               <span>{isZh ? '交由 Bot 解读' : 'Ask Bot'}</span>
             </button>
-
-            {canSaveToStudy && (
-              <button
-                type="button"
-                className="hub-flow-btn"
-                data-hub-peek-action="to-study"
-                data-done={doneState.study ? 'true' : undefined}
-                disabled={busyAction !== null || Boolean(doneState.study)}
-                onClick={() => void handleSaveToStudy()}
-              >
-                {doneState.study ? (
-                  <Check size={13} strokeWidth={2.2} />
-                ) : busyAction === 'study' ? (
-                  <Loader2 size={13} strokeWidth={2} className="spin" />
-                ) : (
-                  <GitMerge size={13} strokeWidth={1.9} />
-                )}
-                <span>{doneState.study ? (isZh ? '已入精读' : 'In Study') : isZh ? '摘录上树' : 'To Study'}</span>
-              </button>
-            )}
-
-            {canSaveToMission && (
-              <button
-                type="button"
-                className="hub-flow-btn"
-                data-hub-peek-action="to-mission"
-                data-done={doneState.mission ? 'true' : undefined}
-                disabled={busyAction !== null || Boolean(doneState.mission)}
-                onClick={() => void handleSaveToMission()}
-              >
-                {doneState.mission ? (
-                  <Check size={13} strokeWidth={2.2} />
-                ) : busyAction === 'mission' ? (
-                  <Loader2 size={13} strokeWidth={2} className="spin" />
-                ) : (
-                  <FileText size={13} strokeWidth={1.9} />
-                )}
-                <span>{doneState.mission ? (isZh ? '已推议题' : 'In Records') : isZh ? '推入议题' : 'To Records'}</span>
-              </button>
-            )}
           </div>
 
           <button

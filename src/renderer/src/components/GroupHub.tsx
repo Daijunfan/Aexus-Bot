@@ -13,7 +13,6 @@ import {GroupAvatar} from './GroupAvatar'
 import {EmployeePortrait} from './EmployeePortrait'
 import {Icon} from './Icon'
 import {MessageWorkspace,MessageWorkspaceNav} from './MessageWorkspace'
-import {pushEntityToMission} from '../chat/saveToMission'
 import '../styles/group-hub.css'
 
 type Info={id:string;name:string;details:GroupDetails;canManage:boolean;memberCount:number;messageCount:number;topicCount:number}
@@ -21,7 +20,7 @@ const colors:Record<GroupColor,string>={violet:'Violet',ocean:'Ocean',teal:'Teal
 
 export function GroupHub({group,store,onClose,onManage,onPrivate,onTopic}:{group:ChatGroupView;store:Store;onClose:()=>void;onManage:()=>void;onPrivate:(id:string)=>void;onTopic:(id:string)=>void|Promise<void>}){
  useI18n()
- const messenger=useMessenger()!,[info,setInfo]=useState<Info|null>(null),[topics,setTopics]=useState<GroupTopic[]>([]),[topicSettings,setTopicSettings]=useState<GroupTopic|null>(null),[tab,setTab]=useState<'overview'|'members'|'topics'>('overview'),[query,setQuery]=useState(''),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[name,setName]=useState(group.name),[description,setDescription]=useState(''),[color,setColor]=useState<GroupColor>(groupDetails(group.details,group.id).color),[topicName,setTopicName]=useState(''),[missionPinned,setMissionPinned]=useState(false)
+ const messenger=useMessenger()!,[info,setInfo]=useState<Info|null>(null),[topics,setTopics]=useState<GroupTopic[]>([]),[topicSettings,setTopicSettings]=useState<GroupTopic|null>(null),[tab,setTab]=useState<'overview'|'members'|'topics'>('overview'),[query,setQuery]=useState(''),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[discard,setDiscard]=useState(false),[name,setName]=useState(group.name),[description,setDescription]=useState(''),[color,setColor]=useState<GroupColor>(groupDetails(group.details,group.id).color),[topicName,setTopicName]=useState('')
  const [counts,setCounts]=useState<Record<string,number>>({}),dirty=useRef(false),inFlight=useRef(false),version=useRef(1),alive=useRef(true),topicDraft=useRef(''),topicAttempt=useRef({signature:'',id:crypto.randomUUID()})
  const sessionById=useMemo(()=>new Map(store.sessions.map(card=>[card.id,card])),[store.sessions])
  topicDraft.current=topicName
@@ -30,32 +29,16 @@ export function GroupHub({group,store,onClose,onManage,onPrivate,onTopic}:{group
  useEffect(()=>{alive.current=true;void reload().catch(cause=>setError(cause.message));const off=api.onEvent(event=>{if(event.channel==='chat:changed'&&event.payload.id===group.id&&!inFlight.current)void reload().catch(cause=>setError(cause.message))});return()=>{alive.current=false;off()}},[group.id])
  useEffect(()=>onPluginFlush(async()=>{if(dirty.current||topicDraft.current.trim()||inFlight.current){setError('Save or discard group changes before leaving.');throw Error('Save or discard group changes before leaving.')}}),[])
  useEffect(()=>{let active=true;void Promise.all(['media','audio','files','links','pinned'].map(async filter=>{const value=filter==='files'?await api.call<{total:number}>('conversation.files',{conversation:'group:'+group.id,limit:1}):await api.call<{total:number}>('messenger.search',{conversation:'group:'+group.id,filter,limit:1});return [filter,value.total] as const})).then(rows=>{if(active)setCounts(Object.fromEntries(rows))}).catch(cause=>{if(active)setError(cause.message)});return()=>{active=false}},[group.id])
- useEffect(()=>{if(!missionPinned)return;const timer=setTimeout(()=>setMissionPinned(false),2200);return()=>clearTimeout(timer)},[missionPinned])
  const pendingExit=useRef<(()=>void)|null>(null)
  const exit=(action:()=>void|Promise<void>)=>{if(inFlight.current||busy)return;const run=()=>{void Promise.resolve().then(action).catch(cause=>setError(cause.message))};if(dirty.current||topicDraft.current.trim()){pendingExit.current=run;setDiscard(true)}else run()}
  const close=()=>exit(onClose)
  const save=async()=>{if(inFlight.current)return;inFlight.current=true;setBusy(true);setError('');try{await api.call('chat.details-update',{id:group.id,patch:{name:name.trim(),description:description.trim(),color},expectedRevision:version.current});dirty.current=false;setEditing(false);await reload()}catch(cause){setError((cause as Error).message)}finally{inFlight.current=false;setBusy(false)}}
  const createTopic=async()=>{if(!topicName.trim()||inFlight.current)return;inFlight.current=true;setBusy(true);setError('');try{const signature=JSON.stringify([topicName.trim(),color]);if(topicAttempt.current.signature!==signature)topicAttempt.current={signature,id:crypto.randomUUID()};await api.call('chat.topic-create',{id:group.id,name:topicName.trim(),color,clientRequestId:topicAttempt.current.id});setTopicName('');topicAttempt.current={signature:'',id:crypto.randomUUID()};await reload()}catch(cause){setError((cause as Error).message)}finally{inFlight.current=false;setBusy(false)}}
- const pinGroupToMission=async()=>{
-  if(busy)return
-  const currentTitle=info?.name??group.name
-  const summary=(info?.details.description?.trim()||t('A shared space for context, decisions, and useful work.'))+'\n'+t('{0} members',[info?.memberCount??group.members.length])+' · '+t('{0} messages',[info?.messageCount??0])
-  try{
-   await pushEntityToMission({
-    title:currentTitle,
-    snippet:summary,
-    sourceRef:{kind:'chat',conversation:'group:'+group.id,title:currentTitle}
-   })
-   if(alive.current)setMissionPinned(true)
-  }catch(cause){
-   if(alive.current)setError((cause as Error).message)
-  }
- }
  const normalizedQuery=query.toLocaleLowerCase()
  const members=group.members.filter(member=>!normalizedQuery||[member.title,info?.details.memberTags[member.id]].join(' ').toLocaleLowerCase().includes(normalizedQuery)).sort((a,b)=>({owner:0,admin:1,member:2}[a.conversationRole??'member']-{owner:0,admin:1,member:2}[b.conversationRole??'member'])||a.title.localeCompare(b.title))
  const content=(filter:'media'|'audio'|'files'|'links'|'pinned')=>exit(()=>{onClose();messenger.setLibrary({conversation:'group:'+group.id,filter})})
  const footerNode=editing?<><button type="button" disabled={busy} onClick={()=>{dirty.current=false;setEditing(false);void reload()}}>{t('Cancel')}</button><button className="primary" type="submit" form={'group-profile-'+group.id} disabled={busy||!name.trim()}>{t(busy?'Saving…':'Save changes')}</button></>:info?.canManage?<button className="primary" disabled={busy} onClick={()=>exit(()=>{onClose();onManage()})}><Icon name="settings-gear"/>{t('Group settings')}</button>:undefined
- return <MessageWorkspace className="group-hub" title={info?.name??group.name} label={t('Group info')} subtitle={t('{0} members',[info?.memberCount??group.members.length])+' · '+t('{0} messages',[info?.messageCount??0])} icon={<GroupAvatar group={{...group,details:{...groupDetails(group.details,group.id),color}}} store={store}/>} style={{'--group-accent':GROUP_COLORS[color]} as CSSProperties} closeLabel={t('Close group info')} onClose={()=>discard?setDiscard(false):close()} busy={busy} dirty={dirty.current||!!topicName.trim()} actions={!editing&&<button type="button" className="hub-flow-btn group-mission-pin-btn" data-done={missionPinned?'true':undefined} disabled={busy} aria-label={t('Pin to Records')} title={t('Pin to Records')} onClick={()=>void pinGroupToMission()}><Icon name={missionPinned?'check':'checklist'}/><span>{t(missionPinned?'Pinned':'Pin to Records')}</span></button>} navigation={<MessageWorkspaceNav className="group-hub-tabs" label={t('Group sections')} value={tab} disabled={editing||!!topicSettings||busy||discard} items={[{id:'overview',label:t('Overview'),icon:'organization'},{id:'members',label:t('Members'),icon:'person',count:group.members.length},{id:'topics',label:t('Topics'),icon:'comment-discussion',count:topics.length||undefined}]} onChange={id=>setTab(id as typeof tab)}/>} footer={footerNode}>
+ return <MessageWorkspace className="group-hub" title={info?.name??group.name} label={t('Group info')} subtitle={t('{0} members',[info?.memberCount??group.members.length])+' · '+t('{0} messages',[info?.messageCount??0])} icon={<GroupAvatar group={{...group,details:{...groupDetails(group.details,group.id),color}}} store={store}/>} style={{'--group-accent':GROUP_COLORS[color]} as CSSProperties} closeLabel={t('Close group info')} onClose={()=>discard?setDiscard(false):close()} busy={busy} dirty={dirty.current||!!topicName.trim()} navigation={<MessageWorkspaceNav className="group-hub-tabs" label={t('Group sections')} value={tab} disabled={editing||!!topicSettings||busy||discard} items={[{id:'overview',label:t('Overview'),icon:'organization'},{id:'members',label:t('Members'),icon:'person',count:group.members.length},{id:'topics',label:t('Topics'),icon:'comment-discussion',count:topics.length||undefined}]} onChange={id=>setTab(id as typeof tab)}/>} footer={footerNode}>
    {discard&&<div className="group-hub-discard" role="alert"><p>{t('Discard unsaved group changes?')}</p><button onClick={()=>setDiscard(false)}>{t('Keep editing')}</button><button onClick={()=>{dirty.current=false;topicDraft.current='';setTopicName('');setDiscard(false);const action=pendingExit.current;pendingExit.current=null;action?.()}}>{t('Discard changes')}</button></div>}
 
    {error&&<p className="group-hub-error" role="alert">{t(error)}<button disabled={busy} onClick={()=>void reload().catch(cause=>setError(cause.message))}>{t('Reload')}</button></p>}

@@ -251,7 +251,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       void openHubEntity(item.target, { mode: 'jump' });
       return;
     }
-    const targetView = item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'plan' : 'messages';
+    const targetView = item.domain === 'library' ? 'library' : item.domain === 'news' ? 'news' : 'messages';
     void act('view.select', { id: targetView });
   };
 
@@ -360,11 +360,11 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
                 onClick={() => jumpToHubActivity(item)}
               >
                 <span className="global-activity-row-avatar" aria-hidden="true">
-                  <Icon name={item.domain === 'library' ? 'library' : item.domain === 'mission' ? 'calendar' : 'comment-discussion'} />
+                  <Icon name={item.domain === 'library' ? 'library' : item.domain === 'news' ? 'radio-tower' : 'comment-discussion'} />
                 </span>
                 <span className="global-activity-row-copy">
                   <strong>{item.title}</strong>
-                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : uiText('Records'))}</small>
+                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : item.domain === 'news' ? 'News' : 'Bots')}</small>
                 </span>
                 <Icon name="chevron-right" />
               </button>

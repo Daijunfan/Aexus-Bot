@@ -34,17 +34,14 @@ type CommandSection =
   | 'recent'
   | 'people'
   | 'files'
-  | 'study'
   | 'messages'
   | 'hosts'
-  | 'tasks'
-  | 'mission'
   | 'channels'
   | 'navigation'
   | 'actions'
   | 'themes';
 
-type SearchScope = 'all' | 'files' | 'study' | 'messages' | 'hosts' | 'tasks' | 'mission' | 'commands';
+type SearchScope = 'all' | 'files' | 'messages' | 'channels' | 'hosts' | 'commands';
 
 type CommandItem = {
   id: string;
@@ -128,47 +125,12 @@ function extractHttpUrl(raw: string): { url: string; host: string; label: string
 
 function mapPaletteScopeToHubScope(scope: SearchScope): HubSearchScope {
   if (scope === 'messages') return 'messages';
-  if (scope === 'mission') return 'mission';
-  if (scope === 'files' || scope === 'study') return 'library';
+  if (scope === 'channels') return 'channels';
+  if (scope === 'files' || scope === 'hosts') return 'library';
   return 'all';
 }
 
 function mapFallbackLibraryItem(hit: LibrarySearchItem): HubSearchItem {
-  if (hit.domain === 'notebook' && hit.pageId) {
-    return {
-      id: `mission:${hit.pageId}`,
-      scope: 'mission',
-      title: hit.title || 'Untitled',
-      subtitle: hit.subtitle,
-      snippet: hit.snippet,
-      updatedAt: hit.modifiedAt,
-      score: hit.score,
-      entityRef: {
-        kind: 'mission',
-        pageId: hit.pageId,
-        title: hit.title,
-      },
-    };
-  }
-  if (hit.domain === 'reader') {
-    return {
-      id: hit.id,
-      scope: 'library',
-      title: hit.title,
-      subtitle: hit.subtitle,
-      snippet: hit.snippet,
-      updatedAt: hit.modifiedAt,
-      score: hit.score,
-      entityRef: {
-        kind: 'reader',
-        ...(hit.documentId ? { documentId: hit.documentId } : {}),
-        ...(hit.studySetId ? { studySetId: hit.studySetId } : {}),
-        ...(hit.cardId ? { cardId: hit.cardId } : {}),
-        ...(hit.assetPath ? { assetPath: hit.assetPath } : {}),
-        title: hit.title,
-      },
-    };
-  }
   if (hit.domain === 'hosts' && hit.hostId) {
     return {
       id: hit.id,
@@ -195,9 +157,13 @@ function mapFallbackLibraryItem(hit: LibrarySearchItem): HubSearchItem {
     snippet: hit.snippet,
     updatedAt: hit.modifiedAt,
     score: hit.score,
-    entityRef: hit.canOpenInReader && assetNodeId
-      ? { kind: 'reader', assetPath: assetNodeId, title: hit.title }
-      : { kind: 'library', section: 'files', ...(assetNodeId ? { folderId: assetNodeId } : {}), title: hit.title },
+    entityRef: {
+      kind: 'library',
+      section: 'files',
+      ...(assetNodeId ? { folderId: assetNodeId } : {}),
+      ...(hit.assetPath ? { filePath: hit.assetPath, assetPath: hit.assetPath } : {}),
+      title: hit.title,
+    },
   };
 }
 
@@ -245,7 +211,7 @@ async function queryHubSearchWithFallback(
   }
 
   // Graceful fallback until `hub.search` IPC command is wired in main process.
-  const wantLib = scope === 'all' || scope === 'library' || scope === 'mission';
+  const wantLib = scope === 'all' || scope === 'library';
   const wantMsg = scope === 'all' || scope === 'messages' || scope === 'channels';
   const [libRes, msgRes] = await Promise.allSettled([
     wantLib
@@ -355,17 +321,14 @@ function fuzzyScoreItem(
 }
 
 const SECTION_LABELS: Record<CommandSection, string> = {
-  clipper: 'URL Clipper',
+  clipper: 'URL',
   context: 'Current View',
   recent: 'Recent',
   people: 'People & Groups',
   files: 'Files & Content',
-  study: 'Aexus Study',
   messages: 'Chat History',
   hosts: 'Cloud Hosts',
-  tasks: 'Scheduled Tasks',
-  mission: 'Records Pages',
-  channels: 'Channels',
+  channels: 'News Channels',
   navigation: 'Navigation',
   actions: 'Quick Actions',
   themes: 'Appearance Themes',
@@ -384,11 +347,9 @@ const IDLE_SECTION_ORDER: Array<Exclude<CommandSection, 'recent'>> = [
 const SCOPE_OPTIONS: Array<{ id: SearchScope; label: string; zhLabel: string }> = [
   { id: 'all', label: 'All', zhLabel: '全部' },
   { id: 'files', label: 'Files', zhLabel: '文件' },
-  { id: 'study', label: 'Study', zhLabel: '精读' },
   { id: 'messages', label: 'Chats', zhLabel: '消息' },
+  { id: 'channels', label: 'News', zhLabel: '资讯' },
   { id: 'hosts', label: 'Hosts', zhLabel: '主机' },
-  { id: 'tasks', label: 'Tasks', zhLabel: '任务' },
-  { id: 'mission', label: 'Pages', zhLabel: '手记' },
   { id: 'commands', label: 'Commands', zhLabel: '命令' },
 ];
 
@@ -397,11 +358,9 @@ function sectionMatchesScope(section: Exclude<CommandSection, 'recent'>, scope: 
   if (scope === 'all') return true;
   if (section === 'context') return scope === 'commands';
   if (scope === 'files') return section === 'files';
-  if (scope === 'study') return section === 'study';
-  if (scope === 'messages') return section === 'messages' || section === 'people' || section === 'channels';
+  if (scope === 'messages') return section === 'messages' || section === 'people';
+  if (scope === 'channels') return section === 'channels';
   if (scope === 'hosts') return section === 'hosts';
-  if (scope === 'tasks') return section === 'tasks';
-  if (scope === 'mission') return section === 'mission';
   if (scope === 'commands') return section === 'navigation' || section === 'actions' || section === 'themes';
   return true;
 }
@@ -765,7 +724,7 @@ function GlobalCommandPaletteContent({
       rawTrimmed.startsWith('@')
         ? 'messages'
         : rawTrimmed.startsWith('#')
-          ? 'mission'
+          ? 'channels'
           : mapPaletteScopeToHubScope(scope);
 
     const fireSearch = () => {
@@ -800,71 +759,6 @@ function GlobalCommandPaletteContent({
 
   const clipperItems = useMemo<CommandItem[]>(() => {
     if (!detectedUrl) return [];
-    const clipAction: CommandItem = {
-      id: `clip:url:${detectedUrl.url}`,
-      section: 'clipper',
-      title: isZh
-        ? `剪藏链接到 Convergence Hub / Library`
-        : `Clip URL to Convergence Hub / Library`,
-      subtitle: `${detectedUrl.label} · ${detectedUrl.url}`,
-      keywords: `${detectedUrl.url} ${detectedUrl.host} ${detectedUrl.label} clip import url article web library`,
-      icon: 'cloud-download',
-      badge: detectedUrl.label,
-      badgeTone: 'accent',
-      backendScore: 1500,
-      ephemeral: true,
-      run: () => {
-        onClose();
-        emitAmbientFeedback({
-          icon: 'cloud-download',
-          tone: 'accent',
-          dedupeKey: 'hub-url-clip',
-          label: isZh ? `正在剪藏 ${detectedUrl.label}…` : `Clipping ${detectedUrl.label}…`,
-          durationMs: 2400,
-        });
-        void api
-          .call<{ title?: string; path?: string; documentId?: string }>('reader.call', {
-            method: 'web.import',
-            params: { url: detectedUrl.url, folder: '.' },
-          })
-          .then((imported) => {
-            emitAmbientFeedback({
-              icon: 'check',
-              tone: 'success',
-              dedupeKey: 'hub-url-clip',
-              label: imported?.title
-                ? isZh
-                  ? `已剪藏「${imported.title}」`
-                  : `Clipped "${imported.title}"`
-                : isZh
-                  ? '已剪藏至 Library 精读书库'
-                  : 'Clipped URL to Library',
-              durationMs: 4200,
-              action: {
-                label: isZh ? '打开精读' : 'Open in Library',
-                onClick: () =>
-                  void openHubEntity(
-                    imported?.documentId
-                      ? { kind: 'reader', documentId: imported.documentId, title: imported.title }
-                      : { kind: 'library', section: 'reader', title: imported?.title || detectedUrl.label },
-                    { mode: 'jump' },
-                  ),
-              },
-            });
-          })
-          .catch((err) => {
-            emitAmbientFeedback({
-              icon: 'warning',
-              tone: 'error',
-              dedupeKey: 'hub-url-clip',
-              label: isZh ? '剪藏失败' : 'Clip failed',
-              detail: err instanceof Error ? err.message : String(err),
-              durationMs: 4200,
-            });
-          });
-      },
-    };
-
     const openExternalAction: CommandItem = {
       id: `clip:open:${detectedUrl.url}`,
       section: 'clipper',
@@ -880,7 +774,7 @@ function GlobalCommandPaletteContent({
       },
     };
 
-    return [clipAction, openExternalAction].map(indexCommandItem);
+    return [openExternalAction].map(indexCommandItem);
   }, [detectedUrl, isZh, onClose]);
 
   const peopleAndChannelItems = useMemo<CommandItem[]>(() => {
@@ -1015,11 +909,7 @@ function GlobalCommandPaletteContent({
       let icon = 'file-text';
       let badge: string | undefined;
 
-      if (hit.scope === 'mission' || ref.kind === 'mission') {
-        section = 'mission';
-        icon = 'notebook';
-        badge = uiText('Records');
-      } else if (hit.scope === 'channels') {
+      if (hit.scope === 'channels' || (ref.kind === 'chat' && (ref.channelId || ref.conversation.startsWith('channel:')))) {
         section = 'channels';
         icon = 'broadcast';
         badge = uiText('Channel');
@@ -1030,10 +920,6 @@ function GlobalCommandPaletteContent({
           ref.kind === 'chat' && ref.conversation.startsWith('group:')
             ? uiText('Group')
             : uiText('Private');
-      } else if (ref.kind === 'reader') {
-        section = 'study';
-        icon = ref.cardId ? 'note' : ref.studySetId ? 'layers' : 'book';
-        badge = ref.cardId ? uiText('Study Card') : ref.studySetId ? uiText('Study Set') : uiText('Document');
       } else if (ref.kind === 'library' && ref.section === 'hosts') {
         section = 'hosts';
         icon = 'server-environment';
@@ -1114,8 +1000,8 @@ function GlobalCommandPaletteContent({
         id: 'nav:library',
         section: 'navigation',
         title: uiText('Library'),
-        subtitle: uiText('Files, Aexus Study & Cloud Hosts'),
-        keywords: 'library files reader study hosts workspaces',
+        subtitle: uiText('Files, Saved Clips & Cloud Hosts'),
+        keywords: 'library files saved clips hosts workspaces',
         icon: 'library',
         shortcut: `${modKey}1`,
         feedback: {
@@ -1151,8 +1037,8 @@ function GlobalCommandPaletteContent({
         id: 'nav:messages',
         section: 'navigation',
         title: uiText('Bots'),
-        subtitle: uiText('Employees, Groups & Channels'),
-        keywords: 'bots bot message chat inbox dm groups channels',
+        subtitle: uiText('Employees & Groups'),
+        keywords: 'bots bot message chat inbox dm groups',
         icon: 'comment-discussion',
         shortcut: `${modKey}2`,
         feedback: {
@@ -1167,22 +1053,22 @@ function GlobalCommandPaletteContent({
         },
       },
       {
-        id: 'nav:mission',
+        id: 'nav:news',
         section: 'navigation',
-        title: uiText('Records'),
-        subtitle: uiText('Notebook pages, databases & schedules'),
-        keywords: 'mission plan notebook docs tasks schedules',
-        icon: 'calendar',
+        title: 'News',
+        subtitle: isZh ? '汇合流与订阅频道' : 'All Feeds & Subscribed Channels',
+        keywords: 'news channels feeds rss telegram youtube x reddit zhihu 资讯 频道',
+        icon: 'radio-tower',
         shortcut: `${modKey}3`,
         feedback: {
-          icon: 'calendar',
+          icon: 'radio-tower',
           tone: 'info',
-          label: uiText('Switched to {0}', [uiText('Records')]),
+          label: uiText('Switched to {0}', ['News']),
           durationMs: 1500,
         },
         run: () => {
           onClose();
-          void act('view.select', { id: 'plan' });
+          void act('view.select', { id: 'news' });
         },
       },
     );
@@ -1365,16 +1251,14 @@ function GlobalCommandPaletteContent({
         : prefixChar === '@'
           ? 'messages'
           : prefixChar === '#'
-            ? 'mission'
+            ? 'channels'
             : scope;
     const counts: Record<SearchScope, number> = {
       all: 0,
       files: 0,
-      study: 0,
       messages: 0,
+      channels: 0,
       hosts: 0,
-      tasks: 0,
-      mission: 0,
       commands: 0,
     };
 
@@ -1482,7 +1366,7 @@ function GlobalCommandPaletteContent({
     const scopedMatched = allMatched
       .filter((entry) =>
         prefixChar === '#'
-          ? entry.item.section === 'channels' || entry.item.section === 'mission'
+          ? entry.item.section === 'channels'
           : sectionMatchesScope(entry.item.section, effectiveScope),
       )
       .sort((a, b) => b.score - a.score);
@@ -1653,13 +1537,13 @@ function GlobalCommandPaletteContent({
               aria-activedescendant={filtered[activeIndex] ? `${listId}-${activeIndex}` : undefined}
               aria-label={
                 isZh
-                  ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
-                  : 'Search files, Study, chats, Records, commands, or paste a URL to clip…'
+                  ? '搜索文件、消息、频道、主机或命令…'
+                  : 'Search files, chats, channels, hosts, or commands…'
               }
               placeholder={
                 isZh
-                  ? '搜索文件、精读、消息、手记、命令，或粘贴网页 URL 剪藏…'
-                  : 'Search files, Study, chats, Records, commands, or paste a URL to clip…'
+                  ? '搜索文件、消息、频道、主机或命令…'
+                  : 'Search files, chats, channels, hosts, or commands…'
               }
               value={query}
               onCompositionStart={() => {
@@ -1736,12 +1620,12 @@ function GlobalCommandPaletteContent({
                 <Icon name="search" />
                 <strong>
                   {remoteSearching
-                    ? uiText('Searching across Library, Study, Chats & Tasks…')
+                    ? uiText('Searching across Library, Chats & News…')
                     : uiText('No matching results')}
                 </strong>
                 {!remoteSearching && (
                   <small>
-                    {uiText('Try searching a filename, Study card, chat message, host, task, or command.')}
+                    {uiText('Try searching a filename, chat message, channel, host, or command.')}
                   </small>
                 )}
               </div>

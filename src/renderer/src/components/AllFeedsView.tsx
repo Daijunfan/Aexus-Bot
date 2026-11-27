@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link2, Paperclip, RefreshCw, Sparkles } from 'lucide-react'
+import { Paperclip, RefreshCw, Sparkles } from 'lucide-react'
 import {
   CHANNEL_PLATFORM_NAMES,
   CHANNEL_PLUGINS,
@@ -17,8 +17,6 @@ import type { Store } from '../../../shared/types'
 import { api } from '../api'
 import { interfaceLanguage, useI18n } from '../i18n'
 import { recordHubHistoryLocation } from '../navigation/hubActivityStore'
-import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { saveChatSnippetToMission } from '../chat/saveToMission'
 import { useChannelKeyboardTriage } from '../chat/useChannelKeyboardTriage'
 import { useMessengerActions } from './useMessenger'
 import { ChannelNewsCard } from './ChannelNewsCard'
@@ -102,8 +100,6 @@ export const AllFeedsView = memo(function AllFeedsView({
   const [selectedPlugins, setSelectedPlugins] = useState<ChannelSocialPlugin[]>([])
   const [hasAttachments, setHasAttachments] = useState(false)
   const [topicFilter, setTopicFilter] = useState<string | null>(null)
-  const [clipUrl, setClipUrl] = useState('')
-  const [clipping, setClipping] = useState(false)
 
   const [entries, setEntries] = useState<ChannelConvergedTimelineEntry[]>([])
   const [pulse, setPulse] = useState<ChannelPulseSummary>({
@@ -228,51 +224,6 @@ export const AllFeedsView = memo(function AllFeedsView({
     )
   }, [])
 
-  const handleClipUrl = useCallback(async () => {
-    const trimmed = clipUrl.trim()
-    if (!trimmed || clipping) return
-    const normalizedUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
-    setClipping(true)
-    try {
-      let clipped = false
-      try {
-        await api.call('reader.call', {
-          method: 'web.import',
-          params: { url: normalizedUrl, folder: '.' },
-        })
-        clipped = true
-      } catch {
-        // Fallback if reader web.import is unavailable: save directly to Mission Today
-        await saveChatSnippetToMission({
-          sourceTitle: isZh ? 'URL 网页剪藏' : 'Clipped URL',
-          authorName: 'URL Clipper',
-          text: normalizedUrl,
-          url: normalizedUrl,
-        })
-        clipped = true
-      }
-      if (clipped) {
-        setClipUrl('')
-        emitAmbientFeedback({
-          icon: 'link-external',
-          tone: 'success',
-          label: isZh ? '已剪藏 URL 至汇合站' : 'Clipped URL into Hub',
-          detail: normalizedUrl,
-        })
-        void loadTimeline()
-      }
-    } catch (err) {
-      emitAmbientFeedback({
-        source: 'error',
-        tone: 'error',
-        icon: 'warning',
-        label: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setClipping(false)
-    }
-  }, [clipUrl, clipping, isZh, loadTimeline])
-
   return (
     <section
       ref={sectionRef}
@@ -312,63 +263,10 @@ export const AllFeedsView = memo(function AllFeedsView({
                 <b>·</b>
                 <span>{isZh ? `${displayedEntries.length} 条动态` : `${displayedEntries.length} items`}</span>
                 <b>·</b>
-                <span>{isZh ? 'J/K 浏览 · B 问 Bot · L 入精读 · M 入议题' : 'J/K Nav · B Bot · L Study · M Records'}</span>
+                <span>{isZh ? 'J/K 浏览 · B 问 Bot · S 收藏' : 'J/K Nav · B Bot · S Save'}</span>
               </small>
             </span>
           </div>
-
-          {/* URL Clipper input in Feeds Header */}
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              void handleClipUrl()
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              marginLeft: 'auto',
-              background: 'color-mix(in srgb, var(--surface-subtle, rgba(148,163,184,0.12)) 100%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.24)) 100%, transparent)',
-              borderRadius: 999,
-              padding: '3px 4px 3px 10px',
-            }}
-          >
-            <Link2 size={13} style={{ opacity: 0.65, flex: 'none' }} />
-            <input
-              type="url"
-              value={clipUrl}
-              onChange={(event) => setClipUrl(event.target.value)}
-              placeholder={isZh ? '粘贴 URL 剪藏入库…' : 'Clip URL to hub…'}
-              aria-label={isZh ? '剪藏网址' : 'Clip URL'}
-              style={{
-                width: 170,
-                border: 'none',
-                background: 'transparent',
-                color: 'inherit',
-                fontSize: 12,
-                outline: 'none',
-              }}
-            />
-            <button
-              type="submit"
-              disabled={clipping || !clipUrl.trim()}
-              data-all-feeds-clip-btn="true"
-              style={{
-                border: 'none',
-                borderRadius: 999,
-                padding: '3px 10px',
-                fontSize: 11.5,
-                fontWeight: 600,
-                background: 'var(--accent, #3b82f6)',
-                color: '#fff',
-                cursor: clipping ? 'wait' : 'pointer',
-                opacity: !clipUrl.trim() ? 0.5 : 1,
-              }}
-            >
-              {isZh ? (clipping ? '剪藏中…' : '剪藏') : clipping ? 'Clipping…' : 'Clip'}
-            </button>
-          </form>
 
           <button
             type="button"
@@ -377,6 +275,7 @@ export const AllFeedsView = memo(function AllFeedsView({
             disabled={loading}
             onClick={() => void loadTimeline()}
             style={{
+              marginLeft: 'auto',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',

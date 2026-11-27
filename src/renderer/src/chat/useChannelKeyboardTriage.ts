@@ -8,8 +8,6 @@ import { activeDialog } from '../office/useDialogFocus'
 import { isImeComposing } from '../utils/clientPlatform'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { askBotWithContext, type AskBotWithContextInput } from './askBotWithContext'
-import { saveChatSnippetToMission } from './saveToMission'
-import { saveSnippetToStudyMindMap } from './saveToStudyMindMap'
 import { hasVisibleFloatingMenu, isSurfaceNodeActive } from './useMessageSurfaceVisible'
 
 const CARD_SELECTOR = '.channel-news-card[data-news-id], .channel-post-card[data-news-id]'
@@ -269,7 +267,7 @@ function clickEnabledCardControl(card: HTMLElement, selector: string): boolean {
 }
 
 async function runCardAction(
-  action: 'open' | 'peek' | 'save' | 'library' | 'mission' | 'bot',
+  action: 'open' | 'peek' | 'save' | 'bot',
   card: HTMLElement,
   ctx: ChannelTriageRuntimeContext,
 ): Promise<void> {
@@ -339,67 +337,6 @@ async function runCardAction(
       icon: 'bookmark',
       tone: nextSaved ? 'success' : 'info',
       label: uiText(nextSaved ? 'Saved article' : 'Remove from saved'),
-    })
-    return
-  }
-
-  if (action === 'library') {
-    if (
-      clickEnabledCardControl(
-        card,
-        '[data-channel-action="pin-to-mindmap"], [data-channel-action="save-to-library"], [data-hub-action="library"], [data-triage-action="to-study"]',
-      )
-    ) {
-      return
-    }
-    const post = await resolveFullChannelPost(postId, ctx, card)
-    if (!post) return
-    if (ctx.onSaveToLibrary) {
-      await ctx.onSaveToLibrary(post)
-      return
-    }
-    const snippet = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-    if (!snippet) return
-    const author = post.authorName || post.sourceName || ctx.channelName || 'Channel'
-    await saveSnippetToStudyMindMap({
-      text: snippet,
-      title: post.title?.trim() || undefined,
-      sourceTitle: post.sourceName || ctx.channelName || author,
-      authorName: author,
-      conversation: post.channelId ? `channel:${post.channelId}` : undefined,
-      messageId: post.id,
-      channelId: post.channelId || undefined,
-      channelPostId: post.id,
-      url: post.url || undefined,
-    })
-    return
-  }
-
-  if (action === 'mission') {
-    if (
-      clickEnabledCardControl(
-        card,
-        '[data-channel-action="save-to-mission"], [data-hub-action="mission"], [data-triage-action="to-mission"]',
-      )
-    ) {
-      return
-    }
-    const post = await resolveFullChannelPost(postId, ctx, card)
-    if (!post) return
-    if (ctx.onSaveToMission) {
-      await ctx.onSaveToMission(post)
-      return
-    }
-    const snippet = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-    if (!snippet) return
-    const author = post.authorName || post.sourceName || ctx.channelName || 'Channel'
-    await saveChatSnippetToMission({
-      sourceTitle: post.sourceName || ctx.channelName || author,
-      authorName: author,
-      text: snippet,
-      conversation: post.channelId ? `channel:${post.channelId}` : undefined,
-      messageId: post.id,
-      url: post.url || undefined,
     })
     return
   }
@@ -497,12 +434,10 @@ export function triageChannelKeydown(event: KeyboardEvent, ctx: ChannelTriageRun
     return true
   }
 
-  const actionMap: Record<string, 'open' | 'save' | 'library' | 'mission' | 'bot'> = {
+  const actionMap: Record<string, 'open' | 'save' | 'bot'> = {
     Enter: 'open',
     o: 'open',
     s: 'save',
-    l: 'library',
-    m: 'mission',
     b: 'bot',
   }
   const mapped = actionMap[event.key === 'Enter' ? 'Enter' : lower]

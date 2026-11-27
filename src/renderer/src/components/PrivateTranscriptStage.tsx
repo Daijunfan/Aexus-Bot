@@ -42,9 +42,6 @@ export type PrivateTranscriptProps = {
   hiddenMessages: Record<string, { hidden?: boolean } | undefined>
   bubbleGroups: Map<string, any>
   chooseReply: (item: Item, quote?: MessageQuote) => void
-  onSaveToMindMap?: (text: string, authorName: string, messageId: string) => void
-  onSaveToMission?: (text: string, authorName: string, messageId?: string) => void
-  onTrackMission?: (item: Extract<Item, { role: 'user' }>) => void
   authorNames: Record<string, string>
   privateIncoming?: { messageId: string; sequence: number }
 }
@@ -76,9 +73,6 @@ export const PrivateTranscript = memo(function PrivateTranscript({
   hiddenMessages,
   bubbleGroups,
   chooseReply,
-  onSaveToMindMap,
-  onSaveToMission,
-  onTrackMission,
   authorNames,
   privateIncoming,
 }: PrivateTranscriptProps) {
@@ -187,9 +181,6 @@ export const PrivateTranscript = memo(function PrivateTranscript({
                 streaming={active.busy && item.role === 'assistant' && index === displayItems.length - 1}
                 bubbleGroup={messageMode ? bubbleGroups.get(item.id) : undefined}
                 onReply={messageMode ? chooseReply : undefined}
-                onSaveToMindMap={messageMode ? onSaveToMindMap : undefined}
-                onSaveToMission={messageMode ? onSaveToMission : undefined}
-                onTrackMission={messageMode ? onTrackMission : undefined}
                 conversationEmployee={employee.id}
                 requestAuthor={
                   item.role === 'user' && item.author?.kind === 'agent'

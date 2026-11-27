@@ -64,12 +64,6 @@ function resolveActiveStage(): HTMLElement | null {
       layout.querySelector<HTMLElement>('.library-view:not([hidden])')
     );
   }
-  if (view === 'plan') {
-    return (
-      layout.querySelector<HTMLElement>('.mission-workspace:not([hidden]) .main-pane') ??
-      layout.querySelector<HTMLElement>('.mission-workspace:not([hidden])')
-    );
-  }
   const msgStage = layout.querySelector<HTMLElement>('.message-view:not([hidden]) > .message-stage');
   if (msgStage && msgStage.getBoundingClientRect().width > 0) return msgStage;
   return layout.querySelector<HTMLElement>('.message-view:not([hidden])');

@@ -17,10 +17,7 @@ import {MessageListAvatar} from './MessageListAvatar'
 import {GroupLiveSituationBar,LivePresenceBar,botPresenceEntry,resolveSessionPresence} from '../chat/LivePresenceBar'
 import {AgentLivePeekDrawer} from '../chat/AgentLivePeekDrawer'
 import {emitAmbientFeedback} from '../chat/ambientFeedback'
-import {saveChatSnippetToMission} from '../chat/saveToMission'
 import {openHubQuickPeek} from '../navigation/hubActivityStore'
-import {interfaceLanguage} from '../i18n'
-import {consumePendingTraceFlash,saveSnippetToStudyMindMap,triggerTraceFlashOnElement} from '../chat/saveToStudyMindMap'
 import {employeeReady} from '../../../shared/types'
 import '../styles/group-message-layout.css'
 import '../styles/group-chat.css'
@@ -50,7 +47,7 @@ import {useMessageChrome} from '../chat/useMessageChrome'
 import {MotionStrip} from '../chat/MotionStrip'
 import {messageGroups,messageLayout,useMessageMotion} from '../chat/messagePresentation'
 import {ConversationNoticeBadge} from './ConversationNotice'
-import {translate as uiText,useI18n} from '../i18n'
+import {interfaceLanguage,translate as uiText,useI18n} from '../i18n'
 import type {ChatGroupView,ChatHistory,ChatMessage} from '../../../shared/chat-groups'
 import type {Store,Session} from '../../../shared/types'
 import {api} from '../api'
@@ -198,13 +195,11 @@ type GroupMessageRowProps={
  memberName:(id:string)=>string
  onRetryDeliveries:(messageId:string,employeeIds:string[])=>Promise<void>
  onReassignDelivery:(messageId:string,fromEmployeeId:string,toEmployeeId:string)=>Promise<void>
- onSaveToMindMap?:(message:ChatMessage,overrideText?:string)=>void
- onSaveToMission?:(message:ChatMessage,overrideText?:string)=>void
  onHandoff?:(message:ChatMessage)=>void
 }
 
 const GroupMessageRow=memo(function GroupMessageRow({
- message,group,store,conversation,botMode,bot,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onSaveToMindMap,onSaveToMission,onHandoff,
+ message,group,store,conversation,botMode,bot,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onHandoff,
 }:GroupMessageRowProps){
  const imagePaths=useMemo(()=>{
   const cardImages=new Set((message.visualCards??[]).flatMap(c=>(c.images??[]).map(img=>img.path).filter(Boolean)))
@@ -230,7 +225,7 @@ const GroupMessageRow=memo(function GroupMessageRow({
     {botMode&&message.bot?.failure&&<BotIssueNotice issue={message.bot.failure} inline/>}
     <div className="message-time message-time-with-receipt">{message.editedAt&&<time className="message-edited" dateTime={new Date(message.editedAt).toISOString()} title={formatMessageDateTime(message.editedAt,true)}>{uiText('Edited')}</time>}<time dateTime={new Date(message.createdAt).toISOString()} title={formatMessageDateTime(message.createdAt,true)}>{formatMessageClock(message.createdAt)}</time><MessageReceipt deliveries={message.deliveries} members={deliveryMembers} onRetry={employeeIds=>onRetryDeliveries(message.id,employeeIds)} onReassign={!botMode?(fromId,toId)=>onReassignDelivery(message.id,fromId,toId):undefined} onPeekRecipient={!botMode?onPeekEmployee:undefined} memberName={memberName} onOpenRecipient={onPrivate} canOpenRecipient={id=>store.sessions.some(card=>card.id===id&&!card.deleting)}/></div>
     {!botMode&&!message.deletedAt&&!!message.replyCount&&<button className="group-thread-link" aria-label={uiText('Open thread')} onClick={()=>onOpenThread(message.id)}><Icon name="comment-discussion"/>{uiText((message.replyCount??0)===1?'{0} reply':'{0} replies',[message.replyCount??0])}<Icon name="chevron-right"/></button>}
-    {!message.deletedAt&&<MessageActions sharedGroup={!botMode?group.id:undefined} reactions={message.reactions} sharedPinned={!!message.pinnedAt} protectedContent={group.details?.protectedContent} onThread={!botMode?()=>onOpenThread(message.id):undefined} onRemove={!botMode?()=>onWithdraw(message):undefined} onSaveToMindMap={onSaveToMindMap?excerpt=>onSaveToMindMap(message,excerpt):undefined} onSaveToMission={onSaveToMission?excerpt=>onSaveToMission(message,excerpt):undefined} onHandoff={!botMode&&onHandoff?()=>onHandoff(message):undefined} conversation={conversation} id={message.id} images={message.attachments?.length??0} text={message.text} onReply={canReply?()=>onChooseReply(message):undefined} onEdit={canEdit&&!botMode&&!message.pollId&&!message.checklistId&&!message.questionId&&message.author.kind==='operator'?()=>onStartEdit(message):undefined} onPrivate={canOpenAgent?()=>onPrivate((message.author as {employeeId:string}).employeeId):undefined}/>}
+    {!message.deletedAt&&<MessageActions sharedGroup={!botMode?group.id:undefined} reactions={message.reactions} sharedPinned={!!message.pinnedAt} protectedContent={group.details?.protectedContent} onThread={!botMode?()=>onOpenThread(message.id):undefined} onRemove={!botMode?()=>onWithdraw(message):undefined} onHandoff={!botMode&&onHandoff?()=>onHandoff(message):undefined} conversation={conversation} id={message.id} images={message.attachments?.length??0} text={message.text} onReply={canReply?()=>onChooseReply(message):undefined} onEdit={canEdit&&!botMode&&!message.pollId&&!message.checklistId&&!message.questionId&&message.author.kind==='operator'?()=>onStartEdit(message):undefined} onPrivate={canOpenAgent?()=>onPrivate((message.author as {employeeId:string}).employeeId):undefined}/>}
     {isNewest&&<span className="reply-seen-marker" data-group-read={message.id}/>}
    </article></div>}
  </Fragment>
@@ -670,7 +665,6 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   if(!jumpInHistory){
    if(loading)return
    if(!before){
-    consumePendingTraceFlash(conversation,target.id)
     setJump(current=>current===target?null:current)
     return
    }
@@ -685,7 +679,6 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
     beforeRef.current=page.nextBefore
     setBefore(page.nextBefore)
     if(!page.nextBefore&&!page.messages.some(message=>message.id===target.id)){
-     consumePendingTraceFlash(conversation,target.id)
      setJump(current=>current===target?null:current)
     }
     return
@@ -694,15 +687,13 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    const el=await viewport.current?.scrollToMessage(target.id,{block:'center',signal:controller.signal})
    if(controller.signal.aborted)return
    if(!el){
-    consumePendingTraceFlash(conversation,target.id)
     setJump(current=>current===target?null:current)
     return
    }
    setReturnToMessage(target.returnTo);el.dataset.messageJump='true';el.dataset.replyHighlight='true'
-   const clearTrace=consumePendingTraceFlash(conversation,target.id)?triggerTraceFlashOnElement(el):()=>{}
    const source=loadedHistory.current.find(message=>message.id===target.id);const clearQuote=target.quote&&source?highlightQuote(el,source.text,target.quote):()=>{}
    scrollTarget.current=transcript.current?.scrollTop??null
-   const cleanupDom=()=>{clearQuote();clearTrace();delete el.dataset.messageJump;delete el.dataset.replyHighlight}
+   const cleanupDom=()=>{clearQuote();delete el.dataset.messageJump;delete el.dataset.replyHighlight}
    const timer=setTimeout(()=>{
     cleanupDom()
     if(activeJumpHighlightRef.current?.target===target)activeJumpHighlightRef.current=null
@@ -712,7 +703,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
     target,
     cancel:()=>{clearTimeout(timer);cleanupDom()},
    }
-  })().catch(cause=>{if(!controller.signal.aborted){setLoadError((cause as Error).message);consumePendingTraceFlash(conversation,target.id);setJump(current=>current===target?null:current)}})
+  })().catch(cause=>{if(!controller.signal.aborted){setLoadError((cause as Error).message);setJump(current=>current===target?null:current)}})
   return()=>{controller.abort()}
  },[conversationJump,jumpInHistory,jumpLoaded,loading,messageFilter,memberFilter,group.id,topicId,before,conversation,surfaceVisible,surfaceActivationEpoch,jumpRetryTick,setJump])
  const memberName=useCallback((id:string)=>group.members.find(member=>member.id===id)?.title??store.sessions.find(card=>card.id===id)?.title??uiText('Former member'),[group.members,store.sessions])
@@ -853,22 +844,6 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const handleInterruptAll=useCallback(async()=>{const targets=thinkingMembers.map(entry=>entry.session);if(!targets.length)return;await Promise.allSettled(targets.map(session=>api.call('session.interrupt',{id:session.id,expectedMessageId:session.currentTask?.messageId})));emitAmbientFeedback({icon:'primitive-square',tone:'info',label:uiText('Interrupted {0} active turn(s)',[targets.length])})},[thinkingMembers])
  const resolveGroupMessageAuthor=useCallback((message:ChatMessage)=>message.author.kind==='operator'?uiText('You'):botMode?(bot!.kind==='group'?message.authorName:botProviderLabel(bot!.provider)):memberName(message.author.employeeId),[botMode,bot,memberName])
  const quoteMessages=useMemo(()=>history.map(message=>({id:message.id,source:message.text,authorName:resolveGroupMessageAuthor(message)})),[history,resolveGroupMessageAuthor])
- const handleSaveToMindMap=useCallback((message:ChatMessage,overrideText?:string)=>{const authorName=resolveGroupMessageAuthor(message);const snippet=overrideText?.trim()||message.text?.trim()||plainMessagePreview(message.text)||group.name;void saveSnippetToStudyMindMap({text:snippet,sourceTitle:group.name,authorName,conversation,messageId:message.id}).catch(cause=>{emitAmbientFeedback({source:'error',dedupeKey:'mindmap-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})})},[group.name,resolveGroupMessageAuthor,conversation])
- const handleSaveToMission=useCallback((message:ChatMessage,overrideText?:string)=>{const authorName=resolveGroupMessageAuthor(message);const snippet=overrideText?.trim()||message.text?.trim()||plainMessagePreview(message.text)||group.name;void saveChatSnippetToMission({sourceTitle:group.name,authorName,text:snippet,conversation,messageId:message.id}).catch(cause=>{emitAmbientFeedback({source:'error',dedupeKey:'mission-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})})},[group.name,resolveGroupMessageAuthor,conversation])
- const handlePushRoundtableToMission=useCallback(()=>{
-  const recent=historyRef.current.filter(m=>!m.deletedAt&&m.text.trim()).slice(-8)
-  if(!recent.length)return
-  const summary=recent.map(m=>`**${resolveGroupMessageAuthor(m)}**: ${m.text.trim()}`).join('\n\n')
-  void saveChatSnippetToMission({
-   sourceTitle:`${group.name} · ${interfaceLanguage()==='zh-CN'?'圆桌结论':'Roundtable'}`,
-   authorName:group.name,
-   text:summary,
-   conversation,
-   messageId:recent.at(-1)?.id,
-  }).catch(cause=>{
-   emitAmbientFeedback({source:'error',dedupeKey:'mission-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})
-  })
- },[group.name,resolveGroupMessageAuthor,conversation])
  const handleHandoff=useCallback((message:ChatMessage)=>{composerHandle.current?.handoff(message)},[])
  const deliveryMembersRef=useRef<DeliveryMemberInfo[]>([])
  const deliveryMembers=useMemo<DeliveryMemberInfo[]>(()=>{const next=group.members.map(member=>{const card=store.sessions.find(item=>item.id===member.id&&!item.deleting);const live=sessions.find(item=>(item.cardId??item.id)===member.id);return {id:member.id,title:card?.title??member.title,color:card?.color,ready:card?employeeReady(card):false,busy:!!(live?.busy||live?.acknowledging)}});const retained=retainEqual(deliveryMembersRef.current,next);deliveryMembersRef.current=retained;return retained},[group.members,store.sessions,sessions])
@@ -907,7 +882,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  return <div className="group-conversation" data-group-id={group.id} data-dragging={groupDrop.dragging?'true':undefined} style={!botMode?{'--group-accent':GROUP_COLORS[groupDetails(group.details,group.id).color]} as CSSProperties:undefined} {...groupDrop.dropProps}>
   <ChatDropOverlay active={groupDrop.dragging} targetName={group.name}/>
   <FloatingScrollDate scrollRef={transcript} active={!loading&&history.length>0}/>
-  <header className="message-thread-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-thread-actions > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-thread-actions > button')}><button className="message-back" aria-label={uiText("Back to conversations")} onClick={onBack}><Icon name="arrow-left"/></button>{botMode?(bot!.provider==='dots'?<button type="button" className="message-header-avatar bot-header-avatar" aria-label={uiText("Dot native appearance")} onClick={()=>setAppearanceOpen(true)}><BotAvatar provider={bot!.provider} bot={bot} state={botWaiting?"working":"idle"}/></button>:<span className="message-header-avatar bot-header-avatar">{bot!.kind==='group'?<GroupAvatar group={group} store={store}/>:<BotAvatar provider={bot!.provider} bot={bot} state={botWaiting?"working":"idle"}/>}</span>):<button className="group-header-profile" aria-label={uiText('Group info')} title={uiText('Group info')} onClick={()=>setGroupInfoOpen(true)}><GroupAvatar group={group} store={store}/></button>}<button className="group-title" title={botMode?undefined:uiText("Everyone receives every message. Replies and mentions identify the main participants; public replies are optional.")} onClick={()=>{if(botMode){if(bot!.kind==='group'&&manageNative)manageNative(nativeTarget);else setAccessOpen(true)}else setGroupInfoOpen(true)}}><strong>{group.name}</strong><small>{botMode?<>{botProviderLabel(bot!.provider)} <b>·</b> {uiText('Worker')}{bot!.kind==='group'&&<> <b>·</b> {uiText('Group')} <b>·</b> {uiText(bot!.participantIds?.length===1?'{0} native bot member':'{0} native bot members',[bot!.participantIds?.length??0])}</>}</>:<><span className="group-header-meta">{uiText("{0} members",[group.members.length])}{group.ownerId&&<> · {uiText("Group owner")}: {store.sessions.find(card=>card.id===group.ownerId)?.title??"—"}</>}</span>{thinkingMembers.length>0&&<span className="group-header-live"><i aria-hidden="true"/>{thinkingMembers.length===1?uiText('{0} is thinking',[thinkingMembers[0].employee.title]):uiText('{0} thinking',[thinkingMembers.length])}</span>}</>}</small></button><div className="message-thread-actions">{botMode&&manageNative&&<button aria-label={uiText('Native bot settings')} title={uiText('Native bot settings')} onClick={()=>manageNative(nativeTarget)}><Icon name="settings-gear"/></button>}{!botMode&&!group.details?.protectedContent&&history.length>0&&<button type="button" data-group-push-mission="true" aria-label={interfaceLanguage()==='zh-CN'?'一键推入今日 Records':'Push roundtable to Records'} title={interfaceLanguage()==='zh-CN'?'将最近圆桌讨论一键推入今日 Records':'Push recent roundtable to Records'} onClick={handlePushRoundtableToMission}><Icon name="notebook"/></button>}{!botMode&&<button type="button" data-group-filter-toggle="true" aria-pressed={filterOpen||filterActive} aria-label={uiText('Filter messages')} title={uiText('Filter messages')} onClick={()=>setFilterOpen(v=>!v)}><Icon name="filter"/></button>}<button data-message-search-trigger aria-label={uiText("Search conversation")} title={uiText("Search conversation · {0} F",[api.platform==='macos'?'⌘':uiText("Ctrl")])} aria-expanded={search} onClick={()=>setSearch(!search)}><Icon name="search"/></button><button aria-label={uiText("Group shared content")} title={uiText("Shared media, files and links")} onClick={()=>openHubQuickPeek({ref:{kind:'library',section:'files',title:group.name}})}><Icon name="file-text"/></button>{botMode?<button aria-label={uiText('Authorized people')} title={uiText('Employee access permissions')} aria-expanded={accessOpen} aria-haspopup="dialog" onClick={()=>setAccessOpen(true)}><Icon name="organization"/></button>:<button type="button" className="group-manage" aria-label={uiText("Manage group")} title={uiText("Group settings")} aria-expanded={editing} aria-haspopup="dialog" onClick={()=>setEditing(true)}><Icon name="settings-gear"/></button>}</div></header>
+  <header className="message-thread-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-thread-actions > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-thread-actions > button')}><button className="message-back" aria-label={uiText("Back to conversations")} onClick={onBack}><Icon name="arrow-left"/></button>{botMode?(bot!.provider==='dots'?<button type="button" className="message-header-avatar bot-header-avatar" aria-label={uiText("Dot native appearance")} onClick={()=>setAppearanceOpen(true)}><BotAvatar provider={bot!.provider} bot={bot} state={botWaiting?"working":"idle"}/></button>:<span className="message-header-avatar bot-header-avatar">{bot!.kind==='group'?<GroupAvatar group={group} store={store}/>:<BotAvatar provider={bot!.provider} bot={bot} state={botWaiting?"working":"idle"}/>}</span>):<button className="group-header-profile" aria-label={uiText('Group info')} title={uiText('Group info')} onClick={()=>setGroupInfoOpen(true)}><GroupAvatar group={group} store={store}/></button>}<button className="group-title" title={botMode?undefined:uiText("Everyone receives every message. Replies and mentions identify the main participants; public replies are optional.")} onClick={()=>{if(botMode){if(bot!.kind==='group'&&manageNative)manageNative(nativeTarget);else setAccessOpen(true)}else setGroupInfoOpen(true)}}><strong>{group.name}</strong><small>{botMode?<>{botProviderLabel(bot!.provider)} <b>·</b> {uiText('Worker')}{bot!.kind==='group'&&<> <b>·</b> {uiText('Group')} <b>·</b> {uiText(bot!.participantIds?.length===1?'{0} native bot member':'{0} native bot members',[bot!.participantIds?.length??0])}</>}</>:<><span className="group-header-meta">{uiText("{0} members",[group.members.length])}{group.ownerId&&<> · {uiText("Group owner")}: {store.sessions.find(card=>card.id===group.ownerId)?.title??"—"}</>}</span>{thinkingMembers.length>0&&<span className="group-header-live"><i aria-hidden="true"/>{thinkingMembers.length===1?uiText('{0} is thinking',[thinkingMembers[0].employee.title]):uiText('{0} thinking',[thinkingMembers.length])}</span>}</>}</small></button><div className="message-thread-actions">{botMode&&manageNative&&<button aria-label={uiText('Native bot settings')} title={uiText('Native bot settings')} onClick={()=>manageNative(nativeTarget)}><Icon name="settings-gear"/></button>}{!botMode&&<button type="button" data-group-filter-toggle="true" aria-pressed={filterOpen||filterActive} aria-label={uiText('Filter messages')} title={uiText('Filter messages')} onClick={()=>setFilterOpen(v=>!v)}><Icon name="filter"/></button>}<button data-message-search-trigger aria-label={uiText("Search conversation")} title={uiText("Search conversation · {0} F",[api.platform==='macos'?'⌘':uiText("Ctrl")])} aria-expanded={search} onClick={()=>setSearch(!search)}><Icon name="search"/></button><button aria-label={uiText("Group shared content")} title={uiText("Shared media, files and links")} onClick={()=>openHubQuickPeek({ref:{kind:'library',section:'files',title:group.name}})}><Icon name="file-text"/></button>{botMode?<button aria-label={uiText('Authorized people')} title={uiText('Employee access permissions')} aria-expanded={accessOpen} aria-haspopup="dialog" onClick={()=>setAccessOpen(true)}><Icon name="organization"/></button>:<button type="button" className="group-manage" aria-label={uiText("Manage group")} title={uiText("Group settings")} aria-expanded={editing} aria-haspopup="dialog" onClick={()=>setEditing(true)}><Icon name="settings-gear"/></button>}</div></header>
   {!botMode&&presenceEntries.length>0&&<GroupLiveSituationBar entries={presenceEntries} peekEmployeeId={peekEmployeeId} onPeekEmployee={id=>setPeekEmployeeId(current=>current===id?null:id)} onInterruptAll={handleInterruptAll}/>}
   {!botMode&&(filterOpen||filterActive)&&<div className="group-filter-bar" data-group-filter-bar="true" role="toolbar" aria-label={uiText('Filter messages')}>
    {([['all','All'],['decisions','Decisions & results'],['blockers','Blockers & questions'],['media','Cards & files']] as const).map(([key,label])=><button key={key} type="button" className={`group-filter-chip${messageFilter===key?' is-active':''}`} data-group-filter-chip={key} onClick={()=>setMessageFilter(key)}>{uiText(label)}</button>)}
@@ -970,8 +945,6 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      memberName={memberName}
      onRetryDeliveries={handleRetryDeliveries}
      onReassignDelivery={handleReassignDelivery}
-     onSaveToMindMap={group.details?.protectedContent?undefined:handleSaveToMindMap}
-     onSaveToMission={botMode||group.details?.protectedContent?undefined:handleSaveToMission}
      onHandoff={botMode?undefined:handleHandoff}
     />
    }}/>

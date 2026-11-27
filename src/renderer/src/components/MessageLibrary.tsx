@@ -14,9 +14,6 @@ import {ChannelNewsCard} from './ChannelNewsCard'
 import {ChannelSourcesDialog} from './ChannelSourcesDialog'
 import {MessageFile} from '../chat/MessageAttachments'
 import {askBotWithContext} from '../chat/askBotWithContext'
-import {saveChatSnippetToMission} from '../chat/saveToMission'
-import {saveSnippetToStudyMindMap} from '../chat/saveToStudyMindMap'
-import {emitAmbientFeedback} from '../chat/ambientFeedback'
 import {openHubEntity} from '../navigation/hubRouter'
 import {translate as uiText,useI18n,interfaceLocale,interfaceLanguage} from '../i18n'
 import {useEffect,useRef,useState,useMemo} from 'react'
@@ -98,45 +95,9 @@ export function MessageLibrary({store}:{store:Store}){
  useEffect(()=>{let alive=true;if(config.conversation?.startsWith('group:')&&groupInfo&&!groupInfo.bot)void api.call<{id:string;name:string}[]>('chat.topic-list',{id:config.conversation.slice(6)}).then(value=>{if(alive)setTopics(value)}).catch(()=>{});return()=>{alive=false}},[config.conversation,!!groupInfo,groupInfo?.bot])
  const shareFiles=async(files:File[])=>{if(uploading||!files.length||!config.conversation?.startsWith('group:')||groupInfo?.bot)return;setUploading(true);setError('');try{for(const file of files)await uploadBrowserFile(api,file,{conversation:config.conversation,path:'.'});setRetry(value=>value+1)}catch(cause){setError((cause as Error).message)}finally{setUploading(false)}}
 
- const reveal=async(conversation:string,id:string)=>{const [kind,target]=conversation.split(':');await api.call('view.open',{kind:'messages',...(kind==='group'?{chatId:target}:kind==='channel'?{channelId:target}:{employee:target})});messenger.setJump({conversation,id});messenger.setLibrary(null)}
+ const reveal=async(conversation:string,id:string)=>{const [kind,target]=conversation.split(':');await api.call('view.open',kind==='channel'?{kind:'news',channelId:target}:{kind:'messages',...(kind==='group'?{chatId:target}:{employee:target})});messenger.setJump({conversation,id});messenger.setLibrary(null)}
  const open=async(message:MessengerMessage)=>{try{await reveal(message.news?'channel:'+message.news.channelId:message.conversation,message.id)}catch(cause){setError((cause as Error).message)}}
  const resolveMessageAuthor=(message:MessengerMessage)=>message.authorIdentity?.kind==='operator'?uiText('You'):!message.authorIdentity&&message.role==='user'?uiText('Original sender'):message.author
- const handlePinToMindMap=async(message:MessengerMessage)=>{
-  const itemKey=message.conversation+'/'+message.id
-  if(busyItemKey||!message.text.trim())return
-  setBusyItemKey(itemKey)
-  try{
-   await saveSnippetToStudyMindMap({
-    text:message.text,
-    sourceTitle:message.conversationTitle,
-    authorName:resolveMessageAuthor(message),
-    conversation:message.conversation,
-    messageId:message.id,
-   })
-  }catch(cause){
-   emitAmbientFeedback({source:'error',dedupeKey:'mindmap-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})
-  }finally{
-   setBusyItemKey(null)
-  }
- }
- const handleSaveToMission=async(message:MessengerMessage)=>{
-  const itemKey=message.conversation+'/'+message.id
-  if(busyItemKey||!message.text.trim())return
-  setBusyItemKey(itemKey)
-  try{
-   await saveChatSnippetToMission({
-    sourceTitle:message.conversationTitle,
-    authorName:resolveMessageAuthor(message),
-    text:message.text,
-    conversation:message.conversation,
-    messageId:message.id,
-   })
-  }catch{
-   /* handled inside saveChatSnippetToMission */
-  }finally{
-   setBusyItemKey(null)
-  }
- }
  const handleAskBot=async(message:MessengerMessage)=>{
   const itemKey=message.conversation+'/'+message.id
   if(busyItemKey||!message.text.trim())return
@@ -184,8 +145,6 @@ export function MessageLibrary({store}:{store:Store}){
      <button className="message-result-open" onClick={()=>void open(message)}><span><strong>{message.conversationTitle}</strong><time>{message.createdAt?new Date(message.createdAt).toLocaleDateString(interfaceLocale(),{month:'short',day:'numeric'}):''}</time></span><small>{resolveMessageAuthor(message)}{message.preferences.saved?uiText(" · Saved"):''}{message.editedAt&&<span title={formatMessageDateTime(message.editedAt,true)}> · {uiText("Edited")}</span>}</small><p>{plainMessagePreview(message.text)||message.files?.map(file=>file.name).join(', ')||uiText("{0} photos",[message.images.length])}</p><span className="message-result-link">{uiText("Go to message")} <Icon name="arrow-up-right"/></span></button>
      {hasText&&filter!=='media'&&<div className="hub-flow-actions message-result-hub-actions" role="group" aria-label={isZh?'跨视图流转':'Cross-view actions'}>
       <button type="button" className="hub-flow-btn" data-hub-action="ask-bot" disabled={rowBusy} onClick={()=>void handleAskBot(message)}><Icon name="robot"/><span>{isZh?'解读':'Ask Bot'}</span></button>
-      <button type="button" className="hub-flow-btn" data-hub-action="to-mindmap" disabled={rowBusy} onClick={()=>void handlePinToMindMap(message)}><Icon name="git-merge"/><span>{isZh?'入精读':'To Library'}</span></button>
-      <button type="button" className="hub-flow-btn" data-hub-action="to-mission" disabled={rowBusy} onClick={()=>void handleSaveToMission(message)}><Icon name="notebook"/><span>{isZh?'推议题':'To Records'}</span></button>
      </div>}
     </article>
    })}
