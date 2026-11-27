@@ -1,5 +1,16 @@
-import { memo, useMemo } from 'react';
-import { Bookmark, ExternalLink, NotebookText, Radio, Sparkles } from 'lucide-react';
+import './library-shelf-stage.css';
+import { memo, useMemo, useState } from 'react';
+import {
+  Bookmark,
+  Check,
+  CheckCircle2,
+  Circle,
+  ExternalLink,
+  NotebookText,
+  Radio,
+  Sparkles,
+  Tag,
+} from 'lucide-react';
 import type { AssetNode } from '../../../shared/asset-schema';
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
@@ -33,7 +44,36 @@ export type SavedClipItem = {
   time?: number;
   url?: string;
   channelId?: string;
+  channelName?: string;
+  channelAvatar?: ChannelView['avatar'];
+  channelKind?: ChannelView['kind'];
+  platform?: string;
+  tags?: string[];
+  read?: boolean;
 };
+
+type SavedClipReadFilter = 'all' | 'unread' | 'read';
+
+const SAVED_CLIPS_READ_KEY = 'aexus.library.savedClipsRead.v1';
+
+function loadSavedClipsReadSet(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SAVED_CLIPS_READ_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSavedClipsReadSet(ids: Set<string>): void {
+  try {
+    localStorage.setItem(SAVED_CLIPS_READ_KEY, JSON.stringify(Array.from(ids).slice(-500)));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 export type LibraryShelfStageProps = {
   isRootCategory: boolean;
@@ -57,6 +97,7 @@ export type LibraryShelfStageProps = {
   activeHostInFolder: CloudHost | null;
   cloudHosts: CloudHost[];
   employeesById: Map<string, StoredSession>;
+  channelsById?: Map<string, ChannelView>;
   shelfScrollRef: React.RefObject<HTMLDivElement | null>;
   listScrollRef: React.RefObject<HTMLDivElement | null>;
   shelfGridRef: React.RefObject<LibraryShelfGridHandle | null>;
@@ -116,6 +157,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   activeHostInFolder,
   cloudHosts,
   employeesById,
+  channelsById,
   shelfScrollRef,
   listScrollRef,
   shelfGridRef,
@@ -153,6 +195,21 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   onAskBotSavedClip,
 }: LibraryShelfStageProps) {
   useI18n();
+  const [readClipIds, setReadClipIds] = useState<Set<string>>(() => loadSavedClipsReadSet());
+  const [clipReadFilter, setClipReadFilter] = useState<SavedClipReadFilter>('all');
+  const [clipPlatformFilter, setClipPlatformFilter] = useState<string>('all');
+  const [clipTagFilter, setClipTagFilter] = useState<string>('all');
+
+  const toggleClipRead = (clipId: string) => {
+    setReadClipIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(clipId)) next.delete(clipId);
+      else next.add(clipId);
+      saveSavedClipsReadSet(next);
+      return next;
+    });
+  };
+
   const sessionStore = useMemo(
     () => ({ sessions: Array.from(employeesById.values()) }),
     [employeesById],
@@ -174,17 +231,78 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
       .filter((item): item is { emp: StoredSession; folderEntry: AssetNode | undefined } => Boolean(item));
   }, [activeGroupInFolder, employeesById, folderEntries]);
 
+  const resolvedSavedClips = useMemo(() => {
+    const raw = savedClips ?? [];
+    return raw.map((clip) => {
+      const ch = clip.channelId ? channelsById?.get(clip.channelId) : undefined;
+      const empId = clip.conversation.startsWith('employee:')
+        ? clip.conversation.slice('employee:'.length)
+        : undefined;
+      const emp = empId ? employeesById.get(empId) : undefined;
+      const channelName =
+        ch?.name ||
+        clip.channelName ||
+        emp?.title ||
+        (clip.conversation === 'inbox' ? lt('Inbox', '收件箱') : lt('Channel', '频道'));
+      const channelKind = ch?.kind ?? clip.channelKind;
+      const channelAvatar = ch?.avatar ?? clip.channelAvatar;
+      const platform = (clip.platform || channelKind || (emp ? 'bot' : '')).toLowerCase();
+      const isRead = Boolean(clip.read || readClipIds.has(clip.id));
+      const tags = Array.isArray(clip.tags) ? clip.tags.filter(Boolean) : [];
+      return {
+        clip,
+        channel: ch,
+        employee: emp,
+        channelName,
+        channelKind,
+        channelAvatar,
+        platform,
+        tags,
+        isRead,
+      };
+    });
+  }, [savedClips, channelsById, employeesById, readClipIds]);
+
+  const clipPlatforms = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of resolvedSavedClips) {
+      if (item.platform) set.add(item.platform);
+    }
+    return Array.from(set).sort();
+  }, [resolvedSavedClips]);
+
+  const clipTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of resolvedSavedClips) {
+      for (const tag of item.tags) set.add(tag);
+    }
+    return Array.from(set).sort();
+  }, [resolvedSavedClips]);
+
+  const filteredSavedClips = useMemo(() => {
+    return resolvedSavedClips.filter((item) => {
+      if (clipReadFilter === 'unread' && item.isRead) return false;
+      if (clipReadFilter === 'read' && !item.isRead) return false;
+      if (clipPlatformFilter !== 'all' && item.platform !== clipPlatformFilter) return false;
+      if (clipTagFilter !== 'all' && !item.tags.includes(clipTagFilter)) return false;
+      return true;
+    });
+  }, [resolvedSavedClips, clipReadFilter, clipPlatformFilter, clipTagFilter]);
+
   if (currentFolderId === 'saved-clips') {
     const clips = savedClips ?? [];
+    const hasActiveClipFilter =
+      clipReadFilter !== 'all' || clipPlatformFilter !== 'all' || clipTagFilter !== 'all';
+
     return (
       <div ref={shelfScrollRef} className="library-shelf-scroll" data-saved-clips-view="true">
         <header className="library-page-header">
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', minWidth: 0 }}>
-            <div style={{ minWidth: 0, flex: '1 1 180px' }}>
-              <h1 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px', overflowWrap: 'anywhere' }}>
+          <div className="library-page-header-row">
+            <div className="library-page-header-main">
+              <h1 className="library-page-header-title">
                 {pageHeaderInfo.title || lt('Saved Clips', '已收藏情报')}
               </h1>
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg-dim)' }}>
+              <p className="library-page-header-subtitle">
                 {pageHeaderInfo.subtitle ||
                   lt(
                     'Bookmarked channel intel and conversation excerpts ready for AI analysis or Mission.',
@@ -194,6 +312,89 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             </div>
           </div>
         </header>
+
+        {clips.length > 0 && (
+          <div className="library-saved-clips-filters" data-saved-clips-filters="true">
+            <div className="library-saved-clips-filter-group" role="group" aria-label={lt('Read state', '阅读状态')}>
+              {(['all', 'unread', 'read'] as const).map((state) => (
+                <button
+                  key={state}
+                  type="button"
+                  data-clip-read-filter={state}
+                  className={`library-saved-clips-chip${clipReadFilter === state ? ' is-active' : ''}`}
+                  onClick={() => setClipReadFilter(state)}
+                >
+                  {state === 'all'
+                    ? lt('All', '全部')
+                    : state === 'unread'
+                      ? lt('Unread', '未读')
+                      : lt('Read', '已读')}
+                </button>
+              ))}
+            </div>
+
+            {clipPlatforms.length > 0 && (
+              <>
+                <span className="library-saved-clips-filter-divider" aria-hidden="true" />
+                <select
+                  className="library-saved-clips-select"
+                  aria-label={lt('Filter by platform', '按平台筛选')}
+                  data-clip-platform-filter="true"
+                  value={clipPlatformFilter}
+                  onChange={(e) => setClipPlatformFilter(e.target.value)}
+                >
+                  <option value="all">{lt('All platforms', '全部来源平台')}</option>
+                  {clipPlatforms.map((platform) => (
+                    <option key={platform} value={platform}>
+                      {platform.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {clipTags.length > 0 && (
+              <>
+                <span className="library-saved-clips-filter-divider" aria-hidden="true" />
+                <select
+                  className="library-saved-clips-select"
+                  aria-label={lt('Filter by tag', '按标签筛选')}
+                  data-clip-tag-filter="true"
+                  value={clipTagFilter}
+                  onChange={(e) => setClipTagFilter(e.target.value)}
+                >
+                  <option value="all">{lt('All tags', '全部标签')}</option>
+                  {clipTags.map((tag) => (
+                    <option key={tag} value={tag}>
+                      #{tag}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {hasActiveClipFilter && (
+              <button
+                type="button"
+                className="library-saved-clips-chip"
+                onClick={() => {
+                  setClipReadFilter('all');
+                  setClipPlatformFilter('all');
+                  setClipTagFilter('all');
+                }}
+              >
+                {lt('Reset', '重置')}
+              </button>
+            )}
+
+            <span className="library-saved-clips-count">
+              {lt(
+                `${filteredSavedClips.length} / ${clips.length}`,
+                `${filteredSavedClips.length} / ${clips.length} 条`,
+              )}
+            </span>
+          </div>
+        )}
 
         {savedClipsLoading && clips.length === 0 ? (
           <div
@@ -222,65 +423,61 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
               )}
             </span>
           </div>
+        ) : filteredSavedClips.length === 0 ? (
+          <div className="hub-empty-state library-empty-folder library-empty-state">
+            <span className="library-empty-icon" aria-hidden="true">
+              <Tag size={22} />
+            </span>
+            <strong>{lt('No clips match current filters', '当前筛选条件下暂无匹配情报')}</strong>
+            <div className="library-empty-actions">
+              <button
+                type="button"
+                className="library-topbar-action"
+                onClick={() => {
+                  setClipReadFilter('all');
+                  setClipPlatformFilter('all');
+                  setClipTagFilter('all');
+                }}
+              >
+                <span>{lt('Clear filters', '清除筛选')}</span>
+              </button>
+            </div>
+          </div>
         ) : (
-          <div
-            className="library-saved-clips-list"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-              gap: 12,
-              padding: '4px 0 28px',
-            }}
-          >
-            {clips.map((clip) => {
-              const sourceLabel = clip.channelId || clip.conversation || lt('Channel', '频道');
-              return (
+          <div className="library-saved-clips-list">
+            {filteredSavedClips.map(
+              ({ clip, employee, channelName, channelKind, channelAvatar, platform, tags, isRead }) => (
                 <article
                   key={clip.id}
-                  className="library-saved-clip-card"
+                  className={`library-saved-clip-card${isRead ? ' is-read' : ''}`}
                   data-saved-clip-id={clip.id}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    padding: '14px 16px',
-                    borderRadius: 12,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg-elevated, var(--surface, transparent))',
-                  }}
+                  data-clip-read={isRead ? 'true' : 'false'}
                 >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 11.5,
-                      color: 'var(--fg-dim)',
-                    }}
-                  >
-                    <span
-                      className="library-saved-clip-badge"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        border: '1px solid var(--border)',
-                        fontWeight: 500,
-                        maxWidth: '65%',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      <Radio size={11} aria-hidden="true" />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {sourceLabel}
-                      </span>
+                  <div className="library-saved-clip-meta-row">
+                    <span className="library-saved-clip-badge" title={channelName}>
+                      {employee ? (
+                        <span className="library-saved-clip-avatar">
+                          <EmployeePortrait
+                            employeeId={employee.id}
+                            avatar={employee.avatar}
+                            color={employee.color}
+                          />
+                        </span>
+                      ) : channelKind || channelAvatar ? (
+                        <span className="library-saved-clip-avatar">
+                          <ChannelAvatar
+                            kind={channelKind ?? 'custom'}
+                            avatar={channelAvatar}
+                            name={channelName}
+                          />
+                        </span>
+                      ) : (
+                        <Radio size={11} aria-hidden="true" />
+                      )}
+                      <span className="library-saved-clip-badge-label">{channelName}</span>
                     </span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span className="library-saved-clip-meta-right">
+                      {platform && <span className="library-saved-clip-platform">{platform}</span>}
                       {clip.author && <span>{clip.author}</span>}
                       {typeof clip.time === 'number' && Number.isFinite(clip.time) && (
                         <span>{formatRelativeTime(clip.time)}</span>
@@ -288,49 +485,29 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                     </span>
                   </div>
 
-                  <div style={{ minWidth: 0 }}>
-                    <h3
-                      style={{
-                        margin: '0 0 6px',
-                        fontSize: 14,
-                        fontWeight: 600,
-                        lineHeight: 1.35,
-                        color: 'var(--fg)',
-                        overflowWrap: 'anywhere',
-                      }}
-                    >
+                  <div className="library-saved-clip-body">
+                    <h3 className="library-saved-clip-title">
                       {clip.title || lt('Untitled clip', '未命名情报')}
                     </h3>
-                    {clip.snippet && (
-                      <p
-                        style={{
-                          margin: 0,
-                          fontSize: 12.5,
-                          lineHeight: 1.55,
-                          color: 'var(--fg-dim)',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 3,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        {clip.snippet}
-                      </p>
-                    )}
+                    {clip.snippet && <p className="library-saved-clip-snippet">{clip.snippet}</p>}
                   </div>
 
-                  <div
-                    className="library-saved-clip-actions"
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      gap: 6,
-                      marginTop: 'auto',
-                      paddingTop: 4,
-                    }}
-                  >
+                  {tags.length > 0 && (
+                    <div className="library-saved-clip-tags">
+                      {tags.slice(0, 6).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          className="library-saved-clip-tag"
+                          onClick={() => setClipTagFilter(clipTagFilter === tag ? 'all' : tag)}
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="library-saved-clip-actions">
                     {onAskBotSavedClip && (
                       <button
                         type="button"
@@ -370,10 +547,21 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                         <span>{lt('View Original', '查看原帖')}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="library-topbar-action library-saved-clip-read-btn"
+                      data-clip-toggle-read={clip.id}
+                      aria-pressed={isRead}
+                      title={isRead ? lt('Mark as unread', '标为未读') : lt('Mark as read', '标为已读')}
+                      onClick={() => toggleClipRead(clip.id)}
+                    >
+                      {isRead ? <CheckCircle2 size={13} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}
+                      <span>{isRead ? lt('Read', '已读') : lt('Unread', '未读')}</span>
+                    </button>
                   </div>
                 </article>
-              );
-            })}
+              ),
+            )}
           </div>
         )}
       </div>
@@ -384,12 +572,10 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
     return (
       <div ref={shelfScrollRef} className="library-shelf-scroll">
         <header className="library-page-header">
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', minWidth: 0 }}>
-            <div style={{ minWidth: 0, flex: '1 1 180px' }}>
-              <h1 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px', overflowWrap: 'anywhere' }}>
-                {pageHeaderInfo.title}
-              </h1>
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg-dim)' }}>
+          <div className="library-page-header-row">
+            <div className="library-page-header-main">
+              <h1 className="library-page-header-title">{pageHeaderInfo.title}</h1>
+              <p className="library-page-header-subtitle">
                 {activeGroupInFolder
                   ? `${lt(englishCount(activeGroupInFolder.members.length, 'member'), `${activeGroupInFolder.members.length} 位成员`)} · ${pageHeaderInfo.subtitle}`
                   : pageHeaderInfo.subtitle}
@@ -442,12 +628,12 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             <span>
               {currentFolderId === 'study-sets'
                 ? lt(
-                    'Create a Study Set to build Study Studio mind maps and FSRS flashcards across your documents.',
-                    '新建一个学习集，即可针对文献建立精读摘录脑图与 FSRS 间隔复习卡片。',
+                    'Create a Study Set to build Study Studio mind maps across your documents.',
+                    '新建一个学习集，即可针对文献建立精读摘录脑图与结构化笔记。',
                   )
                 : lt(
-                    'Add a remote SSH server to browse its directories and authorize Agents.',
-                    '添加远端 SSH 云主机以作为文件夹浏览并为员工分配权限。',
+                    'Add a remote SSH server in Settings → Compute & Cloud Hosts to browse its directories.',
+                    '可在设置 → 计算与云主机中添加远端 SSH 服务器。',
                   )}
             </span>
             <div className="library-empty-actions">
@@ -512,8 +698,8 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
   return (
     <div ref={shelfScrollRef} className="library-shelf-scroll">
       <header className="library-page-header">
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', minWidth: 0 }}>
-          <div className="library-page-header-identity" style={{ minWidth: 0, flex: '1 1 200px' }}>
+        <div className="library-page-header-row">
+          <div className="library-page-header-identity">
             {activeEmployeeInFolder ? (
               <span className="library-header-avatar">
                 <EmployeePortrait
@@ -540,11 +726,9 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                 {renderHostOSIcon(activeHostInFolder)}
               </span>
             ) : null}
-            <div style={{ minWidth: 0 }}>
-              <h1 style={{ margin: '0 0 4px', fontSize: 21, fontWeight: 700, letterSpacing: '-0.35px', overflowWrap: 'anywhere' }}>
-                {pageHeaderInfo.title}
-              </h1>
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg-dim)' }}>
+            <div className="library-page-header-text">
+              <h1 className="library-page-header-title is-subfolder">{pageHeaderInfo.title}</h1>
+              <p className="library-page-header-subtitle">
                 {activeGroupInFolder
                   ? `${lt(englishCount(activeGroupInFolder.members.length, 'member'), `${activeGroupInFolder.members.length} 位成员`)} · ${pageHeaderInfo.subtitle}`
                   : pageHeaderInfo.subtitle}
@@ -739,7 +923,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
             />
           )}
           {folderNextOffset !== null && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 0 30px' }}>
+            <div className="library-folder-load-more">
               <button
                 type="button"
                 className="library-topbar-action"

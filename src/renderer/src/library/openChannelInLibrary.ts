@@ -1,4 +1,5 @@
 import type { LibrarySearchItem } from '../../../shared/library-api';
+import type { HubNavigationIntent } from '../../../shared/hub-entity';
 import { api } from '../api';
 import { recordHubHistoryLocation } from '../navigation/hubActivityStore';
 
@@ -7,11 +8,38 @@ export const LIBRARY_TARGET_LABEL_KEY = 'aexus.libraryTargetFolderLabel';
 export const LIBRARY_OPEN_FOLDER_EVENT = 'aexus:library-open-folder';
 export const LIBRARY_TARGET_HIT_KEY = 'aexus.libraryTargetSearchHit';
 export const LIBRARY_OPEN_HIT_EVENT = 'aexus:library-open-hit';
+export const HUB_NAVIGATION_INTENT_EVENT = 'aexus:hub-navigation-intent';
 
 export type LibraryFolderJumpDetail = {
   folderId: string;
   label?: string;
 };
+
+let pendingLibrarySearchHit: LibrarySearchItem | null = null;
+let pendingLibraryFolderJump: LibraryFolderJumpDetail | null = null;
+let pendingLibraryIntent: HubNavigationIntent | null = null;
+let intentSeq = 0;
+
+export function enqueueLibraryNavigationIntent(intent: HubNavigationIntent): void {
+  pendingLibraryIntent = intent;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<HubNavigationIntent>(HUB_NAVIGATION_INTENT_EVENT, { detail: intent }),
+    );
+  }
+}
+
+export function consumePendingLibraryNavigationIntent(): HubNavigationIntent | null {
+  const next = pendingLibraryIntent;
+  pendingLibraryIntent = null;
+  return next;
+}
+
+export function consumePendingLibraryFolderJump(): LibraryFolderJumpDetail | null {
+  const next = pendingLibraryFolderJump;
+  pendingLibraryFolderJump = null;
+  return next;
+}
 
 /**
  * Navigate from any view directly into a Library search hit (file, Study Library
@@ -23,11 +51,7 @@ export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<vo
   const setId = typeof hitAny.studySetId === 'string' ? hitAny.studySetId : undefined;
   const title = typeof hitAny.title === 'string' ? hitAny.title : typeof hitAny.name === 'string' ? hitAny.name : undefined;
 
-  try {
-    sessionStorage.setItem(LIBRARY_TARGET_HIT_KEY, JSON.stringify(hit));
-  } catch {
-    /* ignore storage restrictions */
-  }
+  pendingLibrarySearchHit = hit;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<LibrarySearchItem>(LIBRARY_OPEN_HIT_EVENT, { detail: hit }));
   }
@@ -50,15 +74,9 @@ export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<vo
 }
 
 export function consumePendingLibrarySearchHit(): LibrarySearchItem | null {
-  try {
-    const raw = sessionStorage.getItem(LIBRARY_TARGET_HIT_KEY);
-    if (!raw) return null;
-    sessionStorage.removeItem(LIBRARY_TARGET_HIT_KEY);
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as LibrarySearchItem) : null;
-  } catch {
-    return null;
-  }
+  const next = pendingLibrarySearchHit;
+  pendingLibrarySearchHit = null;
+  return next;
 }
 
 /**
@@ -67,20 +85,23 @@ export function consumePendingLibrarySearchHit(): LibrarySearchItem | null {
  */
 export async function openChannelFolderInLibrary(channelId: string, channelName?: string): Promise<void> {
   const folderId = channelId.startsWith('channel:') ? channelId : `channel:${channelId}`;
-  try {
-    sessionStorage.setItem(LIBRARY_TARGET_FOLDER_KEY, folderId);
-    if (channelName) {
-      sessionStorage.setItem(LIBRARY_TARGET_LABEL_KEY, channelName);
-    } else {
-      sessionStorage.removeItem(LIBRARY_TARGET_LABEL_KEY);
-    }
-  } catch {
-    /* ignore storage restrictions */
-  }
+  const detail: LibraryFolderJumpDetail = { folderId, label: channelName };
+  pendingLibraryFolderJump = detail;
+  enqueueLibraryNavigationIntent({
+    intentId: ++intentSeq,
+    domain: 'library',
+    entityRef: {
+      kind: 'library',
+      section: 'files',
+      folderId,
+      ...(channelName ? { title: channelName } : {}),
+    },
+    timestamp: Date.now(),
+  });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent<LibraryFolderJumpDetail>(LIBRARY_OPEN_FOLDER_EVENT, {
-        detail: { folderId, label: channelName },
+        detail,
       }),
     );
   }

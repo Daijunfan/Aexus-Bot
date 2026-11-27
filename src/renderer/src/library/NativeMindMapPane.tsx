@@ -14,38 +14,26 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   ChevronRight,
   Compass,
-  Download,
-  Filter,
   Flame,
   Focus,
-  FolderTree,
   Frame,
   GitMerge,
   Home,
   Layers,
   Link2,
   ListTree,
-  Map as MapIcon,
   MessageSquare,
-  Minus,
-  Moon,
   NotebookText,
-  Palette,
-  Pause,
   Pencil,
-  Play,
   Plus,
   Presentation,
   Radio,
   Search,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   Tag,
   Trash2,
   Undo2,
@@ -109,7 +97,6 @@ import {
   cardPage,
   cardTags,
   clampZoom,
-  computeMindMapEdges,
   computeMindMapLayout,
   computeSpotlightActiveSet,
   computeSpotlightCamera,
@@ -137,14 +124,49 @@ type SubMode = 'map' | 'outline' | 'list' | 'review';
 
 const lt = (en: string, zh: string) => (interfaceLanguage() === 'zh-CN' ? zh : en);
 
-import { MindMapNode, type DropZoneKind } from './MindMapNode';
-import { MindMapEdgesLayer } from './MindMapEdgesLayer';
+import type { DropZoneKind } from './MindMapNode';
+import { computeDotGridTransform } from './mindmapViewport';
 import {
-  computeDotGridTransform,
-  computeVisibleWorldRect,
-  isEdgeInViewport,
-  isRectInViewport,
-} from './mindmapViewport';
+  applyDropTargetClasses,
+  buildDragCandidates,
+  clearDropTargetClasses,
+  collectMarqueeHitIds,
+  computeMarqueeRect,
+  findNonCollidingCanvasSpot,
+  hideLiveDragPreviewElements,
+  hideLiveLinkPreviewElement,
+  hitTestCandidates,
+  hitTestDropTargetInLayout,
+  releaseSafePointerCapture,
+  resolvePointerDragOutcome,
+  screenToCanvasPoint,
+  screenToStagePoint,
+  shouldIgnoreCanvasDoubleClick,
+  shouldIgnoreCanvasPointerDown,
+  syncMarqueeOverlayDom,
+  updateLiveDragPreviewDom,
+  updateLiveLinkPreviewDom,
+  type DropTargetHit,
+  type LinkCanvasMetrics,
+  type LiveDragOffset,
+  type MarqueeStartState,
+  type PanningState,
+  type PendingDragOffset,
+  type PointerDragState,
+  type Rect2D,
+} from './mindmap/MindMapInteractionController';
+import { MindMapCanvas } from './mindmap/MindMapCanvas';
+import {
+  MindMapCanvasHud,
+  MindMapFacetBar,
+  MindMapStylePopover,
+  MindMapToolbar,
+} from './mindmap/MindMapToolbar';
+import {
+  MindMapPitchOverlay,
+  MindMapSpotlightHud,
+  buildPitchSlides,
+} from './mindmap/MindMapPresentationMode';
 
 function NewStudySetPopover(props: {
   busy: boolean;
@@ -412,33 +434,22 @@ export function NativeMindMapPane(props: {
     Record<string, { x: number; y: number }>
   >({});
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ cardId: string; zone: DropZoneKind } | null>(null);
-  const dropTargetIdRef = useRef<{ cardId: string; zone: DropZoneKind } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetHit | null>(null);
+  const dropTargetIdRef = useRef<DropTargetHit | null>(null);
   const liveDropPillRef = useRef<HTMLSpanElement | null>(null);
-  const liveDragOffsetRef = useRef<{ cardId: string; dx: number; dy: number } | null>(null);
+  const liveDragOffsetRef = useRef<LiveDragOffset | null>(null);
   const liveDragRafRef = useRef<number>(0);
-  const pendingDragOffsetRef = useRef<{
-    cardId: string;
-    dx: number;
-    dy: number;
-    hit: { cardId: string; zone: DropZoneKind } | null;
-  } | null>(null);
+  const pendingDragOffsetRef = useRef<PendingDragOffset | null>(null);
   const gridLayerRef = useRef<HTMLDivElement | null>(null);
   const dragPreviewPathRef = useRef<SVGPathElement | null>(null);
   const dragMergeHaloRef = useRef<SVGCircleElement | null>(null);
   const linkPreviewPathRef = useRef<SVGPathElement | null>(null);
   const linkPreviewRafRef = useRef<number>(0);
   const pendingLinkCursorRef = useRef<{ x: number; y: number } | null>(null);
-  const linkCanvasMetricsRef = useRef<{ left: number; top: number; scale: number } | null>(null);
+  const linkCanvasMetricsRef = useRef<LinkCanvasMetrics | null>(null);
 
   const hideLiveDragPreviewDom = useCallback(() => {
-    if (dragPreviewPathRef.current) {
-      dragPreviewPathRef.current.style.display = 'none';
-      dragPreviewPathRef.current.removeAttribute('d');
-    }
-    if (dragMergeHaloRef.current) {
-      dragMergeHaloRef.current.style.display = 'none';
-    }
+    hideLiveDragPreviewElements(dragPreviewPathRef.current, dragMergeHaloRef.current);
   }, []);
 
   const hideLiveLinkPreviewDom = useCallback(() => {
@@ -447,10 +458,7 @@ export function NativeMindMapPane(props: {
       linkPreviewRafRef.current = 0;
     }
     pendingLinkCursorRef.current = null;
-    if (linkPreviewPathRef.current) {
-      linkPreviewPathRef.current.style.display = 'none';
-      linkPreviewPathRef.current.removeAttribute('d');
-    }
+    hideLiveLinkPreviewElement(linkPreviewPathRef.current);
   }, []);
 
   useLayoutEffect(() => {
@@ -630,23 +638,8 @@ export function NativeMindMapPane(props: {
   }, []);
 
   const dragSource = useRef<{ id: string; offsetX: number; offsetY: number } | null>(null);
-  const panning = useRef<{
-    x: number;
-    y: number;
-    left: number;
-    top: number;
-    rootScale: number;
-    pointerId: number;
-    captured: boolean;
-  } | null>(null);
-  const marqueeStartRef = useRef<{
-    x: number;
-    y: number;
-    pointerId: number;
-    canvasLeft: number;
-    canvasTop: number;
-    rootScale: number;
-  } | null>(null);
+  const panning = useRef<PanningState | null>(null);
+  const marqueeStartRef = useRef<MarqueeStartState | null>(null);
   const emptyTitleRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const reviewScrollerRef = useRef<HTMLDivElement | null>(null);
@@ -661,25 +654,9 @@ export function NativeMindMapPane(props: {
   const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const minimapElRef = useRef<HTMLDivElement | null>(null);
   const minimapViewportRectRef = useRef<SVGRectElement | null>(null);
-  const syncMarqueeDom = useCallback(
-    (box: { x: number; y: number; width: number; height: number } | null) => {
-      const el = marqueeElRef.current;
-      if (!box) {
-        if (el) {
-          el.style.display = 'none';
-          el.style.transform = '';
-        }
-        canvasRef.current?.classList.remove('is-marquee');
-        return;
-      }
-      canvasRef.current?.classList.add('is-marquee');
-      if (el) {
-        el.style.display = 'block';
-        el.style.transform = `translate3d(${box.x}px, ${box.y}px, 0) scale3d(${Math.max(1, box.width)}, ${Math.max(1, box.height)}, 1)`;
-      }
-    },
-    [],
-  );
+  const syncMarqueeDom = useCallback((box: Rect2D | null) => {
+    syncMarqueeOverlayDom(marqueeElRef.current, canvasRef.current, box);
+  }, []);
   const minimapDragRef = useRef<{
     pointerId: number;
     vbX: number;
@@ -727,97 +704,38 @@ export function NativeMindMapPane(props: {
   } | null>(null);
 
   const applyDropTargetDom = useCallback(
-    (next: { cardId: string; zone: DropZoneKind } | null, dragActive = true) => {
+    (next: DropTargetHit | null, dragActive = true) => {
       const prev = dropTargetIdRef.current;
-      if (prev && (prev.cardId !== next?.cardId || prev.zone !== next?.zone)) {
-        const prevEl = nodeElsRef.current.get(prev.cardId);
-        if (prevEl) {
-          prevEl.classList.remove('is-drop-target', 'is-drop-merge', 'is-drop-before', 'is-drop-after');
-          prevEl.removeAttribute('data-drop-target');
-          prevEl.removeAttribute('data-drop-zone');
-        }
-        if (liveDropPillRef.current?.parentElement) {
-          liveDropPillRef.current.remove();
-        }
-      }
       dropTargetIdRef.current = next;
-      if (canvasRef.current) {
-        const canvasDrop = Boolean(dragActive && !next);
-        canvasRef.current.classList.toggle('is-drop-target', canvasDrop);
-        if (canvasDrop) {
-          canvasRef.current.setAttribute('data-drop-target', 'true');
-        } else {
-          canvasRef.current.removeAttribute('data-drop-target');
-        }
-      }
-      if (next) {
-        const nextEl = nodeElsRef.current.get(next.cardId);
-        if (nextEl) {
-          nextEl.classList.remove('is-drop-target', 'is-drop-merge', 'is-drop-before', 'is-drop-after');
-          const zoneClass =
-            next.zone === 'child'
-              ? 'is-drop-target'
-              : next.zone === 'merge'
-                ? 'is-drop-merge'
-                : next.zone === 'before'
-                  ? 'is-drop-before'
-                  : 'is-drop-after';
-          nextEl.classList.add(zoneClass);
-          nextEl.setAttribute('data-drop-target', 'true');
-          nextEl.setAttribute('data-drop-zone', next.zone);
-          let pill = liveDropPillRef.current;
-          if (!pill && typeof document !== 'undefined') {
-            pill = document.createElement('span');
-            pill.setAttribute('aria-hidden', 'true');
-            liveDropPillRef.current = pill;
-          }
-          if (pill) {
-            pill.className = `mn-drop-pill is-${next.zone}`;
-            pill.textContent =
-              next.zone === 'child'
-                ? lt('Drop as Child', '成为子节点')
-                : next.zone === 'merge'
-                  ? lt('Merge Cards', '合并到此卡')
-                  : next.zone === 'before'
-                    ? lt('Insert Above', '移到上方')
-                    : lt('Insert Below', '移到下方');
-            if (pill.parentElement !== nextEl) {
-              nextEl.prepend(pill);
-            }
-          }
-        }
-      } else if (liveDropPillRef.current?.parentElement) {
-        liveDropPillRef.current.remove();
-      }
+      applyDropTargetClasses({
+        prev,
+        next,
+        dragActive,
+        nodeEls: nodeElsRef.current,
+        canvasEl: canvasRef.current,
+        pillRef: liveDropPillRef,
+        getZoneLabel: (zone) =>
+          zone === 'child'
+            ? lt('Drop as Child', '成为子节点')
+            : zone === 'merge'
+              ? lt('Merge Cards', '合并到此卡')
+              : zone === 'before'
+                ? lt('Insert Above', '移到上方')
+                : lt('Insert Below', '移到下方'),
+      });
     },
     [],
   );
 
   const clearLiveDropTargetDom = useCallback(() => {
     const prev = dropTargetIdRef.current;
-    if (prev) {
-      const prevEl = nodeElsRef.current.get(prev.cardId);
-      if (prevEl) {
-        prevEl.classList.remove('is-drop-target', 'is-drop-merge', 'is-drop-before', 'is-drop-after');
-        prevEl.removeAttribute('data-drop-target');
-        prevEl.removeAttribute('data-drop-zone');
-      }
-    }
-    for (const el of nodeElsRef.current.values()) {
-      if (el.hasAttribute('data-drop-target')) {
-        el.classList.remove('is-drop-target', 'is-drop-merge', 'is-drop-before', 'is-drop-after');
-        el.removeAttribute('data-drop-target');
-        el.removeAttribute('data-drop-zone');
-      }
-    }
     dropTargetIdRef.current = null;
-    if (liveDropPillRef.current?.parentElement) {
-      liveDropPillRef.current.remove();
-    }
-    if (canvasRef.current) {
-      canvasRef.current.classList.remove('is-drop-target');
-      canvasRef.current.removeAttribute('data-drop-target');
-    }
+    clearDropTargetClasses({
+      prev,
+      nodeEls: nodeElsRef.current,
+      canvasEl: canvasRef.current,
+      pillRef: liveDropPillRef,
+    });
   }, []);
 
   const syncCanvasStageDom = useCallback((nextPan: { x: number; y: number }, nextZoom: number) => {
@@ -963,15 +881,6 @@ export function NativeMindMapPane(props: {
       selectedIds.length >= 2 ? selectedIds : selectedId ? [selectedId] : [],
     );
   }, [onSelectionChange, selectedId, selectedIds]);
-
-  const releaseSafePointerCapture = (el: Element | null, pointerId: number) => {
-    if (!el) return;
-    try {
-      if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
-    } catch {
-      /* ignore already-released pointer */
-    }
-  };
 
   const abortInteractiveDrags = useCallback(() => {
     cleanupPointerDragRef.current?.();
@@ -2778,22 +2687,7 @@ export function NativeMindMapPane(props: {
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 && event.button !== 1) return;
       const target = event.target as HTMLElement;
-      if (
-        !spaceHeldRef.current &&
-        (target.closest('.mn-node') ||
-          target.closest('.mn-toolbar') ||
-          target.closest('.mn-batch-bar') ||
-          target.closest('.mn-node-quickbar') ||
-          target.closest('.mn-map-search') ||
-          target.closest('.mn-facet-bar') ||
-          target.closest('.mn-spotlight-hud') ||
-          target.closest('.mn-focus-bar') ||
-          target.closest('.mn-minimap') ||
-          target.closest('.mn-minimap-toggle') ||
-          target.closest('.mn-style-popover') ||
-          target.closest('.mn-canvas-empty-hint') ||
-          target.closest('.mn-decoration-remove'))
-      ) {
+      if (shouldIgnoreCanvasPointerDown(target, spaceHeldRef.current)) {
         return;
       }
       if (linkingFromId) {
@@ -2803,17 +2697,22 @@ export function NativeMindMapPane(props: {
       if (event.shiftKey && event.button === 0 && canvasRef.current) {
         const scale = getRootZoomScale();
         const rect = canvasRef.current.getBoundingClientRect();
-        const sx = (event.clientX - rect.left) / scale;
-        const sy = (event.clientY - rect.top) / scale;
+        const startPt = screenToCanvasPoint(
+          event.clientX,
+          event.clientY,
+          rect.left,
+          rect.top,
+          scale,
+        );
         marqueeStartRef.current = {
-          x: sx,
-          y: sy,
+          x: startPt.x,
+          y: startPt.y,
           pointerId: event.pointerId,
           canvasLeft: rect.left,
           canvasTop: rect.top,
           rootScale: scale,
         };
-        const zero = { x: sx, y: sy, width: 0, height: 0 };
+        const zero: Rect2D = { x: startPt.x, y: startPt.y, width: 0, height: 0 };
         marqueeBoxRef.current = zero;
         syncMarqueeDom(zero);
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -2831,7 +2730,7 @@ export function NativeMindMapPane(props: {
         captured: false,
       };
     },
-    [cancelCameraAnim, linkingFromId, selectedIds.length],
+    [cancelCameraAnim, linkingFromId, selectedIds.length, syncMarqueeDom],
   );
 
   const marqueeFrameRef = useRef<number>(0);
@@ -2840,18 +2739,14 @@ export function NativeMindMapPane(props: {
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const mStart = marqueeStartRef.current;
       if (mStart) {
-        const scale = mStart.rootScale;
-        const cx = (event.clientX - mStart.canvasLeft) / scale;
-        const cy = (event.clientY - mStart.canvasTop) / scale;
-        const sx = mStart.x;
-        const sy = mStart.y;
-        const nextBox = {
-          x: Math.min(sx, cx),
-          y: Math.min(sy, cy),
-          width: Math.abs(cx - sx),
-          height: Math.abs(cy - sy),
-        };
-        marqueeBoxRef.current = nextBox;
+        const curPt = screenToCanvasPoint(
+          event.clientX,
+          event.clientY,
+          mStart.canvasLeft,
+          mStart.canvasTop,
+          mStart.rootScale,
+        );
+        marqueeBoxRef.current = computeMarqueeRect(mStart.x, mStart.y, curPt.x, curPt.y);
         if (!marqueeFrameRef.current) {
           marqueeFrameRef.current = requestAnimationFrame(() => {
             marqueeFrameRef.current = 0;
@@ -2886,7 +2781,7 @@ export function NativeMindMapPane(props: {
         syncCanvasStageDom(pending, zoomRef.current);
       });
     },
-    [pauseSpotlightAutoPlay, syncCanvasStageDom],
+    [pauseSpotlightAutoPlay, syncCanvasStageDom, syncMarqueeDom],
   );
 
   const onCanvasPointerCancel = useCallback(
@@ -2913,7 +2808,7 @@ export function NativeMindMapPane(props: {
       }
       releaseSafePointerCapture(event.currentTarget, event.pointerId);
     },
-    [syncCanvasStageDom],
+    [syncCanvasStageDom, syncMarqueeDom],
   );
 
   const onCanvasPointerUp = useCallback(
@@ -2924,34 +2819,12 @@ export function NativeMindMapPane(props: {
           cancelAnimationFrame(marqueeFrameRef.current);
           marqueeFrameRef.current = 0;
         }
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
+        releaseSafePointerCapture(event.currentTarget, event.pointerId);
         const box = marqueeBoxRef.current;
         marqueeBoxRef.current = null;
         syncMarqueeDom(null);
         if (box && box.width > 8 && box.height > 8) {
-          const z = zoomRef.current;
-          const p = panRef.current;
-          const stageMinX = (box.x - p.x) / z;
-          const stageMinY = (box.y - p.y) / z;
-          const stageMaxX = (box.x + box.width - p.x) / z;
-          const stageMaxY = (box.y + box.height - p.y) / z;
-          const hits: string[] = [];
-          for (const card of cards) {
-            if (layout.hiddenByCollapse.has(card.id)) continue;
-            const pos = layout.positions.get(card.id);
-            if (!pos) continue;
-            const h = layout.heights.get(String(card.id)) ?? NODE_HEIGHT;
-            if (
-              pos.x + NODE_WIDTH >= stageMinX &&
-              pos.x <= stageMaxX &&
-              pos.y + h >= stageMinY &&
-              pos.y <= stageMaxY
-            ) {
-              hits.push(String(card.id));
-            }
-          }
+          const hits = collectMarqueeHitIds(box, panRef.current, zoomRef.current, cards, layout);
           if (hits.length === 1) {
             const single = cardById.get(hits[0]);
             if (single) selectCard(single, false);
@@ -2974,62 +2847,36 @@ export function NativeMindMapPane(props: {
       panRef.current = next;
       syncCanvasStageDom(next, zoomRef.current);
       setPan((previous) => (previous.x === next.x && previous.y === next.y ? previous : next));
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
+      releaseSafePointerCapture(event.currentTarget, event.pointerId);
     },
-    [cardById, cards, layout, selectCard, syncCanvasStageDom],
+    [cardById, cards, layout, selectCard, syncCanvasStageDom, syncMarqueeDom],
   );
 
   // Double-clicking blank canvas creates a floating root note right at pointer coordinates!
   const onCanvasDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (busy || !studySet || !canvasRef.current) return;
-      const target = event.target as HTMLElement;
-      if (
-        target.closest('.mn-node') ||
-        target.closest('.mn-toolbar') ||
-        target.closest('.mn-batch-bar') ||
-        target.closest('.mn-node-quickbar') ||
-        target.closest('.mn-map-search') ||
-        target.closest('.mn-facet-bar') ||
-        target.closest('.mn-spotlight-hud') ||
-        target.closest('.mn-focus-bar') ||
-        target.closest('.mn-minimap') ||
-        target.closest('.mn-style-popover') ||
-        target.closest('.mn-canvas-empty-hint') ||
-        target.closest('.mn-decoration-frame')
-      ) {
+      if (shouldIgnoreCanvasDoubleClick(event.target as HTMLElement)) {
         return;
       }
       const scale = getRootZoomScale();
       const rect = canvasRef.current.getBoundingClientRect();
-      const z = zoomRef.current;
-      const p = panRef.current;
-      const canvasX = ((event.clientX - rect.left) / scale - p.x) / z - NODE_WIDTH / 2;
-      let canvasY = ((event.clientY - rect.top) / scale - p.y) / z - 44;
-      // Nudge downward if the target spot overlaps an existing visible node
-      for (let attempt = 0; attempt < 12; attempt++) {
-        let collides = false;
-        for (const c of cards) {
-          if (layout.hiddenByCollapse.has(c.id)) continue;
-          const pos = layout.positions.get(c.id);
-          if (!pos) continue;
-          const h = layout.heights.get(String(c.id)) ?? NODE_HEIGHT;
-          if (
-            canvasX < pos.x + NODE_WIDTH + 16 &&
-            canvasX + NODE_WIDTH + 16 > pos.x &&
-            canvasY < pos.y + h + 16 &&
-            canvasY + NODE_HEIGHT + 16 > pos.y
-          ) {
-            collides = true;
-            canvasY = pos.y + h + 22;
-            break;
-          }
-        }
-        if (!collides) break;
-      }
-      addNote(undefined, { x: canvasX, y: canvasY });
+      const stagePt = screenToStagePoint(
+        event.clientX,
+        event.clientY,
+        rect.left,
+        rect.top,
+        scale,
+        panRef.current,
+        zoomRef.current,
+      );
+      const spot = findNonCollidingCanvasSpot(
+        stagePt.x - NODE_WIDTH / 2,
+        stagePt.y - 44,
+        cards,
+        layout,
+      );
+      addNote(undefined, spot);
     },
     [addNote, busy, cards, layout, studySet],
   );
@@ -3154,22 +3001,7 @@ export function NativeMindMapPane(props: {
   }, [clearLiveDropTargetDom, hideLiveDragPreviewDom]);
 
   // Silky Pointer-Driven Drag-Into-Node Engine (Child / Reorder Before / Reorder After / Alt-Merge / Detach!)
-  const pointerDragRef = useRef<{
-    originSetId: string;
-    card: any;
-    cardId: string;
-    startClientX: number;
-    startClientY: number;
-    offsetX: number;
-    offsetY: number;
-    rootScale: number;
-    canvasLeft: number;
-    canvasTop: number;
-    candidates: Array<{ cardId: string; x: number; y: number; w: number; h: number }>;
-    active: boolean;
-    altHeld: boolean;
-    dropTarget: { cardId: string; zone: DropZoneKind } | null;
-  } | null>(null);
+  const pointerDragRef = useRef<PointerDragState | null>(null);
 
   const hitTestDropTarget = useCallback(
     (
@@ -3177,30 +3009,17 @@ export function NativeMindMapPane(props: {
       stageX: number,
       stageY: number,
       altHeld: boolean,
-    ): { cardId: string; zone: DropZoneKind } | null => {
-      for (const c of cards) {
-        const cid = String(c.id);
-        if (cid === draggedId || layout.hiddenByCollapse.has(cid)) continue;
-        if (isDescendantOf(cid, draggedId)) continue;
-        const pos = layout.positions.get(cid);
-        if (!pos) continue;
-        const h = layout.heights.get(cid) ?? NODE_HEIGHT;
-        if (
-          stageX >= pos.x - 10 &&
-          stageX <= pos.x + NODE_WIDTH + 10 &&
-          stageY >= pos.y - 8 &&
-          stageY <= pos.y + h + 8
-        ) {
-          if (altHeld) return { cardId: cid, zone: 'merge' };
-          const relY = (stageY - pos.y) / Math.max(1, h);
-          if (relY < 0.24) return { cardId: cid, zone: 'before' };
-          if (relY > 0.76) return { cardId: cid, zone: 'after' };
-          return { cardId: cid, zone: 'child' };
-        }
-      }
-      return null;
-    },
-    [cards, isDescendantOf, layout.heights, layout.hiddenByCollapse, layout.positions],
+    ): DropTargetHit | null =>
+      hitTestDropTargetInLayout(
+        draggedId,
+        stageX,
+        stageY,
+        altHeld,
+        cards,
+        layout,
+        isDescendantOf,
+      ),
+    [cards, isDescendantOf, layout],
   );
 
   nodeInteractionRef.current = {
@@ -3236,17 +3055,7 @@ export function NativeMindMapPane(props: {
       const canvasRect = canvasEl.getBoundingClientRect();
       const box = event.currentTarget.getBoundingClientRect();
       const cardId = String(card.id);
-      const curLayout = layoutRef.current;
-      const candidates: Array<{ cardId: string; x: number; y: number; w: number; h: number }> = [];
-      for (const c of curCards) {
-        const cid = String(c.id);
-        if (cid === cardId || curLayout.hiddenByCollapse.has(cid)) continue;
-        if (checkDescendant(cid, cardId)) continue;
-        const pos = curLayout.positions.get(cid);
-        if (!pos) continue;
-        const h = curLayout.heights.get(cid) ?? NODE_HEIGHT;
-        candidates.push({ cardId: cid, x: pos.x, y: pos.y, w: NODE_WIDTH, h });
-      }
+      const candidates = buildDragCandidates(cardId, curCards, layoutRef.current, checkDescendant);
       pointerDragRef.current = {
         originSetId:
           typeof nodeInteractionRef.current.studySet?.id === 'string'
@@ -3295,29 +3104,16 @@ export function NativeMindMapPane(props: {
           liveDragOffsetRef.current = { cardId: st.cardId, dx, dy };
         }
         st.altHeld = moveEv.altKey;
-        const stageX = ((moveEv.clientX - st.canvasLeft) / scale - p.x) / z;
-        const stageY = ((moveEv.clientY - st.canvasTop) / scale - p.y) / z;
-        let hit: { cardId: string; zone: DropZoneKind } | null = null;
-        for (let i = 0; i < st.candidates.length; i += 1) {
-          const cand = st.candidates[i];
-          if (
-            stageX >= cand.x - 10 &&
-            stageX <= cand.x + cand.w + 10 &&
-            stageY >= cand.y - 8 &&
-            stageY <= cand.y + cand.h + 8
-          ) {
-            if (st.altHeld) {
-              hit = { cardId: cand.cardId, zone: 'merge' };
-            } else {
-              const relY = (stageY - cand.y) / Math.max(1, cand.h);
-              hit = {
-                cardId: cand.cardId,
-                zone: relY < 0.24 ? 'before' : relY > 0.76 ? 'after' : 'child',
-              };
-            }
-            break;
-          }
-        }
+        const stagePt = screenToStagePoint(
+          moveEv.clientX,
+          moveEv.clientY,
+          st.canvasLeft,
+          st.canvasTop,
+          scale,
+          p,
+          z,
+        );
+        const hit = hitTestCandidates(st.candidates, stagePt.x, stagePt.y, st.altHeld);
         st.dropTarget = hit;
         applyDropTargetDom(hit, true);
         pendingDragOffsetRef.current = {
@@ -3338,34 +3134,20 @@ export function NativeMindMapPane(props: {
             if (draggedEl) {
               draggedEl.style.transform = `translate3d(${Math.round(basePos.x + cur.dx)}px, ${Math.round(basePos.y + cur.dy)}px, 0)`;
             }
-            const pathEl = dragPreviewPathRef.current;
-            const haloEl = dragMergeHaloRef.current;
-            if (cur.hit && pathEl) {
+            if (cur.hit) {
               const targetPos = curLayout.positions.get(cur.hit.cardId);
               if (targetPos) {
-                const dragH = curLayout.heights.get(cur.cardId) ?? NODE_HEIGHT;
-                const tgtH = curLayout.heights.get(cur.hit.cardId) ?? NODE_HEIGHT;
-                const sx = targetPos.x + NODE_WIDTH / 2;
-                const sy = targetPos.y + tgtH / 2;
-                const tx = basePos.x + cur.dx + NODE_WIDTH / 2;
-                const ty = basePos.y + cur.dy + dragH / 2;
-                const mx = (sx + tx) / 2;
-                pathEl.setAttribute('d', `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ty}, ${tx} ${ty}`);
-                pathEl.setAttribute(
-                  'class',
-                  cur.hit.zone === 'merge' ? 'mn-edge mn-edge-drag-preview is-merge' : 'mn-edge mn-edge-drag-preview',
-                );
-                pathEl.style.display = '';
-                if (haloEl) {
-                  if (cur.hit.zone === 'merge') {
-                    haloEl.setAttribute('cx', String(sx));
-                    haloEl.setAttribute('cy', String(sy));
-                    haloEl.setAttribute('r', String(Math.max(26, Math.min(44, tgtH * 0.56))));
-                    haloEl.style.display = '';
-                  } else {
-                    haloEl.style.display = 'none';
-                  }
-                }
+                updateLiveDragPreviewDom({
+                  pathEl: dragPreviewPathRef.current,
+                  haloEl: dragMergeHaloRef.current,
+                  targetPos,
+                  targetHeight: curLayout.heights.get(cur.hit.cardId) ?? NODE_HEIGHT,
+                  draggedBasePos: basePos,
+                  draggedHeight: curLayout.heights.get(cur.cardId) ?? NODE_HEIGHT,
+                  dx: cur.dx,
+                  dy: cur.dy,
+                  zone: cur.hit.zone,
+                });
               } else {
                 hideLiveDragPreviewDom();
               }
@@ -3419,87 +3201,76 @@ export function NativeMindMapPane(props: {
           moveCard: runMoveCard,
           mutateStudy: runMutate,
         } = nodeInteractionRef.current;
-        const hit = st.dropTarget;
-        if (hit) {
-          const targetCard = liveCardById.get(hit.cardId);
-          if (!targetCard) return;
-          if (hit.zone === 'merge') {
-            void runMutate(lt('Merge cards', '合并卡片'), 'study.cards.merge', {
-              cardIds: [hit.cardId, st.cardId],
-              title: sliceUtf16Safe(
-                String(targetCard.title || st.card.title || lt('Merged', '合并卡片')),
-                120,
-              ),
-            }).then((res) => {
-              if (res) {
-                setDraggedPositions({});
-                if (liveCards.length <= 8) pendingFitAfterLayoutRef.current = true;
-              }
-            });
-          } else if (hit.zone === 'child') {
-            runMoveCard(st.cardId, hit.cardId);
-          } else {
-            // Reorder as sibling before / after targetCard
-            const nextParentId = targetCard.parentId ? String(targetCard.parentId) : null;
-            const siblingsWithoutSelf = liveCards.filter(
-              (c) =>
-                (c.parentId ? String(c.parentId) : null) === nextParentId &&
-                String(c.id) !== st.cardId,
-            );
-            const targetIdx = siblingsWithoutSelf.findIndex((c) => String(c.id) === hit.cardId);
-            const insertIdx =
-              targetIdx < 0
-                ? siblingsWithoutSelf.length
-                : hit.zone === 'before'
-                  ? targetIdx
-                  : targetIdx + 1;
-            runMoveCard(st.cardId, nextParentId, insertIdx);
-          }
-          return;
-        }
-
-        // Drop on empty canvas -> reposition root or detach child into free root!
-        const scale = st.rootScale;
-        const z = zoomRef.current;
-        const p = panRef.current;
-        const nextX = Math.round(((upEv.clientX - st.canvasLeft) / scale - st.offsetX - p.x) / z);
-        const nextY = Math.round(((upEv.clientY - st.canvasTop) / scale - st.offsetY - p.y) / z);
-        const draggedEl = nodeElsRef.current.get(st.cardId);
-        if (draggedEl) {
-          draggedEl.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
-        }
-        if (!st.card.parentId) {
-          setDraggedPositions((prev) => ({ ...prev, [st.cardId]: { x: nextX, y: nextY } }));
-          void runMutate(lt('Position root card', '保存节点画布坐标'), 'study.card.position', {
-            cardId: st.cardId,
-            x: nextX,
-            y: nextY,
+        const outcome = resolvePointerDragOutcome({
+          state: st,
+          clientX: upEv.clientX,
+          clientY: upEv.clientY,
+          pan: panRef.current,
+          zoom: zoomRef.current,
+          liveCards,
+          liveCardById,
+          fallbackMergeTitle: lt('Merged', '合并卡片'),
+        });
+        if (outcome.kind === 'merge') {
+          void runMutate(lt('Merge cards', '合并卡片'), 'study.cards.merge', {
+            cardIds: [outcome.targetCardId, outcome.draggedCardId],
+            title: outcome.title,
+          }).then((res) => {
+            if (res) {
+              setDraggedPositions({});
+              if (liveCards.length <= 8) pendingFitAfterLayoutRef.current = true;
+            }
           });
-        } else {
-          setPendingDetachedRoots((prev) => ({ ...prev, [st.cardId]: { x: nextX, y: nextY } }));
+        } else if (outcome.kind === 'child') {
+          runMoveCard(outcome.draggedCardId, outcome.parentId);
+        } else if (outcome.kind === 'reorder') {
+          runMoveCard(outcome.draggedCardId, outcome.parentId, outcome.insertIndex);
+        } else if (outcome.kind === 'position-root') {
+          const draggedEl = nodeElsRef.current.get(outcome.draggedCardId);
+          if (draggedEl) {
+            draggedEl.style.transform = `translate3d(${outcome.x}px, ${outcome.y}px, 0)`;
+          }
+          setDraggedPositions((prev) => ({
+            ...prev,
+            [outcome.draggedCardId]: { x: outcome.x, y: outcome.y },
+          }));
+          void runMutate(lt('Position root card', '保存节点画布坐标'), 'study.card.position', {
+            cardId: outcome.draggedCardId,
+            x: outcome.x,
+            y: outcome.y,
+          });
+        } else if (outcome.kind === 'detach-child') {
+          const draggedEl = nodeElsRef.current.get(outcome.draggedCardId);
+          if (draggedEl) {
+            draggedEl.style.transform = `translate3d(${outcome.x}px, ${outcome.y}px, 0)`;
+          }
+          setPendingDetachedRoots((prev) => ({
+            ...prev,
+            [outcome.draggedCardId]: { x: outcome.x, y: outcome.y },
+          }));
           void runMutate(lt('Detach to canvas', '拆分为画布独立根节点'), 'study.card.move', {
-            cardId: st.cardId,
+            cardId: outcome.draggedCardId,
             parentId: null,
-            x: nextX,
-            y: nextY,
+            x: outcome.x,
+            y: outcome.y,
           })
             .then((res) => {
               if (res) {
                 setDraggedPositions({});
               } else {
                 setPendingDetachedRoots((prev) => {
-                  if (!Object.prototype.hasOwnProperty.call(prev, st.cardId)) return prev;
+                  if (!Object.prototype.hasOwnProperty.call(prev, outcome.draggedCardId)) return prev;
                   const next = { ...prev };
-                  delete next[st.cardId];
+                  delete next[outcome.draggedCardId];
                   return next;
                 });
               }
             })
             .catch(() => {
               setPendingDetachedRoots((prev) => {
-                if (!Object.prototype.hasOwnProperty.call(prev, st.cardId)) return prev;
+                if (!Object.prototype.hasOwnProperty.call(prev, outcome.draggedCardId)) return prev;
                 const next = { ...prev };
-                delete next[st.cardId];
+                delete next[outcome.draggedCardId];
                 return next;
               });
             });
@@ -3987,75 +3758,18 @@ export function NativeMindMapPane(props: {
 
 
   // Build XMind Pitch Presentation Slides (Cover + DFS Topic Slides with clickable children!)
-  const pitchSlides = useMemo(() => {
-    type PitchSlide = {
-      id: string;
-      kind: 'cover' | 'topic';
-      card?: any;
-      title: string;
-      subtitle?: string;
-      breadcrumb: string[];
-      accent: string;
-      children: any[];
-    };
-    if (!studySet) return [] as PitchSlide[];
-    const childrenMap = new Map<string, any[]>();
-    const roots: any[] = [];
-    for (const c of cards) {
-      if (c.parentId && cardById.has(c.parentId)) {
-        const arr = childrenMap.get(String(c.parentId)) || [];
-        arr.push(c);
-        childrenMap.set(String(c.parentId), arr);
-      } else {
-        roots.push(c);
-      }
-    }
-    const slides: PitchSlide[] = [];
-    const startNodes = pitchRootId && cardById.has(pitchRootId) ? [cardById.get(pitchRootId)] : roots;
-
-    if (!pitchRootId) {
-      slides.push({
-        id: '__cover__',
-        kind: 'cover',
-        title: String(studySet.title || lt('Mind Map Presentation', '思维导图演示')),
-        subtitle:
-          typeof studySet.description === 'string' && studySet.description.trim()
-            ? studySet.description.trim()
-            : lt(`${cards.length} knowledge cards · ${roots.length} core branches`, `${cards.length} 张知识卡片 · ${roots.length} 个核心主题`),
-        breadcrumb: [lt('Pitch Deck', '演示封面')],
-        accent: themePalette[0] || '#3b82f6',
-        children: roots,
-      });
-    }
-
-    const visited = new Set<string>();
-    const walk = (node: any, trail: string[]) => {
-      const nid = String(node.id);
-      if (visited.has(nid)) return;
-      visited.add(nid);
-      const kids = childrenMap.get(nid) || [];
-      const title = String(node.title || lt('Untitled', '未命名'));
-      const hasBody = Boolean(cardExcerpt(node, 400) || node.note || node.image);
-      if (kids.length > 0 || trail.length === 0 || hasBody) {
-        slides.push({
-          id: nid,
-          kind: 'topic',
-          card: node,
-          title,
-          breadcrumb: trail,
-          accent: colorHex(node.color),
-          children: kids,
-        });
-      }
-      for (const child of kids) {
-        walk(child, [...trail, title]);
-      }
-    };
-    for (const r of startNodes) {
-      if (r) walk(r, []);
-    }
-    return slides;
-  }, [studySet, cards, cardById, pitchRootId, colorHex, themePalette]);
+  const pitchSlides = useMemo(
+    () =>
+      buildPitchSlides({
+        studySet,
+        cards,
+        cardById,
+        pitchRootId,
+        colorHex,
+        themePalette,
+      }),
+    [studySet, cards, cardById, pitchRootId, colorHex, themePalette],
+  );
 
   const startPitchMode = useCallback(
     (rootId: string | null = null) => {
@@ -4396,1644 +4110,952 @@ export function NativeMindMapPane(props: {
   }, []);
 
   const renderMap = () => {
+    const isSearching = mapSearchOpen && mapSearchQuery.trim().length > 0;
+    const isFilteringCanvas = isSearching || hasActiveFacet;
+    const activeMatchSet =
+      isSearching && hasActiveFacet
+        ? new Set([...mapSearchMatchSet].filter((id) => facetMatchSet.has(id)))
+        : isSearching
+          ? mapSearchMatchSet
+          : facetMatchSet;
+
+    const pitchPinnedIds =
+      pitchOpen && pitchSlides.length > 0
+        ? (() => {
+            const set = new Set<string>();
+            if (pitchRootId) set.add(pitchRootId);
+            const activePitchSlide = pitchSlides[Math.min(pitchIndex, pitchSlides.length - 1)];
+            if (activePitchSlide?.card?.id) {
+              set.add(String(activePitchSlide.card.id));
+              let curParent = activePitchSlide.card.parentId
+                ? cardById.get(String(activePitchSlide.card.parentId))
+                : null;
+              let guard = 0;
+              while (curParent?.id && guard++ < 64) {
+                set.add(String(curParent.id));
+                curParent = curParent.parentId ? cardById.get(String(curParent.parentId)) : null;
+              }
+            }
+            if (Array.isArray(activePitchSlide?.children)) {
+              for (const ch of activePitchSlide.children) {
+                if (ch?.id) set.add(String(ch.id));
+              }
+            }
+            return set;
+          })()
+        : undefined;
+
+    const handleCanvasPointerMoveWithLink = (e: ReactPointerEvent<HTMLDivElement>) => {
+      onCanvasPointerMove(e);
+      const activeLinkSrc = linkingFromIdRef.current;
+      const linkMetrics = linkCanvasMetricsRef.current;
+      if (activeLinkSrc && linkMetrics) {
+        pendingLinkCursorRef.current = screenToStagePoint(
+          e.clientX,
+          e.clientY,
+          linkMetrics.left,
+          linkMetrics.top,
+          linkMetrics.scale,
+          panRef.current,
+          zoomRef.current,
+        );
+        if (!linkPreviewRafRef.current) {
+          linkPreviewRafRef.current = requestAnimationFrame(() => {
+            linkPreviewRafRef.current = 0;
+            const srcId = linkingFromIdRef.current;
+            const cur = pendingLinkCursorRef.current;
+            if (!srcId || !cur) return;
+            const curLayout = layoutRef.current;
+            updateLiveLinkPreviewDom(
+              linkPreviewPathRef.current,
+              curLayout.positions.get(srcId),
+              curLayout.heights.get(srcId) ?? NODE_HEIGHT,
+              cur,
+            );
+          });
+        }
+      }
+    };
+
+    const commitFrameRename = (frame: { id: string; title: string }) => {
+      if (editingFrameOriginRef.current?.committed) return;
+      const originFrameSetId = editingFrameOriginRef.current?.setId || setId;
+      if (editingFrameOriginRef.current) {
+        editingFrameOriginRef.current.committed = true;
+      }
+      const trimmed = editingFrameTitle.trim();
+      setEditingFrameId(null);
+      if (trimmed && trimmed !== frame.title && originFrameSetId) {
+        void mutateStudy(
+          lt('Rename frame', '重命名分组外框'),
+          'study.mindmap.decoration.set',
+          { decorationId: frame.id, style: { title: trimmed } },
+          originFrameSetId,
+        );
+      }
+    };
+
     const floatingToolbar = (
-      <div
-        className="mn-toolbar"
-        data-mindmap-floating-toolbar="true"
-        role="toolbar"
-        aria-label={lt('Mind map tools', '脑图工具栏')}
-      >
-        <div className="mn-toolbar-group">
-          <button
-            type="button"
-            className="mn-btn"
-            aria-label={lt('Root Note', '新建根节点')}
-            title={lt('New Root Note', '新建根节点')}
-            onClick={() => addNote()}
-            disabled={busy}
-          >
-            <Icon name="add" />
-            <span className="mn-btn-label">{lt('Root Note', '新建根节点')}</span>
-          </button>
-          <button
-            type="button"
-            className="mn-btn"
-            aria-label={lt('Child', '添加子节点')}
-            title={lt('Add Child Note (Tab)', '添加子节点 (Tab)')}
-            onClick={() => selectedCard && addNote(selectedCard.id)}
-            disabled={busy || !selectedCard}
-          >
-            <Icon name="add" />
-            <span className="mn-btn-label">{lt('Child', '添加子节点')}</span>
-          </button>
-          {selectedParentId && (
-            <button
-              type="button"
-              className="mn-btn mn-btn-ghost"
-              aria-label={lt('Sibling', '同级')}
-              title={lt('Add Sibling Note (Enter)', '添加同级节点 (Enter)')}
-              onClick={() => addNote(selectedParentId)}
-              disabled={busy}
-            >
-              <Icon name="add" />
-              <span className="mn-btn-collapsible">{lt('Sibling', '同级')}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="mn-btn mn-btn-ghost"
-            aria-label={lt('Auto Layout', '自动整理')}
-            title={lt('Auto Layout', '自动整理')}
-            onClick={resetAutoLayout}
-          >
-            <Icon name="layout" />
-            <span className="mn-btn-collapsible">{lt('Auto Layout', '自动整理')}</span>
-          </button>
-          <button
-            type="button"
-            className="mn-btn mn-btn-ghost"
-            aria-label={lt('Fit', '适配视图')}
-            title={lt('Fit to View (⌘0)', '适配视图 (⌘0)')}
-            onClick={fitToView}
-          >
-            <Icon name="zoom-in" />
-            <span className="mn-btn-collapsible">{lt('Fit', '适配视图')}</span>
-          </button>
-          <select
-            className="mn-structure-select"
-            data-mindmap-structure="true"
-            value={layoutStructure}
-            aria-label={lt('Map structure', '脑图布局结构')}
-            title={lt('Map structure', '脑图布局结构')}
-            onChange={(e) => {
-              const next = e.target.value as LayoutStructure;
-              pendingFitAfterLayoutRef.current = true;
-              setLayoutStructure(next);
-            }}
-          >
-            <option value="mindmap">{lt('Horizontal Map', '水平脑图')}</option>
-            <option value="balanced">{lt('Balanced Map', '均衡思维导图')}</option>
-            <option value="org">{lt('Vertical Org', '纵向架构图')}</option>
-            <option value="logic">{lt('Logic Chart', '紧凑逻辑图')}</option>
-            <option value="tree">{lt('Indented Tree', '阶梯树状图')}</option>
-            <option value="fishbone">{lt('Fishbone', '鱼骨因果图')}</option>
-            <option value="radial">{lt('Radial Map', '放射发散图')}</option>
-          </select>
-          <button
-            type="button"
-            data-mindmap-style-btn="true"
-            aria-expanded={stylePopoverOpen}
-            className={`mn-icon-btn${stylePopoverOpen ? ' is-active' : ''}`}
-            aria-label={lt('Themes & Templates', '主题风格与模板')}
-            title={lt('Map Themes, Branch Lines & Templates', '导图主题、连线样式与模板')}
-            onClick={() => setStylePopoverOpen((v) => !v)}
-          >
-            <Palette size={14} />
-          </button>
-          {onOpenAiGenerator && (
-            <button
-              type="button"
-              data-mindmap-ai-generate="true"
-              className="mn-btn mn-primary"
-              aria-label={lt('AI Generate MindMap', 'AI 智能建图')}
-              title={lt(
-                'Generate a traceable MindMap from a 100+ page PDF or dozens of news channel intel posts',
-                '一键将百页长文档或数十条频道情报生成动态溯源思维导图',
-              )}
-              onClick={() => onOpenAiGenerator()}
-            >
-              <Sparkles size={13} />
-              <span className="mn-btn-collapsible">{lt('AI Map', 'AI 建图')}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            data-mindmap-spotlight-btn="true"
-            aria-pressed={spotlightOpen}
-            className={`mn-btn mn-btn-spotlight${spotlightOpen ? ' is-active' : ''}`}
-            disabled={cards.length === 0}
-            aria-label={lt('Spotlight Tour', '聚光巡航')}
-            title={lt(
-              'Canvas Spotlight Tour: fly camera across branches with live PDF source tracking (←/→/Space, P auto-play, Esc exit)',
-              '画布聚光巡航：电影级镜头沿分支飞行并同步定位左侧 PDF 原文（←/→/空格步进，P 自动巡航，Esc 退出）',
-            )}
-            onClick={() => (spotlightOpen ? stopSpotlightTour() : startSpotlightTour(null))}
-          >
-            <Compass size={13} />
-            <span className="mn-btn-collapsible">{lt('Spotlight', '聚光巡航')}</span>
-          </button>
-          <button
-            type="button"
-            data-mindmap-pitch-btn="true"
-            className={`mn-btn mn-btn-pitch${pitchOpen ? ' is-active' : ''}`}
-            disabled={cards.length === 0}
-            aria-label={lt('Pitch Presentation', '演示模式')}
-            title={lt('Pitch Mode: present your mind map as animated slides', '演说模式：一键将思维导图转为交互式动态幻灯片')}
-            onClick={() => startPitchMode(focusRootId)}
-          >
-            <Presentation size={13} />
-            <span className="mn-btn-collapsible">{lt('Pitch', '演示')}</span>
-          </button>
-          <button
-            type="button"
-            data-mindmap-filter-btn="true"
-            aria-pressed={facetBarOpen || hasActiveFacet}
-            className={`mn-icon-btn mn-filter-toggle${facetBarOpen || hasActiveFacet ? ' is-active' : ''}`}
-            aria-label={lt('Color & FSRS Facet Filter', '多维色卡与 FSRS 记忆筛选')}
-            title={lt(
-              'Filter & spotlight nodes by color palette, task status, or FSRS memory heatmap',
-              '多维筛选舱：按色卡颜色、任务状态与 FSRS 记忆掌握度实时聚光画布节点',
-            )}
-            onClick={() => setFacetBarOpen((v) => !v)}
-          >
-            <Filter size={13} />
-            {hasActiveFacet && <span className="mn-filter-active-dot" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            data-mindmap-search-btn="true"
-            aria-pressed={mapSearchOpen}
-            className={`mn-icon-btn${mapSearchOpen ? ' is-active' : ''}`}
-            aria-label={lt('Search map', '搜索脑图')}
-            title={lt('Search & Highlight Nodes (⌘F)', '搜索并高亮节点 (⌘F)')}
-            onClick={() => {
-              setMapSearchOpen((open) => {
-                if (open) setMapSearchQuery('');
-                return !open;
-              });
-            }}
-          >
-            <Search size={13} />
-          </button>
-          {cards.some((c) => Boolean(c.source)) && (
-            <button
-              type="button"
-              data-organize-by-toc="true"
-              className="mn-btn mn-btn-ghost"
-              disabled={busy}
-              aria-label={lt('Organize by TOC', '按目录归类')}
-              title={lt(
-                'Organize excerpt cards under document TOC chapters',
-                '按文档章节目录自动归类摘录卡片',
-              )}
-              onClick={handleOrganizeByToc}
-            >
-              <FolderTree size={13} />
-              <span className="mn-btn-collapsible">{lt('By TOC', '按目录归类')}</span>
-            </button>
-          )}
-        </div>
-        {onOpenExport && (
-          <div className="mn-toolbar-actions">
-            <button
-              type="button"
-              data-mindmap-export="true"
-              className="mn-icon-btn"
-              onClick={onOpenExport}
-              title={lt('Export Study Set / Send to Mission', '导出学习集 / 发送到任务页')}
-              aria-label={lt('Export Study Set', '导出学习集')}
-            >
-              <Download size={14} />
-            </button>
-          </div>
-        )}
-      </div>
+      <MindMapToolbar
+        busy={busy}
+        hasSelectedCard={Boolean(selectedCard)}
+        selectedParentId={selectedParentId}
+        cardsCount={cards.length}
+        hasSourceCards={cards.some((c) => Boolean(c.source))}
+        layoutStructure={layoutStructure}
+        stylePopoverOpen={stylePopoverOpen}
+        spotlightOpen={spotlightOpen}
+        pitchOpen={pitchOpen}
+        facetBarOpen={facetBarOpen}
+        hasActiveFacet={hasActiveFacet}
+        mapSearchOpen={mapSearchOpen}
+        onAddRootNote={() => addNote()}
+        onAddChildNote={() => selectedCard && addNote(selectedCard.id)}
+        onAddSiblingNote={() => selectedParentId && addNote(selectedParentId)}
+        onResetAutoLayout={resetAutoLayout}
+        onFitToView={fitToView}
+        onChangeLayoutStructure={(next) => {
+          pendingFitAfterLayoutRef.current = true;
+          setLayoutStructure(next);
+        }}
+        onToggleStylePopover={() => setStylePopoverOpen((v) => !v)}
+        onOpenAiGenerator={onOpenAiGenerator ? () => onOpenAiGenerator() : undefined}
+        onToggleSpotlight={() => (spotlightOpen ? stopSpotlightTour() : startSpotlightTour(null))}
+        onStartPitchMode={() => startPitchMode(focusRootId)}
+        onToggleFacetBar={() => setFacetBarOpen((v) => !v)}
+        onToggleSearch={() => {
+          setMapSearchOpen((open) => {
+            if (open) setMapSearchQuery('');
+            return !open;
+          });
+        }}
+        onOrganizeByToc={handleOrganizeByToc}
+        onOpenExport={onOpenExport}
+      />
     );
 
-    const showInspectorDrawer = Boolean(inspectorOpen && selectedCard && effectiveBatchIds.length < 2);
-    return (
-    <div className="mn-map" role="tabpanel">
-      <div className={`mn-map-body${showInspectorDrawer ? ' has-inspector' : ''}`}>
-        {/* XMind Themes, Branch Lines & 1-Click Templates Popover */}
-        {stylePopoverOpen && (
-          <div
-            ref={stylePopoverRef}
-            className="mn-style-popover"
-            data-mindmap-style-popover="true"
-            role="dialog"
-            aria-label={lt('Map style & templates', '脑图风格与模板')}
-          >
-            <div className="mn-style-section">
-              <span className="mn-style-heading">{lt('Branch Theme', '分支配色主题')}</span>
-              <div className="mn-theme-grid">
-                {MN_MAP_THEMES.map((theme) => (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    data-map-theme={theme.id}
-                    className={`mn-theme-chip${mapTheme === theme.id ? ' is-active' : ''}`}
-                    onClick={() => applyMapStyleConfig({ theme: theme.id })}
-                  >
-                    <span className="mn-theme-dots" aria-hidden="true">
-                      {theme.palette.slice(0, 4).map((hex, i) => (
-                        <i key={i} style={{ background: hex }} />
-                      ))}
-                    </span>
-                    <span>{lt(theme.en, theme.zh)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="mn-style-section">
-              <span className="mn-style-heading">{lt('Branch Connector', '分支连线样式')}</span>
-              <div className="mn-line-pills">
-                {(
-                  [
-                    ['tapered', 'Tapered', '渐细有机'],
-                    ['curve', 'Curve', '流畅曲线'],
-                    ['elbow', 'Elbow', '圆角折线'],
-                    ['straight', 'Straight', '直线'],
-                  ] as const
-                ).map(([lineId, en, zh]) => (
-                  <button
-                    key={lineId}
-                    type="button"
-                    data-map-line={lineId}
-                    className={`mn-line-pill${edgeLineStyle === lineId ? ' is-active' : ''}`}
-                    onClick={() => applyMapStyleConfig({ line: lineId })}
-                  >
-                    {lt(en, zh)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="mn-style-section">
-              <span className="mn-style-heading">{lt('Quick Templates', '思维导图模板')}</span>
-              <div className="mn-template-grid">
-                {MN_MAP_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    data-map-template={tpl.id}
-                    disabled={busy}
-                    className="mn-template-chip"
-                    onClick={() => applyMapTemplate(tpl.id)}
-                  >
-                    <strong>{lt(tpl.en, tpl.zh)}</strong>
-                    <small>{lt(tpl.descEn, tpl.descZh)}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="mn-style-footer">
-              <label className="mn-inline-check">
-                <input
-                  type="checkbox"
-                  checked={minimapVisible}
-                  onChange={(e) => setMinimapVisible(e.target.checked)}
-                />
-                <span>{lt('Show Minimap', '显示小地图导航')}</span>
-              </label>
-            </div>
+    const beforeStageOverlays = (
+      <>
+        {/* Floating Translucent Canvas Tool Dock (eliminates 4th stacked chrome bar above canvas) */}
+        {floatingToolbar}
+
+        {/* MarginNote 4 Multi-Dimensional Color & FSRS Heatmap Facet Filter Bar */}
+        {(facetBarOpen || hasActiveFacet) && cards.length > 0 && (
+          <MindMapFacetBar
+            isZh={isZh}
+            cardsCount={cards.length}
+            facetColor={facetColor}
+            facetStatus={facetStatus}
+            facetFsrs={facetFsrs}
+            hasActiveFacet={hasActiveFacet}
+            matchCount={facetMatchSet.size}
+            orderedColors={facetSummary.orderedColors}
+            statusCounts={facetSummary.statusCounts}
+            fsrsCounts={facetSummary.fsrsCounts}
+            colorHex={colorHex}
+            onToggleColor={(col) => setFacetColor((cur) => (cur === col ? '' : col))}
+            onToggleStatus={(stKey) => setFacetStatus((cur) => (cur === stKey ? 'all' : stKey))}
+            onSelectFsrs={(fKey) =>
+              setFacetFsrs((cur) => (fKey === 'all' ? 'all' : cur === fKey ? 'all' : fKey))
+            }
+            onReset={() => {
+              setFacetColor('');
+              setFacetStatus('all');
+              setFacetFsrs('all');
+            }}
+            onCollapse={() => setFacetBarOpen(false)}
+          />
+        )}
+
+        {/* Focus / Hoist Branch Breadcrumb Bar */}
+        {focusRootId && focusBreadcrumbs.length > 0 && (
+          <div className="mn-focus-bar" data-focus-breadcrumbs="true">
+            <button
+              type="button"
+              className="mn-focus-crumb"
+              onClick={() => {
+                setFocusRootId(null);
+                requestAnimationFrame(() => fitToView());
+              }}
+            >
+              <Home size={12} />
+              <span>{lt('Full Map', '全部脑图')}</span>
+            </button>
+            {focusBreadcrumbs.map((crumb, idx) => (
+              <span key={crumb.id} className="mn-focus-crumb-wrap">
+                <ChevronRight size={11} />
+                <button
+                  type="button"
+                  className={`mn-focus-crumb${idx === focusBreadcrumbs.length - 1 ? ' is-current' : ''}`}
+                  onClick={() => {
+                    setFocusRootId(crumb.id);
+                    requestAnimationFrame(() => fitToView());
+                  }}
+                >
+                  {sliceUtf16Safe(crumb.title, 24)}
+                </button>
+              </span>
+            ))}
           </div>
         )}
 
-        <div
-          className={`mn-canvas mn-theme-${mapTheme}${isPanning ? ' is-panning' : ''}${draggingCardId ? ' is-dragging-node' : ''}${marqueeStartRef.current ? ' is-marquee' : ''}${canvasDropActive ? ' is-drop-target' : ''}${linkingFromId ? ' is-linking' : ''}${spotlightOpen ? ' is-spotlighting' : ''}`}
-          ref={canvasRef}
-          onPointerDown={onCanvasPointerDown}
-          onPointerMove={(e) => {
-            onCanvasPointerMove(e);
-            const activeLinkSrc = linkingFromIdRef.current;
-            const linkMetrics = linkCanvasMetricsRef.current;
-            if (activeLinkSrc && linkMetrics) {
-              const scale = linkMetrics.scale;
-              pendingLinkCursorRef.current = {
-                x: ((e.clientX - linkMetrics.left) / scale - panRef.current.x) / zoomRef.current,
-                y: ((e.clientY - linkMetrics.top) / scale - panRef.current.y) / zoomRef.current,
-              };
-              if (!linkPreviewRafRef.current) {
-                linkPreviewRafRef.current = requestAnimationFrame(() => {
-                  linkPreviewRafRef.current = 0;
-                  const srcId = linkingFromIdRef.current;
-                  const cur = pendingLinkCursorRef.current;
-                  const pathEl = linkPreviewPathRef.current;
-                  if (!srcId || !cur || !pathEl) return;
-                  const curLayout = layoutRef.current;
-                  const srcPos = curLayout.positions.get(srcId);
-                  if (!srcPos) {
-                    pathEl.style.display = 'none';
-                    return;
-                  }
-                  const srcH = curLayout.heights.get(srcId) ?? NODE_HEIGHT;
-                  const x1 = srcPos.x + NODE_WIDTH / 2;
-                  const y1 = srcPos.y + srcH / 2;
-                  const x2 = cur.x;
-                  const y2 = cur.y;
-                  const mx = (x1 + x2) / 2;
-                  const my = Math.min(y1, y2) - 36;
-                  pathEl.setAttribute('d', `M ${x1} ${y1} Q ${mx} ${my}, ${x2} ${y2}`);
-                  pathEl.style.display = '';
-                });
-              }
-            }
-          }}
-          onPointerUp={onCanvasPointerUp}
-          onPointerCancel={onCanvasPointerCancel}
-          onLostPointerCapture={onCanvasPointerCancel}
-          onDoubleClick={onCanvasDoubleClick}
-          onContextMenu={handleCanvasContextMenu}
-          onDragOver={onCanvasDragOver}
-          onDragLeave={onCanvasDragLeave}
-          onDrop={onCanvasDrop}
-        >
-          <div
-            ref={gridLayerRef}
-            className="mn-canvas-grid"
-            style={{ transform: computeDotGridTransform(pan.x, pan.y, zoom) }}
-            aria-hidden="true"
-          />
-          {/* Floating Translucent Canvas Tool Dock (eliminates 4th stacked chrome bar above canvas) */}
-          {floatingToolbar}
-
-          {/* MarginNote 4 Multi-Dimensional Color & FSRS Heatmap Facet Filter Bar */}
-          {(facetBarOpen || hasActiveFacet) && cards.length > 0 && (
-            <div
-              className="mn-facet-bar"
-              data-mindmap-facet-bar="true"
-              role="region"
-              aria-label={lt('Facet filter bar', '多维色卡与记忆热力筛选舱')}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              {facetSummary.orderedColors.length > 0 && (
-                <div className="mn-facet-group" role="group" aria-label={lt('Color palette', '卡片色盘')}>
-                  {facetSummary.orderedColors.map(({ color: col, count }) => {
-                    const activeSwatch = facetColor === col;
-                    const label = localizedColorLabel(col, isZh);
-                    return (
-                      <button
-                        key={col}
-                        type="button"
-                        data-facet-color={col}
-                        aria-pressed={activeSwatch}
-                        className={`mn-facet-swatch${activeSwatch ? ' is-active' : ''}`}
-                        title={`${label} · ${count}`}
-                        onClick={() => setFacetColor((cur) => (cur === col ? '' : col))}
-                      >
-                        <span className="mn-facet-swatch-dot" style={{ background: colorHex(col) }} />
-                        <em>{count}</em>
-                      </button>
-                    );
-                  })}
-                </div>
+        {/* Interactive Relationship Drawing Banner */}
+        {linkingFromId && (
+          <div className="mn-linking-banner" role="status">
+            <Link2 size={13} />
+            <span>
+              {lt(
+                'Click any target node to draw a relationship link (Esc to cancel)',
+                '点击任意目标节点建立关联连线（Esc 取消）',
               )}
-
-              <span className="mn-facet-sep" aria-hidden="true" />
-
-              <div className="mn-facet-group" role="group" aria-label={lt('Task status', '任务状态')}>
-                {(
-                  [
-                    ['todo', lt('Todo', '待办'), facetSummary.statusCounts.todo],
-                    ['doing', lt('Doing', '进行中'), facetSummary.statusCounts.doing],
-                    ['done', lt('Done', '已完成'), facetSummary.statusCounts.done],
-                  ] as const
-                ).map(([stKey, stLabel, stCount]) => (
-                  <button
-                    key={stKey}
-                    type="button"
-                    data-facet-status={stKey}
-                    aria-pressed={facetStatus === stKey}
-                    className={`mn-facet-pill${facetStatus === stKey ? ' is-active' : ''}`}
-                    onClick={() => setFacetStatus((cur) => (cur === stKey ? 'all' : stKey))}
-                  >
-                    <span>{stLabel}</span>
-                    {stCount > 0 && <em>{stCount}</em>}
-                  </button>
-                ))}
-              </div>
-
-              <span className="mn-facet-sep" aria-hidden="true" />
-
-              <div className="mn-facet-group" role="group" aria-label={lt('FSRS Memory State', 'FSRS 记忆掌握度')}>
-                {(
-                  [
-                    ['all', lt('All', '全部'), cards.length, ''],
-                    ['due', lt('Due', '待复习'), facetSummary.fsrsCounts.due, 'is-due'],
-                    ['learning', lt('Learning', '学习中'), facetSummary.fsrsCounts.learning, 'is-learning'],
-                    ['mastered', lt('Mastered', '已掌握'), facetSummary.fsrsCounts.mastered, 'is-mastered'],
-                  ] as const
-                ).map(([fKey, fLabel, fCount, dotCls]) => (
-                  <button
-                    key={fKey}
-                    type="button"
-                    data-facet-fsrs={fKey}
-                    aria-pressed={facetFsrs === fKey}
-                    className={`mn-facet-pill${facetFsrs === fKey ? ' is-active' : ''}`}
-                    onClick={() => setFacetFsrs((cur) => (fKey === 'all' ? 'all' : cur === fKey ? 'all' : fKey))}
-                  >
-                    {dotCls && <i className={`mn-fsrs-dot ${dotCls}`} aria-hidden="true" />}
-                    <span>{fLabel}</span>
-                    {fKey !== 'all' && <em>{fCount}</em>}
-                  </button>
-                ))}
-              </div>
-
-              {hasActiveFacet && (
-                <>
-                  <span className="mn-facet-match-count" data-facet-match-count="true">
-                    {facetMatchSet.size} / {cards.length}
-                  </span>
-                  <button
-                    type="button"
-                    data-facet-reset="true"
-                    className="mn-facet-reset"
-                    onClick={() => {
-                      setFacetColor('');
-                      setFacetStatus('all');
-                      setFacetFsrs('all');
-                    }}
-                  >
-                    {lt('Reset', '重置')}
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="mn-icon-btn"
-                aria-label={lt('Collapse filter bar', '收起筛选栏')}
-                title={lt('Collapse filter bar', '收起筛选栏')}
-                onClick={() => setFacetBarOpen(false)}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          )}
-
-          {/* Focus / Hoist Branch Breadcrumb Bar */}
-          {focusRootId && focusBreadcrumbs.length > 0 && (
-            <div className="mn-focus-bar" data-focus-breadcrumbs="true">
-              <button
-                type="button"
-                className="mn-focus-crumb"
-                onClick={() => {
-                  setFocusRootId(null);
-                  requestAnimationFrame(() => fitToView());
-                }}
-              >
-                <Home size={12} />
-                <span>{lt('Full Map', '全部脑图')}</span>
-              </button>
-              {focusBreadcrumbs.map((crumb, idx) => (
-                <span key={crumb.id} className="mn-focus-crumb-wrap">
-                  <ChevronRight size={11} />
-                  <button
-                    type="button"
-                    className={`mn-focus-crumb${idx === focusBreadcrumbs.length - 1 ? ' is-current' : ''}`}
-                    onClick={() => {
-                      setFocusRootId(crumb.id);
-                      requestAnimationFrame(() => fitToView());
-                    }}
-                  >
-                    {sliceUtf16Safe(crumb.title, 24)}
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Interactive Relationship Drawing Banner */}
-          {linkingFromId && (
-            <div className="mn-linking-banner" role="status">
-              <Link2 size={13} />
-              <span>{lt('Click any target node to draw a relationship link (Esc to cancel)', '点击任意目标节点建立关联连线（Esc 取消）')}</span>
-              <button
-                type="button"
-                className="mn-icon-btn"
-                onClick={() => {
-                  setLinkingFromId(null);
-                }}
-                aria-label={lt('Cancel', '取消')}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          )}
-
-          {/* Floating Contextual Single-Node Quick Bar (hidden during Spotlight Tour so focus stays pure) */}
-          {selectedCard && effectiveBatchIds.length < 2 && !draggingCardId && !linkingFromId && !spotlightOpen && (
-            <div
-              className="mn-node-quickbar"
-              data-node-quickbar="true"
-              onPointerDown={(e) => e.stopPropagation()}
+            </span>
+            <button
+              type="button"
+              className="mn-icon-btn"
+              onClick={() => {
+                setLinkingFromId(null);
+              }}
+              aria-label={lt('Cancel', '取消')}
             >
-              <button
-                type="button"
-                className="mn-qb-btn"
-                disabled={busy}
-                title={lt('Add child (Tab)', '添加子节点 (Tab)')}
-                onClick={() => addNote(String(selectedCard.id), undefined, true)}
-              >
-                <Plus size={12} />
-                <span>{lt('Child', '子卡')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-qb-btn"
-                disabled={busy}
-                title={lt('Add sibling (Enter)', '添加同级节点 (Enter)')}
-                onClick={() => addNote(selectedCard.parentId || String(selectedCard.id), undefined, true)}
-              >
-                <Plus size={12} />
-                <span>{lt('Sibling', '同级')}</span>
-              </button>
-              <span className="mn-qb-sep" />
-              <span className="mn-qb-colors">
-                {MN_QUICK_COLORS.slice(0, 6).map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={`mn-qb-dot${selectedCard.color === c ? ' is-active' : ''}`}
-                    style={{ background: colorHex(c) }}
-                    title={localizedColorLabel(c, isZh)}
-                    aria-label={localizedColorLabel(c, isZh)}
-                    disabled={busy}
-                    onClick={() =>
-                      void mutateStudy(lt('Recolor card', '修改节点颜色'), 'study.card.update', {
-                        cardId: selectedCard.id,
-                        color: c,
-                      })
-                    }
-                  />
-                ))}
-              </span>
-              <span className="mn-qb-sep" />
-              <button
-                type="button"
-                className="mn-qb-icon"
-                data-qb-link="true"
-                disabled={busy}
-                title={lt('Draw relationship arrow to another node', '绘制关联连线到其它节点')}
-                aria-label={lt('Draw link', '绘制关联线')}
-                onClick={() => setLinkingFromId(String(selectedCard.id))}
-              >
-                <Link2 size={13} />
-              </button>
-              <button
-                type="button"
-                className={`mn-qb-icon${focusRootId === String(selectedCard.id) ? ' is-active' : ''}`}
-                data-qb-focus="true"
-                title={lt('Focus / Hoist this branch', '聚焦此分支')}
-                aria-label={lt('Focus branch', '聚焦分支')}
-                onClick={() => {
-                  const id = String(selectedCard.id);
-                  pendingFitAfterLayoutRef.current = true;
-                  setFocusRootId((cur) => (cur === id ? null : id));
-                }}
-              >
-                <Focus size={13} />
-              </button>
-              <button
-                type="button"
-                className="mn-qb-icon"
-                data-qb-boundary="true"
-                disabled={busy}
-                title={lt('Wrap node in boundary frame', '添加分组外框')}
-                aria-label={lt('Add boundary', '添加外框')}
-                onClick={() => {
-                  const cid = String(selectedCard.id);
-                  void mutateStudy(lt('Add boundary', '添加分组外框'), 'study.mindmap.decoration.set', {
-                    kind: selectedCard.parentId ? 'boundary' : 'zone',
-                    cardIds: [cid],
-                    style: { title: lt('Group', '分组'), color: colorHex(selectedCard.color) },
-                  });
-                }}
-              >
-                <Frame size={13} />
-              </button>
-              <button
-                type="button"
-                className={`mn-qb-icon${inspectorOpen ? ' is-active' : ''}`}
-                data-qb-inspect="true"
-                title={lt('Card Details & Properties (⌘I)', '卡片详情与属性 (⌘I)')}
-                aria-label={lt('Card details', '卡片详情')}
-                onClick={() => setInspectorOpen((open) => !open)}
-              >
-                <SlidersHorizontal size={13} />
-              </button>
-              <button
-                type="button"
-                className="mn-qb-icon is-danger"
-                disabled={busy}
-                title={lt('Delete node (⌫)', '删除节点 (⌫)')}
-                aria-label={lt('Delete node', '删除节点')}
-                onClick={removeCard}
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          )}
-
-          {/* Floating Canvas Live Search Pill (⌘F) */}
-          {mapSearchOpen && (
-            <div
-              className="mn-map-search"
-              data-mindmap-search-overlay="true"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <Search size={13} />
-              <input
-                autoFocus
-                value={mapSearchQuery}
-                aria-label={lt('Search nodes in map', '搜索脑图节点')}
-                placeholder={lt('Find nodes…', '搜索脑图节点…')}
-                onChange={(e) => {
-                  setMapSearchQuery(e.target.value);
-                  setMapSearchCursor(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setMapSearchOpen(false);
-                    setMapSearchQuery('');
-                  } else if (e.key === 'Enter' && mapSearchMatchIds.length > 0) {
-                    e.preventDefault();
-                    const nextIdx = (mapSearchCursor + (e.shiftKey ? -1 : 1) + mapSearchMatchIds.length) % mapSearchMatchIds.length;
-                    setMapSearchCursor(nextIdx);
-                    const hitId = mapSearchMatchIds[nextIdx];
-                    const hitCard = cardById.get(hitId);
-                    if (hitCard) selectCard(hitCard, false);
-                    focusNodeInViewport(hitId);
-                  }
-                }}
-              />
-              {mapSearchQuery.trim() && (
-                <span className="mn-map-search-count">
-                  {mapSearchMatchIds.length > 0
-                    ? `${Math.min(mapSearchCursor + 1, mapSearchMatchIds.length)}/${mapSearchMatchIds.length}`
-                    : '0'}
-                </span>
-              )}
-              <button
-                type="button"
-                className="mn-icon-btn"
-                aria-label={lt('Close search', '关闭搜索')}
-                onClick={() => {
-                  setMapSearchOpen(false);
-                  setMapSearchQuery('');
-                }}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          )}
-
-          {cards.length === 0 && (
-            <div className="mn-canvas-empty-hint" aria-live="polite">
-              <Sparkles size={16} />
-              <strong>{lt('Blank Mind Map Canvas', '空白精读脑图画布')}</strong>
-              <p>
-                {lt(
-                  'Highlight text in any color on the left to spawn nodes automatically, double-click anywhere, or pick a template:',
-                  '在左侧文献划词点击任意颜色即可秒建节点，双击画布任意位置，或一键套用模板：',
-                )}
-              </p>
-              <div className="mn-empty-templates">
-                {MN_MAP_TEMPLATES.slice(0, 4).map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    className="mn-btn"
-                    disabled={busy}
-                    onClick={() => applyMapTemplate(tpl.id)}
-                  >
-                    {lt(tpl.en, tpl.zh)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {(() => {
-            const liveCanvasW = canvasRef.current?.clientWidth || canvasSize.width;
-            const liveCanvasH = canvasRef.current?.clientHeight || canvasSize.height;
-            const visibleWorldRect = computeVisibleWorldRect(
-              cullCamera.pan,
-              cullCamera.zoom,
-              liveCanvasW,
-              liveCanvasH,
-            );
-            const compactLod = cullCamera.zoom < 0.45;
-            const pinnedIds = new Set<string>(effectiveBatchIds);
-            if (selectedId) pinnedIds.add(String(selectedId));
-            if (draggingCardId) pinnedIds.add(draggingCardId);
-            if (inlineEditId) pinnedIds.add(inlineEditId);
-            if (linkingFromId) pinnedIds.add(linkingFromId);
-            if (dropTarget?.cardId) pinnedIds.add(dropTarget.cardId);
-            if (dropTargetIdRef.current?.cardId) pinnedIds.add(dropTargetIdRef.current.cardId);
-            if (recentExcerptCardId) pinnedIds.add(recentExcerptCardId);
-            for (const rid of recentlyAddedIds) pinnedIds.add(rid);
-            if (aiHighlightCardIds) {
-              for (const aid of aiHighlightCardIds) pinnedIds.add(aid);
-            }
-            if (spotlightActive) {
-              pinnedIds.add(spotlightActive.focusId);
-              for (const sid of spotlightActive.activeNodeIds) pinnedIds.add(sid);
-            }
-            if (pitchOpen && pitchSlides.length > 0) {
-              if (pitchRootId) pinnedIds.add(pitchRootId);
-              const activePitchSlide = pitchSlides[Math.min(pitchIndex, pitchSlides.length - 1)];
-              if (activePitchSlide?.card?.id) {
-                const focusCid = String(activePitchSlide.card.id);
-                pinnedIds.add(focusCid);
-                let curParent = activePitchSlide.card.parentId
-                  ? cardById.get(String(activePitchSlide.card.parentId))
-                  : null;
-                let guard = 0;
-                while (curParent?.id && guard++ < 64) {
-                  pinnedIds.add(String(curParent.id));
-                  curParent = curParent.parentId ? cardById.get(String(curParent.parentId)) : null;
-                }
-              }
-              if (Array.isArray(activePitchSlide?.children)) {
-                for (const ch of activePitchSlide.children) {
-                  if (ch?.id) pinnedIds.add(String(ch.id));
-                }
-              }
-            }
-
-            const isSearching = mapSearchOpen && mapSearchQuery.trim().length > 0;
-            const isFilteringCanvas = isSearching || hasActiveFacet;
-            const activeMatchSet = isSearching && hasActiveFacet
-              ? new Set([...mapSearchMatchSet].filter((id) => facetMatchSet.has(id)))
-              : isSearching
-                ? mapSearchMatchSet
-                : facetMatchSet;
-            let totalNonCollapsed = 0;
-            const visibleCards: Array<{ card: any; cid: string; renderX: number; renderY: number }> = [];
-            const visibleCardIdSet = new Set<string>();
-
-            for (const card of cards) {
-              if (layout.hiddenByCollapse.has(card.id)) continue;
-              const position = layout.positions.get(card.id);
-              if (!position) continue;
-              totalNonCollapsed += 1;
-              const cid = String(card.id);
-              const liveOffset =
-                pointerDragRef.current?.active &&
-                liveDragOffsetRef.current?.cardId === cid
-                  ? liveDragOffsetRef.current
-                  : null;
-              const renderX = position.x + (liveOffset ? liveOffset.dx : 0);
-              const renderY = position.y + (liveOffset ? liveOffset.dy : 0);
-              const nodeH = layout.heights.get(cid) ?? NODE_HEIGHT;
-              if (
-                pinnedIds.has(cid) ||
-                (isFilteringCanvas && activeMatchSet.has(cid)) ||
-                isRectInViewport(renderX, renderY, NODE_WIDTH, nodeH, visibleWorldRect)
-              ) {
-                visibleCards.push({ card, cid, renderX, renderY });
-                visibleCardIdSet.add(cid);
-              }
-            }
-
-            const visibleFrames = decorationFrames.filter(
-              (frame) =>
-                editingFrameId === frame.id ||
-                isRectInViewport(frame.x, frame.y, frame.width, frame.height, visibleWorldRect),
-            );
-
-            // Cull raw edges BEFORE running Bezier/taper SVG path geometry math
-            const candidateRawEdges = visibleWorldRect
-              ? edges.filter((edge) => {
-                  if (visibleCardIdSet.has(edge.from) || visibleCardIdSet.has(edge.to)) return true;
-                  const p1 = layout.positions.get(edge.from);
-                  const p2 = layout.positions.get(edge.to);
-                  if (!p1 || !p2) return false;
-                  const h2 = layout.heights.get(edge.to) ?? NODE_HEIGHT;
-                  return isEdgeInViewport(p1.x, p1.y, p2.x + NODE_WIDTH, p2.y + h2, visibleWorldRect);
-                })
-              : edges;
-            const visibleEdges = computeMindMapEdges(
-              candidateRawEdges,
-              layout.positions,
-              layout.heights,
-              layoutStructure,
-              compactLod ? 'curve' : edgeLineStyle,
-            );
-
-            return (
-          <div
-            ref={stageTransformRef}
-            className="mn-canvas-plane"
-            data-canvas-ready={canvasReady ? 'true' : undefined}
-            data-mindmap-total-nodes={totalNonCollapsed}
-            data-mindmap-rendered-nodes={visibleCards.length}
-            style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-              width: layout.width,
-              height: layout.height,
-            }}
-          >
-            {/* Group Boundary & Zone Frames (Viewport-culled; double-click label to rename!) */}
-            {visibleFrames.map((frame) => (
-              <div
-                key={frame.id}
-                className={`mn-decoration-frame is-${frame.kind}`}
-                style={{
-                  left: frame.x,
-                  top: frame.y,
-                  width: frame.width,
-                  height: frame.height,
-                  borderColor: frame.color,
-                }}
-              >
-                <span
-                  className="mn-decoration-label"
-                  style={{ background: frame.color }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    editingFrameOriginRef.current = {
-                      frameId: frame.id,
-                      setId,
-                      committed: false,
-                    };
-                    setEditingFrameId(frame.id);
-                    setEditingFrameTitle(frame.title || lt('Group', '分组'));
-                  }}
-                >
-                  {editingFrameId === frame.id ? (
-                    <input
-                      className="mn-decoration-input"
-                      value={editingFrameTitle}
-                      autoFocus
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setEditingFrameTitle(e.target.value)}
-                      onBlur={() => {
-                        if (editingFrameOriginRef.current?.committed) return;
-                        const originFrameSetId = editingFrameOriginRef.current?.setId || setId;
-                        if (editingFrameOriginRef.current) {
-                          editingFrameOriginRef.current.committed = true;
-                        }
-                        const trimmed = editingFrameTitle.trim();
-                        setEditingFrameId(null);
-                        if (trimmed && trimmed !== frame.title && originFrameSetId) {
-                          void mutateStudy(
-                            lt('Rename frame', '重命名分组外框'),
-                            'study.mindmap.decoration.set',
-                            { decorationId: frame.id, style: { title: trimmed } },
-                            originFrameSetId,
-                          );
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          if (editingFrameOriginRef.current?.committed) return;
-                          const originFrameSetId = editingFrameOriginRef.current?.setId || setId;
-                          if (editingFrameOriginRef.current) {
-                            editingFrameOriginRef.current.committed = true;
-                          }
-                          const trimmed = editingFrameTitle.trim();
-                          setEditingFrameId(null);
-                          if (trimmed && trimmed !== frame.title && originFrameSetId) {
-                            void mutateStudy(
-                              lt('Rename frame', '重命名分组外框'),
-                              'study.mindmap.decoration.set',
-                              { decorationId: frame.id, style: { title: trimmed } },
-                              originFrameSetId,
-                            );
-                          }
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          if (editingFrameOriginRef.current) {
-                            editingFrameOriginRef.current.committed = true;
-                          }
-                          setEditingFrameId(null);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <span title={lt('Double-click to rename', '双击重命名')}>
-                      {frame.title || lt('Group', '分组')}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="mn-decoration-remove"
-                    aria-label={lt('Remove frame', '移除外框')}
-                    title={lt('Remove frame', '移除外框')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void mutateStudy(
-                        lt('Remove frame', '移除外框'),
-                        'study.mindmap.decoration.remove',
-                        { decorationId: frame.id },
-                      ).then((res) => {
-                        if (res) {
-                          showUndoToast(lt('Group frame removed.', '已移除分组外框。'));
-                        }
-                      });
-                    }}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              </div>
-            ))}
-
-            {spotlightActive || isFilteringCanvas ? (
-              <>
-                <div className="mn-edges-dim-wrap">
-                  <MindMapEdgesLayer
-                    width={layout.width}
-                    height={layout.height}
-                    arrowMarkerId={`${arrowMarkerId}-dim`}
-                    fishboneSpines={layout.fishboneSpines}
-                    edges={visibleEdges.filter((edge) =>
-                      spotlightActive
-                        ? !spotlightActive.activeEdgeIds.has(edge.id)
-                        : !(activeMatchSet.has(edge.from) && activeMatchSet.has(edge.to)),
-                    )}
-                    summaryBrackets={summaryBrackets}
-                  />
-                </div>
-                <div className="mn-edges-focus-wrap">
-                  <MindMapEdgesLayer
-                    width={layout.width}
-                    height={layout.height}
-                    arrowMarkerId={arrowMarkerId}
-                    fishboneSpines={[]}
-                    edges={visibleEdges.filter((edge) =>
-                      spotlightActive
-                        ? spotlightActive.activeEdgeIds.has(edge.id)
-                        : activeMatchSet.has(edge.from) && activeMatchSet.has(edge.to),
-                    )}
-                    summaryBrackets={[]}
-                  />
-                </div>
-              </>
-            ) : (
-              <MindMapEdgesLayer
-                width={layout.width}
-                height={layout.height}
-                arrowMarkerId={arrowMarkerId}
-                fishboneSpines={layout.fishboneSpines}
-                edges={visibleEdges}
-                summaryBrackets={summaryBrackets}
-              />
-            )}
-
-            {/* Dedicated Ref-Driven Live Gesture SVG Overlay (0 React re-renders during drag/link!) */}
-            <svg className="mn-edges mn-live-gesture-edges" width={layout.width} height={layout.height} aria-hidden="true">
-              <defs>
-                <marker
-                  id={`${arrowMarkerId}-live`}
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--accent)" />
-                </marker>
-              </defs>
-              <circle ref={dragMergeHaloRef} className="mn-merge-target-halo" style={{ display: 'none' }} />
-              <path ref={dragPreviewPathRef} className="mn-edge mn-edge-drag-preview" style={{ display: 'none' }} />
-              <path
-                ref={linkPreviewPathRef}
-                className="mn-edge mn-edge-cross mn-edge-live-link"
-                markerEnd={`url(#${arrowMarkerId}-live)`}
-                style={{ display: 'none' }}
-              />
-            </svg>
-
-            {/* Dashed Origin Silhouette when Lifting & Dragging the Live Card */}
-            {draggingCardId &&
-              (() => {
-                const basePos = layout.positions.get(draggingCardId);
-                if (!basePos) return null;
-                const h = layout.heights.get(draggingCardId) ?? NODE_HEIGHT;
-                return (
-                  <div
-                    className="mn-drag-origin-ghost"
-                    style={{
-                      transform: `translate3d(${Math.round(basePos.x)}px, ${Math.round(basePos.y)}px, 0)`,
-                      width: NODE_WIDTH,
-                      height: h,
-                    }}
-                    aria-hidden="true"
-                  />
-                );
-              })()}
-
-            {visibleCards.map(({ card, cid, renderX, renderY }) => {
-              const depth = layout.depths.get(cid) ?? 0;
-              const side = layout.sides.get(cid) ?? 'right';
-              const isMatch = isFilteringCanvas && activeMatchSet.has(cid);
-              const spotlightRole: 'focus' | 'branch' | 'dimmed' | null = spotlightActive
-                ? cid === spotlightActive.focusId
-                  ? 'focus'
-                  : spotlightActive.activeNodeIds.has(cid)
-                    ? 'branch'
-                    : 'dimmed'
-                : null;
-              return (
-                <MindMapNode
-                  key={`${setId}:${card.id}`}
-                  workspace={workspace}
-                  studySetId={setId}
-                  card={card}
-                  x={renderX}
-                  y={renderY}
-                  depth={depth}
-                  side={side}
-                  selected={selectedId === card.id}
-                  multiSelected={effectiveBatchIds.includes(cid)}
-                  isDragging={draggingCardId === cid}
-                  dropZone={dropTarget?.cardId === cid ? dropTarget.zone : null}
-                  isRecentArrival={
-                    recentExcerptCardId === cid ||
-                    recentlyAddedIds.has(cid) ||
-                    Boolean(aiHighlightCardIds?.includes(cid))
-                  }
-                  isSearchDimmed={
-                    !spotlightActive &&
-                    isFilteringCanvas &&
-                    !isMatch &&
-                    inlineEditId !== cid &&
-                    selectedId !== card.id &&
-                    String(selectedId ?? '') !== cid
-                  }
-                  isSearchMatch={!spotlightActive && isMatch}
-                  isLinkSource={linkingFromId === cid}
-                  spotlightRole={spotlightRole}
-                  fsrsMastery={facetSummary.fsrsByCard.get(cid) ?? 'none'}
-                  childCount={layout.childCounts.get(cid) ?? 0}
-                  hiddenCount={layout.hiddenCounts.get(cid) ?? 0}
-                  accent={colorHex(card.color)}
-                  editingInline={inlineEditId === cid}
-                  compactLod={compactLod}
-                  onMeasureNode={handleMeasureNode}
-                  onSelect={handleSelectOrCompleteLink}
-                  onStartInlineEdit={onStartInlineEdit}
-                  onCommitInlineEdit={commitInlineEdit}
-                  onCancelInlineEdit={onCancelInlineEdit}
-                  onToggleCollapse={onNodeToggleCollapse}
-                  onJumpToSource={onNodeJumpToSource}
-                  onQuickAddChild={onQuickAddChild}
-                  onToggleTodo={onNodeToggleTodo}
-                  onCyclePriority={onNodeCyclePriority}
-                  onCycleStatus={onNodeCycleStatus}
-                  onNodeContextMenu={handleNodeContextMenu}
-                  onNodePointerDown={onNodePointerDown}
-                  onDragStart={onNodeDragStart}
-                  onDragOver={onNodeDragOver}
-                  onDragLeave={onNodeDragLeave}
-                  onDrop={onNodeDrop}
-                  onDragEnd={clearDragVisuals}
-                />
-              );
-            })}
+              <X size={12} />
+            </button>
           </div>
-            );
-          })()}
+        )}
 
-          {/* Liquid Glass Canvas Spotlight Tour Control Pod */}
-          {spotlightOpen && spotlightSteps.length > 0 && currentSpotlightCard && (
-            <div
-              className="mn-spotlight-hud"
-              data-spotlight-hud="true"
-              role="region"
-              aria-label={lt('Spotlight Tour Controls', '画布聚光巡航控制舱')}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <span className="mn-spotlight-step" data-spotlight-progress="true">
-                {safeSpotlightIndex + 1} / {spotlightSteps.length}
-              </span>
-              <span
-                className="mn-spotlight-dot"
-                style={{ background: colorHex(currentSpotlightCard.color) }}
-                aria-hidden="true"
-              />
-              <strong className="mn-spotlight-title" title={currentSpotlightCard.title || ''}>
-                {currentSpotlightCard.title || cardExcerpt(currentSpotlightCard, 42) || lt('Untitled', '未命名')}
-              </strong>
-              {cardPage(currentSpotlightCard) !== null && (
-                <span className="mn-spotlight-page-pill">P.{cardPage(currentSpotlightCard)}</span>
-              )}
-              <div className="mn-spotlight-nav">
-                <button
-                  type="button"
-                  className="mn-spotlight-btn"
-                  data-spotlight-prev="true"
-                  disabled={safeSpotlightIndex <= 0}
-                  title={lt('Previous branch (←)', '上一站 (←)')}
-                  aria-label={lt('Previous branch', '上一站')}
-                  onClick={() => setSpotlightIndex((i) => Math.max(0, i - 1))}
-                >
-                  <ArrowLeft size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`mn-spotlight-btn${spotlightAutoPlay ? ' is-playing' : ''}`}
-                  data-spotlight-autoplay="true"
-                  aria-pressed={spotlightAutoPlay}
-                  title={
-                    spotlightAutoPlay
-                      ? lt('Pause auto-cruise (P)', '暂停自动巡航 (P)')
-                      : lt('Auto-cruise branches (P)', '自动巡航播放 (P)')
-                  }
-                  aria-label={lt('Auto-cruise', '自动巡航')}
-                  onClick={() => setSpotlightAutoPlay((v) => !v)}
-                >
-                  {spotlightAutoPlay ? <Pause size={13} /> : <Play size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="mn-spotlight-btn"
-                  data-spotlight-next="true"
-                  disabled={safeSpotlightIndex >= spotlightSteps.length - 1}
-                  title={lt('Next branch (→ / Space)', '下一站 (→ / 空格)')}
-                  aria-label={lt('Next branch', '下一站')}
-                  onClick={() =>
-                    setSpotlightIndex((i) => Math.min(spotlightSteps.length - 1, i + 1))
-                  }
-                >
-                  <ArrowRight size={13} />
-                </button>
-              </div>
-              <label
-                className={`mn-spotlight-sync${spotlightSyncSource ? ' is-on' : ''}`}
-                title={lt(
-                  'Automatically scroll & highlight left PDF evidence on each tour stop',
-                  '巡航飞抵带页码溯源的节点时，左侧 PDF 自动平滑滚动并脉冲高亮对应段落',
-                )}
-              >
-                <input
-                  type="checkbox"
-                  data-spotlight-sync-toggle="true"
-                  checked={spotlightSyncSource}
-                  onChange={(e) => setSpotlightSyncSource(e.target.checked)}
-                />
-                <span>{lt('Sync Source', '同步定位原文')}</span>
-              </label>
-              <button
-                type="button"
-                className="mn-spotlight-btn is-close"
-                data-spotlight-close="true"
-                title={lt('Exit Spotlight Tour (Esc)', '退出聚光巡航 (Esc)')}
-                aria-label={lt('Exit Spotlight Tour', '退出聚光巡航')}
-                onClick={stopSpotlightTour}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
-
-          {/* XMind-Style Floating Bottom-Right Glass Canvas HUD (Undo/Redo + Zoom + Minimap) */}
+        {/* Floating Contextual Single-Node Quick Bar (hidden during Spotlight Tour so focus stays pure) */}
+        {selectedCard && effectiveBatchIds.length < 2 && !draggingCardId && !linkingFromId && !spotlightOpen && (
           <div
-            className="mn-canvas-hud"
-            data-mindmap-canvas-hud="true"
+            className="mn-node-quickbar"
+            data-node-quickbar="true"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button
               type="button"
-              className="mn-hud-btn"
-              onClick={() => historyAction('study.undo')}
-              disabled={busy || !studySet?.history?.canUndo}
-              title={lt('Undo (⌘Z)', '撤销 (⌘Z)')}
-              aria-label={lt('Undo', '撤销')}
+              className="mn-qb-btn"
+              disabled={busy}
+              title={lt('Add child (Tab)', '添加子节点 (Tab)')}
+              onClick={() => addNote(String(selectedCard.id), undefined, true)}
             >
-              <Icon name="history" />
+              <Plus size={12} />
+              <span>{lt('Child', '子卡')}</span>
             </button>
             <button
               type="button"
-              className="mn-hud-btn"
-              onClick={() => historyAction('study.redo')}
-              disabled={busy || !studySet?.history?.canRedo}
-              title={lt('Redo (⇧⌘Z)', '重做 (⇧⌘Z)')}
-              aria-label={lt('Redo', '重做')}
+              className="mn-qb-btn"
+              disabled={busy}
+              title={lt('Add sibling (Enter)', '添加同级节点 (Enter)')}
+              onClick={() => addNote(selectedCard.parentId || String(selectedCard.id), undefined, true)}
             >
-              <Icon name="arrow-right" />
+              <Plus size={12} />
+              <span>{lt('Sibling', '同级')}</span>
             </button>
-            <span className="mn-hud-sep" aria-hidden="true" />
+            <span className="mn-qb-sep" />
+            <span className="mn-qb-colors">
+              {MN_QUICK_COLORS.slice(0, 6).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`mn-qb-dot${selectedCard.color === c ? ' is-active' : ''}`}
+                  style={{ background: colorHex(c) }}
+                  title={localizedColorLabel(c, isZh)}
+                  aria-label={localizedColorLabel(c, isZh)}
+                  disabled={busy}
+                  onClick={() =>
+                    void mutateStudy(lt('Recolor card', '修改节点颜色'), 'study.card.update', {
+                      cardId: selectedCard.id,
+                      color: c,
+                    })
+                  }
+                />
+              ))}
+            </span>
+            <span className="mn-qb-sep" />
             <button
               type="button"
-              className="mn-hud-btn"
-              onClick={() => zoomAroundViewportCenter(zoomRef.current - 0.14)}
-              aria-label={lt('Zoom out', '缩小')}
-              title={lt('Zoom out (Pinch)', '缩小（支持双指缩放）')}
+              className="mn-qb-icon"
+              data-qb-link="true"
+              disabled={busy}
+              title={lt('Draw relationship arrow to another node', '绘制关联连线到其它节点')}
+              aria-label={lt('Draw link', '绘制关联线')}
+              onClick={() => setLinkingFromId(String(selectedCard.id))}
             >
-              <Minus size={13} />
-            </button>
-            <button
-              ref={zoomValueBtnRef}
-              type="button"
-              data-mindmap-zoom-pct="true"
-              className="mn-hud-btn mn-zoom-value"
-              onClick={() => zoomAroundViewportCenter(1)}
-              title={lt('Reset zoom to 100% (Pinch trackpad to zoom)', '重置缩放为 100%（支持双指缩放）')}
-            >
-              {Math.round(zoom * 100)}%
+              <Link2 size={13} />
             </button>
             <button
               type="button"
-              className="mn-hud-btn"
-              onClick={() => zoomAroundViewportCenter(zoomRef.current + 0.14)}
-              aria-label={lt('Zoom in', '放大')}
-              title={lt('Zoom in (Pinch)', '放大（支持双指缩放）')}
+              className={`mn-qb-icon${focusRootId === String(selectedCard.id) ? ' is-active' : ''}`}
+              data-qb-focus="true"
+              title={lt('Focus / Hoist this branch', '聚焦此分支')}
+              aria-label={lt('Focus branch', '聚焦分支')}
+              onClick={() => {
+                const id = String(selectedCard.id);
+                pendingFitAfterLayoutRef.current = true;
+                setFocusRootId((cur) => (cur === id ? null : id));
+              }}
             >
-              <Plus size={13} />
+              <Focus size={13} />
             </button>
-            {cards.length >= 2 && (
+            <button
+              type="button"
+              className="mn-qb-icon"
+              data-qb-boundary="true"
+              disabled={busy}
+              title={lt('Wrap node in boundary frame', '添加分组外框')}
+              aria-label={lt('Add boundary', '添加外框')}
+              onClick={() => {
+                const cid = String(selectedCard.id);
+                void mutateStudy(lt('Add boundary', '添加分组外框'), 'study.mindmap.decoration.set', {
+                  kind: selectedCard.parentId ? 'boundary' : 'zone',
+                  cardIds: [cid],
+                  style: { title: lt('Group', '分组'), color: colorHex(selectedCard.color) },
+                });
+              }}
+            >
+              <Frame size={13} />
+            </button>
+            <button
+              type="button"
+              className={`mn-qb-icon${inspectorOpen ? ' is-active' : ''}`}
+              data-qb-inspect="true"
+              title={lt('Card Details & Properties (⌘I)', '卡片详情与属性 (⌘I)')}
+              aria-label={lt('Card details', '卡片详情')}
+              onClick={() => setInspectorOpen((open) => !open)}
+            >
+              <SlidersHorizontal size={13} />
+            </button>
+            <button
+              type="button"
+              className="mn-qb-icon is-danger"
+              disabled={busy}
+              title={lt('Delete node (⌫)', '删除节点 (⌫)')}
+              aria-label={lt('Delete node', '删除节点')}
+              onClick={removeCard}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Floating Canvas Live Search Pill (⌘F) */}
+        {mapSearchOpen && (
+          <div
+            className="mn-map-search"
+            data-mindmap-search-overlay="true"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <Search size={13} />
+            <input
+              autoFocus
+              value={mapSearchQuery}
+              aria-label={lt('Search nodes in map', '搜索脑图节点')}
+              placeholder={lt('Find nodes…', '搜索脑图节点…')}
+              onChange={(e) => {
+                setMapSearchQuery(e.target.value);
+                setMapSearchCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMapSearchOpen(false);
+                  setMapSearchQuery('');
+                } else if (e.key === 'Enter' && mapSearchMatchIds.length > 0) {
+                  e.preventDefault();
+                  const nextIdx =
+                    (mapSearchCursor + (e.shiftKey ? -1 : 1) + mapSearchMatchIds.length) %
+                    mapSearchMatchIds.length;
+                  setMapSearchCursor(nextIdx);
+                  const hitId = mapSearchMatchIds[nextIdx];
+                  const hitCard = cardById.get(hitId);
+                  if (hitCard) selectCard(hitCard, false);
+                  focusNodeInViewport(hitId);
+                }
+              }}
+            />
+            {mapSearchQuery.trim() && (
+              <span className="mn-map-search-count">
+                {mapSearchMatchIds.length > 0
+                  ? `${Math.min(mapSearchCursor + 1, mapSearchMatchIds.length)}/${mapSearchMatchIds.length}`
+                  : '0'}
+              </span>
+            )}
+            <button
+              type="button"
+              className="mn-icon-btn"
+              aria-label={lt('Close search', '关闭搜索')}
+              onClick={() => {
+                setMapSearchOpen(false);
+                setMapSearchQuery('');
+              }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {cards.length === 0 && (
+          <div className="mn-canvas-empty-hint" aria-live="polite">
+            <Sparkles size={16} />
+            <strong>{lt('Blank Mind Map Canvas', '空白精读脑图画布')}</strong>
+            <p>
+              {lt(
+                'Highlight text in any color on the left to spawn nodes automatically, double-click anywhere, or pick a template:',
+                '在左侧文献划词点击任意颜色即可秒建节点，双击画布任意位置，或一键套用模板：',
+              )}
+            </p>
+            <div className="mn-empty-templates">
+              {MN_MAP_TEMPLATES.slice(0, 4).map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="mn-btn"
+                  disabled={busy}
+                  onClick={() => applyMapTemplate(tpl.id)}
+                >
+                  {lt(tpl.en, tpl.zh)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </>
+    );
+
+    const afterStageOverlays = (
+      <>
+        {/* Liquid Glass Canvas Spotlight Tour Control Pod */}
+        {spotlightOpen && spotlightSteps.length > 0 && currentSpotlightCard && (
+          <MindMapSpotlightHud
+            safeSpotlightIndex={safeSpotlightIndex}
+            totalSteps={spotlightSteps.length}
+            currentCard={currentSpotlightCard}
+            autoPlay={spotlightAutoPlay}
+            syncSource={spotlightSyncSource}
+            colorHex={colorHex}
+            onPrev={() => setSpotlightIndex((i) => Math.max(0, i - 1))}
+            onToggleAutoPlay={() => setSpotlightAutoPlay((v) => !v)}
+            onNext={() => setSpotlightIndex((i) => Math.min(spotlightSteps.length - 1, i + 1))}
+            onToggleSyncSource={(checked) => setSpotlightSyncSource(checked)}
+            onClose={stopSpotlightTour}
+          />
+        )}
+
+        {/* XMind-Style Floating Bottom-Right Glass Canvas HUD (Undo/Redo + Zoom + Minimap) */}
+        <MindMapCanvasHud
+          busy={busy}
+          canUndo={Boolean(studySet?.history?.canUndo)}
+          canRedo={Boolean(studySet?.history?.canRedo)}
+          zoom={zoom}
+          cardsCount={cards.length}
+          minimapVisible={minimapVisible}
+          zoomValueBtnRef={zoomValueBtnRef}
+          onUndo={() => historyAction('study.undo')}
+          onRedo={() => historyAction('study.redo')}
+          onZoomOut={() => zoomAroundViewportCenter(zoomRef.current - 0.14)}
+          onZoomReset={() => zoomAroundViewportCenter(1)}
+          onZoomIn={() => zoomAroundViewportCenter(zoomRef.current + 0.14)}
+          onToggleMinimap={() => setMinimapVisible((v) => !v)}
+        />
+
+        {/* Interactive Minimap Navigator (auto-shown for larger 4+ node maps to keep small maps spacious!) */}
+        {minimapVisible &&
+          cards.length >= 4 &&
+          (() => {
+            let mmMinX = Infinity;
+            let mmMinY = Infinity;
+            let mmMaxX = -Infinity;
+            let mmMaxY = -Infinity;
+            for (const c of cards) {
+              if (layout.hiddenByCollapse.has(c.id)) continue;
+              const pos = layout.positions.get(c.id);
+              if (!pos) continue;
+              const h = layout.heights.get(String(c.id)) ?? NODE_HEIGHT;
+              mmMinX = Math.min(mmMinX, pos.x);
+              mmMinY = Math.min(mmMinY, pos.y);
+              mmMaxX = Math.max(mmMaxX, pos.x + NODE_WIDTH);
+              mmMaxY = Math.max(mmMaxY, pos.y + h);
+            }
+            const pad = 70;
+            const vbX = Number.isFinite(mmMinX) ? mmMinX - pad : 0;
+            const vbY = Number.isFinite(mmMinY) ? mmMinY - pad : 0;
+            const vbW = Math.max(240, (Number.isFinite(mmMaxX) ? mmMaxX + pad : layout.width) - vbX);
+            const vbH = Math.max(160, (Number.isFinite(mmMaxY) ? mmMaxY + pad : layout.height) - vbY);
+            const cw = canvasSize.width || canvasRef.current?.clientWidth || 0;
+            const ch = canvasSize.height || canvasRef.current?.clientHeight || 0;
+            const safeZoom = Math.max(0.1, zoom);
+            const vpX = -pan.x / safeZoom;
+            const vpY = -pan.y / safeZoom;
+            const vpW = cw / safeZoom;
+            const vpH = ch / safeZoom;
+            return (
+              <div
+                ref={minimapElRef}
+                className="mn-minimap"
+                data-mindmap-minimap="true"
+                title={lt('Click or drag to pan camera', '点击或拖拽小地图实时导航视角')}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  const canvas = canvasRef.current;
+                  if (!canvas) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const scale = getRootZoomScale();
+                  const mmRect = e.currentTarget.getBoundingClientRect();
+                  const cRect = canvas.getBoundingClientRect();
+                  const viewW = canvas.clientWidth || cRect.width / scale;
+                  const viewH = canvas.clientHeight || cRect.height / scale;
+                  minimapDragRef.current = {
+                    pointerId: e.pointerId,
+                    vbX,
+                    vbY,
+                    vbW,
+                    vbH,
+                    mmLeft: mmRect.left,
+                    mmTop: mmRect.top,
+                    mmWidth: mmRect.width,
+                    mmHeight: mmRect.height,
+                    scale,
+                    viewW,
+                    viewH,
+                    moved: false,
+                  };
+                  const relX = Math.max(
+                    0,
+                    Math.min(1, (e.clientX - mmRect.left) / scale / Math.max(1, mmRect.width / scale)),
+                  );
+                  const relY = Math.max(
+                    0,
+                    Math.min(1, (e.clientY - mmRect.top) / scale / Math.max(1, mmRect.height / scale)),
+                  );
+                  const targetStageX = vbX + relX * vbW;
+                  const targetStageY = vbY + relY * vbH;
+                  pauseSpotlightAutoPlay();
+                  const z = zoomRef.current;
+                  animateCameraTo(
+                    {
+                      x: Math.round(viewW / 2 - targetStageX * z),
+                      y: Math.round(viewH / 2 - targetStageY * z),
+                    },
+                    z,
+                  );
+                }}
+                onPointerMove={(e) => {
+                  const drag = minimapDragRef.current;
+                  if (!drag || drag.pointerId !== e.pointerId) return;
+                  drag.moved = true;
+                  cancelCameraAnim();
+                  pauseSpotlightAutoPlay();
+                  const scale = drag.scale;
+                  const relX = Math.max(
+                    0,
+                    Math.min(1, (e.clientX - drag.mmLeft) / scale / Math.max(1, drag.mmWidth / scale)),
+                  );
+                  const relY = Math.max(
+                    0,
+                    Math.min(1, (e.clientY - drag.mmTop) / scale / Math.max(1, drag.mmHeight / scale)),
+                  );
+                  const targetStageX = drag.vbX + relX * drag.vbW;
+                  const targetStageY = drag.vbY + relY * drag.vbH;
+                  const z = zoomRef.current;
+                  const nextPan = {
+                    x: Math.round(drag.viewW / 2 - targetStageX * z),
+                    y: Math.round(drag.viewH / 2 - targetStageY * z),
+                  };
+                  panRef.current = nextPan;
+                  syncCanvasStageDom(nextPan, z);
+                }}
+                onPointerUp={(e) => {
+                  const drag = minimapDragRef.current;
+                  if (!drag || drag.pointerId !== e.pointerId) return;
+                  minimapDragRef.current = null;
+                  releaseSafePointerCapture(e.currentTarget, e.pointerId);
+                  if (drag.moved) {
+                    setPan({ ...panRef.current });
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  const drag = minimapDragRef.current;
+                  if (!drag || drag.pointerId !== e.pointerId) return;
+                  minimapDragRef.current = null;
+                  releaseSafePointerCapture(e.currentTarget, e.pointerId);
+                  if (drag.moved) {
+                    setPan({ ...panRef.current });
+                  }
+                }}
+                onLostPointerCapture={(e) => {
+                  const drag = minimapDragRef.current;
+                  if (!drag || drag.pointerId !== e.pointerId) return;
+                  minimapDragRef.current = null;
+                  if (drag.moved) {
+                    setPan({ ...panRef.current });
+                  }
+                }}
+              >
+                <svg viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet">
+                  {cards.map((c) => {
+                    if (layout.hiddenByCollapse.has(c.id)) return null;
+                    const pos = layout.positions.get(c.id);
+                    if (!pos) return null;
+                    const h = layout.heights.get(String(c.id)) ?? NODE_HEIGHT;
+                    return (
+                      <rect
+                        key={c.id}
+                        x={pos.x}
+                        y={pos.y}
+                        width={NODE_WIDTH}
+                        height={h}
+                        rx={18}
+                        fill={colorHex(c.color)}
+                        opacity={selectedId === c.id ? 1 : 0.72}
+                      />
+                    );
+                  })}
+                  {cw > 0 && ch > 0 && (
+                    <rect
+                      ref={minimapViewportRectRef}
+                      className="mn-minimap-viewport"
+                      x={0}
+                      y={0}
+                      width={1}
+                      height={1}
+                      vectorEffect="non-scaling-stroke"
+                      style={{
+                        strokeWidth: 1.75,
+                        transformOrigin: '0 0',
+                        transform: `translate3d(${vpX}px, ${vpY}px, 0) scale(${Math.max(1, vpW)}, ${Math.max(1, vpH)})`,
+                      }}
+                    />
+                  )}
+                </svg>
+                <span className="mn-minimap-badge">
+                  <Compass size={10} />
+                  <span>{cards.length}</span>
+                </span>
+              </div>
+            );
+          })()}
+
+        {/* Floating Multi-Select Batch Action Bar */}
+        {effectiveBatchIds.length >= 2 && (
+          <div
+            className="mn-batch-bar"
+            data-mindmap-batch-bar="true"
+            role="toolbar"
+            aria-label={lt('Batch actions', '多选批量操作')}
+          >
+            <strong className="mn-batch-count">
+              {effectiveBatchIds.length} {lt('selected', '已选')}
+            </strong>
+            <span className="mn-batch-swatches">
+              {MN_SCHEMA_COLORS.slice(0, 8).map((c) => {
+                const lbl = localizedColorLabel(c, isZh);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className="mn-batch-dot"
+                    style={{ background: colorHex(c) }}
+                    disabled={busy}
+                    title={lbl}
+                    aria-label={lbl}
+                    onClick={() => handleBatchColor(c)}
+                  />
+                );
+              })}
+            </span>
+            <button
+              type="button"
+              className="mn-btn mn-btn-ghost"
+              data-batch-merge="true"
+              disabled={busy}
+              onClick={handleBatchMerge}
+            >
+              <GitMerge size={13} />
+              <span>{lt('Merge', '合并卡片')}</span>
+            </button>
+            <button
+              type="button"
+              className="mn-btn mn-btn-ghost"
+              data-batch-summary="true"
+              disabled={busy}
+              onClick={handleBatchSummary}
+            >
+              <Sparkles size={13} />
+              <span>{lt('Summary', '生成概要')}</span>
+            </button>
+            <button
+              type="button"
+              className="mn-btn mn-btn-ghost"
+              data-batch-frame="true"
+              disabled={busy}
+              onClick={handleBatchFrame}
+            >
+              <Frame size={13} />
+              <span>{lt('Frame', '分组外框')}</span>
+            </button>
+            <button
+              type="button"
+              className="mn-btn mn-primary"
+              data-batch-to-fsrs="true"
+              disabled={busy}
+              title={lt(
+                'Instantly turn selected nodes & their full subtrees into FSRS spaced-repetition flashcards',
+                '一键将框选子树直接转为 FSRS 记忆闪卡并加入复习队列',
+              )}
+              onClick={() => void handleConvertSubtreeToFsrs([...effectiveBatchIds])}
+            >
+              <Layers size={13} />
+              <span>{lt('To FSRS Cards', '转 FSRS 闪卡')}</span>
+            </button>
+            <button
+              type="button"
+              className="mn-btn mn-btn-ghost"
+              data-batch-to-notebook="true"
+              disabled={busy}
+              title={lt(
+                'Convert selected nodes & subtrees into a structured Mission Notebook outline page',
+                '一键将框选子树导出为结构化 Mission Notebook 大纲页面',
+              )}
+              onClick={() => void handleConvertSubtreeToNotebook([...effectiveBatchIds])}
+            >
+              <NotebookText size={13} />
+              <span>{lt('To Notebook', '转 Notebook 大纲')}</span>
+            </button>
+            {onAskAgentCards && readyEmployees.length > 0 && (
               <>
-                <span className="mn-hud-sep" aria-hidden="true" />
                 <button
                   type="button"
-                  className={`mn-hud-btn${minimapVisible && cards.length >= 4 ? ' is-active' : ''}`}
-                  aria-label={lt('Toggle minimap', '开关小地图')}
-                  title={lt('Toggle minimap', '开关小地图')}
-                  onClick={() => setMinimapVisible((v) => !v)}
+                  className="mn-btn mn-primary"
+                  data-batch-ai-cluster="true"
+                  disabled={busy}
+                  title={lt(
+                    'Let AI Team synthesize a parent theme & cluster selected cards',
+                    '由 AI 团队提炼主题并聚类合并所选卡片',
+                  )}
+                  onClick={(e) =>
+                    onAskAgentCards({
+                      action: 'mindmap.cluster',
+                      cardIds: [...effectiveBatchIds],
+                      employeeId: ctxBotId || readyEmployees[0]?.id,
+                      openComposer: true,
+                      anchorRect: e.currentTarget.getBoundingClientRect(),
+                    })
+                  }
                 >
-                  <MapIcon size={13} />
+                  <Sparkles size={13} />
+                  <span>{lt('AI Cluster', 'AI 聚类合并')}</span>
                 </button>
-              </>
-            )}
-          </div>
-
-          {/* Interactive Minimap Navigator (auto-shown for larger 4+ node maps to keep small maps spacious!) */}
-          {minimapVisible &&
-            cards.length >= 4 &&
-            (() => {
-              let mmMinX = Infinity;
-              let mmMinY = Infinity;
-              let mmMaxX = -Infinity;
-              let mmMaxY = -Infinity;
-              for (const c of cards) {
-                if (layout.hiddenByCollapse.has(c.id)) continue;
-                const pos = layout.positions.get(c.id);
-                if (!pos) continue;
-                const h = layout.heights.get(String(c.id)) ?? NODE_HEIGHT;
-                mmMinX = Math.min(mmMinX, pos.x);
-                mmMinY = Math.min(mmMinY, pos.y);
-                mmMaxX = Math.max(mmMaxX, pos.x + NODE_WIDTH);
-                mmMaxY = Math.max(mmMaxY, pos.y + h);
-              }
-              const pad = 70;
-              const vbX = Number.isFinite(mmMinX) ? mmMinX - pad : 0;
-              const vbY = Number.isFinite(mmMinY) ? mmMinY - pad : 0;
-              const vbW = Math.max(240, (Number.isFinite(mmMaxX) ? mmMaxX + pad : layout.width) - vbX);
-              const vbH = Math.max(160, (Number.isFinite(mmMaxY) ? mmMaxY + pad : layout.height) - vbY);
-              const cw = canvasSize.width || canvasRef.current?.clientWidth || 0;
-              const ch = canvasSize.height || canvasRef.current?.clientHeight || 0;
-              const safeZoom = Math.max(0.1, zoom);
-              const vpX = -pan.x / safeZoom;
-              const vpY = -pan.y / safeZoom;
-              const vpW = cw / safeZoom;
-              const vpH = ch / safeZoom;
-              const strokeW = Math.max(10, Math.round(Math.max(vbW, vbH) * 0.015));
-              return (
-                <div
-                  ref={minimapElRef}
-                  className="mn-minimap"
-                  data-mindmap-minimap="true"
-                  title={lt('Click or drag to pan camera', '点击或拖拽小地图实时导航视角')}
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.stopPropagation();
-                    e.preventDefault();
-                    const canvas = canvasRef.current;
-                    if (!canvas) return;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    const scale = getRootZoomScale();
-                    const mmRect = e.currentTarget.getBoundingClientRect();
-                    const cRect = canvas.getBoundingClientRect();
-                    const viewW = canvas.clientWidth || cRect.width / scale;
-                    const viewH = canvas.clientHeight || cRect.height / scale;
-                    minimapDragRef.current = {
-                      pointerId: e.pointerId,
-                      vbX,
-                      vbY,
-                      vbW,
-                      vbH,
-                      mmLeft: mmRect.left,
-                      mmTop: mmRect.top,
-                      mmWidth: mmRect.width,
-                      mmHeight: mmRect.height,
-                      scale,
-                      viewW,
-                      viewH,
-                      moved: false,
-                    };
-                    const relX = Math.max(
-                      0,
-                      Math.min(1, (e.clientX - mmRect.left) / scale / Math.max(1, mmRect.width / scale)),
-                    );
-                    const relY = Math.max(
-                      0,
-                      Math.min(1, (e.clientY - mmRect.top) / scale / Math.max(1, mmRect.height / scale)),
-                    );
-                    const targetStageX = vbX + relX * vbW;
-                    const targetStageY = vbY + relY * vbH;
-                    pauseSpotlightAutoPlay();
-                    const z = zoomRef.current;
-                    animateCameraTo(
-                      {
-                        x: Math.round(viewW / 2 - targetStageX * z),
-                        y: Math.round(viewH / 2 - targetStageY * z),
-                      },
-                      z,
-                    );
-                  }}
-                  onPointerMove={(e) => {
-                    const drag = minimapDragRef.current;
-                    if (!drag || drag.pointerId !== e.pointerId) return;
-                    drag.moved = true;
-                    cancelCameraAnim();
-                    pauseSpotlightAutoPlay();
-                    const scale = drag.scale;
-                    const relX = Math.max(
-                      0,
-                      Math.min(1, (e.clientX - drag.mmLeft) / scale / Math.max(1, drag.mmWidth / scale)),
-                    );
-                    const relY = Math.max(
-                      0,
-                      Math.min(1, (e.clientY - drag.mmTop) / scale / Math.max(1, drag.mmHeight / scale)),
-                    );
-                    const targetStageX = drag.vbX + relX * drag.vbW;
-                    const targetStageY = drag.vbY + relY * drag.vbH;
-                    const z = zoomRef.current;
-                    const nextPan = {
-                      x: Math.round(drag.viewW / 2 - targetStageX * z),
-                      y: Math.round(drag.viewH / 2 - targetStageY * z),
-                    };
-                    panRef.current = nextPan;
-                    syncCanvasStageDom(nextPan, z);
-                  }}
-                  onPointerUp={(e) => {
-                    const drag = minimapDragRef.current;
-                    if (!drag || drag.pointerId !== e.pointerId) return;
-                    minimapDragRef.current = null;
-                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                      e.currentTarget.releasePointerCapture(e.pointerId);
-                    }
-                    if (drag.moved) {
-                      setPan({ ...panRef.current });
-                    }
-                  }}
-                  onPointerCancel={(e) => {
-                    const drag = minimapDragRef.current;
-                    if (!drag || drag.pointerId !== e.pointerId) return;
-                    minimapDragRef.current = null;
-                    releaseSafePointerCapture(e.currentTarget, e.pointerId);
-                    if (drag.moved) {
-                      setPan({ ...panRef.current });
-                    }
-                  }}
-                  onLostPointerCapture={(e) => {
-                    const drag = minimapDragRef.current;
-                    if (!drag || drag.pointerId !== e.pointerId) return;
-                    minimapDragRef.current = null;
-                    if (drag.moved) {
-                      setPan({ ...panRef.current });
-                    }
-                  }}
-                >
-                  <svg viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`} preserveAspectRatio="xMidYMid meet">
-                    {cards.map((c) => {
-                      if (layout.hiddenByCollapse.has(c.id)) return null;
-                      const pos = layout.positions.get(c.id);
-                      if (!pos) return null;
-                      const h = layout.heights.get(String(c.id)) ?? NODE_HEIGHT;
-                      return (
-                        <rect
-                          key={c.id}
-                          x={pos.x}
-                          y={pos.y}
-                          width={NODE_WIDTH}
-                          height={h}
-                          rx={18}
-                          fill={colorHex(c.color)}
-                          opacity={selectedId === c.id ? 1 : 0.72}
-                        />
-                      );
-                    })}
-                    {cw > 0 && ch > 0 && (
-                      <rect
-                        ref={minimapViewportRectRef}
-                        className="mn-minimap-viewport"
-                        x={0}
-                        y={0}
-                        width={1}
-                        height={1}
-                        vectorEffect="non-scaling-stroke"
-                        style={{
-                          strokeWidth: 1.75,
-                          transformOrigin: '0 0',
-                          transform: `translate3d(${vpX}px, ${vpY}px, 0) scale(${Math.max(1, vpW)}, ${Math.max(1, vpH)})`,
-                        }}
-                      />
-                    )}
-                  </svg>
-                  <span className="mn-minimap-badge">
-                    <Compass size={10} />
-                    <span>{cards.length}</span>
-                  </span>
-                </div>
-              );
-            })()}
-
-          <svg
-            ref={marqueeElRef}
-            className="mn-marquee-box"
-            viewBox="0 0 1 1"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-            style={{ display: 'none' }}
-          >
-            <rect x={0} y={0} width={1} height={1} vectorEffect="non-scaling-stroke" />
-          </svg>
-
-          {/* Floating Multi-Select Batch Action Bar */}
-          {effectiveBatchIds.length >= 2 && (
-            <div
-              className="mn-batch-bar"
-              data-mindmap-batch-bar="true"
-              role="toolbar"
-              aria-label={lt('Batch actions', '多选批量操作')}
-            >
-              <strong className="mn-batch-count">
-                {effectiveBatchIds.length} {lt('selected', '已选')}
-              </strong>
-              <span className="mn-batch-swatches">
-                {MN_SCHEMA_COLORS.slice(0, 8).map((c) => {
-                  const lbl = localizedColorLabel(c, isZh);
-                  return (
-                    <button
-                      key={c}
-                      type="button"
-                      className="mn-batch-dot"
-                      style={{ background: colorHex(c) }}
-                      disabled={busy}
-                      title={lbl}
-                      aria-label={lbl}
-                      onClick={() => handleBatchColor(c)}
-                    />
-                  );
-                })}
-              </span>
-              <button
-                type="button"
-                className="mn-btn mn-btn-ghost"
-                data-batch-merge="true"
-                disabled={busy}
-                onClick={handleBatchMerge}
-              >
-                <GitMerge size={13} />
-                <span>{lt('Merge', '合并卡片')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-btn mn-btn-ghost"
-                data-batch-summary="true"
-                disabled={busy}
-                onClick={handleBatchSummary}
-              >
-                <Sparkles size={13} />
-                <span>{lt('Summary', '生成概要')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-btn mn-btn-ghost"
-                data-batch-frame="true"
-                disabled={busy}
-                onClick={handleBatchFrame}
-              >
-                <Frame size={13} />
-                <span>{lt('Frame', '分组外框')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-btn mn-primary"
-                data-batch-to-fsrs="true"
-                disabled={busy}
-                title={lt(
-                  'Instantly turn selected nodes & their full subtrees into FSRS spaced-repetition flashcards',
-                  '一键将框选子树直接转为 FSRS 记忆闪卡并加入复习队列',
-                )}
-                onClick={() => void handleConvertSubtreeToFsrs([...effectiveBatchIds])}
-              >
-                <Layers size={13} />
-                <span>{lt('To FSRS Cards', '转 FSRS 闪卡')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-btn mn-btn-ghost"
-                data-batch-to-notebook="true"
-                disabled={busy}
-                title={lt(
-                  'Convert selected nodes & subtrees into a structured Mission Notebook outline page',
-                  '一键将框选子树导出为结构化 Mission Notebook 大纲页面',
-                )}
-                onClick={() => void handleConvertSubtreeToNotebook([...effectiveBatchIds])}
-              >
-                <NotebookText size={13} />
-                <span>{lt('To Notebook', '转 Notebook 大纲')}</span>
-              </button>
-              {onAskAgentCards && readyEmployees.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className="mn-btn mn-primary"
-                    data-batch-ai-cluster="true"
-                    disabled={busy}
-                    title={lt('Let AI Team synthesize a parent theme & cluster selected cards', '由 AI 团队提炼主题并聚类合并所选卡片')}
-                    onClick={(e) =>
-                      onAskAgentCards({
-                        action: 'mindmap.cluster',
-                        cardIds: [...effectiveBatchIds],
-                        employeeId: ctxBotId || readyEmployees[0]?.id,
-                        openComposer: true,
-                        anchorRect: e.currentTarget.getBoundingClientRect(),
-                      })
-                    }
-                  >
-                    <Sparkles size={13} />
-                    <span>{lt('AI Cluster', 'AI 聚类合并')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-btn mn-btn-ghost"
-                    data-batch-ai-cloze="true"
-                    disabled={busy}
-                    title={lt('Generate FSRS Cloze flashcards for selected cards', '为选中卡片批量生成 FSRS 挖空复习闪卡')}
-                    onClick={(e) =>
-                      onAskAgentCards({
-                        action: 'mindmap.cloze',
-                        cardIds: [...effectiveBatchIds],
-                        employeeId: ctxBotId || readyEmployees[0]?.id,
-                        openComposer: true,
-                        anchorRect: e.currentTarget.getBoundingClientRect(),
-                      })
-                    }
-                  >
-                    <Sparkles size={13} />
-                    <span>{lt('AI Cloze', 'AI 批量挖空')}</span>
-                  </button>
-                </>
-              )}
-              {batchTagOpen ? (
-                <span className="mn-batch-tag-form">
-                  <input
-                    value={batchTagInput}
-                    autoFocus
-                    placeholder={lt('Tag…', '标签名…')}
-                    onChange={(e) => setBatchTagInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        handleBatchAddTag();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setBatchTagOpen(false);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="mn-btn mn-primary"
-                    disabled={busy || !batchTagInput.trim()}
-                    onClick={handleBatchAddTag}
-                  >
-                    <Plus size={12} />
-                  </button>
-                </span>
-              ) : (
                 <button
                   type="button"
                   className="mn-btn mn-btn-ghost"
+                  data-batch-ai-cloze="true"
                   disabled={busy}
-                  onClick={() => setBatchTagOpen(true)}
+                  title={lt(
+                    'Generate FSRS Cloze flashcards for selected cards',
+                    '为选中卡片批量生成 FSRS 挖空复习闪卡',
+                  )}
+                  onClick={(e) =>
+                    onAskAgentCards({
+                      action: 'mindmap.cloze',
+                      cardIds: [...effectiveBatchIds],
+                      employeeId: ctxBotId || readyEmployees[0]?.id,
+                      openComposer: true,
+                      anchorRect: e.currentTarget.getBoundingClientRect(),
+                    })
+                  }
                 >
-                  <Tag size={13} />
-                  <span>{lt('Tag', '加标签')}</span>
+                  <Sparkles size={13} />
+                  <span>{lt('AI Cloze', 'AI 批量挖空')}</span>
                 </button>
-              )}
+              </>
+            )}
+            {batchTagOpen ? (
+              <span className="mn-batch-tag-form">
+                <input
+                  value={batchTagInput}
+                  autoFocus
+                  placeholder={lt('Tag…', '标签名…')}
+                  onChange={(e) => setBatchTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleBatchAddTag();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setBatchTagOpen(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="mn-btn mn-primary"
+                  disabled={busy || !batchTagInput.trim()}
+                  onClick={handleBatchAddTag}
+                >
+                  <Plus size={12} />
+                </button>
+              </span>
+            ) : (
               <button
                 type="button"
-                className="mn-btn mn-danger"
+                className="mn-btn mn-btn-ghost"
                 disabled={busy}
-                onClick={handleBatchDelete}
+                onClick={() => setBatchTagOpen(true)}
               >
-                <Trash2 size={13} />
-                <span>{lt('Delete', '删除')}</span>
+                <Tag size={13} />
+                <span>{lt('Tag', '加标签')}</span>
               </button>
-              <button
-                type="button"
-                className="mn-icon-btn"
-                aria-label={lt('Clear selection', '取消多选')}
-                title={lt('Clear selection (Esc)', '取消多选 (Esc)')}
-                onClick={() => setSelectedIds([])}
-              >
-                <X size={14} />
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className="mn-btn mn-danger"
+              disabled={busy}
+              onClick={handleBatchDelete}
+            >
+              <Trash2 size={13} />
+              <span>{lt('Delete', '删除')}</span>
+            </button>
+            <button
+              type="button"
+              className="mn-icon-btn"
+              aria-label={lt('Clear selection', '取消多选')}
+              title={lt('Clear selection (Esc)', '取消多选 (Esc)')}
+              onClick={() => setSelectedIds([])}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+      </>
+    );
+
+    const showInspectorDrawer = Boolean(inspectorOpen && selectedCard && effectiveBatchIds.length < 2);
+    return (
+      <div className="mn-map" role="tabpanel">
+        <div className={`mn-map-body${showInspectorDrawer ? ' has-inspector' : ''}`}>
+          {/* XMind Themes, Branch Lines & 1-Click Templates Popover */}
+          {stylePopoverOpen && (
+            <MindMapStylePopover
+              popoverRef={stylePopoverRef}
+              mapTheme={mapTheme}
+              edgeLineStyle={edgeLineStyle}
+              minimapVisible={minimapVisible}
+              busy={busy}
+              onSelectTheme={(theme) => applyMapStyleConfig({ theme })}
+              onSelectLineStyle={(line) => applyMapStyleConfig({ line })}
+              onApplyTemplate={(tplId) => applyMapTemplate(tplId)}
+              onToggleMinimapVisible={(checked) => setMinimapVisible(checked)}
+            />
           )}
-        </div>
+
+          <MindMapCanvas
+            workspace={workspace}
+            setId={setId}
+            mapTheme={mapTheme}
+            layoutStructure={layoutStructure}
+            edgeLineStyle={edgeLineStyle}
+            arrowMarkerId={arrowMarkerId}
+            canvasReady={canvasReady}
+            pan={pan}
+            zoom={zoom}
+            cullCamera={cullCamera}
+            canvasSize={canvasSize}
+            isPanning={isPanning}
+            isMarqueeActive={Boolean(marqueeStartRef.current)}
+            canvasDropActive={canvasDropActive}
+            draggingCardId={draggingCardId}
+            linkingFromId={linkingFromId}
+            spotlightOpen={spotlightOpen}
+            cards={cards}
+            layout={layout}
+            edges={edges}
+            summaryBrackets={summaryBrackets}
+            decorationFrames={decorationFrames}
+            selectedId={selectedId}
+            effectiveBatchIds={effectiveBatchIds}
+            inlineEditId={inlineEditId}
+            dropTarget={dropTarget}
+            liveDropTargetCardId={dropTargetIdRef.current?.cardId ?? null}
+            liveDragOffset={
+              pointerDragRef.current?.active ? liveDragOffsetRef.current : null
+            }
+            recentExcerptCardId={recentExcerptCardId}
+            recentlyAddedIds={recentlyAddedIds}
+            aiHighlightCardIds={aiHighlightCardIds}
+            spotlightActive={spotlightActive}
+            extraPinnedIds={pitchPinnedIds}
+            isFilteringCanvas={isFilteringCanvas}
+            activeMatchSet={activeMatchSet}
+            fsrsByCard={facetSummary.fsrsByCard}
+            colorHex={colorHex}
+            editingFrameId={editingFrameId}
+            editingFrameTitle={editingFrameTitle}
+            onStartEditFrame={(frame) => {
+              editingFrameOriginRef.current = {
+                frameId: frame.id,
+                setId,
+                committed: false,
+              };
+              setEditingFrameId(frame.id);
+              setEditingFrameTitle(frame.title || lt('Group', '分组'));
+            }}
+            onChangeEditFrameTitle={setEditingFrameTitle}
+            onCommitEditFrame={commitFrameRename}
+            onCancelEditFrame={() => {
+              if (editingFrameOriginRef.current) {
+                editingFrameOriginRef.current.committed = true;
+              }
+              setEditingFrameId(null);
+            }}
+            onRemoveFrame={(frameId) => {
+              void mutateStudy(
+                lt('Remove frame', '移除外框'),
+                'study.mindmap.decoration.remove',
+                { decorationId: frameId },
+              ).then((res) => {
+                if (res) {
+                  showUndoToast(lt('Group frame removed.', '已移除分组外框。'));
+                }
+              });
+            }}
+            canvasRef={canvasRef}
+            gridLayerRef={gridLayerRef}
+            stageTransformRef={stageTransformRef}
+            dragPreviewPathRef={dragPreviewPathRef}
+            dragMergeHaloRef={dragMergeHaloRef}
+            linkPreviewPathRef={linkPreviewPathRef}
+            marqueeElRef={marqueeElRef}
+            onCanvasPointerDown={onCanvasPointerDown}
+            onCanvasPointerMove={handleCanvasPointerMoveWithLink}
+            onCanvasPointerUp={onCanvasPointerUp}
+            onCanvasPointerCancel={onCanvasPointerCancel}
+            onCanvasDoubleClick={onCanvasDoubleClick}
+            onCanvasContextMenu={handleCanvasContextMenu}
+            onCanvasDragOver={onCanvasDragOver}
+            onCanvasDragLeave={onCanvasDragLeave}
+            onCanvasDrop={onCanvasDrop}
+            onMeasureNode={handleMeasureNode}
+            onSelectNode={handleSelectOrCompleteLink}
+            onStartInlineEdit={onStartInlineEdit}
+            onCommitInlineEdit={commitInlineEdit}
+            onCancelInlineEdit={onCancelInlineEdit}
+            onToggleCollapse={onNodeToggleCollapse}
+            onJumpToSource={onNodeJumpToSource}
+            onQuickAddChild={onQuickAddChild}
+            onToggleTodo={onNodeToggleTodo}
+            onCyclePriority={onNodeCyclePriority}
+            onCycleStatus={onNodeCycleStatus}
+            onNodeContextMenu={handleNodeContextMenu}
+            onNodePointerDown={onNodePointerDown}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragOver={onNodeDragOver}
+            onNodeDragLeave={onNodeDragLeave}
+            onNodeDrop={onNodeDrop}
+            onNodeDragEnd={clearDragVisuals}
+            beforeStage={beforeStageOverlays}
+            afterStage={afterStageOverlays}
+          />
 
         {inspectorOpen && selectedCard && effectiveBatchIds.length < 2 && (() => {
           const inspectorSetId = setId;
@@ -7255,164 +6277,22 @@ export function NativeMindMapPane(props: {
           libraryPortalRoot(canvasRef.current),
         )}
 
-      {active &&
-        pitchOpen &&
-        pitchSlides.length > 0 &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          (() => {
-            const safeIdx = Math.min(pitchIndex, pitchSlides.length - 1);
-            const slide = pitchSlides[safeIdx];
-            const progress = Math.round(((safeIdx + 1) / pitchSlides.length) * 100);
-            const slideExcerpt = slide.card ? cardExcerpt(slide.card, 420) : '';
-            const slideParsed = slide.card ? parseNotionNote(slide.card.note) : null;
-            const slideImg =
-              slide.card?.image && typeof slide.card?.imageAsset === 'string' && slide.card.imageAsset
-                ? buildReaderAssetUrl(workspace, slide.card.imageAsset, slide.card.updatedAt)
-                : '';
-            return (
-              <div
-                className={`mn-pitch-overlay${pitchDark ? ' is-theater' : ' is-keynote'}`}
-                data-mindmap-pitch-overlay="true"
-                role="dialog"
-                aria-modal="true"
-                aria-label={lt('Mind Map Pitch Presentation', '思维导图演说模式')}
-                style={{ ['--pitch-accent' as string]: slide.accent }}
-              >
-                <header className="mn-pitch-topbar">
-                  <div className="mn-pitch-brand">
-                    <Presentation size={15} />
-                    <strong>{studySet?.title || lt('Pitch Mode', '演说模式')}</strong>
-                    <span className="mn-pitch-counter" data-pitch-counter="true">
-                      {safeIdx + 1} / {pitchSlides.length}
-                    </span>
-                  </div>
-                  <div className="mn-pitch-actions">
-                    <button
-                      type="button"
-                      className="mn-pitch-tool"
-                      onClick={() => setPitchDark((d) => !d)}
-                      title={pitchDark ? lt('Switch to Light Keynote', '切换浅色简约主题') : lt('Switch to Dark Theater', '切换暗夜剧场主题')}
-                    >
-                      {pitchDark ? <Sun size={14} /> : <Moon size={14} />}
-                      <span>{pitchDark ? lt('Keynote', '浅色') : lt('Theater', '暗夜')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="mn-pitch-tool is-close"
-                      data-pitch-close="true"
-                      onClick={() => setPitchOpen(false)}
-                    >
-                      <X size={14} />
-                      <span>{lt('Exit (Esc)', '退出 (Esc)')}</span>
-                    </button>
-                  </div>
-                </header>
-
-                <main className="mn-pitch-stage" key={`${slide.id}-${safeIdx}`}>
-                  {slide.breadcrumb.length > 0 && (
-                    <div className="mn-pitch-crumb">
-                      {slide.breadcrumb.join('  ›  ')}
-                    </div>
-                  )}
-                  <h1 className="mn-pitch-title">
-                    {slide.card && topicSymbolEmoji(slide.card?.mindmap?.symbol) && (
-                      <span className="mn-pitch-symbol">{topicSymbolEmoji(slide.card?.mindmap?.symbol)}</span>
-                    )}
-                    <span>{slide.title}</span>
-                  </h1>
-                  {slide.subtitle && <p className="mn-pitch-subtitle">{slide.subtitle}</p>}
-                  {slideExcerpt && <blockquote className="mn-pitch-quote">{slideExcerpt}</blockquote>}
-                  {slideImg && (
-                    <div className="mn-pitch-media">
-                      <img src={slideImg} alt={slide.title} />
-                    </div>
-                  )}
-                  {slideParsed && (slideParsed.todos.length > 0 || slideParsed.plainPreview) && (
-                    <div className="mn-pitch-notes">
-                      {slideParsed.plainPreview && <p>{slideParsed.plainPreview}</p>}
-                      {slideParsed.todos.length > 0 && (
-                        <ul>
-                          {slideParsed.todos.slice(0, 6).map((t) => (
-                            <li key={t.lineIndex} className={t.checked ? 'is-done' : ''}>
-                              <span>{t.checked ? '✓' : '○'}</span>
-                              <span>{t.text}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                  {slide.children.length > 0 && (
-                    <div className="mn-pitch-cards" data-pitch-children="true">
-                      {slide.children.map((child: any, ci: number) => {
-                        const childSlideIdx = pitchSlides.findIndex((s) => s.id === String(child.id));
-                        return (
-                          <button
-                            key={child.id}
-                            type="button"
-                            className="mn-pitch-card"
-                            style={{
-                              borderTopColor: colorHex(child.color),
-                              animationDelay: `${Math.min(ci, 6) * 45}ms`,
-                            }}
-                            onClick={() => {
-                              if (childSlideIdx >= 0) setPitchIndex(childSlideIdx);
-                            }}
-                          >
-                            <span className="mn-pitch-card-num">0{ci + 1}</span>
-                            <strong>{child.title || lt('Untitled', '未命名')}</strong>
-                            {cardExcerpt(child, 96) && <small>{cardExcerpt(child, 96)}</small>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </main>
-
-                <footer className="mn-pitch-footer">
-                  <div className="mn-pitch-progress">
-                    <span style={{ width: `${progress}%` }} />
-                  </div>
-                  <div className="mn-pitch-nav">
-                    <button
-                      type="button"
-                      className="mn-pitch-nav-btn"
-                      data-pitch-prev="true"
-                      disabled={safeIdx <= 0}
-                      onClick={() => setPitchIndex((i) => Math.max(0, i - 1))}
-                    >
-                      <ArrowLeft size={14} />
-                      <span>{lt('Prev', '上一页')}</span>
-                    </button>
-                    <div className="mn-pitch-dots" aria-hidden="true">
-                      {pitchSlides.slice(0, 14).map((s, idx) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          className={idx === safeIdx ? 'is-active' : ''}
-                          onClick={() => setPitchIndex(idx)}
-                          tabIndex={-1}
-                        />
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      className="mn-pitch-nav-btn is-primary"
-                      data-pitch-next="true"
-                      disabled={safeIdx >= pitchSlides.length - 1}
-                      onClick={() => setPitchIndex((i) => Math.min(pitchSlides.length - 1, i + 1))}
-                    >
-                      <span>{lt('Next', '下一页')}</span>
-                      <ArrowRight size={14} />
-                    </button>
-                  </div>
-                </footer>
-              </div>
-            );
-          })(),
-          libraryPortalRoot(canvasRef.current),
-        )}
+      <MindMapPitchOverlay
+        active={active}
+        open={pitchOpen}
+        workspace={workspace}
+        studySetTitle={studySet?.title}
+        slides={pitchSlides}
+        pitchIndex={pitchIndex}
+        pitchDark={pitchDark}
+        portalAnchorEl={canvasRef.current}
+        colorHex={colorHex}
+        onToggleTheme={() => setPitchDark((d) => !d)}
+        onClose={() => setPitchOpen(false)}
+        onSelectIndex={(idx) => setPitchIndex(idx)}
+        onPrev={() => setPitchIndex((i) => Math.max(0, i - 1))}
+        onNext={() => setPitchIndex((i) => Math.min(pitchSlides.length - 1, i + 1))}
+      />
     </div>
   );
 }

@@ -1,12 +1,19 @@
 import '../styles/library-studio.css'
 import '../styles/library-modals.css'
+import './reader-paper-tone.css'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { Download, Eye, FileText, NotebookText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RotateCcw, Save, Sparkles, X } from 'lucide-react'
+import { Download, Eye, FileText, Layers, NotebookText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RotateCcw, Save, Sparkles, X } from 'lucide-react'
 import type { LibraryAgentAction, LibraryAgentTask, LibraryAgentWriteBackTarget } from '../../../shared/library-agent'
 import type { ReaderSessionView } from '../../../shared/library-api'
+import { READER_PAPER_TONES, type ReaderPaperTone } from '../../../shared/preferences'
 import type { Store } from '../../../shared/types'
+import {
+  StudyFlashcardsContext,
+  loadStudySetFlashcardsEnabled,
+  saveStudySetFlashcardsEnabled,
+} from './studyFlashcardsContext'
 import { api } from '../api'
 import { motionAllowed, useSurfaceMotion } from '../chat/surfaceMotion'
 import { isLibrarySurfaceActive, libraryPortalRoot, resolveStudyColorHex } from './studyHelpers'
@@ -383,6 +390,8 @@ export function NativeStudyStudio(props: {
   onDataChanged?: () => void
   employees?: Store['sessions']
   onOpenBotChat?: (target: { employeeId?: string; chatId?: string }) => void
+  readerPaperTone?: ReaderPaperTone
+  onChangeReaderPaperTone?: (tone: ReaderPaperTone) => void
 }) {
   const {
     target,
@@ -398,14 +407,41 @@ export function NativeStudyStudio(props: {
     onDataChanged,
     employees = [],
     onOpenBotChat,
+    readerPaperTone = 'pure',
+    onChangeReaderPaperTone,
   } = props
   useI18n()
+
+  const [localPaperTone, setLocalPaperTone] = useState<ReaderPaperTone>(readerPaperTone)
+  useEffect(() => {
+    setLocalPaperTone(readerPaperTone)
+  }, [readerPaperTone])
+  const handlePaperToneChange = useCallback(
+    (tone: ReaderPaperTone) => {
+      setLocalPaperTone(tone)
+      onChangeReaderPaperTone?.(tone)
+    },
+    [onChangeReaderPaperTone],
+  )
 
   const isSinglePaneTarget = Boolean(target.singlePane || target.externalSourcePath)
   const [workspace, setWorkspace] = useState(target.workspace ?? '')
   const [readerRoot, setReaderRoot] = useState('')
   const [activeDoc, setActiveDoc] = useState<any | null>(null)
   const [activeStudySet, setActiveStudySet] = useState<any | null>(null)
+  const [flashcardsEnabled, setFlashcardsEnabled] = useState<boolean>(false)
+  useEffect(() => {
+    setFlashcardsEnabled(loadStudySetFlashcardsEnabled(activeStudySet?.id ? String(activeStudySet.id) : null))
+  }, [activeStudySet?.id])
+  const toggleFlashcardsEnabled = useCallback(() => {
+    setFlashcardsEnabled((prev) => {
+      const next = !prev
+      if (activeStudySet?.id) {
+        saveStudySetFlashcardsEnabled(String(activeStudySet.id), next)
+      }
+      return next
+    })
+  }, [activeStudySet?.id])
   const [studySets, setStudySets] = useState<StudySetSummary[]>([])
   const [documents, setDocuments] = useState<any[]>([])
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(() =>
@@ -1397,7 +1433,7 @@ export function NativeStudyStudio(props: {
             let finalSet = fullAfter
             let finalRev = Number(fullAfter?.revision ?? getSetRevision(setId))
             revisionBySetRef.current.set(setId, finalRev)
-            if (inserted?.id && draft.cloze && draft.text.trim()) {
+            if (flashcardsEnabled && inserted?.id && draft.cloze && draft.text.trim()) {
               const clozeText = buildAutoCloze(draft.text)
               if (clozeText) {
                 try {
@@ -2147,20 +2183,8 @@ export function NativeStudyStudio(props: {
 
   const consumeReaderJumpTarget = useCallback(
     async (incoming?: ReaderJumpDetail | null) => {
-      let detail = incoming ?? capturedReaderJumpDetail
+      const detail = incoming ?? capturedReaderJumpDetail
       capturedReaderJumpDetail = null
-      if (!detail) {
-        try {
-          const raw = sessionStorage.getItem(READER_TARGET_JUMP_KEY)
-          if (raw) {
-            sessionStorage.removeItem(READER_TARGET_JUMP_KEY)
-            const parsed = JSON.parse(raw)
-            if (parsed && typeof parsed === 'object') detail = parsed as ReaderJumpDetail
-          }
-        } catch {
-          /* ignore malformed storage */
-        }
-      }
       if (!detail) return
       const targetSetId = typeof detail.studySetId === 'string' && detail.studySetId.trim() ? detail.studySetId.trim() : ''
       const targetDocId = typeof detail.documentId === 'string' && detail.documentId.trim() ? detail.documentId.trim() : ''
@@ -3040,6 +3064,52 @@ export function NativeStudyStudio(props: {
             </button>
           )}
           {activeDoc && !editMode && (
+            <div
+              className="library-paper-tone-switcher"
+              role="group"
+              data-paper-tone-switcher="true"
+              aria-label={lt('Reader paper tone', '阅读纸张色调')}
+            >
+              {READER_PAPER_TONES.map((tone) => (
+                <button
+                  key={tone}
+                  type="button"
+                  data-paper-tone-option={tone}
+                  aria-pressed={localPaperTone === tone}
+                  className={`library-paper-tone-btn${localPaperTone === tone ? ' is-active' : ''}`}
+                  onClick={() => handlePaperToneChange(tone)}
+                >
+                  <span className={`library-paper-tone-dot is-${tone}`} aria-hidden="true" />
+                  <span>
+                    {tone === 'pure'
+                      ? lt('Pure', '纯白')
+                      : tone === 'sepia'
+                        ? lt('Sepia', '羊皮纸')
+                        : lt('Night', '夜间')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {isStudyMode && activeStudySet && !editMode && (
+            <button
+              type="button"
+              className={`library-studio-btn${flashcardsEnabled ? ' is-active' : ''}`}
+              data-studio-flashcards-toggle="true"
+              aria-pressed={flashcardsEnabled}
+              title={lt(
+                'Opt in to FSRS spaced-repetition & cloze flashcards in this Study Set',
+                '在本学习集中按需开启 FSRS 间隔复习与挖空闪卡（默认关闭）',
+              )}
+              onClick={toggleFlashcardsEnabled}
+            >
+              <Layers size={14} />
+              <span className="studio-btn-label-collapsible">
+                {flashcardsEnabled ? lt('Flashcards On', '闪卡已开') : lt('Flashcards', '闪卡')}
+              </span>
+            </button>
+          )}
+          {activeDoc && !editMode && (
             <button
               type="button"
               className="library-studio-btn"
@@ -3269,6 +3339,7 @@ export function NativeStudyStudio(props: {
         </div>
       ) : (
         <StudioErrorBoundary onRecover={() => setReloadNonce((n) => n + 1)}>
+        <StudyFlashcardsContext.Provider value={flashcardsEnabled}>
         <div
           className={`library-studio-stage${dragging ? ' is-dragging-split' : ''}`}
           data-split-dragging={dragging ? 'true' : undefined}
@@ -3276,6 +3347,7 @@ export function NativeStudyStudio(props: {
         >
           <div
             className="library-studio-doc"
+            data-paper-tone={localPaperTone}
             hidden={effectiveLayoutMode === 'map'}
             style={effectiveLayoutMode === 'map' ? { ...docPaneStyle, display: 'none' } : docPaneStyle}
           >
@@ -3392,6 +3464,8 @@ export function NativeStudyStudio(props: {
                 workspace={workspace}
                 studySetId={activeStudySet?.id ? String(activeStudySet.id) : undefined}
                 document={activeDoc}
+                paperTone={localPaperTone}
+                onPaperToneChange={handlePaperToneChange}
                 highlights={isStudyMode ? highlights : EMPTY_HIGHLIGHTS}
                 activeCardId={isStudyMode ? activeCardId : null}
                 selectedCardForMerge={isStudyMode ? selectedCardForMerge : null}
@@ -3545,6 +3619,7 @@ export function NativeStudyStudio(props: {
             </div>
           )}
         </div>
+        </StudyFlashcardsContext.Provider>
         </StudioErrorBoundary>
       )}
 
