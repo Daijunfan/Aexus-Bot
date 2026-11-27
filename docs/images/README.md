@@ -6,7 +6,6 @@
 | --- | --- | --- | --- |
 | `magazine-reading.png` | Message：报告图像摘录与中文讲解交替呈现在同一条消息中，附完整报告与原页 | 3200 × 2800 | 1.87 MB |
 | `team-board.png` | Team：阅读助理与证据复核成员的并行工作会话 | 3520 × 2080 | 0.52 MB |
-| `mission-calendar.png` | Mission：四项周计划在月历中的排期 | 3200 × 2240 | 0.50 MB |
 
 发布截图采用无损 PNG 优化，优化前后的 RGB 像素一致。
 
@@ -47,4 +46,3 @@
 | --- | --- |
 | `magazine-reading.png` | `0c39a56efd14f6ad4dca06230f745e86537508a5b6c8a9e550c0267827f7e5b7` |
 | `team-board.png` | `afba180e47f605fccb1e9bf97b69f8f733e74925f1a1d228f9d767a1f0283d19` |
-| `mission-calendar.png` | `fb756bd04a869e35d6a049731a7212b964404458e3db26aa728ca0fc8b8baa0d` |

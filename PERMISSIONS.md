@@ -14,21 +14,17 @@ Reddit 来源与其他平台使用同一用户/Secretary 订阅管理权、频�
 
 ## 客户端导航
 
-`view.select` / `view.open` 以及 `view.navigation` 仅控制当前客户端在 Library、Bots、Mission 主视图间的展示与折叠状态，沿用现有用户/Secretary 界面管理权限。Plan 布局的记忆不改变业务身份、工作区、任务范围或运行状态；展开/收起导航不离开编辑器，真正离开未保存表单仍经过保存保护。Plan 统一新建入口按用户选择调用原有 `mission.create` 或 `schedule.create`，保留各自的授权与停止条件。
+`view.select` / `view.open` 仅控制当前客户端在 Library、Bots、News 主视图间的展示状态，沿用现有用户/Secretary 界面管理权限。视图切换不改变业务身份、工作区、任务范围或运行状态。
 
-## 持续任务和用户决策
-
-`mission.*` 复用当前的本人/下级排期权，逐个核验多选执行人；Secretary 可以给其他 Secretary 设置任务。读取共享任务不增加对参与者私有文件或原生会话的权限。任务修改保留最初创建来源，提醒保留当前委派的真实身份与凭据，排队恢复时重新校验；监督秘书只收到固定的任务督办上下文，不获得原创建者之外的用户身份。普通私聊默认不自动创建持久 Mission，仅显式开启 `persistentMission` 或通过 `mission.create` 登记。`mission.complete`、`mission.pause`、`mission.stop`、`mission.archive` 及连续 3 次无进展自动熔断均立即停止后台提醒并移除失效排队提醒；已完成或已强制终止的任务可直接删除（授权所有者亦可通过 `force: true` 终止并删除）。
+## 聊天选择题与用户决策
 
 `question.*` 沿用私聊读取或当前群成员权限，提问只能署名真实的员工本人；不能用它给其他人伪造私聊。Secretary 可以管理应用，但不能通过 `question.answer` 冒充用户作答。Other 文本、超时 fallback、不可自动决定的 null 期限均由 Core 保存并检查。等待中的原轮次不能继续 Core 写操作；新到达的独立任务不受这一问题阻塞。回复只恢复原提问人，并检查其凭据、当前身份与群访问。
-
-`plan.preferences` 仅用户/Secretary 可写，控制显示和已结束任务的保留策略。自动清理保留实际配置者的身份，并在执行前核验其当前应用管理权和凭据；不得清除未成功的持续任务，也不终止仍有后续计划的工作。`plan.archive` 按当前任务管理权检查目标；归档持续任务会同时暂停其后台督办提醒以防止静默消耗 Token，取消归档后恢复提醒。详见 [任务与选择题契约](docs/MISSIONS_AND_QUESTIONS.md)。
 
 群文件管理沿用既有“当前群成员共享内容权利相同”的规则：`conversation.files` 只读文件元数据；`conversation.file-trash`、`conversation.file-restore` 校验当前成员资格、已发布路径、文件版本及回收记录。用户/Secretary 可不入群管理，其他 Aexus 职级不授予群内容权限。删除可恢复且影响所有引用同一文件的群消息；原正文、作者、任务和阅读回执保留。版本冲突整批拒绝，恢复不覆盖同名新文件，撤权后不能读取或恢复旧回收记录。原生外部 Bot 文件没有本地删除能力，接口明确拒绝，不借本地工作区假装删除原生数据。
 
 统一文件管理器的新建、文本编辑与重命名仍调用 `conversation.file`，不增加文件权限。文本编辑携带内容 hash；群文件移动可携带 expectedVersion，并维护当前消息与消息回收记录中的附件路径。正文、作者、任务快照和回执保留，成员授权与存储绑定继续在 I/O 时核验。原生 Bot 附件及历史媒体目录不能借共享根目录编辑入口绕过原有边界。
 
-`chat.retry` 仅供用户/Secretary 显式补送原接收人中尚未进入原生轮次的失败投递。保留原消息作者、正文、附件和其他成员回执；重试委派记录实际发起人，执行时再次校验其当前职位、凭据、群成员范围和工作控制权限。已有 taskId、送达/阅读证据或匹配原生上下文的任务不重放。群成员身份不授予普通员工重试其他成员工作的权限。定时任务占用期间允许排队输入，执行和配置修改仍受原预约保护，恢复原生设置后才继续队列。
+`chat.retry` 仅供用户/Secretary 显式补送原接收人中尚未进入原生轮次的失败投递。保留原消息作者、正文、附件和其他成员回执；重试委派记录实际发起人，执行时再次校验其当前职位、凭据、群成员范围和工作控制权限。已有 taskId、送达/阅读证据或匹配原生上下文的任务不重放。群成员身份不授予普通员工重试其他成员工作的权限。
 
 `chat.reassign` 同样仅供用户/Secretary 显式调用，用于将群消息中某位原接收人（例如失败、中断或仅旁听项）的工作交付转派给同群另一位就绪成员作为正式 `work` 任务，不复制原群消息正文或更改原消息作者。Core 在执行与入队时复核发起者的应用管理权限、目标成员的当前群成员资格与就绪状态，并记录 `reassignedFrom`/`reassignedTo`/`reassignedAt` 审计回执。普通员工不能替他人转派群任务。群聊实时态势条与右侧实时工具预览抽屉严格复用既有只读 `session.transcript`、实时 `session:*` 事件、`session.enqueue`/`session.send` 和 `session.interrupt` 边界，不绕过权限或代签已读。
 
@@ -38,7 +34,7 @@ Reddit 来源与其他平台使用同一用户/Secretary 订阅管理权、频�
 
 ## 群组协作
 
-`chat.details-update`、话题关闭/归档/置顶、消息清理及封禁遵循当前群 Owner/Admin 与应用管理权限。普通成员按独立的 text/media/polls/topics/addMembers/pin 授权执行；颜色和标签不授予权限。投票和表情以真实调用者记录，不能冒充用户；匿名投票不返回原始身份或未揭晓的测验答案。清单编辑保留现有完成者，不等价于 Mission 成功。
+`chat.details-update`、话题关闭/归档/置顶、消息清理及封禁遵循当前群 Owner/Admin 与应用管理权限。普通成员按独立的 text/media/polls/topics/addMembers/pin 授权执行；颜色和标签不授予权限。投票和表情以真实调用者记录，不能冒充用户；匿名投票不返回原始身份或未揭晓的测验答案。清单编辑保留现有完成者。
 
 邀请只允许已认证员工加入当前本地群，不提供 Core 登录身份或 Aexus 职位。审批、撤销、封禁、创建者当前群权限和 Agent 凭据均在执行时复查。旧的 member-add 也不能绕过封禁。消息作者可移除自己的共享内容，Owner/Admin 可移除任意消息；恢复不重放已接受的工作。保留策略仅清理新消息的公开正文，原文件和恢复记录保留。
 
@@ -46,7 +42,7 @@ Reddit 来源与其他平台使用同一用户/Secretary 订阅管理权、频�
 
 ## 四种职位
 
-Secretary 是用户的软件执行助手，拥有全局 **Agent 应用管理权限**。界面可完成的业务操作通过同一 Core API 向 Secretary 开放，包括频道阅读授权、订阅、排序、群组治理、文件、头像、收藏下载、已读、主机、插件、Worker 统一管理和 Plan。无需加入频道或群组；不借用 operator token，不改变真实 Agent 身份、原生引擎执行许可或操作系统身份。API 中的 `operator` 权限分类包含 Secretary，不代表必须冒充用户。
+Secretary 是用户的软件执行助手，拥有全局 **Agent 应用管理权限**。界面可完成的业务操作通过同一 Core API 向 Secretary 开放，包括频道阅读授权、订阅、排序、群组治理、文件、头像、收藏下载、已读、主机、插件与 Worker 统一管理。无需加入频道或群组；不借用 operator token，不改变真实 Agent 身份、原生引擎执行许可或操作系统身份。API 中的 `operator` 权限分类包含 Secretary，不代表必须冒充用户。
 
 | 能力 | Employee | Manager | Governor | Secretary | 用户 |
 | --- | --- | --- | --- | --- | --- |
@@ -68,7 +64,7 @@ Governor 仍不能创建、删除、升降级自己或其他 Governor，不能�
 
 职位定义集中于 `src/shared/roles.ts`，包含控制/创建/删除/赋予的目标角色、执行位置与 `appAdministrator`。`userManaged` 仅标记只能由用户任免的最高职位 Secretary；Governor 的生命周期由各角色的目标列表保护。更名、工作目录、群组角色和视图都不会授予职位。旧名为 Secretary 的员工不会自动升级。
 
-Secretary 可在 Message、Mission 中直接管理，使用 Core 主机的本地引擎和集中本地工作区，不能作为云端远程员工创建。Manager/Governor 的员工管理能力保持原有职位规则；插件和云主机内容使用逐项授权，不因职位自动开放全库。
+Secretary 可在 Library、Bots、News 中直接管理，使用 Core 主机的本地引擎和集中本地工作区，不能作为云端远程员工创建。Manager/Governor 的员工管理能力保持原有职位规则；插件和云主机内容使用逐项授权，不因职位自动开放全库。
 
 秘书使用自己的普通认证 Core/CLI 管理软件，与 UI 进入相同 dispatcher。`channel.access {id}` 读取授权；写入 `{id,employeeIds,expectedRevision}` 替换阅读人员，只有用户或 Secretary 可调用。普通员工只能发现和读取获授权频道；Secretary 自动访问所有频道。阅读授权不赋予发布、群组办公室或自动任务能力。`messenger.state` 读取用户保存的分类与顺序，`messenger.reorder {scope,order,expectedOrder}` 修改同一持久化列表；并发冲突必须回读。
 
@@ -78,9 +74,9 @@ Secretaries 的任免和 `auth.agent-token` 身份凭据签发仍由用户掌握
 
 用户或 Secretary 向员工发送私聊输入使用 `direct.send {employee,text?,images?,files?,mode?,clientMessageId?}`。`mode` 默认为 `enqueue`，也可显式 `send`（立即在现有原生会话派发）或 `steer`（追加到活动轮次，不接受附件）。它以用户身份发布独立的私聊条目并派发/排队工作；`direct.send-status` 用同一 `clientMessageId` 读取接受状态，不重开引擎、不重放工作。`session.send/enqueue` 仍用于原生工作派发，不发布 Messages 私聊条目。员工回复带有当前私聊来源标签的 Message 输入时调用 `direct.post`；原生工作台、CLI 或无私聊/群聊标签的输入默认用原生正文回复，只有用户明确要求跨会话发送时才改变目标，不能对自己调用 `session.send/enqueue` 冒充私聊。同一请求的重试确认仍检查当前权限、员工身份及初始化状态；其他调用者不能用相同编号读取或冒用该确认。发送确认不等于员工已读，不改变阅读回执。转发草稿及状态查询也不能派发工作；放弃转发草稿不取消已发送的消息或任务。
 
-原生会话 `session.send/enqueue/steer` 可携带 `sourceView`（`messages`/`plan`），由发送客户端声明，仅供理解当前消息，不改变真实作者、角色、委派范围、执行主机或群组成员资格。四种角色遵循同一来源协议；未提供来源或普通原生工作台输入不伪造私聊/群聊标签，优先遵循正文，默认原生回复，不读取其他客户端的当前界面，也不沿用历史私聊标签。排队和未变请求重试保留发送时快照；新回执绑定来源，改变来源的同键请求拒绝，旧回执仍可确认且不补造历史。追加消息单独记录来源，不覆盖原始任务来源。原始正文和引用不含应用提示；完整原生会话的 context 保留实际包装。用户 DM 输入经 `direct.send` 发布时固定标记为 Messages 来源。
+原生会话 `session.send/enqueue/steer` 可携带 `sourceView`（`messages`/`news`），由发送客户端声明，仅供理解当前消息，不改变真实作者、角色、委派范围、执行主机或群组成员资格。四种角色遵循同一来源协议；未提供来源或普通原生工作台输入不伪造私聊/群聊标签，优先遵循正文，默认原生回复，不读取其他客户端的当前界面，也不沿用历史私聊标签。排队和未变请求重试保留发送时快照；新回执绑定来源，改变来源的同键请求拒绝，旧回执仍可确认且不补造历史。追加消息单独记录来源，不覆盖原始任务来源。原始正文和引用不含应用提示；完整原生会话的 context 保留实际包装。用户 DM 输入经 `direct.send` 发布时固定标记为 Messages 来源。
 
-Core 调度派发明确使用 Mission 来源，不改变原有任务委派或发布权限。员工自己发布的私聊回复与群发言都不能反向唤醒本人；其他合法监听者仍逐次检查事件来源权限。原生对话折叠展示任务输入不改写原文或授权；运行审计仍保留完整事件。
+员工自己发布的私聊回复与群发言都不能反向唤醒本人；其他合法监听者仍逐次检查事件来源权限。原生对话折叠展示任务输入不改写原文或授权；运行审计仍保留完整事件。
 
 频道个人阅读状态通过 `channel.read-state` 向用户和 Secretary 开放；`channel.acknowledge` 由用户或 Secretary 显式调用，支持 entryIds/all/sourceId/sourceIds，查询不标记。手动点击频道到底部箭头时，可一次标记当前所选来源（或全部来源）的保留未读，包括未加载的历史；搜索/收藏和自动滚动不触发批量已读。员工工作阅读回执与用户阅读状态彼此独立；没有旧记录仍保持未知。
 
@@ -99,7 +95,7 @@ agents management topology --json
 agents api docs
 ```
 
-Manager / Governor 可使用 Core 集中本地工作区、Core 引擎加 Tunnel 云端工作区（`--host-id` + `--remote-dir`），以及已支持引擎的 Cloud Native Worker。职位选择不会自动改变引擎位置或工作目录，启动恢复保留已授予的职位。Manager 管理全局 Employee，Governor 管理全局 Employee 与 Manager；Plan 继续只允许本人或职级下行。Secretary 保留 Core 本地引擎与本地工作区要求。`kind`、`managementRole` 和 `permissionMode` 分别校验；云端身份通过员工专属反向 CLI 通道认证，不能取得用户控制令牌。
+Manager / Governor 可使用 Core 集中本地工作区、Core 引擎加 Tunnel 云端工作区（`--host-id` + `--remote-dir`），以及已支持引擎的 Cloud Native Worker。职位选择不会自动改变引擎位置或工作目录，启动恢复保留已授予的职位。Manager 管理全局 Employee，Governor 管理全局 Employee 与 Manager。Secretary 保留 Core 本地引擎与本地工作区要求。`kind`、`managementRole` 和 `permissionMode` 分别校验；云端身份通过员工专属反向 CLI 通道认证，不能取得用户控制令牌。
 
 新员工默认使用 Ask，Full access 需要用户明确选择。升级保留原有执行权限，不把已有受限配置自动提升。角色职位与引擎执行权限分别校验；`workspace.*` 和 Work 插件仍使用各自明确的文件范围。云端命令失败不会回退到 Core 本机。
 
@@ -125,7 +121,7 @@ Agent 省略 manager 时指向自己作为来源；用户须明确指定。Manag
 
 所有新建 Employee / Manager / Governor / Secretary 都在自己的原生会话完成同一简短隐藏初始化：只读本人真实身份和共享 API 索引，然后简短确认。就绪只依据本人身份和索引工具均成功返回且引擎正常结束；文本写出 OK 不能替代真实读取，多一句隐藏说明也不构成失败。未就绪前不接受正式请求；失败可重试。初始化轮不进入本项目可见历史或已读回执，但保留在原生引擎上下文中；不预加载完整手册、不执行其中示例。
 
-初始化员工仅能调用必要的只读身份与文档入口，不执行写操作或请求工具提权。完整 Core 两视图（Message、Mission，后者包含内置超级笔记本 `notebook.*` 与工作流/排期 `plan.*`/`schedule.*`/`mission.*`）与所有已安装插件 API/schema 统一投影到 `APP_HOME/api-docs`，原生只读文档工具及 `api.docs {document?}` 按文档 ID 读取；远端、隔离环境无需复制手册或放宽文件权限。
+初始化员工仅能调用必要的只读身份与文档入口，不执行写操作或请求工具提权。完整 Core 三视图（Library、Bots、News）与所有已安装插件 API/schema 统一投影到 `APP_HOME/api-docs`，原生只读文档工具及 `api.docs {document?}` 按文档 ID 读取；远端、隔离环境无需复制手册或放宽文件权限。
 
 所有角色都可读完整公开文档；`api.list/describe --all` 只扩展文档发现，缺省仍过滤当前身份可调用的命令。插件先读 `plugin/<id>/index` 的方法摘要，再按需读 `plugin/<id>/command/<method>` 单条真实 schema，无须为一个操作加载整册。知道命令不等于能执行：Employee / Manager / Governor 的现有控制与写入权限、群成员检查和插件工作区边界不变；频道主动读取见下文。统一路由在原生上下文首次提供，后续消息只携带当前来源、任务和内容；身份或规则版本变化时补发一次更新。身份缓存不授予权限，升降级立即由 Core 校验。公开文档不按角色复制到工作区。
 
@@ -165,18 +161,10 @@ Message 的右键菜单复用原有 Core 授权；移除悬浮操作条不改变
 
 用户对员工原生会话、Messages 私聊、群聊和频道的已读按精确 reply/direct message/entry 记录：原生工作台与 Aexus 共用同一 `lastReply` 的精确 `replyId`/`readAt`；Messages 私聊条目使用独立的 `direct.acknowledge`/`readSequence`，与原生 `lastReply` 互不清除。原生工作 turn 中最后一次显式 `chat.post` 到群的 `groupReply` 绑定本轮最终原生 `lastReply`，任一侧已读经同一 Core `session.acknowledge`/`chat.acknowledge` 同步，群读水印覆盖该序号时关联 `lastReply` 同为已读。没有群发布的原生回执只在原生工作台间共通，不会写入 Messages；不同 turn、消息 ID 或群不会仅因文字相同而合并。旧 `replyId` 不清除新回复读态；群先读、turn 稍后结束时新 `lastReply` 继承已读，绑定跨重启保留。关联只同步读态，不向群成员暴露原生正文。Agent 的 `delivery.readAt` 仍是独立工作回执，普通员工不能代用户确认，用户或 Secretary 可显式调用 API。用户仅可编辑本人发布的消息。删除群组保留可恢复历史、员工、工作区及独立调度。接口参数见 [API.md](API.md)。
 
-## Plan 与自主排期
-
-所有 Employee / Manager / Governor / Secretary 都可通过 schedule.create 为自己排期，self 只能解析成认证员工自己的稳定 ID。各职位都可创建、读取、修改、暂停恢复或删除自己及可管理目标的一次/重复/事件任务，不论记录由谁创建。Manager 的范围是本人和 Employee；Governor 是本人和全局 Employee/Manager，不能管理另一 Governor 或 Secretary；Secretary 是本人和所有合法员工，包括同级其他 Secretary。修改按当前目标权限判定，不按 createdBy 作者；变更目标须同时可管理原目标和新目标，createdBy 保持原始审计。群组、视图、标签和备注不扩权。自我排期使用后台专用的自目标委派，不开放普通 Employee 的他人会话发送权限。撤权后旧自动授权保持停用；合法调用者显式 update/resume 才重新授权，manual run/signal trigger 使用当前调用者的本次授权，不能借用原作者凭据，manual run 也不会重新启用旧自动委派。后台到期运行复核保存的授权，执行与异步准备后再次复核凭据和目标权限。缺失员工的孤儿记录仅用户或 Secretary 可维护元数据，不能执行。
-
-Plan 的十种数据库视图（Table / Board / Timeline / Calendar / Planner / List / Gallery / Chart / Feed / Form）共享 schedules.json；status、nextAt、occurrences 由 Core 计算，不能伪造。保存的数据库视图保留创建者身份，用户和 Secretary 可管理全部，其他员工仅能编辑自己创建的视图；删除视图保留排期。定时器不会关闭或打断已有人工任务，也不会唤醒休眠主机。完整 API 见 PLAN.md 与 schedule.schema。
-
-`plan.timeline/analytics/feed` 只投影现有调度权限允许的记录，不绕过角色范围。durationMinutes 仅为预计时长，不授予并发执行或超时豁免。Form 和时间线改期使用 schedule.create/update；Feed 读取不清除私聊未读。历史聚合中的 priority 来自当前仍存在的关联对象；缺失信息明确标为未知。
-
 ## 用户的 Messages 整理状态
 
 `messenger.state/conversation/message/draft/search` 仅用户与 Secretary 可用；Employee、Manager 和 Governor 均不能读取或修改用户草稿、收藏、表情标记或会话整理。数据独立保存在 `messenger.json`。置顶、归档、个人未读提醒、隐藏和搜索不改变成员身份、管理权限、任务执行、原生上下文或真实已读回执。群聊权限仍由既有成员和调用者身份检查；`chat.history --around` 不扩大读取范围。
-`messenger.draft --scope work` 仅用于已有员工在 Message 嵌入工作台中的原生工作草稿，与私聊草稿隔离，不扩展读取、派发或工作目录权限。界面切换和正常退出前会保存草稿；附件传输中及尚未保存的排期、尚未应用的员工默认配置会保留原页面并给出明确操作。
+`messenger.draft --scope work` 仅用于已有员工在 Message 嵌入工作台中的原生工作草稿，与私聊草稿隔离，不扩展读取、派发或工作目录权限。界面切换和正常退出前会保存草稿；附件传输中及尚未应用的员工默认配置会保留原页面并给出明确操作。
 
 
 Message attachment uploads, file forwarding and explicit Core-host save are user/Secretary
@@ -206,7 +194,7 @@ formal work. Silent acknowledgments create no further delivery.
 
 群组创建时只有用户/Secretary 可以选择 `storage` 的本地绝对目录或已登记 `hostId` 的云端目录，支持新建独立名称的目录或绑定已有目录。普通员工创建群组仅使用默认托管目录。群文件成员权限委派到选定目录，不授予任意 SSH 命令、主机凭据或更改执行位置的权限；每次 I/O 及异步结果返回后复核成员和绑定。路径越界、软链接、过期版本与覆盖限制在本地/云端一致。群文件仍引用的主机不能被删除。
 
-`conversation.files` 汇总真实共享文件、图片、已完成上传及消息引用。没有消息的文件不伪造作者或 messageId。图片/PDF 缩略预览沿用现有资产预览边界；`conversation.file-open` 仅用户/Secretary 可调用，核验当前文件版本后通过内置 Study Reader（`reader.*`）直接进入 Library 精读工作台阅读 PDF；云端原件仅按需生成临时预览/阅读缓存，关闭阅读会话后释放缓存原件，不镜像整个群目录或扩大普通员工权限。Reader 的 `.margin-reader` 元数据与 `.agents-company`、传输暂存路径均受保护。频道保留旧布局写入限制，不新增成员工作区。所有操作都不授予对他人员工私有个人 workspace 的写权限。
+`conversation.files` 汇总真实共享文件、图片、已完成上传及消息引用。没有消息的文件不伪造作者或 messageId。图片/PDF 缩略预览沿用现有资产预览边界；`conversation.file-open` 仅用户/Secretary 可调用，核验当前文件版本后在 Library 基础文件预览中打开文档；云端原件仅按需生成临时预览缓存，关闭会话后释放缓存原件，不镜像整个群目录或扩大普通员工权限。`.agents-company` 与传输暂存路径均受保护。频道保留旧布局写入限制，不新增成员工作区。所有操作都不授予对他人员工私有个人 workspace 的写权限。
 
 `Archived chats` 统一显示已归档的员工、群组和频道；Restore 继续调用 `messenger.conversation {patch:{archived:false}}`，不改变历史、未读回执、成员身份或工作区。
 
@@ -234,26 +222,17 @@ All 右侧固定显示外包、私聊、群组、频道四个类别筛选；不�
 
 ## 每个主视图的外观
 
-`settings.set` 沿用既有全局管理能力，Secretary 也可代用户配置。`viewAppearance.messages/plan` 分别保存配色与自定义颜色，局部修改在 Core 合并，不会覆盖未提供的其他视图；非法视图、字段或颜色整次拒绝。旧 `theme/themeColor` 仅映射 Messages。`settings.set --employee-workspaces-root` 配置所有新建本地员工的集中工作空间根目录（留空使用 `~/Aexus-bot-workspaces`）。界面语言与页面缩放继续共用，外观不改变员工、原生会话、工作区、计划权限或群消息/新闻数据。设置导航与颜色预览不运行计划任务。
+`settings.set` 沿用既有全局管理能力，Secretary 也可代用户配置。`viewAppearance.library/messages/news` 分别保存配色与自定义颜色，局部修改在 Core 合并，不会覆盖未提供的其他视图；非法视图、字段或颜色整次拒绝。旧 `theme/themeColor` 仅映射 Messages。`settings.set --employee-workspaces-root` 配置所有新建本地员工的集中工作空间根目录（留空使用 `~/Aexus-bot-workspaces`）。界面语言与页面缩放继续共用，外观不改变员工、原生会话、工作区或群消息/新闻数据。
 
-`settings.set {messageWallpaper:{pattern,layout,density,opacity}}` 复用既有设置权限和偏好存储。它只调整 Messages 装饰：五组原创小图案、整齐/散落布局、密度和浓淡；局部修改保留其他字段，非法输入整次拒绝。预览、改变花纹和恢复默认都不读取或修改消息、任务、已读、成员或凭据。Message 与 Mission 配色和权限保持独立。
+`settings.set {messageWallpaper:{pattern,layout,density,opacity}}` 复用既有设置权限和偏好存储。它只调整 Messages 装饰：五组原创小图案、整齐/散落布局、密度和浓淡；局部修改保留其他字段，非法输入整次拒绝。预览、改变花纹和恢复默认都不读取或修改消息、任务、已读、成员或凭据。各主视图配色和权限保持独立。
 
 ### Message 拖动排序
 
 `messenger.reorder` 允许用户或 Secretary 整理 category 与混合会话顺序，沿用个人 Messenger 状态和既有授权。Core 验证 scope、当前会话/分类引用及分类成员；每个 scope 可独立比较 expectedOrder，避免覆盖其他窗口。拖动只保存位置，不读取历史、标记已读、触发员工或改变群组/频道权限。置顶会话始终排在普通会话前，手动顺序只作用于各自分组内部，不修改置顶/收藏/归档标记；恢复自动排序只删除指定 scope 的位置记录。
 
-## Plan 调度的独立下行边界
-
-所有四种角色具有 Plan 自我排期能力。Manager 管理本人和全局 Employee，Governor 管理本人和全局 Employee/Manager 的排期；Secretary 代表用户全局管理合法员工排期，包括其他 Secretary。执行时仍验证目标、委派、初始化、原生许可及引擎位置，不能恢复已删除员工。
-
-调度元数据和视图不授予角色权限。Core 在创建、修改、预览、触发、恢复、执行及异步准备后校验目标和原始委派。旧同级调度在恢复时停用，保留历史和稳定 ID。`action.channelId` 要求目标仍是该员工引擎频道的发布者；`channel.posted` 与 `news.arrived` 事件同时要求目标及调度发起者对引用的频道/订阅源持有当前 `channel.access` 阅读权限（全局 `news.arrived` 规则在每次投递与排空前逐帖复核当前频道读取授权，绝不越权泄露未授权频道内容，并在唤醒时仅为该批已授权触发帖授予内存级临时阅读快照，不写入永久收藏）。`channel.access` 变更后立即执行 `reconcileSchedules()` 停用失效委派。Collector 凭据无权调用任何 Plan 调度 API。
-
-所有角色通过本人身份说明获得统一指引：员工自动任务应调用 Core Mission API，读取返回 ID 并核对规则；不要用临时 sleep、cron、第二套调度器或插件文档提醒代替。此行为指引与 API 授权共同工作，不宣称给共享系统账号上的任意 shell 进程提供额外操作系统沙箱。
-
-
 ## 跨视图员工资料
 
-`card.profile {id,offset?,limit?}` 复用 employee.read 目标授权，只读返回 Aexus 身份、可见群组/频道中的真实成员身份、稳定工作目录和分页 Plan 摘要。管理员可读员工不等于能读其未加入的群聊；普通 Agent 的会话身份投影按本人成员关系过滤；用户与 Secretary 可全局查看和管理。资料不返回提示词、凭据或私聊正文，不创建目录、不启动引擎、不改变本人已读。异步读排期之后重新核对权限与成员关系。初始化状态不妨碍只读查看身份，仍不能以此启动正式任务。
+`card.profile {id,offset?,limit?}` 复用 employee.read 目标授权，只读返回 Aexus 身份、可见群组/频道中的真实成员身份与稳定工作目录。管理员可读员工不等于能读其未加入的群聊；普通 Agent 的会话身份投影按本人成员关系过滤；用户与 Secretary 可全局查看和管理。资料不返回提示词、凭据或私聊正文，不创建目录、不启动引擎、不改变本人已读。初始化状态不妨碍只读查看身份，仍不能以此启动正式任务。
 
 员工资料中管理职位与编码引擎只读；原有独立任免接口继续按职位能力矩阵授权。更换角色仅在显式展开后使用原外观编辑流程。员工资料仅展示个人分配的执行 workspace（以及嵌入原生对话的 Mac 本机私聊存储管理入口）；群文件统一从 Message 的共享文件入口管理。群组 Agent 成员可读写全部共享内容，Secretary 无需加入即可维护。旧目录和文件原地保留；频道的旧布局限制与现有标识保持兼容，不新建额外员工工作区。
 
@@ -263,9 +242,7 @@ Manager/Governor 的控制、创建、身份、反向 CLI 和重启恢复均按�
 
 Cline/Pi 在 Work 插件目录中使用本人插件授权与专属运行目录；不能借新引擎选择访问其他员工或用户的插件数据。API Key/服务地址按编码引擎独立保存，学校兼容服务和 Claude 的个人服务互不继承。此配置隔离不改变 Trusted 系统账号本身的文件权限。
 
-## Secretary 的 Plan 记录管理与统一 API 工具
-
-Secretary 可查询全部 Plan 排期与保留的执行记录，包含目标员工已删除的任务；这类任务的原 ID、引擎和时间规则仍可读取，已无法确认的旧名字/职位返回 null。秘书可清理、暂停、维护停用记录，或把完整 action 改派到当前有权排期的目标。记录读取和清理不授予执行权限；Secretary 也可管理其他在职 Secretary 的合法排期。用户保存的 Plan 数据库视图可由秘书通过原 plan.view-* 管理。
+## 统一 API 工具与 Secretary 权限
 
 统一原生 agents_company_api 使用启动时绑定的员工凭据，进入 UI/CLI 同一 Core 分发器，不接受调用者自行提交身份、委派或用户 token。查询无需额外批准；`direct.post` 是对用户的通信而非工作区写入，正常原生工作轮次在 Plan/Ask/dontAsk 模式可直接发布，不需要文件写入批准；其他写入仍遵循引擎的 Ask/Full access，原生 planning 模式只读。初始化和静默阅读不开放通用操作，也不能发布。批准后再检查当前任务和有效权限。该工具不扩大当前员工、成员文件或宿主的操作系统权限。
 
@@ -286,9 +263,9 @@ Secretary 可查询全部 Plan 排期与保留的执行记录，包含目标员�
 
 `messenger.directory` 沿用用户/Secretary的应用管理权限，只读查询当前员工、群组、父频道及平台来源元数据，可按类型、分类、搜索、归档和分页过滤；不读取私聊正文、启动引擎或标记已读。普通员工仍通过原 `chat.list` 仅看到自己加入的群组，不因目录功能扩大权限。动态分类由显式include规则决定，不按名字自动改写用户手选名单。
 
-## Conversation notices are separate from Plan
+## Conversation notices and group offices
 
-Current group conversation offices (Owner/Admin/Member) are independent of Aexus managementRole and grant no extra file authority. Ordinary employees need actual conversation Owner/Admin to moderate; the user and Secretary administer all groups without joining, while retaining the actual caller identity. `conversation.notice-*` posts saved text through an independent Core timer/storage without running an Agent or entering Plan. Plan `schedule.*` retains its own employee scheduling contracts. Channel post-count workflows are retired; employees explicitly use channel.fetch-text, channel.fetch-images or channel.search.
+Current group conversation offices (Owner/Admin/Member) are independent of Aexus managementRole and grant no extra file authority. Ordinary employees need actual conversation Owner/Admin to moderate; the user and Secretary administer all groups without joining, while retaining the actual caller identity. `conversation.notice-*` posts saved text through an independent Core timer/storage without running an Agent. Channel post-count workflows are retired; employees explicitly use channel.fetch-text, channel.fetch-images or channel.search.
 
 `conversation.entry/download/download-status` provides full stored published content and a verified copy into the caller's own Aexus execution workspace by default (or its explicit company workspace ID), never a peer's private workspace. `conversation.download-local` is limited to the user or Secretary and writes to an explicitly chosen absolute Mac/Core-host path, refusing an existing file unless overwrite is explicit. Group members may then edit the personal copy and use `conversation.upload` to create (never overwrite) or update a shared file with `expectedVersion`; group files are limited to 2 GiB and message images to 10 MiB. Uploading never publishes a message: use explicit `chat.post` with `@workspace/…` paths. Receipts are durable, deduplicate identical retries, and an interrupted request is not replayed after restart. See [MESSAGE_COLLABORATION.md](docs/MESSAGE_COLLABORATION.md) for these separate contracts. See [CONVERSATION_CONTROLS.md](docs/CONVERSATION_CONTROLS.md) for the current, detailed boundary.
 
@@ -362,16 +339,15 @@ Messages 私聊是独立已发布账本，只显示显式 `direct.send`/`direct.
 `channel.access` 的无 employeeIds 查询不需要写入批准，设置人员必须携带当前 revision。授权与撤销在发现、文本、图片和搜索接口中立即重查；分页及远端异步读取结束后再次校验。旧频道别名归一到同一授权记录，人员变更不重发旧消息、不创建员工任务。Secretary 不需要任何逐频道授权。
 
 
-## 资料库、精读工作台与云主机授权
+## 资料库与云主机授权
 
-`library.overview` 与 `library.search` 默认仅限用户与 Secretary（应用管理者）访问，用于全局查看七个存储域（员工集中工作区、Mac 本机独立私聊存储、群聊/频道、Study Reader 文献库、Mission 超级笔记与导出、公共共享空间、Cloud Hosts）与跨库检索。
+`library.overview` 与 `library.search` 默认仅限用户与 Secretary（应用管理者）访问，用于全局查看核心存储域（员工集中工作区、Mac 本机独立私聊存储、群聊/频道、公共共享空间、Cloud Hosts）与跨库检索。
 
-原 `margin-reader` 精读与 `cloud-hosts` 云主机插件已完整融入 Core 与 **Library** 主视图，不再作为独立外部插件加载：
+原 `cloud-hosts` 云主机插件已完整融入 Core 与 **Library** 主视图，不再作为独立外部插件加载：
 
-- **Study Reader (`reader.*`)**：按具体文献（`document:ID`）与学习集/脑图（`study:ID`）或顶层新增 `@root` 在 `~/AgentsCompany/library-reader-access.json` 分别授予员工阅读（`read`）、修改（`write`）与新增（`create`）权限（自动迁移历史 `plugin-access.json` 中的 `margin-reader` 授权，并以无损备份迁移旧 `margin-reader-workspace/default` 至 `~/AgentsCompany/library-reader`）。`reader.access` / `reader.open` / `reader.close` 仅用户与 Secretary 可调用；普通员工通过 `reader.resources` 发现已授权项后调用 `reader.call`；学习集不自动开放未授权原文。
 - **Cloud Hosts (`host.*` 含 `host.resources` / `host.access` / `host.files`)**：按具体主机 `host:ID` 与 `@root` 在 `~/AgentsCompany/host-access.json` 授权（自动迁移历史 `plugin-access.json` 中的 `cloud-hosts` 授权）。普通员工只看到获授权主机与自身绑定主机；阅读可查看主机配置、状态与远端 SFTP 只读文件浏览，不返回明文密码或私钥；修改可执行远端管理命令/SFTP 写入并修改基础连接；删除主机与 `host.access`、读取明文凭据私钥仍受严格分级保护。
 
-外部扩展插件独立打开。用户或 Secretary 在扩展插件窗口选择页面或资源并设置阅读、修改、新增权限；`plugin.resources` 与 `plugin.access` 继续校验版本 `expectedRevision`，员工不能自行授权或越权。Mission 超级笔记本（`notebook.*`）同样按具体页面与数据库授予员工阅读、修改、新增权限，全局系统配置、备份和全库导出仍只由用户/Secretary 管理。查询读取不改变员工原生会话、引擎或工作目录。
+外部扩展插件独立打开。用户或 Secretary 在扩展插件窗口选择页面或资源并设置阅读、修改、新增权限；`plugin.resources` 与 `plugin.access` 继续校验版本 `expectedRevision`，员工不能自行授权或越权。查询读取不改变员工原生会话、引擎或工作目录。
 
 ## 外部 Worker 与监控程序
 
@@ -387,7 +363,7 @@ Mac 原生执行组件由 Core 为已经接入的提供方自动启动，沿用�
 
 Grok 用量检查仅查询原生账户可用额度，不写入账单、套餐或按量付费设置。已获会话权限的员工可通过 `bot.list` 和发送回执读取该会话的运行问题及重置时间；不返回账户付款资料、用量明细或原生错误中的个人账户链接。
 
-Dot/Grok 不是 Aexus 员工，不获取 Core token、管理角色或本项目的系统上下文。bot.access 按会话授权员工显式调用同一 direct/chat/conversation API；Secretary 自动可用。bot.create/group-create/sync/access 由用户/Secretary 管理，外部 Bot 自身不可调用。本地和云端员工的资源权限相同，文件默认下载到本人的 员工执行主机。程序监控使用所属员工的主机与工作区，没有 Core 身份；普通员工仅管理自己的监控，Secretary 全局管理。事件来源权限同时检查计划创建者和执行员工，撤销后待处理任务不再执行。详见 docs/BOT_WORKERS.md、docs/EVENT_TASKS.md。
+Dot/Grok 不是 Aexus 员工，不获取 Core token、管理角色或本项目的系统上下文。bot.access 按会话授权员工显式调用同一 direct/chat/conversation API；Secretary 自动可用。bot.create/group-create/sync/access 由用户/Secretary 管理，外部 Bot 自身不可调用。本地和云端员工的资源权限相同，文件默认下载到本人的 员工执行主机。程序监控使用所属员工的主机与工作区，没有 Core 身份；普通员工仅管理自己的监控，Secretary 全局管理。详见 docs/BOT_WORKERS.md。
 
 
 用户明确选择 Dot 固定使用 OpenAI 原生蓝色电脑 Codey 动画。bot.appearance 返回只读原生形象信息（editable:false），其他角色覆盖请求明确拒绝；不改外部 Worker 提示词、身份、权限、文件授权或原生账号资料。Dot 展示不依赖员工角色库的启用状态。Grok 保持原生 shape/color 与动画。
@@ -401,7 +377,7 @@ Dot/Grok 不是 Aexus 员工，不获取 Core token、管理角色或本项目�
 
 `deepseek` 使用 Core 本地的官方 Harness ACP 引擎。权限、角色和插件授权仍由同一 Core dispatcher 检查，不因引擎、显示名或群组而改变。只读、工作区写入、完全访问分别映射原生权限预设；空闲时切换权限会保留原生会话身份，并通过原生权限服务同步实际状态，不能只改界面值或依赖重启。初始化、私有上下文阅读和应用 API 写入仍执行现有检查。
 
-公司员工的原生会话与存储分开保存，禁用原生子 Agent、独立 Goal 续跑与 workflow 委派，使用 Core 的授权委派与 Plan。原生认证从既有 `DSH_HOME` 读取，不向客户端返回密钥，不把它变成 Aexus 用户身份。独立 Worker 没有 Aexus principal、初始化或 Aexus 工具，原生模型、文件与审批在用户选择的工作目录和原生配置下执行。当前不支持云端原生执行、严格隔离、图片输入、原生计划模式、克隆或追加；失败不会切换主机或提高权限。
+公司员工的原生会话与存储分开保存，禁用原生子 Agent、独立 Goal 续跑与 workflow 委派，使用 Core 的授权委派。原生认证从既有 `DSH_HOME` 读取，不向客户端返回密钥，不把它变成 Aexus 用户身份。独立 Worker 没有 Aexus principal、初始化或 Aexus 工具，原生模型、文件与审批在用户选择的工作目录和原生配置下执行。当前不支持云端原生执行、严格隔离、图片输入、原生计划模式、克隆或追加；失败不会切换主机或提高权限。
 
 ### Native Worker conversation authority
 
@@ -425,25 +401,9 @@ Worker 的只读斜杠查询（如 `/help`、`/status`、无参数的 `/model` �
    - `capture.channel-post` 与 `channel.archive-media` 遵循 `channel.access` 逐频道读取权限（`Secretary` 自动访问全部频道），禁止越权截取未授权频道帖子；投递到聊天窗仍校验目标会话发布权。
    - `capture.employee-state` 与 `capture.view` 仅向主管及以上开放，**普通 `Employee` 既不可调用也不出现在其 `api.list` 发现列表中**。`Manager`/`Governor` 仅限下辖角色会话与受管业务面板；`Secretary` 与用户拥有全视图、组件级与任意矩形区域裁切（`region`）及长图拼接的最高视觉采样权。全部截屏均离屏或后台完成，不切换用户前台界面。
 2. **聊天窗富视觉卡片与外部 Notion（`visual.*` / `notion.*`）**：
-   - `visual.notebook-card` 严格遵循 `Mission Notebook` 逐页 `read` ACL；`visual.reader-card` 严格遵循 `Study Reader` `reader.access` ACL；`visual.board-card` 遵循目标会话与引用频道读取权。`notion.config` 仅限用户与 `Secretary` 配置（令牌使用 AES-256-GCM 加密存储，绝不回显明文）。
+   - `visual.board-card` 遵循目标会话与引用频道读取权。`notion.config` 仅限用户与 `Secretary` 配置（令牌使用 AES-256-GCM 加密存储，绝不回显明文）。
 3. **存储治理、敏感目录授权门禁与严禁跨员工清理（`storage.*` / `workspace.health` / `team.radar` / `governance.*`）**：
    - `storage.my-usage`、`storage.my-clean`、`workspace.health` 在 Schema 层**不存在 `employee` 或 `targetEmployeeId` 参数**（`additionalProperties: false`），Core 强制绑定至认证员工本人的唯一执行工作区，并严格拦截 `..` 路径穿越与软链接逃逸。
    - 任何 `Employee` 绝不可清理、修改或请求清理另一名员工的工作区或私聊存储；`Secretary`/主管通过 `storage.dispatch-clean` 派发清理任务时，也只能派员工清理其**自身工作区**或该员工已获授权的公共/群组/云主机目录，严禁派员工 A 清理员工 B 的工作区。
-   - 员工在自身工作区内清理安全构建/临时缓存（`mode=cache`）可直接执行且默认移入可恢复回收区；凡清空非缓存目录（`mode=empty-dir`）或清理 `Shared`、`Groups & Channels`、`Study Reader`、`Mission Notebook`、`Private Chat Storage`、`Cloud Hosts` 等敏感域，必须先经 `storage.request-clean` 向用户发起结构化授权卡片并由**真实用户**通过 `storage.approve` 批准（**`Secretary` 亦不得冒充用户批准**）。
+   - 员工在自身工作区内清理安全构建/临时缓存（`mode=cache`）可直接执行且默认移入可恢复回收区；凡清空非缓存目录（`mode=empty-dir`）或清理 `Shared`、`Groups & Channels`、`Private Chat Storage`、`Cloud Hosts` 等敏感域，必须先经 `storage.request-clean` 向用户发起结构化授权卡片并由**真实用户**通过 `storage.approve` 批准（**`Secretary` 亦不得冒充用户批准**）。
    - `storage.scan`、`storage.execute-clean`、`team.radar`、`governance.matrix`、`governance.recycle` 仅限用户与 `Secretary` 调用。完整契约见 [docs/VISUAL_AND_STORAGE_API.md](docs/VISUAL_AND_STORAGE_API.md)。
-
-## Library ↔ Bots 联动与定向回写权限
-
-`library.agent-presets`、`library.agent-sync-context`、`library.agent-dispatch`、`library.agent-tasks`、`library.agent-get`、`library.agent-apply`、`library.agent-cancel`、`library.agent-dismiss` 全部经同一 Core dispatcher 认证并持久记录在 `APP_HOME/library-agent-tasks.json`：
-
-- **派发与管理边界**：`library.agent-dispatch`、`library.agent-cancel` 与 `library.agent-dismiss` 遵循既有控制/排期权（用户与 `Secretary` 全局管理，主管仅限受管范围，普通 `Employee` 不可跨权派发给同级或 `Secretary`）；派发到群聊时校验群成员资格（用户与 `Secretary` 全局可用）。
-- **显式定向授权而非静默提权**：当用户或 `Secretary` 调用 `library.agent-dispatch`（且 `grantAccess !== false`）向非 `Secretary` 员工派发文献/学习集、GPU 云主机代码复现（`pdf.reproduce`）或频道情报一键建图（`channel.mindmap`）任务时，Core 会通过显式持久化的 `reader.access`（`read/write/create` 仅限该具体 `document:<id>` 与 `study:<id>`）、`host.access`（仅限该具体 `host:<id>`）或纯内存单帖临时快照授权（`channel-feed` 绝不落盘或污染收藏夹）授予最小范围权限，并在任务记录的 `grantedResources` 中透明留痕；普通员工无法借此获得其他文献、学习集、频道或主机的权限。
-- **回写与幂等校验**：`library.agent-apply` 仅允许用户、`Secretary` 或该任务的**指定执行员工本人**调用，并在其自身当前有效的 Study Reader 资源 ACL 下执行冲突重试的原子写入（同一任务绝不重复写入）。员工轮次结束触发自动回写（`writeBack.mode=auto`）前，Core 会重新校验原始派发者的凭据有效性；若凭据已撤销则拒绝自动写入并转入待确认状态。详见 [docs/LIBRARY.md](docs/LIBRARY.md)。
-
-## Mission ↔ Bots 联动与定向回写权限
-
-`notebook.agent-presets`、`notebook.agent-sync-context`、`notebook.agent-dispatch`、`notebook.agent-tasks`、`notebook.agent-get`、`notebook.agent-apply`、`notebook.agent-cancel`、`notebook.agent-dismiss` 全部经同一 Core dispatcher 认证并持久记录在 `APP_HOME/notebook-agent-tasks.json`，Mission 视图与 Bots 视图之间完全通过 Core/CLI 接口解耦通信：
-
-- **派发与管理边界**：`notebook.agent-dispatch`、`notebook.agent-cancel` 与 `notebook.agent-dismiss` 遵循既有控制/排期权（用户与 `Secretary` 全局管理，主管仅限受管范围，普通 `Employee` 不可跨权派发给同级或 `Secretary`，且必须具备所引用页面/数据库的读取权）；派发到群聊时校验群成员资格（用户与 `Secretary` 全局可用）。
-- **显式最小范围授权而非静默提权**：当用户或 `Secretary` 调用 `notebook.agent-dispatch`（且 `grantAccess !== false`）向非 `Secretary` 员工派发页面、选区、待办或数据库任务时，Core 仅通过显式持久化的 `notebook.access` 授予该具体 `pageId` / `databaseId`（绝不自动授予 `@root`）的最小所需 `read/write/create` 权限，并在任务记录的 `grantedResources` 中透明留痕；该员工仍无法访问或修改其他未授权页面。
-- **回写与幂等校验**：`notebook.agent-apply` 仅允许用户、`Secretary` 或该任务的**指定执行员工本人**调用，并在调用者自身当前有效的 Mission Notebook 页面 ACL 下执行原子回写（支持追加/块替换/块后插入/评论/新建子页/数据库行增改/待办勾选同步，同一任务绝不重复写入）。员工轮次结束触发自动回写（`writeBack.mode=auto`）前，Core 重新校验原始派发者凭据；凭据已撤销时拒绝自动写入并转入待确认状态。详见 [docs/MISSION_NOTEBOOK.md](docs/MISSION_NOTEBOOK.md)。

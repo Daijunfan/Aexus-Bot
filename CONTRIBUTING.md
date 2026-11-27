@@ -20,7 +20,7 @@ All three bundled plugin source trees are versioned with this repository. Change
 
 ## Changes and tests
 
-Keep changes scoped. Existing Team identities, native session references, workspace bindings, scheduling rules, initialization visibility, read receipts and CLI permissions are compatibility boundaries. An unsupported adapter capability must fail clearly instead of switching execution hosts or escalating privileges.
+Keep changes scoped. Existing Team identities, native session references, workspace bindings, initialization visibility, read receipts and CLI permissions are compatibility boundaries. An unsupported adapter capability must fail clearly instead of switching execution hosts or escalating privileges.
 
 For a new API, update the registry, Core, CLI, documentation and behavior tests together, then run `npm run docs:managers`. Browser and desktop operations must use the same Core authorization. A simulated UI click is not a substitute for a business API test.
 
@@ -31,7 +31,7 @@ The test groups are separate:
 - `test:release-engines`: actual installed engine processes against a local deterministic model fixture. Codex can be selected with `AGENTS_TEST_CODEX_BIN`.
 - Tests named `*-live*`: opt-in only. For an authorized real-model smoke test, prefer the configured Cline/Pi gateway; use other engines when their specific behavior needs validation. Never silently fall back to another paid provider. Read each test's required authorization, execution host, model and cleanup before running. Never let an ordinary CI run use paid models or real user workspaces.
 
-Use a fresh `AEXUS_BOT_HOME` and temporary workspace roots for tests. Do not launch, stop, install over, or manipulate another developer's running desktop or scheduler automatically. Do not run a model or create native child agents unless the task explicitly requires and authorizes it.
+Use a fresh `AEXUS_BOT_HOME` and temporary workspace roots for tests. Do not launch, stop, install over, or manipulate another developer's running desktop app automatically. Do not run a model or create native child agents unless the task explicitly requires and authorizes it.
 
 ## Pull requests
 
@@ -59,6 +59,5 @@ in `scripts/source-files.mjs`. The resulting archive is named
 Dependency overrides are deliberate compatibility fixes: the affected minimatch
 7–10 range uses the patched implementation while legacy 3/5 consumers retain
 their function-based interface; math extensions share the application's pinned
-KaTeX. Reader keeps PptxGenJS 4 while pinning its image-size dependency to the
-patched release. Review the actual consumer APIs and verify real packaging,
-math rendering and editable document exports when updating these overrides.
+KaTeX. Review the actual consumer APIs and verify real packaging and math
+rendering when updating these overrides.

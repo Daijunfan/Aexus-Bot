@@ -2,13 +2,13 @@
 
 ## 开始工作
 
-这是由根 API、调度规范和注册表生成的全局参考手册，不是权限凭据。所有角色初始化只读取真实身份和 `agents api docs` 的共享短索引；之后按需用 `agents api describe COMMAND --all --json` 或 `agents api docs DOCUMENT` 阅读，不把整册手册自动载入上下文。Core 的 Library、Bots、Mission 三大主视图与可选外部插件分列，执行权限仍由 Core 检查。
+这是由根 API 和注册表生成的全局参考手册，不是权限凭据。所有角色初始化只读取真实身份和 `agents api docs` 的共享短索引；之后按需用 `agents api describe COMMAND --all --json` 或 `agents api docs DOCUMENT` 阅读，不把整册手册自动载入上下文。Core 的 Library、Bots、News 三大主视图与可选外部插件分列，执行权限仍由 Core 检查。
 
 Secretary / Governor / Manager / Employee 是员工自身的职位。Secretary 是全局软件助手，使用本人身份管理软件；其任免仅由用户掌握。Manager 可管理 Employee；Governor 可全局管理 Employee、Manager 以及其他 Governor 的授权范围内任务，Governor 的任免由用户或 Secretary 操作；Governor 自己不能借批量删除或克隆绕过。
 
 Manager/Governor 的职位与执行位置独立，可在本机统一工作空间运行，或创建为云端节点并绑定云主机与远端目录，已支持的原生云端引擎也允许这两个职位；Secretary 保留 Core 本地要求。目录名、群组角色与视图筛选不会授予权限。
 
-Aexus Bot 员工通过 `agents card create` 在 Bots 中统一创建，本地员工工作空间集中保存在统一工作空间根目录（默认 `~/Aexus-bot-workspaces/<文件夹名>`，可通过 `agents settings set --employee-workspaces-root` 配置）。所有职位都完成简短隐藏初始化，待 ready 后再派发任务；不执行文档示例或预加载全部 API。固定员工 ID 与临时 sessionId 从 `session.status` 获取；按单命令 schema 选择 `employee` 或 `id`，排期 action 使用 `employeeId`。引擎内置子 Agent 不替代注册员工。
+Aexus Bot 员工通过 `agents card create` 在 Bots 中统一创建，本地员工工作空间集中保存在统一工作空间根目录（默认 `~/Aexus-bot-workspaces/<文件夹名>`，可通过 `agents settings set --employee-workspaces-root` 配置）。所有职位都完成简短隐藏初始化，待 ready 后再派发任务；不执行文档示例或预加载全部 API。固定员工 ID 与临时 sessionId 从 `session.status` 获取；按单命令 schema 选择 `employee` 或 `id`。引擎内置子 Agent 不替代注册员工。
 
 员工可改显示名，既有目录与 ID 保持固定。所有管理操作走已认证的 Core API（原生 `aexus_bot_api` 或同一 CLI），不直接修改宿主 JSON。`api.list` 紧凑目录 → `api.describe` 单命令 schema → 执行 → 回读；升级后用 `apiRevision` 确认契约。大结果按 `api.result` 续读，不为获取结果重复写入。返回发送成功只表示请求已接受，完成状态需继续查询。错误恢复与参数示例见 `core/secretary-api`。
 
@@ -36,23 +36,9 @@ Aexus Bot 员工通过 `agents card create` 在 Bots 中统一创建，本地员
 
 
 
-## 持续目标、督办和聊天选择题
+## 聊天选择题与用户决策
 
-Mission 使用同一数据库的十种直接布局。内置 Table 默认展示名称、状态、员工、
-下次时间和优先级；Repeat、Last run、Tags 可在 View options 中显示。保存视图保留
-自己的属性设置，不修改任务数据。状态快捷筛选的计数来自完整授权查询，而不是当前页。
-
-界面的名称、优先级、标签编辑及看板拖动复用 `schedule.update/pause/resume`、
-`mission.update/complete`，仍校验原始 revision、实际身份和任务边界。发生并发修改时
-保留输入并要求读取最新版本。把目标拖到 Completed 只打开验收表单，不能直接成功；
-必须填写结果证据并通过 `mission.complete`。按列新建和起始模板只填写草稿，填写具体
-目标和负责人并点击创建后才写入 Core；简报模板明确要求向用户私聊交付。
-
-Mission 现在同时展示原有 `schedule.*` 排期和 `mission.*` 持续任务。持续任务支持 `supervised` / `independent`、多位执行员工、负责秘书、提醒间隔，以及 `mission.pause` / `mission.resume` / `mission.stop` 暂停与强制终止；连续 3 次自动提醒无显式进展时 Core 自动触发熔断暂停（`pauseReason: 'circuit_breaker'`）。普通私聊给 Secretary 默认作为单回合即时对话，不自动登记持续任务；仅当显式勾选「设为持续盯办目标」（`direct.send --persistent-mission`）或点击消息确认卡通过 `mission.create` 登记时才创建持久 Mission。归档（`mission.archive`）、暂停、强制终止或标记成功均会立即停表并清理队列提醒；已完成或已强制终止的 Mission 可直接删除（或通过 `--force` 强制终止并删除）。
-
-`question.ask/get/list/wait/answer/cancel` 是私聊/群聊中的应用选择卡，独立于原生引擎审批。选项数量不固定，自动增加 `other` 自由文本；有限等待必须声明 fallback，`timeoutSeconds:null` 一直等待用户。只有真实用户能 answer。新消息、任务提醒、连接关闭和重启都不会覆盖 pending 记录。`question.wait` 每次最长 25 秒，pending 时让出当前任务，不用循环模型轮次等待。
-
-`plan.preferences` 保存所有 Mission 视图共用的筛选、隐藏列表和成功/失败保留策略，使用 `expectedRevision`。默认保留；可设置自动归档或删除。未成功的持续任务永不自动删除，仍有后续发生时间或活跃轮次的排期不会被自动清理。显示过滤不影响执行。完整参数和 CLI 示例见 [持续任务与聊天选择题](../../docs/MISSIONS_AND_QUESTIONS.md)。
+`question.ask/get/list/wait/answer/cancel` 是私聊/群聊中的应用选择卡，独立于原生引擎审批。选项数量不固定，自动增加 `other` 自由文本；有限等待必须声明 fallback，`timeoutSeconds:null` 一直等待用户。只有真实用户能 answer。新消息、连接关闭和重启都不会覆盖 pending 记录。`question.wait` 每次最长 25 秒，pending 时让出当前任务，不用循环模型轮次等待。
 
 ## Native bot and group CRUD
 
@@ -96,9 +82,7 @@ agents conversation file-restore group:GROUP_ID --files @trash-receipts.json --j
 ## Group delivery recovery
 
 Group publication and recipient execution are separate. A persisted post/PDF stays in
-the group even when a recipient has not received it. Messages queued during a
-scheduled turn wait until its native settings are restored and its reservation is
-released. Direct execution and configuration changes still require normal control.
+the group even when a recipient has not received it. Direct execution and configuration changes still require normal control.
 
 `chat.retry {id,messageId,employeeIds?}` is an explicit user/Secretary operation.
 It retries only failed/interrupted original recipients without a native task ID,
@@ -112,8 +96,8 @@ rerun old messages. The receipt details provide an explicit recovery control.
 
 ## Native tool discovery and large results
 
-Use `api.list {compact:true,prefix:"schedule.",offset:0,limit:40}` for paged summaries,
-then `api.describe {command:"schedule.create"}` for the exact schema. Native tools
+Use `api.list {compact:true,prefix:"channel.",offset:0,limit:40}` for paged summaries,
+then `api.describe {command:"channel.list"}` for the exact schema. Native tools
 default to compact discovery; Core/CLI retain their complete array by default.
 Identity, discovery and schema responses include `apiRevision`. Native argument
 preflight uses these canonical schemas without coercion or automatic field aliases;
@@ -159,7 +143,7 @@ a hard-coded list. See `agents api docs core/avatars` for the full contract.
 
 ## File workspace browser and ownership filters
 
-The Files/Assets panel projects the existing Agents, Message and Mission workspaces.
+The Files/Assets panel projects the existing Library, Bots and News workspaces.
 Display names come from live employee/conversation identities; physical names,
 workspace bindings and message histories are not renamed or copied when filtering.
 
@@ -208,8 +192,7 @@ Aexus Bot also provides `node bin/anexus` (or installed `anexus`); it is an alia
 Two native tools cover application work: `agents_company_documentation` reads the
 identity/index/exact schema, and `agents_company_api {command,args?}` executes an
 existing Core command using the current employee identity. It uses the same dispatcher
-as desktop, browser and CLI, with no shell or operator token. Start Plan work with
-`{"command":"plan.query","args":{}}`; use the returned task IDs and revisions.
+as desktop, browser and CLI, with no shell or operator token.
 
 `api.list {prefix?,search?,all?}` narrows the catalog without changing its permission
 filter. `api.describe {command,all?}` returns the exact command contract. Deprecated
@@ -218,10 +201,9 @@ API discovery; `--all` describes their replacement or retained compatibility beh
 No second task store, duplicated CRUD tool family or nested `api.call` Core route exists.
 
 ```sh
-agents api list --prefix schedule. --json
-agents api describe schedule.delete --all --json
-agents api call plan.query --args '{"limit":50}' --json
-agents api call schedule.delete --args '{"ids":["JOB_A","JOB_B"],"expectedRevisions":{"JOB_A":2,"JOB_B":4}}' --json
+agents api list --prefix channel. --json
+agents api describe channel.list --all --json
+agents api call library.search --args '{"query":"report","limit":20}' --json
 ```
 
 `agents api call` is a CLI spelling for a raw existing command payload, including
@@ -240,7 +222,7 @@ Errors are returned as tool errors; successful calls contain `{ok:true,data}`.
 There is no automatic write retry. Read back after an uncertain response and use the
 existing request keys/revision checks instead of guessing whether a mutation occurred.
 
-The full GUI/API comparison and Plan workflow are available as `core/secretary-api`
+The full GUI/API comparison is available as `core/secretary-api`
 (`docs/SECRETARY_API_PARITY.md`).
 
 ## Google Antigravity
@@ -282,14 +264,13 @@ Model IDs use the provider/model values returned by `engine.models`, for example
 `deepseek-official/deepseek-v4-flash`; wire tuple IDs stay inside the adapter.
 `config.effort` uses native choices (`none`, `low`, `high`, `max` for the official
 DeepSeek route). `default` queries a fresh native session's default without inference.
-Mission accepts the same supported reasoning overrides, including `none`.
 
 Read only / Workspace write / Full access map to Harness's native permission presets.
 Idle permission changes resume the same native session and apply the selected preset
 through the native permission service; persisted native permissions cannot silently
 survive a requested downgrade. Tool and Core approvals remain caller-scoped. Core
 employees use separate native session/storage directories and cannot launch native
-child Agents or independent native Goal continuations; use Core delegation and Plan.
+child Agents or independent native Goal continuations; use Core delegation instead.
 Worker runs the original Harness ACP engine through a small terminal client with no
 Aexus principal, onboarding or Aexus MCP tools. Multiline tasks stay one message;
 `:help`, `:models`, `:model provider/model`, `:effort off|low|high|max`, `:allow`, `:deny`
@@ -308,25 +289,21 @@ bundled runtime. Installation never changes global PATH or replaces existing nat
 credentials. Native validation uses loopback model fixtures; real-provider verification
 is a separate explicitly authorized `engine.probe` call.
 
-## Message and Mission: primary views and centralized workspaces
+## Library, Bots and News: primary views and centralized workspaces
 
-Only two primary Core views exist: **Message** (`messages`) and **Mission** (`plan`). Employee creation, direct messaging, group chats, news channels and the embedded native Agent conversation workbench all live inside Message, without a separate Team view or office board.
+Three primary Core views exist: **Library** (`library`), **Bots** (`messages`), and **News** (`news`). Library hosts the folder shelf, Saved Clips, workspaces, basic file viewing, global search and Cloud Hosts; Bots hosts employee creation, direct messaging, group chats and embedded native Agent workbenches; News hosts the converged All Feeds stream and subscribed channels (`channel.*`).
 
 A Worker is a separate native runtime (`worker.*`) and never passes through employee onboarding, role instructions or Aexus message wrappers. Only explicit Worker input enters its own native conversation; native user configuration and its own history remain. Existing Worker IDs, workspaces and native sessions are not migrated or replaced.
 
 ```sh
 agents view select library --json
 agents view select messages --json
-agents view select plan --json
-agents view open plan --plan-view calendar --json
+agents view select news --json
+agents view open news --channel CHANNEL_ID --json
 agents worker create --engine codex --cwd /path/to/existing/project --title Worker --json
 ```
 
 Selecting an already active primary view is idempotent and uses the ordinary exit guard. Presentation writes remain ordered per client in both UI transport and Core. Rapid navigation and a following Settings/file-detail action cannot overtake one another; reads, draft saves and other clients remain available during an exit guard.
-
-Mission displays its ten database layouts and saved views directly. Selecting an already active Mission is idempotent, preserving the selected layout, filters and unsaved form. Leaving Mission still runs the ordinary exit guard. The primary API ID/kind `plan`, `plan.*` database operations and existing saved-view IDs remain unchanged.
-
-Mission exposes one **New task** form. “When I confirm success” creates a persistent `mission.*` goal with assignees, supervision and reminders; “After each scheduled execution” uses the existing `schedule.*` timing/event controls. These retain separate Core lifecycle semantics: an engine run cannot silently confirm a persistent goal. The common name, prompt and planning fields remain filled when switching completion mode. Existing task detail editors and CLI commands remain available.
 
 `card.create --client-request-id ID` recovers the same accepted employee after a lost
 response. It keeps the workspace, engine, appearance and initialization identity;
@@ -435,7 +412,7 @@ agents card profile EMPLOYEE_ID --offset 12 --limit 12 --json
 ```
 
 `card.profile {id,offset?,limit?}` is a read-only `employee.read` projection. It returns
-`employee`, `company`, `memberships`, `plans` and `canEditProfile`. No engine opens,
+`employee`, `company`, `memberships` and `canEditProfile`. No engine opens,
 read receipt changes or directory creation occur merely by viewing the profile.
 `offset` is nonnegative; `limit` defaults to 12 and accepts 1–100.
 
@@ -446,12 +423,8 @@ Aexus management rank. Each entry includes the stable conversation reference,
 shared root and the employee's named first-level subdirectory. Applications use
 these returned paths rather than reconstructing them from display names.
 
-Plans are paginated summaries with total/status counts, actual rule and state,
-nextAt and event capability. Waiting event rules have no invented future date;
-completed or paused event tasks remain distinguishable. No action prompts,
-credentials, private message bodies or other employees' private files are returned.
-Current target access is rechecked after the asynchronous plan read; non-application
-administrators see only conversation memberships within their own member scope.
+No action prompts, credentials, private message bodies or other employees' private files are returned.
+Non-application administrators see only conversation memberships within their own member scope.
 
 Employee Details keeps management role and engine read-only. The existing separate
 role-management API retains its authorization; profile edits only change supported
@@ -518,20 +491,14 @@ least one archived existing entry, and disappears after the last restoration.
 ```sh
 agents auth whoami --json
 agents api docs
-agents api describe schedule.create --all --json
-agents api docs core/plan
-agents api docs core/mission-notebook
-agents api docs core/notebook/index
-agents api docs core/notebook/command/page.create --json
+agents api describe channel.list --all --json
 agents api docs core/library
-agents api docs core/reader/index
-agents api docs core/reader/command/document.list --json
 ```
 
 `api.docs {document?}` returns `{markdown,document,path,catalogRoot}`. Omit document
 or use `index` for the short catalogue. Read only what the current task requires;
 initialization reads identity and this index, not the complete command list or manuals.
-Stable document IDs are `core/api`, `core/permissions`, `core/plan`, `core/scheduler`,
+Stable document IDs are `core/api`, `core/permissions`, `core/library`,
 `core/architecture`, and `plugin/<installed-id>/index|api|schema`. The plugin `index`
 lists methods and short summaries; `plugin/<installed-id>/command/<method>` returns
 only that method's complete, current schema entry, including its declared parameters
@@ -555,7 +522,7 @@ successfully call `identity` and `index` before returning `OK`; saying that they
 read is insufficient. The shared-message reading stage has no tools. Core records receipt only after
 that native turn succeeds; no acknowledgment API call is required.
 
-Library, Bots, and Mission are the primary **Core views**. Library hosts unified storage, Super Search, Aexus Study (`agents reader`), and Cloud Hosts (`agents host`); Mission hosts the built-in Mission Workflow Notebook (`agents notebook`) alongside Core scheduling (`agents plan`, `agents schedule`, and `agents mission`). Optional third-party plugins remain separate from Core views and are listed after them.
+Library, Bots, and News are the primary **Core views**. Library hosts unified storage, folders, Saved Clips, basic file viewing, Super Search, and Cloud Hosts (`agents host`); Bots hosts direct employee chats, group chats, and bot management; News hosts the converged All Feeds stream and subscribed channels (`agents channel`). Optional third-party plugins remain separate from Core views and are listed after them.
 
 All roles may read complete public documentation. `api.list` and `api.describe`
 retain their caller-filtered defaults; `--all` exposes public command metadata
@@ -655,7 +622,7 @@ Kilo's current Mac global configuration contains only the official DeepSeek `dee
 
 ## Browser file transport
 
-Web transport classifies read-only calls through the shared Core operation rules. Reads, including Plan queries, preferences, mission summaries and asset discovery, do not consume the mutation replay budget. Mutation responses retain their retry receipts; native terminal and Worker input use a separate protected budget. Read concurrency remains bounded independently.
+Web transport classifies read-only calls through the shared Core operation rules. Reads, including preferences, library queries and asset discovery, do not consume the mutation replay budget. Mutation responses retain their retry receipts; native terminal and Worker input use a separate protected budget. Read concurrency remains bounded independently.
 
 `transfer.upload-begin {to,name,bytes}` returns an upload ID and chunk limit.
 `transfer.upload-chunk {id,offset,data}` accepts ordered base64 chunks up to 256 KiB.
@@ -678,61 +645,20 @@ Replies are `{ "ok": true, "data": ... }` or `{ "ok": false, "error": "..." }`.
 The renderer forwards identical requests over IPC to `handleRequest`; it has no
 separate engine or storage implementation.
 
-## Employee task scheduling
+## Built-in Library: Storage Overview, Super Search & Cloud Hosts
 
-Scheduling is a host Core API, available without Electron. See [SCHEDULER.md](../../SCHEDULER.md)
-for the complete v1 contract, JSON examples, timezone/window policies and recovery behavior.
-
-```sh
-agents schedule schema --json
-agents schedule status --json
-agents schedule create --name 'Daily check' --employee EMPLOYEE_ID \
-  --time 09:00 --days 1,2,3,4,5 --timezone Asia/Shanghai \
-  --model gpt-5.6-luna --effort low --prompt 'Run project checks and write a report.' --json
-agents schedule preview JOB_ID --count 5 --json
-agents schedule run JOB_ID --json
-agents schedule history JOB_ID --json
-agents schedule cancel RUN_ID --json
-agents schedule pause JOB_ID
-agents schedule resume JOB_ID
-agents schedule update JOB_ID --patch @patch.json
-agents schedule get JOB_ID --json
-agents schedule list --employee EMPLOYEE_ID --json
-agents schedule delete JOB_ID
-```
-
-Socket names: `schedule.schema/status/list/get/create/update/pause/resume/delete/preview/run/history/cancel`.
-Flag-based creation is enabled by default. Use `--enabled false` (or `--enabled off`)
-to create a disabled task; `--paused` remains its flag-only shorthand. `--enabled true`
-and `--enabled on` explicitly enable it. Invalid/missing values and combining
-`--enabled` with `--paused` are rejected before creation. With `--spec`, set the JSON
-boolean `enabled` inside the spec instead of adding either flag.
-Task execution uses the employee's existing conversation and assigned workspace. Model/effort/thinking
-are temporary overrides. Busy employees are skipped; missed work is never replayed in a burst.
-Keep `agents serve` or the desktop running. Mission Workflow Notebook buttons (`/workflow` / `button.*` / `automation.*`) can dispatch `schedule.create`, `mission.create`, and `direct.send`/`session.send` through Core.
-
-## Built-in Library: Storage Overview, Super Search, Study Reader & Cloud Hosts
-
-The **Library** primary view (`library`, sections `overview | files | search | reader | hosts`) unifies storage analytics across all 7 domains, cross-domain search, integrated document reading/mindmaps, and Cloud Hosts SSH/SFTP management via Core/CLI commands:
+The **Library** primary view (`library`, sections `overview | files | search | hosts`) unifies the folder shelf, Saved Clips, workspace file browsing, basic file preview/viewing, cross-domain search, and Cloud Hosts SSH/SFTP management via Core/CLI commands:
 
 ```sh
 agents library overview --json
-agents library search "quantum" --domains '["files","content","reader","notebook","conversations","hosts"]' --json
-agents reader status --json
-agents reader guide --topic study
-agents reader methods --query mindmap
-agents reader resources --json
-agents reader access --resources '["document:DOC_ID"]' --employees '[{"employeeId":"EMPLOYEE_ID","read":true,"write":false,"create":false}]' --expected-revision REVISION --json
-agents reader call document.list --json
-agents reader open --path Imports/paper.pdf
+agents library search "quantum" --domains '["files","content","conversations","hosts"]' --json
 agents host resources --json
 agents host access --resources '["host:HOST_ID"]' --employees '[{"employeeId":"EMPLOYEE_ID","read":true,"write":false,"create":false}]' --expected-revision REVISION --json
 agents host files HOST_ID --operation list --path .
 ```
 
-- `library.overview` & `library.search` are user/Secretary-only and cover Employee Workspaces (`~/Aexus-bot-workspaces`), decoupled Private Chat Storage (`APP_HOME/direct`), Groups & Channels, Study Reader Library (`APP_HOME/library-reader`), Mission Notebook & Exports, Shared Workspace, and Cloud Hosts.
-- Legacy `workspaces/margin-reader-workspace/default` and `plugin-access.json` entries for `margin-reader` and `cloud-hosts` migrate automatically on startup to `APP_HOME/library-reader`, `library-reader-access.json`, and `host-access.json`.
-- `reader.resources` / `reader.access` / `reader.call` grant per-document (`document:ID`), per-study-set (`study:ID`), and top-level `@root` permissions without opening ungranted sources.
+- `library.overview` & `library.search` are user/Secretary-only and cover Employee Workspaces (`~/Aexus-bot-workspaces`), decoupled Private Chat Storage (`APP_HOME/direct`), Groups & Channels, Shared Workspace, and Cloud Hosts.
+- Legacy `plugin-access.json` entries for `cloud-hosts` migrate automatically on startup to `host-access.json`.
 - `host.resources` / `host.access` / `host.files` unify Cloud Hosts per-host rights with SFTP browsing, remote editing, upload/download, interactive SSH PTYs (`host.terminal-*`), and `host.exec`.
 
 ## External workspace plugins
@@ -761,11 +687,11 @@ agents plugin access --id <pluginId> --resources '["RESOURCE_ID"]' --employees '
 agents plugin call <pluginId> <method> --json
 ```
 
-`plugin.resources {id,workspace?}` returns `{plugin,workspace,revision,resources}`. Employees see only authorized items and effective rights; user/Secretary see the full metadata catalog (`nativeId` is the ID passed to that plugin's own methods, and `@root` is a create-only container). Built-in Mission Notebook uses `notebook.resources` / `notebook.access` with page IDs, built-in Study Reader uses `reader.resources` / `reader.access`, and Cloud Hosts uses `host.resources` / `host.access`.
+`plugin.resources {id,workspace?}` returns `{plugin,workspace,revision,resources}`. Employees see only authorized items and effective rights; user/Secretary see the full metadata catalog (`nativeId` is the ID passed to that plugin's own methods, and `@root` is a create-only container). Cloud Hosts uses `host.resources` / `host.access`.
 
 `plugin.access {id,workspace?,resourceIds?,employees?,updates?,expectedRevision?}` reads or atomically changes grants. `employees` upserts the named employees on the selected resources; an empty employee list explicitly clears all grants on those resources. `updates` supplies exact `{employeeId,resourceId,read,write,create}` rows for mixed multi-selection; one revision guards the whole operation. All-zero rows revoke/override rights. Modification/creation imply reading, except a create-only root. Unknown resources, unsupported rights and stale revisions reject before saving. Secretary is automatically fully authorized; no redundant explicit grant is required.
 
-Built-in Mission Notebook (`notebook.*`) grants cover the selected page only (a database also covers its record pages unless a record has an explicit override), while Create allows new children and `@root` allows top-level creation. New pages/documents/study sets/hosts grant their creator ongoing read/write/create rights. Reading/editor requests are projected to authorized data, and cross-page batches fail atomically. Global settings/filesystem/backup/export/system operations and deletion are outside ordinary content grants; user/Secretary retain all operations. Reader set rights cover its cards and excerpts, without automatically opening linked original documents. Host read covers metadata/health, modification covers connection/configuration and remote operations; readers do not obtain credentials or SSH key files.
+New hosts grant their creator ongoing read/write/create rights. Global settings/filesystem/backup/export/system operations and deletion are outside ordinary content grants; user/Secretary retain all operations. Host read covers metadata/health, modification covers connection/configuration and remote operations; readers do not obtain credentials or SSH key files.
 
 `plugin.call` uses the plugin's default shared workspace when no selector is supplied. No Team or employee binding is required. `--params @request.json` preserves exact native arguments. User/Secretary may explicitly select an existing plugin workspace; old Work Teams and their files, employee directories and history remain compatible in place, but no new Work Teams/bindings are created. Existing native engine identity and working directory never move because plugin rights change.
 
@@ -850,14 +776,14 @@ content, attachments, reply or source presentation with the same ID is rejected.
 Current authority is checked again before returning a saved confirmation. Confirming
 an accepted attempt does not reopen its engine or reread expired source attachments.
 
-`session.send/enqueue/steer` accept optional `sourceView:"messages"|"plan"`
+`session.send/enqueue/steer` accept optional `sourceView:"messages"|"news"`
 (CLI `--source-view`). This is the sender-declared presentation for that message. All roles receive
 this context; authorization and execution host remain unchanged. Omitted source
 stays unknown, including CLI/Agent sends and embedded Agent workbench turns: Core does not inspect a different client's
 current screen or reuse the preceding message's source.
 
 The desktop/Web composer captures the originating presentation before awaiting
-its first send. A workbench opened from Messages or Plan retains that origin.
+its first send. A workbench opened from Bots or News retains that origin.
 Queues and unchanged retries preserve this snapshot even after navigation or reload;
 editing content or explicitly sending as a new request captures the new origin.
 New receipt records also bind an unknown origin, so adding/changing it under an
@@ -866,9 +792,9 @@ replaying work or inventing historical provenance.
 
 The employee receives a small per-message source block beside the original request:
 Messages suggests checking existing conversations and using group collaboration when the task calls for it;
-Plan suggests the existing schedule APIs. Explicit message instructions and the
+News indicates the request originated from subscribed channel feeds. Explicit message instructions and the
 employee's role take priority. No branch automatically creates a group, broadcasts,
-starts a schedule or restricts work to one view. Discover relevant APIs with the
+or restricts work to one view. Discover relevant APIs with the
 shared documentation tool as needed. Source metadata is not a grant of authority.
 
 `currentTask.sourceView`, queue entries and user transcript items expose known
@@ -885,7 +811,7 @@ agents session steer SESSION_ID 'Prioritize this issue.' --source-view messages 
 Keyed responses are `{sent:true,status:"accepted"|"queued",employeeId,clientMessageId,
 messageId?,queueId?,id?}`; `id` is the queue ID when present. These are Core acceptance
 states, not Delivered/Read receipts or proof that the employee completed its work.
-`queued` refers to the current live queue, not a durable scheduler. A cancelled queue
+`queued` refers to the current live queue. A cancelled queue
 or one lost after restarting returns `PRIVATE_SEND_INTERRUPTED`; an uncertain native
 submission returns `PRIVATE_SEND_UNCERTAIN`. Neither silently replays work. Retain the
 draft and inspect the conversation before deliberately issuing a new request ID.
@@ -1070,8 +996,7 @@ Socket additions:
   does not load local Skills/MCP into its remote environment.
 - `session.enqueue {id,text,images?,replyTo?}`, `session.queue {id}`,
   `session.dequeue {id,messageId}`: live, ordered pending messages. They execute
-  serially after the current turn. Interrupt/close discards pending messages;
-  queues are not a durable scheduler. Use `schedule.*` for durable work.
+  serially after the current turn. Interrupt/close discards pending messages.
 - `session.steer {id,text}`: Codex `turn/steer` with the current turn precondition;
   Claude streaming input. This adds instructions without starting a second employee.
 - `session.background {id}` / `session.background-stop {id,processId?}`: native
@@ -1266,7 +1191,7 @@ agents card create --title "Reviewer" --engine codex --model gpt-6-luna --effort
 
 `settings.get/set` 的 `defaultCodexModel`、`defaultClaudeModel` 为之后创建的员工保存默认模型；空字符串恢复系统默认。`card.create --model` 优先于设置；各角色初始化和之后的会话均使用创建时选定的模型。修改默认模型不更改已有员工。云端原生引擎未提供本机设置中的默认模型时，使用该远端模型列表的默认项。
 
-职位由 `managementRole` 决定，执行位置由 `kind: worker|cloud-native-worker` 与是否绑定 `--host-id` 决定。Manager / Governor 可在集中本机工作空间或云主机工作，创建和任免不隐式改主机或工作目录。Core 与云端原生员工通过各自身份使用同一组 `session.*`、`schedule.*`、`card.*` API；Manager 管理 Employee，Governor 全局管理 Employee/Manager。
+职位由 `managementRole` 决定，执行位置由 `kind: worker|cloud-native-worker` 与是否绑定 `--host-id` 决定。Manager / Governor 可在集中本机工作空间或云主机工作，创建和任免不隐式改主机或工作目录。Core 与云端原生员工通过各自身份使用同一组 `session.*`、`card.*` API；Manager 管理 Employee，Governor 全局管理 Employee/Manager。
 
 ```bash
 agents card create --title 'Cloud Lead' --host-id HOST_ID --remote-dir /home/agent/lead --kind worker \
@@ -1277,7 +1202,7 @@ agents card create --title 'Cloud Lead' --host-id HOST_ID --remote-dir /home/age
 
 应用与全部插件公开文档统一位于 `APP_HOME/api-docs`，所有角色使用同一短索引和按需读取入口，不再在每个员工工作区复制大手册。`workspace docs --employee ID` 可刷新入口。首次运行、恢复和职位变更更新简短身份路由指令，既有原生 ID 与历史保留；读取全部文档不会取得额外写入或管理权限。
 
-本项目 Multi-Agent 的命令是 `card.*`、`management.*`、`session.*`、`schedule.*`，不是引擎自带的 Agent / Task 或 native multi_agent。
+本项目 Multi-Agent 的命令是 `card.*`、`management.*`、`session.*`，不是引擎自带的 Agent / Task 或 native multi_agent。
 
 ### 实时协作活动
 
@@ -1322,7 +1247,7 @@ agents channel update CHANNEL_ID --admins '["EMPLOYEE_ID"]' --json
 
 所有角色使用同一简短初始化路由，实际读取 `identity` 与 `index`。`auth.whoami` 返回真实 `managementRole`、`roleDescription` 和 `appAdministrator`；身份、规则与路由只在原生上下文首次提供，身份/规则变化时更新一次；普通轮次不再附加职责或 Contract，不预加载全部工具手册。更名为 Secretary 不授予任何权限，已有员工不自动升级。
 
-Secretary 使用 Core 本机工作区与引擎，可在 Message 和 Mission 中使用。API 权限不改变原生引擎 Ask/Full access 或 OS 用户身份。
+Secretary 使用 Core 本机工作区与引擎，可在 Library、Bots 和 News 中使用。API 权限不改变原生引擎 Ask/Full access 或 OS 用户身份。
 
 仅 Agent 身份凭据签发与 Secretary 任免保持用户控制。Secretary 可通过同一 Core API 管理用户已读、用户消息编辑、分享、头像、显式文件/媒体、排序及 UI 业务；客户端许可仍绑定其发起者，不获得 operator control token，不改变真实作者。插件调用及其 view RPC 保留创建者身份并重查权限；不能借插件转调获得用户身份。
 
@@ -1366,12 +1291,11 @@ agents management topology --json
 agents session send --employee EMPLOYEE_ID --text "检查项目并报告结果" --json
 agents session transcript --employee EMPLOYEE_ID --limit 100 --json
 agents session interrupt --employee EMPLOYEE_ID --json
-agents schedule create --name "检查任务" --employee EMPLOYEE_ID --prompt "检查项目" --every-seconds 3600 --paused
 ```
 
 上述接口对本地、远程工具执行和云端原生 Employee 完全相同。Core 通过员工 ID 找到实际引擎和工作环境；云端失败不会回退 Mac。Manager 与 Employee 不共享身份凭据，任务接收者不继承发送者的权限。管理范围不会自动授予其他员工的文件写入、终端输入或工具提权审批权限。
 
-排队消息、活动任务和调度保留发起者身份；接受、派发、异步准备完成时再次授权。Manager 降级、删除或凭据撤销会取消失效委派、队列、订阅和调度；其他 Manager／用户的任务保持独立。
+排队消息和活动任务保留发起者身份；接受、派发、异步准备完成时再次授权。Manager 降级、删除或凭据撤销会取消失效委派、队列和订阅；其他 Manager／用户的任务保持独立。
 
 ### 按创建来源查询员工
 
@@ -1393,7 +1317,7 @@ agents management topology --creator unknown --json
 
 ## Messages
 
-The header centers equal-size **Message** and **Mission** buttons. **Message** hosts employee creation, private DMs (plus Mac-local private history & file storage decoupled from employee workspaces), embedded native Agent sessions, group chats, external bots and read-only channels. Each employee row renders with its character, name, role, latest public message and unread indicator.
+The header centers **Library**, **Bots**, and **News** buttons. **Bots** (`messages`) hosts employee creation, private DMs (plus Mac-local private history & file storage decoupled from employee workspaces), embedded native Agent sessions, group chats and external bots; **News** (`news`) hosts the converged All Feeds stream and read-only subscribed channels. Each employee row renders with its character, name, role, latest public message and unread indicator.
 The **New employee** control and **New group** action live directly in Message.
 The built-in All tab combines direct messages, groups and news channels. Users may add their own
 mixed conversation folders. Search matches names, roles, engines and the bounded latest-message preview;
@@ -1436,7 +1360,7 @@ text/image drafts are employee-scoped across view switches; async uploads remain
 attached to their original employee. Image previews use the existing scoped
 `workspace.image` API. File tools, engine inspection, cloning, removal and the full
 profile remain accessible through the existing workspace. Messages does not change
-permissions, workspaces, scheduling, bindings or the 600 ms communication highlight.
+permissions, workspaces, bindings or the 600 ms communication highlight.
 
 Conversation search (Cmd/Ctrl+F) searches loaded public text in the selected private or group
 thread, with previous/next navigation and an explicit result count. It does not fetch other
@@ -1531,7 +1455,7 @@ agents messenger reorder all --order null --json
 `messenger.conversation {conversations,patch}` validates every target before an atomic
 bulk write. Boolean fields are `pinned`, `favorite`, `archived`, and `unread`. The latter
 is a personal reminder independent of the exact native reply receipt. Archive only
-removes a conversation from the inbox; employees, tasks, schedules and histories remain.
+removes a conversation from the inbox; employees, tasks and histories remain.
 
 `messenger.message {conversation,id,patch}` requires an existing public message.
 Alternatively pass `ids` (1–200) instead of `id` for an atomic, preflighted batch update.
@@ -1660,7 +1584,7 @@ feature audit; these APIs alone do not establish full commercial UI parity.
 
 ### Shared application views and read receipts
 
-`agents view list --json` returns the `messages` and `plan` presentation definitions
+`agents view list --json` returns the `library`, `messages` and `news` presentation definitions
 and current navigation shared across primary views.
 Definitions live in `src/shared/app-views.ts`; adding another presentation does not create
 another employee, transcript, role, binding or read-receipt store.
@@ -1668,17 +1592,17 @@ another employee, transcript, role, binding or read-receipt store.
 ```sh
 agents view select library --json
 agents view select messages --json
-agents view select plan --json
+agents view select news --json
 agents view open messages --employee EMPLOYEE_ID --json
 agents view open messages --chat GROUP_ID --json
-agents view open messages --channel CHANNEL_ID --json
+agents view open news --channel CHANNEL_ID --json
 ```
 
-`view.select {id:"messages"|"plan"}` checks the destination and flushes
+`view.select {id:"library"|"messages"|"news"}` checks the destination and flushes
 editors before changing it. Messages resumes this client’s
-last employee/group/channel/source, or its list if that destination is unavailable. `view.open {kind:"messages",channelId}` validates one existing channel;
+last employee/group, or its list if that destination is unavailable. `view.open {kind:"news",channelId}` validates one existing channel;
 employee, chatId and channelId are mutually exclusive. Closing a covering settings
-or workbench view returns to the originating channel just as for an existing chat.
+or workbench view returns to the originating view just as for an existing chat.
 Opening a news channel creates no native session or message-read receipt.
 
 Each employee persists only one latest native `lastReply`, with an exact `replyId` and
@@ -2210,24 +2134,6 @@ nor acknowledge private/group messages.
 
 Local employees live under the configurable centralized workspaces root (default `~/Aexus-bot-workspaces/<folder>`, configurable via `preferences.employeeWorkspacesRoot` / `agents settings set --employee-workspaces-root PATH`). Cloud employees bind a registered host ID and remote directory directly via `--host-id` and `--remote-dir`.
 
-## Mission Workflow Notebook page folders and employee access
-
-The built-in Mission Workflow Notebook (`notebook.*`, root `~/AgentsCompany/mission-notebook`, auto-migrating legacy workspaces and `plugin-access.json` on first startup) provides `notebook.status`, `notebook.guide`, `notebook.methods`, `notebook.resources`, `notebook.access`, `notebook.call`, and `notebook.asset`. Within `notebook.call`, subcommands include `guide`, `page.write-markdown`, `page.read-markdown`, `block.validate`, `page.audit`, `button.create`, `button.run`, and `schema METHOD --compact`. All roles perform the brief identity/index initialization; full guides are read on demand (`agents api docs core/mission-notebook` or `agents notebook guide --topic workflows`), without copying handbooks into workspaces. Coordinators verify completion by reading actual stored pages, records, and views rather than trusting dispatch output alone.
-
-Each new main page occupies one physical folder:
-`<main-folder>/index.mininotion.json`. Descendants, databases, records, and synced blocks use `<main-folder>/<page-id>.mininotion.json` (`page.parentId` stores recursive hierarchy). UI and CLI edit the same files. Use `fs.path` for the actual directory; renaming a page never renames the physical folder.
-
-```sh
-agents notebook status --json
-agents notebook call page.create --params '{"title":"Knowledge","color":"white"}' --json
-agents notebook call fs.path --params '{"pageId":"RETURNED_PAGE_ID"}' --json
-agents notebook resources --json
-agents notebook access --resources '["RETURNED_PAGE_ID"]' --employees '[{"employeeId":"EMPLOYEE_ID","read":true,"write":true,"create":true}]' --expected-revision REVISION --json
-agents view select plan --json
-```
-
-`fs.bind {path:"."}` makes an authorized directory an editable main page, and `notebook.access` grants specific employees per-page `read`/`write`/`create` access independently of their centralized workspaces. Back up first and inspect `fs.organize {dryRun:true}` before explicitly applying `dryRun:false`. See [docs/MISSION_NOTEBOOK.md](../../docs/MISSION_NOTEBOOK.md).
-
 ## Workspace enforcement and existing data
 
 Local employees use centralized workspaces under the configurable root
@@ -2275,8 +2181,8 @@ without creating directories. `workspace.choose [--path PATH]` opens the desktop
 ```sh
 agents view get
 agents view open employee
-agents view open messages [--employee CARD_ID | --chat GROUP_ID | --channel CHANNEL_ID]
-agents view open plan [--plan-view ID]
+agents view open messages [--employee CARD_ID | --chat GROUP_ID]
+agents view open news [--channel CHANNEL_ID | --source SOURCE_ID]
 agents view open settings
 agents view open plugin --plugin ID
 agents view open conversation --employee CARD_ID [--details]
@@ -2369,41 +2275,40 @@ the language coverage audit rather than being translated by mutating their docum
 ```sh
 agents settings get --json
 agents settings set --view messages --theme teal
-agents settings set --view plan --theme black
+agents settings set --view news --theme black
 agents settings set --view messages --theme custom --theme-color '#526dc3'
-agents settings set --view-appearance '{"messages":{"theme":"white"},"plan":{"theme":"light"}}'
+agents settings set --view-appearance '{"library":{"theme":"white"},"messages":{"theme":"white"},"news":{"theme":"light"}}'
 agents settings set --employee-workspaces-root ~/Aexus-bot-workspaces
 agents settings set --page-zoom 1.1 --sidebar-width 320
 agents view open settings
 ```
 
-`settings.get` returns independent `viewAppearance.messages` and `.plan`
+`settings.get` returns independent `viewAppearance.library`, `.messages` and `.news`
 objects, each containing `theme` and `themeColor`. `settings.set {viewAppearance:{...}}`
 accepts partial views and partial fields; omitted values remain unchanged. Each edit is
 validated before any data is written. `api.describe settings.set` includes the schema.
-The CLI `--view messages|plan` scopes `--theme` and `--theme-color`; alternatively
+The CLI `--view library|messages|news` scopes `--theme` and `--theme-color`; alternatively
 `--view-appearance JSON|@file` applies a batch of explicit appearance changes.
 `employeeWorkspacesRoot` (`--employee-workspaces-root`) sets the centralized root directory for new local employees (empty uses `~/Aexus-bot-workspaces`).
 
-New stores use `white` for both views and no wallpaper pattern. Existing Messages
+New stores use `white` for all views and no wallpaper pattern. Existing Messages
 colors and wallpaper choices remain unchanged. Settings previews each view and can
-explicitly apply the selected color scheme to both views using one existing settings patch.
+explicitly apply the selected color scheme across views using one existing settings patch.
 Existing stores without `viewAppearance` are projected into these defaults
-without changing employees, plans, workspace paths or native identities. Legacy top-level
+without changing employees, workspace paths or native identities. Legacy top-level
 `theme` / `themeColor` and the unscoped CLI flags remain aliases for **Messages only**.
 An explicit nested Messages patch takes precedence if both forms are supplied. Settings
 responses mirror the canonical Messages choice into those legacy fields; it is not a
 second global appearance. Switching presentation changes the host tokens before paint.
-Dialogs opened from Messages or Plan retain their originating presentation's theme.
+Dialogs opened from Library, Bots or News retain their originating presentation's theme.
 
 All views accept `white|light|space|black|midnight|sage` and
 `violet|blue|mint|teal|cyan|rose|coral|amber|indigo|graphite|custom` (`mint` is Green).
 `themeColor` is a six-digit hex color, such as `#7953ce`, for the custom palette.
-Plan uses document/database surfaces;
 Messages keeps its conversation wallpaper and bubble palette. A theme name does not
-force these two presentations to share a layout or decorative background.
+force these presentations to share a layout or decorative background.
 
-The compact settings dialog starts with Message and Mission tabs. Color choices,
+The compact settings dialog provides independent appearance controls per view. Color choices,
 language and page zoom apply and save automatically through
 `settings.set`; no general Apply step is required. Dragging a color or range control
 coalesces rapid input. Requests are serialized and contain only edited fields, so a later
@@ -2420,11 +2325,11 @@ The Messages settings tab includes five original micro-pattern collections (Dayd
 
 `settings.get.messageWallpaper` contains `{pattern,layout,density,opacity}`. `settings.set {messageWallpaper:{...}}` merges only supplied fields: pattern is `daydream|botanical|cosmos|studio|geometric|none`, layout is `ordered|scattered`, density is 70–160 (%) and opacity is 0–45 (%). Unknown fields or out-of-range values reject the complete patch before persistence.
 
-`settings.get.libraryItemOrder` contains `{workspaces?: string[], messages?: string[]}` for custom Library sidebar and shelf ordering of Workspaces (`shared`, `employee:<id>`, `plan`) and Chats & Channels (`group:<id>`, `channel:<id>`, `direct`). `settings.set {libraryItemOrder:{...}}` (`agents settings set --library-item-order JSON|@file`) merges supplied sections independently in decoupled UI preferences without touching employee session state.
+`settings.get.libraryItemOrder` contains `{workspaces?: string[], messages?: string[]}` for custom Library sidebar and shelf ordering of Workspaces (`shared`, `employee:<id>`) and Chats & Channels (`group:<id>`, `channel:<id>`, `direct`). `settings.set {libraryItemOrder:{...}}` (`agents settings set --library-item-order JSON|@file`) merges supplied sections independently in decoupled UI preferences without touching employee session state.
 
 `agents settings set --message-wallpaper '{"pattern":"botanical","layout":"ordered","density":130,"opacity":16}' --json` uses the same API; JSON files are supported through `@file`. The native API tool also uses the unchanged authenticated settings dispatcher.
 
-All private chats, groups, channel timelines and post views share one Messages decoration preference. Aexus, Plan, message data and execution permissions are unchanged. Color themes remain independent. Changing density/opacity is debounced and close/navigation flushes pending updates; late acknowledgements cannot remove newer local fields. Reset wallpaper restores only decoration; Reset Messages settings restores this view's color and wallpaper. No pattern uses the theme’s quiet background without SVG marks; explicitly chosen wallpaper palettes remain available.
+All private chats, groups, channel timelines and post views share one Messages decoration preference. Library, News, message data and execution permissions are unchanged. Color themes remain independent. Changing density/opacity is debounced and close/navigation flushes pending updates; late acknowledgements cannot remove newer local fields. Reset wallpaper restores only decoration; Reset Messages settings restores this view's color and wallpaper. No pattern uses the theme’s quiet background without SVG marks; explicitly chosen wallpaper palettes remain available.
 
 The renderer repeats a small SVG tile (50 original motifs across five collections); layout is deterministic and bounded independently of message count or viewport size. Scattered tiles wrap edge motifs for seamless repeats. No downloaded art, remote requests, image files, animation loops or second background store are introduced.
 
@@ -2534,7 +2439,7 @@ agents host files HOST_ID --operation list --path . --json
 
 VMs can be registered with `host.create/update` using `vm:{hypervisorId,name,projectDirectory,state,access,notes?}`. State is running/stopped/paused/unknown; access is ssh/serial/rdp/unconfigured. These are actual observed asset properties, not proof of SSH reachability. Non-SSH assets remain visible but cannot masquerade as usable cloud execution hosts. Use host.exec on the hypervisor to call its existing management CLI and inspect the real VM inventory. Registration does not start, stop or reconfigure VMs. Partial vm updates merge existing properties, duplicate VM identity is rejected, and hypervisors with registered VM children cannot be removed.
 
-Built-in Study Reader & Cloud Hosts APIs belong directly to Core (`agents api docs core/library` and `agents api docs core/reader/index`). Existing cloud bindings migrate automatically with backup and connection deduplication into centralized `APP_HOME/cloud-hosts`. They persist only `{mode:"cloud",hostId,directory}`; API replies hydrate the read-only `remote` projection from the registry.
+Built-in Cloud Hosts APIs belong directly to Core (`agents api docs core/library`). Existing cloud bindings migrate automatically with backup and connection deduplication into centralized `APP_HOME/cloud-hosts`. They persist only `{mode:"cloud",hostId,directory}`; API replies hydrate the read-only `remote` projection from the registry.
 
 Team creation checks and canonicalizes the existing root over SSH, without creating
 a corresponding local project directory. Build and legacy Work Teams use local folders.
@@ -2820,26 +2725,7 @@ agents transfer cancel TRANSFER_ID --json
 界面与这些 API 共用实现：侧栏文件夹图标展开共享中转站，员工会话可同时显示；从 Finder 或任意工作区文件栏拖入保存，再从中转站拖到另一个工作区文件夹或文件栏空白处上传。也可点击“上传本地文件”。传输列表提供路径方向、字节进度、结果、错误和取消。所有业务操作均可在 `agents serve` 无窗口完成，不需要模型推理。
 
 
-## Plan scheduling database
-
-**Mission Workflows / Plan** shares the built-in Mission view with the Mission Workflow Notebook (`notebook.*`), backed by the existing host scheduler. It provides Table, Board, Timeline, Calendar, Planner, List, Gallery, Chart, Feed and Form, saved filtered views, employee assignment, priority, tags, notes, previews and real run history. All layouts share canonical jobs and employee conversations; they do not duplicate notebook page data or create another executor. See [PLAN.md](../../PLAN.md) and [docs/MISSION_NOTEBOOK.md](../../docs/MISSION_NOTEBOOK.md) for the full API and safety contract.
-
-```sh
-agents view select plan --json
-agents plan schema --json
-agents plan query --filter '{"states":["scheduled","attention"]}' --json
-agents schedule create --name "Follow up" --employee self --after-seconds 1800 --prompt "Continue and report" --client-request-id followup-v1 --json
-agents schedule create --name "Sunday review" --employee EMPLOYEE_ID --time 17:00 --days 7 --timezone Asia/Shanghai --prompt "Review the project" --json
-agents schedule preview JOB_ID --count 5 --json
-```
-
-Every Agent can schedule itself through `self`, resolved from authentication. Every role can create, read, modify, pause/resume and delete its own one-off, recurring and event schedules regardless of `createdBy`, within its current target scope: Manager covers itself and lower-role Employees in its Team; Governor covers itself plus global Employees/Managers, not another Governor or Secretary; Secretary covers itself and all legitimate employees, including other Secretaries. Mutations are authorized against the current target, not the author; changing the target requires authority over both the old and new target, and `createdBy` remains unchanged audit history. Revoked automatic delegation stays disabled until a legitimate actor explicitly updates or resumes the task; manual run/signal trigger use the current caller's authorization, not the original author's credentials, and do not re-enable automatic delegation. Missing-employee records may have metadata maintained only by the user or Secretary and cannot execute. One-time delays, absolute times, daily/weekly/monthly calendar schedules and intervals reuse `schedule.create/update/pause/resume/delete/run/history/cancel`. `maxOccurrences` limits scheduled attempts, including skips; `until` is an exclusive end. Creation supports retry-safe `clientRequestId`; edits support `expectedRevision`. The complete spec is in `schedule.schema.inputSchema` and `api.describe schedule.create`.
-
-`plan.query` adds bounded database filters/sorting; `plan.calendar` projects future occurrences and actual retained runs; `plan.timeline` separates planned estimates from actual durations, `plan.analytics` aggregates all authorized pages, and `plan.feed` returns actual activity with stable cursor pagination; `plan.views/view-create/view-update/view-delete` manage presentation definitions only. Board status is computed, not a user claim that work succeeded. Core must remain running and its host awake; this does not wake a sleeping computer. Busy manual work is never interrupted to satisfy a timer. No inference runs merely from opening Plan or previewing dates.
-
-Complete layout/API mapping and interactive design findings: [Mission view parity](../../docs/PLAN_VIEW_PARITY.md). Optional `plan.durationMinutes` is an estimate only, never a timeout or employee reservation. Saved-view `options` preserve timezone, temporal scale and chart configuration. They also save table `hiddenProperties` and `density:comfortable|compact`; discover exact property IDs in `plan.schema.tableProperties`. Task titles/actions and Core data remain available. `plan.query` returns every current `assignees` identity for multi-person missions.
-
-Mission read models accept `filter.allOf` to intersect flat conditions rather than overwrite saved-view filters with global criteria. Queries allow up to 32 clauses; saved views and global preferences allow 10 each. Outer criteria still apply, archive mode is inherited unless explicitly narrowed, state/priority arrays match any listed value, and tags require all listed values. Conflicting scopes correctly match no records. Deleted-job history does not acquire missing current metadata from a combined clause.
+## Portrait crops
 
 Small character avatars now use dedicated static head/shoulder or silhouette crops from the original art. The selectable catalog, native identities, palette settings and canvas animations remain unchanged.
 
@@ -2945,7 +2831,7 @@ is implied by file playback.
 ### Client audio queue
 
 Posted audio uses one client-owned playback element outside individual conversation views.
-The mini player and inline controls share that element, so switching Messages/Aexus/Plan
+The mini player and inline controls share that element, so switching Library/Bots/News
 or opening another conversation does not restart playback. Queueing, choosing next,
 reordering/removing, repeat and source navigation are presentation actions over existing
 public attachment references. They never create a task or another message. Each selected
@@ -2966,27 +2852,17 @@ also available through `agents api docs core/conversation-workspaces --json`.
 
 `conversation.workspace` and `conversation.workspaces` describe shared conversation content, not employee execution workspaces. An employee has only the Team-assigned Team workspace; `workspace.catalog` returns that one location. Joining groups does not create per-member folders or change cwd. Group descriptors omit memberDirectory/memberPath and members[].directory. Existing legacy folders and originals stay in place as ordinary shared content.
 
-`conversation.file` retains current-member shared read/create/upload/edit/delete rights. User/Secretary administer without joining; channel legacy write restrictions remain compatible. Core host metadata (`.agents-company`, `.margin-reader`) and traversal/symlinks are protected. `conversation.copy`, `conversation.upload` and download receipts retain current identity, exact versions, explicit publication and host checks.
+`conversation.file` retains current-member shared read/create/upload/edit/delete rights. User/Secretary administer without joining; channel legacy write restrictions remain compatible. Core host metadata (`.agents-company`) and traversal/symlinks are protected. `conversation.copy`, `conversation.upload` and download receipts retain current identity, exact versions, explicit publication and host checks.
 
 `chat.create` accepts an optional `storage` object for the user/Secretary: `mode:create|bind`, optional registered `hostId`, directory (parent for create, exact folder for bind), and an independent `folderName` for create. Omitted storage uses a managed Core directory. Folder names default to the group label, can be customized, and do not follow later renames. Existing contents are never overwritten when creating a folder. Ordinary Agent creators cannot choose arbitrary host/path bindings. `group.add` also accepts `--folder-name` and `--parent-directory` for independent Team folder naming, locally and on registered hosts.
 
-Local/cloud storage is transparent to employee file, upload, download, version/conflict and recoverable removal APIs. Employee execution location never changes. Registered group files may use bounded temporary preview/reading caches; there is no full local mirror, and Reader cached originals are released on close. Existing groups and Team roots remain at their prior locations. Removing a host referenced by group storage is rejected.
+Local/cloud storage is transparent to employee file, upload, download, version/conflict and recoverable removal APIs. Employee execution location never changes. Registered group files may use bounded temporary preview caches; there is no full local mirror, and cached originals are released on close. Existing groups and Team roots remain at their prior locations. Removing a host referenced by group storage is rejected.
 
-The group header opens one shared-file manager. `conversation.files` includes completed uploads and published files/images, with message/sender fields only when known. It supports search, sort, real preview IDs and recoverable trash without rewriting messages. Local PDF/image covers reuse the built-in Study Reader renderer; legacy attachments are previewable too. `conversation.file-open {conversation,path,version}` is user/Secretary only: it opens the exact current shared PDF in Library Study Reader (`kind:'library', librarySection:'reader'`, returning to Message via `view.close`) directly from its shared root, without an explicit Save As or library import. Images use the existing viewer.
+The group header opens one shared-file manager. `conversation.files` includes completed uploads and published files/images, with message/sender fields only when known. It supports search, sort, real preview IDs and recoverable trash without rewriting messages. `conversation.file-open {conversation,path,version}` is user/Secretary only: it opens the exact current shared document in Library's basic file viewer directly from its shared root, without an explicit Save As or library import. Images use the existing viewer.
 
 The same manager creates and edits shared text through `conversation.file write`, preserving the read `hash` for conflict checks. A group `conversation.file move` accepts optional `expectedVersion` and preserves active/recoverable attachment references after a file or folder rename. File moves and attachment publication are ordered within that group; text-only messages and native execution remain concurrent. Source text, authors, task snapshots and receipts are not rewritten. Destination collisions and stale versions fail before the move. The Core maintains message reference metadata; clients must use the shared API rather than rename physical paths directly. See [shared-file operations](../../docs/CONVERSATION_WORKSPACES.md#one-shared-file-manager).
 
 See [Conversation files and workspaces](../../docs/CONVERSATION_WORKSPACES.md) for CLI examples and boundaries. Archive/restore still changes only user organization and preserves memberships, histories and file data.
-
-## Plan automation and channel schedules
-
-Employee work explicitly scheduled in Plan uses the same Core `schedule.*` records for time, recurrence and event rules. Group fixed-text notices use their own API and do not create Plan records. Channel post-count workflows are retired. All roles may schedule themselves; other targets must be strictly lower roles within their existing Team/global management scope. Manager/Governor cannot schedule peers or superiors. Secretary administers all lawful employee plans, including other Secretaries. The user can edit all plans. The complete contract is in PLAN.md and SCHEDULER.md.
-
-Scheduled native inputs declare `sourceView:"plan"` (Mission). Event prompts group shared source fields and retain every event ID, sequence and data; `schedule.history.events` keeps the full original audit. An employee's own published private reply cannot wake that same employee, matching group publication behavior. Legacy queued self-replies are discarded before execution while preserving the schedule and its history.
-
-Legacy `action.channelId` publishing records retain their IDs/history. Channels no
-longer accept employee publication or provide publishing task editors. Employees can
-explicitly use the read-only fetch/search APIs from their own ordinary Plan tasks.
 
 ## Mention editing and independent engine credentials
 
@@ -3122,9 +2998,9 @@ Group offices use Owner / Admin / Member and are held by Agent employees. They a
 
 Use `conversation.policy` to discover current group offices, moderation state, revision and allowedActions. `conversation.role/mute/silence` require the current expectedRevision. Secretary administers without joining; other employees require actual group offices. Legacy chat.update/delete/mute enforce the same group boundary. Group-wide mute restricts Members; Owner/Admin can still publish unless individually muted. Quiet mode keeps group notice messages and unread state but suppresses the connected application's attention banner. Channels use reading grants instead: member/role/moderation/notice writes reject, and historical read APIs remain available.
 
-`conversation.notice-list/get/create/update/delete/preview/history` manage group-only fixed-text notifications; channel records remain read-only history. They use a separate Core timer and conversation-notices.sqlite, never Plan schedules, employee work queues or model calls. Creation requires a stable clientRequestId and spec {name,text,publisherId,rule,enabled}; rule is once, interval or weekly (all weekdays gives daily). Updates and deletion require expectedRevision. The automatic published message has noticeId, occurrenceId, scheduledFor and silent metadata. Replaying a pending occurrence after restart cannot duplicate its message. Revoked creators or publishers disable future publication; recurring downtime does not produce a backlog.
+`conversation.notice-list/get/create/update/delete/preview/history` manage group-only fixed-text notifications; channel records remain read-only history. They use a separate Core timer and conversation-notices.sqlite, never employee work queues or model calls. Creation requires a stable clientRequestId and spec {name,text,publisherId,rule,enabled}; rule is once, interval or weekly (all weekdays gives daily). Updates and deletion require expectedRevision. The automatic published message has noticeId, occurrenceId, scheduledFor and silent metadata. Replaying a pending occurrence after restart cannot duplicate its message. Revoked creators or publishers disable future publication; recurring downtime does not produce a backlog.
 
-Read [Conversation controls](../../docs/CONVERSATION_CONTROLS.md) or `agents api docs core/conversation-controls` for the role matrix, exact schemas, quiet/mute distinction, creator/publisher constraints, timezone and recovery behavior. Explicit Plan schedules use `schedule.*`. Channel post-count tasks are retired; employees explicitly fetch/search news.
+Read [Conversation controls](../../docs/CONVERSATION_CONTROLS.md) or `agents api docs core/conversation-controls` for the role matrix, exact schemas, quiet/mute distinction, creator/publisher constraints, timezone and recovery behavior. Channel post-count tasks are retired; employees explicitly fetch/search news.
 
 ## Message collaboration: group offices, reading grants and Team file copies
 
@@ -3134,8 +3010,7 @@ The current contract is [MESSAGE_COLLABORATION.md](../../docs/MESSAGE_COLLABORAT
 
 `conversation.entry` returns complete published private/group/channel text, links, media and documents under the current reading scope. `conversation.download` copies an attachment into the employee's assigned Team workspace, on its actual execution host; `conversation.download-status` reports actual progress and committed paths. Channel grants are not group membership or an alternate workspace, and a grant starts no employee task. Stable request keys deduplicate unchanged attempts, and staging plus size/SHA checks preserve originals and existing files.
 
-Group `conversation.notice-*` posts timed literal text without Agent work; Plan
-`schedule.*`/`plan.*` manages explicit employee tasks. Channel post-count workflows
+Group `conversation.notice-*` posts timed literal text without Agent work. Channel post-count workflows
 are retired: writes are rejected and old active rules are paused with history retained.
 
 ## File library and storage information
@@ -3230,7 +3105,7 @@ Message 原生管理器通过 `bot.catalog` 显示完整 Bot/群组数量与目�
 
 以上原生管理操作仅用户与 Secretary 可用，并继续检查原生账户权限。`bot.update/delete/restore` 分别为 Aexus 别名、断开与恢复；`bot.access` 单独授权 Aexus 员工，不改变原生群成员。原有 list/sync/create/group-create 保持兼容。消息和文件继续使用 direct.*、chat.*、conversation.*；不会给外部 Bot 签发 Core 身份。普通员工逐项授权，Secretary 全局可用。云端员工使用同一 API，把附件下载到自己的远程工作区；Secretary 始终本地。详见 [原生账户管理](../../docs/BOT_WORKERS.md#原生账户管理)。
 
-委派前先保存持续的 message.received 事件计划，收到一条确认并不结束等待。程序监测用 monitor.* 管理、输出稳定 ID 的 JSON 行，空闲不调用模型。规则、授权、重启和多段回复约定见 [外部 Worker](../../docs/BOT_WORKERS.md) 与 [事件任务](../../docs/EVENT_TASKS.md)。
+程序监测用 monitor.* 管理、输出稳定 ID 的 JSON 行，空闲不调用模型。规则、授权、重启和多段回复约定见 [外部 Worker](../../docs/BOT_WORKERS.md)。
 
 ## 群组协作与共享内容
 
@@ -3242,73 +3117,26 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 
 ## 全域视觉截屏、聊天窗富视觉卡片与存储治理
 
-原生离屏截屏（`capture.channel-post` / `capture.employee-state` / `capture.view` / `capture.read`）、频道媒体视觉归档（`channel.archive-media`）、聊天窗富视觉卡片直出与外部 Notion 联动（`visual.notebook-card` / `visual.reader-card` / `visual.board-card` / `notion.config` / `notion.fetch`）、员工自工作区空间诊断与可恢复清理（`storage.my-usage` / `storage.my-clean` / `storage.restore` / `workspace.health`）、七大存储域与云主机全局巡检及真实用户授权门禁（`storage.scan` / `storage.request-clean` / `storage.approvals` / `storage.approve` / `storage.execute-clean` / `storage.dispatch-clean`），以及 Secretary 全局团队雷达与跨模块治理（`team.radar` / `governance.matrix` / `governance.recycle`）均已纳入统一 Core / CLI 协议并自动同步投影至 `APP_HOME/api-docs`。完整参数、角色分级与安全隔离红线见 [全域视觉与存储治理手册](../../docs/VISUAL_AND_STORAGE_API.md)，原生工具可读取 `api.docs core/visual-and-storage`。
+原生离屏截屏（`capture.channel-post` / `capture.employee-state` / `capture.view` / `capture.read`）、频道媒体视觉归档（`channel.archive-media`）、聊天窗富视觉卡片直出与外部 Notion 联动（`visual.board-card` / `notion.config` / `notion.fetch`）、员工自工作区空间诊断与可恢复清理（`storage.my-usage` / `storage.my-clean` / `storage.restore` / `workspace.health`）、核心存储域与云主机全局巡检及真实用户授权门禁（`storage.scan` / `storage.request-clean` / `storage.approvals` / `storage.approve` / `storage.execute-clean` / `storage.dispatch-clean`），以及 Secretary 全局团队雷达与跨模块治理（`team.radar` / `governance.matrix` / `governance.recycle`）均已纳入统一 Core / CLI 协议并自动同步投影至 `APP_HOME/api-docs`。完整参数、角色分级与安全隔离红线见 [全域视觉与存储治理手册](../../docs/VISUAL_AND_STORAGE_API.md)，原生工具可读取 `api.docs core/visual-and-storage`。
 
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 506 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 434 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
-| <code>agents mission create</code> | <code>--spec JSON&#124;@file [--client-request-id KEY]</code> | Create a durable mission until explicitly marked successful, paused, or stopped. supervised reminds assignees and a Secretary; independent reminds assignees only. Auto-pauses after 3 consecutive reminders with no progress. Native turn completion never completes a mission. | Mission / persistent work | schedule |
-| <code>agents mission update</code> | <code>--id ID --patch JSON&#124;@file --expected-revision N</code> | Update an authorized mission and its reminder interval or assignment; rechecks every assignee and resets the no-progress counter. Updating does not mark success. | Mission / persistent work | schedule |
-| <code>agents mission get</code> | <code>--id ID</code> | Read an authorized mission, explicit outcome, pause/circuit-breaker status, and reminder delivery evidence. | Mission / persistent work | schedule |
-| <code>agents mission list</code> | <code>[--employee ID --status open&#124;paused&#124;failed&#124;succeeded&#124;cancelled --archived active&#124;archived&#124;all]</code> | List missions in the current scheduling scope. Paused, stopped, and archived missions do not send background reminders. | Mission / persistent work | schedule |
-| <code>agents mission complete</code> | <code>--id ID --result TEXT --expected-revision N</code> | Explicitly confirm the goal was achieved, record evidence and stop future reminders. | Mission / persistent work | schedule |
-| <code>agents mission fail</code> | <code>--id ID --result TEXT --expected-revision N</code> | Mark a mission as needing attention, record the reason and keep reminding until completed, paused, stopped, or auto-paused. | Mission / persistent work | schedule |
-| <code>agents mission pause</code> | <code>--id ID [--reason TEXT] --expected-revision N</code> | Pause an active or failed mission and stop all future background reminders immediately until explicitly resumed. | Mission / persistent work | schedule |
-| <code>agents mission resume</code> | <code>--id ID --expected-revision N</code> | Resume a paused mission (including circuit-breaker pauses), reset its no-progress counter, and restart scheduled reminders. | Mission / persistent work | schedule |
-| <code>agents mission stop</code> | <code>--id ID [--reason TEXT] --expected-revision N</code> | Force-stop (cancel) an unresolved mission, immediately clearing reminders, queued notices, and obsolete pending questions. | Mission / persistent work | schedule |
-| <code>agents mission reopen</code> | <code>--id ID --expected-revision N</code> | Explicitly reopen a previously successful or force-stopped mission and resume reminders. | Mission / persistent work | schedule |
-| <code>agents mission remind</code> | <code>--id ID</code> | Request a reminder now without falsely completing the mission; pending reminders are coalesced. | Mission / persistent work | schedule |
-| <code>agents mission archive</code> | <code>--id ID --archived true&#124;false --expected-revision N</code> | Archive or restore a mission in Mission views. Archiving immediately stops background reminders and clears active counts; unarchiving restores reminders for open/failed missions. | Mission / persistent work | schedule |
-| <code>agents mission delete</code> | <code>--id ID --expected-revision N [--force]</code> | Delete a successful or force-stopped mission. Pass --force to immediately terminate and delete an active, paused, or failed mission. | Mission / persistent work | schedule |
-| <code>agents mission summary</code> | <code>—</code> | Read authorized active unfinished/failed counts by assigned employee and supervising Secretary; paused, stopped, and archived missions are excluded. | Mission / persistent work | schedule |
 | <code>agents question ask</code> | <code>--conversation employee:ID&#124;group:ID --question TEXT --options JSON --timeout-seconds N&#124;null [--fallback JSON] --client-request-id KEY</code> | Employee: publish an application-owned choice question in your private chat or a joined group. Other is always available. Finite waits require your declared fallback; null waits for the real user indefinitely. Saved questions survive new tasks, messages and restarts. Call question.wait to wait up to 25 seconds, then yield the blocked task; do not invent a user answer. | Messages / choice questions | chat |
 | <code>agents question get</code> | <code>--id ID</code> | Read an authorized saved choice question and its actual decision. | Messages / choice questions | chat |
 | <code>agents question list</code> | <code>[--conversation REF --status pending&#124;answered&#124;decided&#124;cancelled --offset N --limit N]</code> | Read saved application questions in authorized conversations. Pending questions remain until the user chooses, the declared timeout decision occurs, or the author cancels. | Messages / choice questions | chat |
 | <code>agents question wait</code> | <code>--id ID [--seconds N]</code> | Wait on this saved question for up to 25 seconds without blocking Core or its inbox. A pending response means yield this task; later answers resume the author through the normal queue. The decision deadline is configured on question.ask, not this network wait. | Messages / choice questions | chat |
 | <code>agents question answer</code> | <code>--id ID --option-id ID&#124;other [--text TEXT] --expected-revision N</code> | Real user only: choose a published option or Other with a free-text answer. Concurrent/late choices cannot overwrite an existing decision. | Messages / choice questions | chat |
 | <code>agents question cancel</code> | <code>--id ID --expected-revision N</code> | Author or real user: withdraw an obsolete question without fabricating an answer. | Messages / choice questions | chat |
-| <code>agents plan preferences</code> | <code>[--patch JSON --expected-revision N]</code> | User/Secretary: read or update Mission-wide display filters, hidden task IDs and automatic retention. Display filtering does not pause work. Failed unresolved missions may be archived but never automatically deleted. | Mission / global filter and retention | operator |
-| <code>agents plan archive</code> | <code>--id ID --archived true&#124;false --expected-revision N</code> | Archive or restore an authorized saved schedule or mission. Archiving is a display action and never stops reminders or scheduled work. | Mission / global filter and retention | schedule |
-| <code>agents notebook status</code> | <code>—</code> | Read the Mission Notebook workspace path, revision and authorized page counts. | Mission 笔记本状态 | schedule |
-| <code>agents notebook guide</code> | <code>[TOPIC]</code> | Read the Mission Notebook API handbook by optional topic (start, pages, blocks, databases, views, relations, templates, workflows, files, delegation, verify). | Mission 笔记本手册 | schedule |
-| <code>agents notebook methods</code> | <code>[QUERY]</code> | Search or list available Mission Notebook method schemas (page, block, database, record, button, automation, fs, assistant). | Mission 笔记本方法目录 | schedule |
-| <code>agents notebook resources</code> | <code>—</code> | List Mission Notebook pages/databases and effective rights; employees see only authorized resources, Secretary sees all. | Mission 笔记本页面权限目录 | schedule |
-| <code>agents notebook access</code> | <code>[--resources JSON --employees JSON --updates JSON --expected-revision N]</code> | User or Secretary: read or replace per-employee read/write/create rights on selected Mission Notebook pages; Secretary always has full access. | Mission 笔记本页面授权 | operator |
-| <code>agents notebook call</code> | <code>&lt;method&gt; [--params JSON] [--state-mode full&#124;delta&#124;none] [--include-envelope]</code> | Execute a Mission Notebook operation (page, block, database, automation, button or fs) under current identity and per-page access grants. | Mission 笔记本核心操作 | schedule |
-| <code>agents notebook asset</code> | <code>&lt;asset/...&#124;workspace/...&gt;</code> | Read a scoped attachment or workspace export file inside the Mission Notebook directory (User or Secretary). | Mission 笔记本附件 | operator |
-| <code>agents notebook agent-presets</code> | <code>[--context-kind KIND] [--page-id ID] [--database-id ID]</code> | Discover Mission Notebook ↔ Bots linkage presets, eligible ready employees (with live busy status and scoped page/database access), and available Bot group chats. | Mission AI 联动能力目录 | chat |
-| <code>agents notebook agent-sync-context</code> | <code>--source JSON&#124;@file [--max-chars N]</code> | Extract a bounded structured context bundle for any authorized Mission Notebook target (page markdown, selected text/blocks, cross-page to-do item, or database schema and selected records). | 提取 Mission 上下文 | chat |
-| <code>agents notebook agent-dispatch</code> | <code>--action ACTION (--employee-id ID &#124; --chat-id ID) --source JSON&#124;@file [--prompt TEXT] [--write-back JSON] [--grant-access true&#124;false] [--post-to-direct true&#124;false] [--client-request-id KEY]</code> | Dispatch a decoupled Mission Notebook task (page, selection, block, checklist to-do, database, or quick capture) to a real Bot employee or group chat, optionally granting minimal scoped notebook.access, posting a bidirectional Bots visual card, and closing the loop back into Mission. | 派发 Mission AI 联动任务 | schedule |
-| <code>agents notebook agent-tasks</code> | <code>[--page-id ID] [--database-id ID] [--employee-id ID] [--chat-id ID] [--status STATUS] [--include-dismissed] [--limit N]</code> | List persisted Mission Notebook ↔ Bots tasks with live status, assigned Bot identity, Bots conversation links, and applied page/block/comment/subpage/database artifacts. | Mission AI 任务列表 | chat |
-| <code>agents notebook agent-get</code> | <code>ID</code> | Inspect one Mission Notebook ↔ Bots task, including full Bot reply text, parsed write-back payload, granted resources, and created/updated Mission artifacts. | Mission AI 任务详情 | chat |
-| <code>agents notebook agent-apply</code> | <code>[--task-id ID] [--page-id ID] [--database-id ID] [--block-id ID] [--row-ids JSON] [--target TARGET] [--payload JSON&#124;@file] [--reply-text TEXT] [--force]</code> | Atomically write structured AI outputs back into Mission Notebook (page append, block insert/replace, block/page comment, linked subpage, database rows/updates, or checklist completion sync). Callable by User/Secretary or by the assigned Bot employee during its turn. | 回写 AI 结果到 Mission | chat |
-| <code>agents notebook agent-cancel</code> | <code>ID</code> | Cancel a queued or running Mission Notebook ↔ Bots task and interrupt/dequeue its linked Bot turn if active. | 取消 Mission AI 任务 | schedule |
-| <code>agents notebook agent-dismiss</code> | <code>ID [--remove]</code> | Dismiss a settled Mission Notebook ↔ Bots task from the Mission Activity Dock (or delete permanently with --remove). | 隐藏或清理 Mission AI 任务 | schedule |
-| <code>agents library overview</code> | <code>[--refresh]</code> | User or Secretary: inspect unified visual storage metrics, recent/largest files, Study Reader and Cloud Hosts summaries across all storage domains. | 资料库全景统计 | operator |
-| <code>agents library search</code> | <code>[--query TEXT] [--domains JSON] [--kind TYPE] [--employee ID] [--host ID] [--min-bytes N] [--max-bytes N] [--updated-after N] [--sort relevance&#124;recent&#124;largest&#124;name] [--limit N]</code> | User or Secretary: super-search filenames, full-text content snippets, conversation attachments, Mission Notebook pages, Study Reader documents/cards/mindmaps and Cloud Hosts. | 资料库超级搜索 | operator |
-| <code>agents reader status</code> | <code>[--workspace PATH]</code> | Read the built-in Library Study Reader path, document/study-set/card counts and access revision. | 精读工作台状态 | schedule |
-| <code>agents reader guide</code> | <code>[TOPIC]</code> | Read the built-in Study Reader API manual by optional topic. | 精读工作台手册 | schedule |
-| <code>agents reader methods</code> | <code>[QUERY]</code> | Search or list declared Study Reader method schemas (documents, outlines, ink, study sets, cards, FSRS review, mindmaps). | 精读工作台方法目录 | schedule |
-| <code>agents reader resources</code> | <code>[--workspace PATH]</code> | List Study Reader documents and study sets with effective employee read/write/create rights. | 精读文献权限目录 | schedule |
-| <code>agents reader access</code> | <code>[--workspace PATH] [--resources JSON --employees JSON --updates JSON --expected-revision N]</code> | User or Secretary: inspect or atomically update per-employee read/write/create grants on Study Reader documents and study sets. | 精读文献授权管理 | operator |
-| <code>agents reader call</code> | <code>&lt;method&gt; [--workspace PATH] [--params JSON] [--state-mode full&#124;delta&#124;none] [--include-envelope]</code> | Execute a built-in Study Reader operation (document, outline, annotation, study set, card, mindmap, FSRS review or fs) under caller permissions. | 精读核心操作 | schedule |
-| <code>agents reader open</code> | <code>[--workspace PATH] [--path PATH] [--document-id ID] [--study-set-id ID] [--import-to-library]</code> | User or Secretary: open or reuse an internal Study Reader webview/frame session and optionally open a document or study set. | 在精读工作台打开 | operator |
-| <code>agents reader close</code> | <code>ID</code> | User or Secretary: close an open Study Reader HTTP session and release any temporary cached document copies. | 关闭精读会话 | operator |
+| <code>agents library overview</code> | <code>[--refresh]</code> | User or Secretary: inspect unified visual storage metrics, recent/largest files and Cloud Hosts summaries across all storage domains. | 资料库全景统计 | operator |
+| <code>agents library search</code> | <code>[--query TEXT] [--domains JSON] [--kind TYPE] [--employee ID] [--host ID] [--min-bytes N] [--max-bytes N] [--updated-after N] [--sort relevance&#124;recent&#124;largest&#124;name] [--limit N]</code> | User or Secretary: super-search filenames, full-text content snippets, conversation attachments and Cloud Hosts. | 资料库超级搜索 | operator |
 | <code>agents host resources</code> | <code>—</code> | List registered Cloud Hosts and effective employee read/write/create rights. | 云主机权限目录 | schedule |
 | <code>agents host access</code> | <code>[--resources JSON --employees JSON --updates JSON --expected-revision N]</code> | User or Secretary: inspect or atomically update per-employee read/write/create grants on Cloud Hosts. | 云主机授权管理 | operator |
 | <code>agents host files</code> | <code>ID --operation list&#124;read&#124;image&#124;info&#124;chunk&#124;write&#124;mkdir&#124;move&#124;trash&#124;restore [--directory DIR] [--path PATH] [--to PATH] [--content TEXT] [--hash HASH] [--create] [--hidden] [--offset N] [--trash-id ID]</code> | Browse, read, edit, organize, or trash files directly on an authorized registered SSH Cloud Host. | 云主机远端文件管理 | operator |
-| <code>agents library agent-presets</code> | <code>[--context-kind KIND] [--workspace PATH] [--document-id ID] [--study-set-id ID] [--host-id ID]</code> | Discover Library ↔ Bots linkage presets, eligible ready employees (with live busy state and current resource access), and available Bot group chats. | 资料库 AI 联动能力目录 | chat |
-| <code>agents library agent-sync-context</code> | <code>--source JSON&#124;@file [--max-chars N]</code> | Read a token-budgeted structured context bundle for any authorized Library target (PDF TOC + page range text, Study Set mindmap graph/selected cards, text file preview, or Cloud Host metadata). | 提取资料库上下文 | chat |
-| <code>agents library agent-dispatch</code> | <code>--action ACTION (--employee-id ID &#124; --chat-id ID) --source JSON&#124;@file [--prompt TEXT] [--write-back JSON] [--grant-access true&#124;false] [--post-to-direct true&#124;false] [--client-request-id KEY]</code> | Dispatch a contextual Library / Study Reader / MindMap / Cloud Host task to a real Bot employee (or group chat), optionally granting scoped access, creating the PDF excerpt card immediately, and closing the loop back onto the MindMap / FSRS flashcards. | 派发资料库 AI 联动任务 | schedule |
-| <code>agents library agent-tasks</code> | <code>[--study-set-id ID] [--document-id ID] [--card-id ID] [--employee-id ID] [--status STATUS] [--include-dismissed] [--limit N]</code> | List persisted Library ↔ Bots tasks with live status, assigned Bot identity, Bots conversation links, and applied MindMap/Cloze artifacts. | 资料库 AI 任务列表 | chat |
-| <code>agents library agent-get</code> | <code>ID</code> | Inspect one Library ↔ Bots task, including full Bot reply text, parsed write-back payload, and created MindMap/comment/Cloze IDs. | 资料库 AI 任务详情 | chat |
-| <code>agents library agent-apply</code> | <code>[--task-id ID] [--study-set-id ID] [--workspace PATH] [--target TARGET] [--card-id ID] [--parent-card-id ID] [--card-ids JSON] [--payload JSON&#124;@file] [--force]</code> | Atomically write structured AI outputs back into Study Reader & MindMap (card comment, child branches, clustered parent + boundary, FSRS Cloze flashcards, or full multi-level book outline skeleton). Callable by User/Secretary or by the assigned Bot employee during its turn. | 回写 AI 结果到脑图 | chat |
-| <code>agents library agent-cancel</code> | <code>ID</code> | Cancel a queued or running Library ↔ Bots task and interrupt/dequeue its linked Bot session task if still active. | 取消资料库 AI 任务 | schedule |
-| <code>agents library agent-dismiss</code> | <code>ID [--remove]</code> | Dismiss a finished Library ↔ Bots task from the active dock (or remove it permanently with --remove). | 隐藏或清理资料库 AI 任务 | schedule |
 | <code>agents capture channel-post</code> | <code>[--post-id ID &#124; --post-ids JSON &#124; --channel-id ID] [--view post&#124;board&#124;posts&#124;thread --theme light&#124;dark --width N --scroll-stitch --highlight JSON --annotation TEXT --send-to JSON]</code> | Capture high-fidelity native visual screenshot(s) of authorized Channel social posts (Telegram, X, YouTube, Zhihu, LinkedIn, Reddit) preserving author avatar, platform badge, time, layout, multi-image grid, quotes and stats, offscreen without disturbing foreground UI, and optionally send straight into Message chat with clickable source trace-back | Channel · Visual post snapshot | chat |
 | <code>agents capture employee-state</code> | <code>--employee ID [--include-transcript true&#124;false --include-tools true&#124;false --include-queue true&#124;false --include-approvals true&#124;false --include-terminal true&#124;false --region JSON --scroll-stitch --theme light&#124;dark --annotation TEXT --send-to JSON]</code> | Secretary (global) / Manager & Governor (subordinates only): capture a live offscreen visual snapshot of an employee’s active conversation, native workbench, tool execution, queue and pending approval blockers without switching the user’s foreground screen; unavailable to regular Employees | Secretary · Live employee workbench inspection | relation |
 | <code>agents capture view</code> | <code>--view library&#124;messages&#124;plan&#124;mission&#124;notebook&#124;reader&#124;hosts&#124;employee&#124;group&#124;channel [--target-id ID --component NAME --region JSON --scroll-stitch --width N --height N --theme light&#124;dark --privacy --annotation TEXT --send-to JSON]</code> | Secretary (highest visual authority across all views, components and custom rectangular region crops) / Supervisors (managed business panels only): capture offscreen high-fidelity screenshots without altering foreground UI or focus; unavailable to regular Employees | Secretary · Full-app & region visual capture | relation |
@@ -3332,16 +3160,6 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents team radar</code> | <code>[--stuck-minutes N --include-screenshots true&#124;false --capture-blocked true&#124;false --send-to JSON]</code> | User/Secretary: panoramic real-time company radar across all Governors, Managers and Employees — live state, stuck/blocked turns, pending approvals, pending questions, queue depths, workspace disk usage, optional offscreen workbench screenshots and morning-briefing card delivery | Secretary · Team operations radar | operator |
 | <code>agents governance matrix</code> | <code>[--operation read&#124;grant&#124;revoke --employee ID --module all&#124;channel&#124;reader&#124;notebook&#124;host --resource-id ID --rights JSON]</code> | User/Secretary: read the unified cross-module access matrix (Channels, Study Reader, Mission Notebook, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations | Secretary · Cross-module permission orchestration | operator |
 | <code>agents governance recycle</code> | <code>[--scope all&#124;orphan-schedules&#124;stale-channel-media&#124;abandoned-uploads&#124;archived-employees --stale-days N --dry-run true&#124;false --approval-id ID]</code> | User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (orphan schedules, stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data | Secretary · Lifecycle housekeeping | operator |
-| <code>agents plan schema</code> | <code>—</code> | Discover all ten layouts, fields, policies, authorized targets and mutation APIs | Plan database | schedule |
-| <code>agents plan query</code> | <code>[--filter JSON&#124;@file --sort nextAt&#124;name&#124;updatedAt&#124;priority --direction asc&#124;desc --offset N --limit N]</code> | Find real task IDs/revisions, assigned people/roles, complete rules/times and allowedActions; includes removed-target records for Secretary | Plan database | schedule |
-| <code>agents plan calendar</code> | <code>--from ISO --to ISO [--timezone IANA --filter JSON&#124;@file --limit N]</code> | Return bounded future occurrences and recorded runs in a maximum 93-day range | Plan database | schedule |
-| <code>agents plan timeline</code> | <code>--from ISO --to ISO [--timezone IANA --filter JSON&#124;@file --limit N]</code> | Project forecast estimates and actual/ongoing run spans, including overlaps; no inferred duration from timeout | Plan database | schedule |
-| <code>agents plan analytics</code> | <code>[--metric schedules&#124;runs --group-by status&#124;employee&#124;priority --filter JSON --outcomes JSON --from ISO --to ISO]</code> | Aggregate the complete authorized data set, never just the current UI page; explicitly distinguish schedules and retained runs | Plan database | schedule |
-| <code>agents plan feed</code> | <code>[--filter JSON --outcomes JSON --from ISO --to ISO --before CURSOR --limit N]</code> | Read actual retained execution and mission reminder activities with stable cursor pagination; reminder success is not goal success; removed schedules remain visible when authorized | Plan database | schedule |
-| <code>agents plan views</code> | <code>—</code> | List built-in and authorized saved views; Secretary administers user-created views | Plan database | schedule |
-| <code>agents plan view-create</code> | <code>--spec JSON&#124;@file</code> | Save any of ten database layouts with filters, sorting, grouping and presentation options | Plan database | schedule |
-| <code>agents plan view-update</code> | <code>ID --patch JSON&#124;@file [--expected-revision N]</code> | Update an authorized saved view without changing schedules; options are a complete replacement object | Plan database | schedule |
-| <code>agents plan view-delete</code> | <code>ID [--expected-revision N]</code> | Remove an authorized saved view only; schedules and histories remain | Plan database | schedule |
 | <code>agents worker commands</code> | <code>ID [--filter TEXT]</code> | List Worker controls and commands actually reported by its native engine. No employee identity or inference. | Worker slash menu | worker |
 | <code>agents worker command</code> | <code>ID --text TEXT [--client-message-id KEY]</code> | Run an owned Worker slash command. Settings and queries stay local controls; native skills/review/compact use their documented protocol. Reset/fork retry identities are preserved. | Worker slash commands | worker |
 | <code>agents worker inspect</code> | <code>ID --section capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config</code> | Read the connected Worker native capabilities, commands, skills, MCP, account, usage or redacted configuration; cannot inspect another owner’s Worker. | Worker tools and usage | worker |
@@ -3556,11 +3374,10 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel post-trigger-remove</code> | <code>CHANNEL_ID --employee ID --expected-revision N</code> | Retired: channel count-rule writes are disabled and old active rules are paused; retained rule/history reads remain available. | Remove post-count rule | chat |
 | <code>agents channel post-trigger-history</code> | <code>CHANNEL_ID [--employee ID --offset N --limit N]</code> | Read counted batches and actual queued/running/completed/failed states, exact batch IDs and message references. Never reports a queued task as a completed summary. | Channel batch history | chat |
 | <code>agents channel post-trigger-batch</code> | <code>CHANNEL_ID --batch-id ID [--offset N --limit N]</code> | Read the exact counted batch with paged complete posts and explicit unavailable entries; no approximate latest-N window, model call or user-read acknowledgment | Batch source posts | chat |
-| <code>agents card profile</code> | <code>ID [--offset N] [--limit N]</code> | Read employee identity, authorized memberships, named workspaces and paged Plan tasks without opening an engine or changing read receipts | Employee profile | employee.read |
+| <code>agents card profile</code> | <code>ID [--offset N] [--limit N]</code> | Read employee identity, authorized memberships and named workspaces without opening an engine or changing read receipts | Employee profile | employee.read |
 | <code>agents view list</code> | <code>—</code> | List application views and their shared data contracts | Shared views / group conversations | operator |
-| <code>agents hub search</code> | <code>QUERY [--scope all&#124;messages&#124;channels&#124;library&#124;mission] [--limit N]</code> | Cross-domain instant search across Bots messages, intelligence channels, Library index/reader, and Mission notebook | Global command palette (⌘K) | operator |
-| <code>agents view navigation</code> | <code>mission&#124;plan [--expanded true&#124;false]</code> | Legacy navigation compatibility. Mission opens directly; disclosure requests leave the current view unchanged. | Primary navigation compatibility | operator |
-| <code>agents view select</code> | <code>library&#124;messages&#124;plan</code> | Switch between Library, Bots and Mission directly. | Main views | operator |
+| <code>agents hub search</code> | <code>QUERY [--scope all&#124;messages&#124;channels&#124;library] [--limit N]</code> | Cross-domain instant search across Bots messages, News channels, and Library index | Global command palette (⌘K) | operator |
+| <code>agents view select</code> | <code>library&#124;messages&#124;news</code> | Switch between Library, Bots and News directly. | Main views | operator |
 | <code>agents chat list</code> | <code>—</code> | List groups for the current authenticated member | Shared views / group conversations | chat |
 | <code>agents chat create</code> | <code>--name NAME [--members JSON] [--owner-id ID] [--storage JSON] [--client-request-id ID]</code> | Create a group with an Agent Owner. User/Secretary can choose local or registered-host storage, create a custom named folder or bind an existing folder; employees keep their centralized cwd. Stable clientRequestId retries the same caller-owned creation | Shared views / group conversations | chat |
 | <code>agents chat update</code> | <code>ID --patch JSON</code> | Conversation Owner/Admin: edit group name and membership; Aexus role does not confer access | Shared views / group conversations | chat |
@@ -3607,7 +3424,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents api result</code> | <code>ID [--path JSON_POINTER --offset N --limit N]</code> | Read a large native-tool response already received by this caller; owner-bound, expires after 15 minutes or restart. Never repeats the source operation | 原生工具结果分页 | identity |
 | <code>agents avatar list</code> | <code>[--query NAME] [--style STYLE] [--status active&#124;archived&#124;all] [--all]</code> | Read the live character catalog: enabled state, exact IDs, styles, usage counts and revision. Default returns enabled choices; omitted employee appearance chooses a random enabled character. | 人物形象目录 | identity |
 | <code>agents avatar get</code> | <code>ID</code> | Read one active or archived character, its usage count, enabled display replacement and current catalog revision; any employee may read | 人物形象信息 | identity |
-| <code>agents avatar update</code> | <code>ID --enabled true&#124;false [--expected-revision N]</code> | User or Secretary: enable/archive a registered character immediately across Bots, Mission and pickers; retain all source assets and saved identities | 启用或归档角色 | operator |
+| <code>agents avatar update</code> | <code>ID --enabled true&#124;false [--expected-revision N]</code> | User or Secretary: enable/archive a registered character immediately across Bots, News and pickers; retain all source assets and saved identities | 启用或归档角色 | operator |
 | <code>agents session acknowledge</code> | <code>--employee ID --reply-id ID</code> | User-only acknowledgement of the exact displayed reply; stale acknowledgements do not clear newer replies | 可见回复已读 | operator |
 | <code>agents management topology</code> | <code>[--creator self&#124;others&#124;operator&#124;unknown&#124;EMPLOYEE_ID]</code> | Read role topology and employee nodes with creation provenance, reporting edges and allowedActions | 管理与协同 | topology |
 | <code>agents management activity</code> | <code>—</code> | Read live communication and delegated tasks; highlighted is a maximum 600ms visual cue, not task completion | 管理交互连线 | topology |
@@ -3626,25 +3443,11 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents transfer list</code> | <code>—</code> | List transfer progress and results for this service run | 传输列表 | operator |
 | <code>agents transfer get</code> | <code>ID</code> | Read a transfer result and byte progress | 传输进度 | operator |
 | <code>agents transfer cancel</code> | <code>ID</code> | Cancel a queued or running copy; preserve source files | 取消传输 | operator |
-| <code>agents schedule schema</code> | <code>—</code> | Describe the host scheduling contract | CLI 调度基础，供插件复用 | schedule |
-| <code>agents schedule status</code> | <code>—</code> | Read scheduler health and active runs | CLI 调度基础，供插件复用 | schedule |
-| <code>agents schedule list</code> | <code>[--employee ID --source NAMESPACE]</code> | Read raw saved schedules, including orphan records for application administrators; prefer plan.query for people, times and capabilities | Mission database | schedule |
-| <code>agents schedule get</code> | <code>ID</code> | Read the exact saved configuration and revision, even when its employee was removed; discover IDs through plan.query | Mission task editor | schedule |
-| <code>agents schedule create</code> | <code>--spec @file.json &#124; --name NAME --employee ID&#124;self --prompt TEXT (--after-seconds N &#124; --at ISO &#124; --time HH:mm &#124; --every-seconds N &#124; --on-event EVENT) [--enabled true&#124;false&#124;on&#124;off &#124; --paused] [--days 7 --timezone IANA --month-day last --max-occurrences N --client-request-id KEY --duration-minutes N --channel ID --event-channel ID --event-channels ID1,ID2 --event-platforms x,telegram --event-sources SRC1,SRC2 --event-authors @author --event-keywords-any k1,k2 --event-keywords-all k1,k2 --event-exclude-keywords k1 --event-has-media true&#124;false --event-has-links true&#124;false --event-min-count N --event-count-by total&#124;channel&#124;platform&#124;source --event-max-wait-seconds N --event-dedupe-by post&#124;title --event-match-mode any&#124;all --event-branches @branches.json --event-conversation REF --event-employee ID --monitor-id ID --cooldown-seconds N]</code> | Schedule an existing employee or yourself; supports timed, recurring, and rich real-time event-driven news/signal/monitor rules; enabled by default; retry-safe clientRequestId | Mission task editor | schedule |
-| <code>agents schedule update</code> | <code>ID --patch @file.json [--expected-revision N]</code> | Update an idle schedule; full action/rule replacement, optional revision; retains execution count | Mission task editor | schedule |
-| <code>agents schedule pause</code> | <code>ID [--expected-revision N]</code> | Pause future triggers without stopping the current run | Mission task editor | schedule |
-| <code>agents schedule resume</code> | <code>ID [--expected-revision N]</code> | Resume future triggers after rechecking the current target and original delegation | Mission task editor | schedule |
-| <code>agents schedule delete</code> | <code>[ID &#124; --ids JSON] [--expected-revision N &#124; --expected-revisions JSON]</code> | Delete selected schedules, including orphaned records for Secretary; preflight all IDs and revisions before any cancellation; retain run history. Self-deletion removes future triggers and returns continuingRunIds while allowing that same current Agent turn to finish; other active runs are cancelled | Mission task editor | schedule |
-| <code>agents schedule preview</code> | <code>[ID [--patch JSON&#124;@file] &#124; --spec @file.json] [--after ISO --count N]</code> | Preview saved or draft occurrences without executing; a saved job retains its consumed quota | Mission preview | schedule |
-| <code>agents schedule run</code> | <code>ID [--expected-revision N]</code> | Run once now; may use a model, does not consume the next occurrence | Mission task editor | schedule |
-| <code>agents schedule history</code> | <code>[ID] [--employee ID --limit N]</code> | Read durable run and job IDs, exact execution times and outcomes; deletion preserves authorized history | Mission execution history | schedule |
-| <code>agents schedule trigger</code> | <code>ID --event-id KEY</code> | Submit a deduplicated signal to an event schedule; current caller and original scheduling authority are checked; native channel events cannot be forged | Mission event rule | schedule |
-| <code>agents schedule cancel</code> | <code>ID</code> | Cancel an active run, preserving its history | Mission task editor | schedule |
-| <code>agents settings get</code> | <code>—</code> | Read independent Library, Bots and Mission appearances, shared controls, workspaces root and default employee models | 应用设置 | operator |
+| <code>agents settings get</code> | <code>—</code> | Read independent Library, Bots and News appearances, shared controls, workspaces root and default employee models | 应用设置 | operator |
 | <code>agents engine models</code> | <code>--engine codex&#124;claude&#124;cline&#124;pi&#124;opencode&#124;kilo&#124;deepseek&#124;antigravity [--kind worker&#124;cloud-native-worker] [--host-id ID] [--model MODEL]</code> | List available models before employee creation, without inference; Cloud Native reads the selected host | 创建员工和默认模型设置 | operator |
-| <code>agents settings set</code> | <code>[--view library&#124;messages&#124;plan &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
+| <code>agents settings set</code> | <code>[--view library&#124;messages&#124;news &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
 | <code>agents view get</code> | <code>—</code> | Read service-owned navigation, including without a window | 当前面板 | operator |
-| <code>agents view open</code> | <code>library&#124;messages&#124;plan&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--section overview&#124;files&#124;search&#124;reader&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID] [--plan-view ID]</code> | Open Library sections, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
+| <code>agents view open</code> | <code>library&#124;messages&#124;news&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--section overview&#124;files&#124;search&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]</code> | Open Library sections, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
 | <code>agents view close</code> | <code>—</code> | Close the current panel after saving workspace edits; keep engines running | × / Escape / 收起面板 | operator |
 | <code>agents view details</code> | <code>on&#124;off</code> | Show or hide employee details inside a conversation | 员工资料 / 返回会话 | operator |
 | <code>agents status</code> | <code>—</code> | Is the app running, and how many sessions are live | The app window being open | operator |
@@ -3653,7 +3456,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents session new</code> | <code>[--engine claude&#124;codex&#124;cline&#124;pi&#124;opencode&#124;kilo&#124;deepseek&#124;antigravity] [--folder-name NAME] [--model M]</code> | Create a session | 创建员工 | operator |
 | <code>agents session rename</code> | <code>&lt;card-or-session-id&gt; &lt;title&gt;</code> | Rename an employee and its one conversation without moving the folder | 会话名称 / 员工名牌 | operator |
 | <code>agents session open</code> | <code>&lt;cardId&gt;</code> | Open a stored card (resumes its engine context) | Clicking an employee | employee.message |
-| <code>agents session send</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view messages&#124;plan] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Send a message to a Worker session | 对话输入框 | employee.message |
+| <code>agents session send</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view library&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Send a message to a Worker session | 对话输入框 | employee.message |
 | <code>agents host fingerprints</code> | <code>&lt;id&gt;</code> | Read SSH host key fingerprints without trusting them | 查看主机指纹 | operator |
 | <code>agents host trust</code> | <code>&lt;id&gt; --fingerprint SHA256:...</code> | Trust an explicitly confirmed and matching SSH host fingerprint | 确认信任主机 | operator |
 | <code>agents host terminal-open</code> | <code>&lt;id&gt; [--directory PATH --cols N --rows N]</code> | Open a persistent SSH PTY without an employee | Library 云主机工作台 | operator |
@@ -3695,11 +3498,11 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents external open</code> | <code>&lt;https-url&gt;</code> | Validate an external URL and open it when a desktop is attached | 原生授权链接 | operator |
 | <code>agents engine inspect</code> | <code>&lt;id&gt; [capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config]</code> | Inspect an opened native session; use id=sessionId from session.status, not employeeId | 引擎工具面板 | operator |
 | <code>agents engine skill</code> | <code>&lt;id&gt; &lt;name&gt; [prompt]</code> | Invoke a discovered engine skill | 使用技能 | operator |
-| <code>agents session steer</code> | <code>&lt;id&gt; &lt;text&gt; [--source-view messages&#124;plan]</code> | Append instructions to the active native turn with optional per-message presentation context | 运行中追加 | operator |
+| <code>agents session steer</code> | <code>&lt;id&gt; &lt;text&gt; [--source-view library&#124;messages&#124;news]</code> | Append instructions to the active native turn with optional per-message presentation context | 运行中追加 | operator |
 | <code>agents session background</code> | <code>&lt;id&gt;</code> | List agent-owned background terminals | 后台进程 | operator |
 | <code>agents session background-stop</code> | <code>&lt;id&gt; [--process ID]</code> | Stop one or all agent-owned background terminals | 停止后台进程 | operator |
 | <code>agents session review</code> | <code>&lt;id&gt; [--base BRANCH&#124;--commit SHA&#124;--instructions TEXT]</code> | Run native Codex review for a chosen target | /review | operator |
-| <code>agents session enqueue</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view messages&#124;plan] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Queue a message after the active turn | 排队发送 | employee.message |
+| <code>agents session enqueue</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view library&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Queue a message after the active turn | 排队发送 | employee.message |
 | <code>agents session queue</code> | <code>&lt;id&gt;</code> | List queued messages | 待发送消息 | employee.read |
 | <code>agents session dequeue</code> | <code>&lt;id&gt; &lt;messageId&gt;</code> | Remove a queued message | 取消排队 | employee.message |
 | <code>agents session export</code> | <code>&lt;id&gt; [--format markdown&#124;json] [--path RELATIVE]</code> | Export conversation into the employee workspace | 导出会话 | operator |
@@ -3747,7 +3550,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents workspace move</code> | <code>&lt;path&gt; --to PATH [--shared&#124;--employee ID]</code> | Rename or move a file | 重命名文件 | workspace |
 | <code>agents workspace trash</code> | <code>&lt;path&gt; [--shared&#124;--employee ID]</code> | Move a file to recoverable workspace trash | 移到回收站 | workspace |
 | <code>agents workspace restore</code> | <code>--id ID [--shared&#124;--employee ID]</code> | Restore a trashed file | 撤销删除 | workspace |
-| <code>agents ui view</code> | <code>—</code> | Which view is showing (messages, plan, or a session) | The screen itself | operator |
+| <code>agents ui view</code> | <code>—</code> | Which view is showing (library, messages, news, or a session) | The screen itself | operator |
 | <code>agents ui dom</code> | <code>[--sel CSS]</code> | Query the live interface | The screen itself | operator |
 | <code>agents ui text</code> | <code>—</code> | All visible text, as rendered | The screen itself | operator |
 | <code>agents ui click</code> | <code>&lt;selector&gt;</code> | Click an element in the interface | That click | operator |
@@ -3760,242 +3563,3 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 
 另外还有不通过 socket 的 `agents help` 和 `agents serve`。前者查看终端帮助，后者启动无窗口服务；同一数据目录不要重复启动服务。`agents api call COMMAND --args JSON|@file --json` 将参数原样转发至该规范 Core 命令，不增加嵌套 Core 接口。
 <!-- END GENERATED CLI COMMAND INDEX -->
-
-## 定时任务完整规范
-
-以下为宿主调度器全文，包括一次性、间隔和按周任务、时区与工作时段、模型/思考覆盖、运行记录和取消。
-
-### Host scheduler CLI API
-
-## Purpose
-
-持久化地安排某个员工在指定时间使用指定模型、思考程度执行任务。调度器属于
-Aexus Bot Core，不依赖窗口或任何外部插件。CLI、Mission 排期面板、Mission 超级笔记本 `/workflow` 按钮与插件共用同一个
-`schedule.*` 协议；内置笔记本原有的页面文档内部提醒/循环事项仍独立保存在笔记本页面引擎中。
-
-`action.prompt` 是发给员工的完整指令，可以包含要执行的 CLI 命令，例如
-“运行 npm test，将失败原因写入 test-report.md”。调度器不会把文本直接交给本机 shell，
-而是复用员工的 Codex/Claude Code 会话。是否成功完成业务目标仍以员工结果和工作文件为准；
-`succeeded` 表示引擎正常完成该轮，不是对测试、部署等业务结果的断言。
-
-## Workspace
-
-任务保存员工 ID，目录和权限始终由现有员工/Team 决定，执行前重新检查。
-Build 使用本地目录，cloud 使用 Team 的 SSH 连接，Work 使用插件授权目录。
-任务不会覆盖工作目录、切换引擎或提升权限。创建时记录员工当前引擎；员工后来切换
-引擎后，需要更新任务的 `action`（省略 engine 可重新推导）再运行，防止模型错配。
-
-## Quick start
-
-先保持桌面应用运行，或者在终端/自己的进程管理器中运行无窗口服务：
-
-```sh
-agents serve
-```
-
-另一个终端创建任务（替换员工 ID）：
-
-```sh
-agents schedule schema --json
-agents session list --json
-agents schedule create --name '工作日检查' --employee EMPLOYEE_ID \
-  --time 09:00 --days 1,2,3,4,5 --timezone Asia/Shanghai \
-  --window 09:00-18:00 --window-days 1,2,3,4,5 \
-  --model gpt-5.6-luna --effort low \
-  --prompt '运行项目现有的检查命令，将结果写入 daily-check.md。' \
-  --timeout 1800 --json
-agents schedule preview JOB_ID --count 5 --json
-agents schedule history JOB_ID --json
-```
-
-指定一次时间，必须带 UTC 偏移：
-
-```sh
-agents schedule create --name '一次检查' --employee EMPLOYEE_ID \
-  --at '2026-12-01T09:00:00+08:00' --prompt-file ./task.md --json
-```
-
-每小时执行，并限制在工作日夜间（跨午夜时段归属于开始的那天）：
-
-```sh
-agents schedule create --name '夜间任务' --employee EMPLOYEE_ID \
-  --every-seconds 3600 --timezone Asia/Shanghai \
-  --window 22:00-02:00 --window-days 1,2,3,4,5 \
-  --prompt '检查工作目录中的任务清单并处理待办。' --json
-```
-
-`--start ISO` 指定间隔锚点；省略则从创建后一个间隔开始。`--time` 不带 `--days`
-表示每日；不带 `--timezone` 使用当前机器时区并在创建时固定保存。`--until ISO`
-是排期和自动执行的截止时间。默认启用自动运行；`--enabled false`（或 `--enabled off`）
-创建禁用任务，`--paused` 保留为同义的无值 flag；`--enabled true` / `--enabled on`
-明确启用。`--enabled` 缺值或非法值、`--paused` 带值、两者同时出现都会在创建前拒绝，
-不会静默启用。使用 `--spec` 时请在 JSON 内设置布尔值 `enabled`，不能再混用这两个 flag。
-例如先保存、检查后再决定是否启用：
-
-```sh
-agents schedule create --name '待确认检查' --employee EMPLOYEE_ID \
-  --after-seconds 1800 --prompt '检查项目并报告。' --enabled false --json
-agents schedule get JOB_ID --json
-```
-
-Governor 目标还必须提供 `--view VIEW_ID`，见下文“Governor 任务的视图目标”。`--source plugin-id`
-用于未来插件查询自己创建的任务，是调用方标签，不是权限凭证。
-
-## Commands
-
-所有命令支持 `--json`。Socket 请求为 `{cmd:"schedule.METHOD",args:{...}}`。
-返回宿主统一 `{ok:true,data:...}` 或 `{ok:false,error:"..."}`；失败 CLI 非零退出。
-
-| CLI | Socket args | 语义 |
-| --- | --- | --- |
-| `schedule schema` | `{}` | 机器可读的字段、默认值、运行策略 |
-| `schedule status` | `{}` | 是否运行、错误、活动 run ID、持久化路径 |
-| `schedule list [--employee ID --source NAME]` | `{employee?,source?}` | 查询排期 |
-| `schedule get ID` | `{id}` | 完整配置和 nextAt；事件规则等待时为 null，不代表已完成 |
-| `schedule create --spec @job.json` | `{spec}` | 创建排期；也可使用上述 flags |
-| `schedule update ID --patch @patch.json` | `{id,patch}` | 顶层部分更新；action/rule/window 提供完整对象；活动任务先取消 |
-| `schedule pause ID` | `{id}` | 暂停后续触发，不停止当前轮 |
-| `schedule resume ID` | `{id}` | 从当前时间之后重新计算，不补跑暂停期间任务 |
-| `schedule preview [ID [--patch JSON] / --spec @job.json] --after ISO --count 5` | `{id?,spec?,patch?,after?,count?}` | 只计算未来时间，不执行；保存任务的 patch 预览保留已用次数且不写入；count 1–100 |
-| `schedule run ID` | `{id}` | 明确立即执行一次，即使排期暂停/已结束；忽略日历和工作时段，保留超时与权限；不消耗 nextAt |
-| `schedule history [ID] --employee ID --limit 50` | `{id?,employee?,limit?}` | 最新在前；保留最近 1000 条完成记录及全部活动记录 |
-| `schedule trigger ID --event-id KEY` | `{id,eventId}` | 向 signal 事件规划发送去重信号；校验当前调用者和原委派，无法伪造原生事件 |
-| `schedule cancel RUN_ID` | `{id:runId}` | 终止该次执行，等待引擎停止；不暂停后续排期 |
-| `schedule delete [ID \| --ids JSON]` | `{id,expectedRevision?}` 或 `{ids,expectedRevisions?}` | 整批校验确切 ID、权限与修订后暂停并取消活动执行，再删除排期；保留审计记录 |
-
-配置例子（`engine` 创建时可省略；下例为 Claude；Codex 使用 effort，不接受 thinking）：
-
-```json
-{
-  "name": "整理工作清单",
-  "source": "my-plugin",
-  "enabled": true,
-  "action": {
-    "type": "agent",
-    "employeeId": "EMPLOYEE_ID",
-    "engine": "claude",
-    "prompt": "阅读工作目录中的任务并更新清单。",
-    "model": "YOUR_CLAUDE_MODEL_ID",
-    "effort": "low",
-    "thinking": true
-  },
-  "rule": {"kind":"weekly","time":"09:00","days":[1,2,3,4,5],"timezone":"Asia/Shanghai"},
-  "window": {"start":"09:00","end":"18:00","timezone":"Asia/Shanghai","days":[1,2,3,4,5]},
-  "timeoutSeconds": 1800,
-  "graceSeconds": 43200
-}
-```
-
-`rule` 还支持 `{kind:"once",at:"ISO"}`、`{kind:"interval",everySeconds:3600,anchor:"ISO"}`。
-`window:null` 和 `until:null` 清除限制。模型 ID 原样交给员工引擎，权限和可用性由引擎检查，
-引擎拒绝会记为失败，不会偷偷切换模型。`effort` 支持 low/medium/high/xhigh/max，
-具体模型仍须支持该值。模型/思考覆盖仅用于当前轮，不写入员工持久设置，完成后恢复。
-
-## Files
-
-- `$AEXUS_BOT_HOME/schedules.json`：版本 1 配置与有界运行记录，原子替换写入。
-- 员工原有 transcript：包含定时任务的指令与输出，可用 `agents session transcript EMPLOYEE_ID` 读取。
-- 每次记录含 jobId、执行时的 action、scheduledAt、startedAt、finishedAt、sessionId、status、message。
-- 源码：`src/shared/scheduler.ts`、`src/main/scheduler/{time,execute,service}.ts`。
-
-## Errors
-
-- 员工忙碌、初始化中或被另一任务占用：自动排期在 `graceSeconds` 窗口内等待员工空闲后按最新到期优先顺序自动执行，不会打断人工对话，也不排无限队列；手动 `schedule run` 若遇忙碌则直接记为 `skipped`，若自动排期在超过 `graceSeconds` 时仍忙碌同样记为 `skipped`。
-- 执行期间：可读取/查看同一会话；发送新指令、修改模型/权限/引擎或目录需要先取消任务。
-- `failed`：引擎报错、目录/引擎改变、连接失败等；不自动重试有副作用的命令。
-- `timed_out`：达到 timeoutSeconds，或自动执行时抵达 window/until 截止；终止当前轮。
-- `cancelled`：显式取消、任务删除或正常服务关闭。`interrupted`：上次进程异常结束。
-- 删除员工或 Team：关闭会话，相关任务自动停用并标记 employee_removed，不能再次运行。
-- 超过 `graceSeconds`（`weekly`/`monthly` 日历周期默认 43200 秒即 12 小时，`once`/`interval` 默认 60 秒）的过期触发记为 `skipped`，一次推进到未来；不跨日连续补跑。
-- 先保存执行声明，再启动员工。重启后不重放已声明的任务；这不是外部命令“恰好一次”的保证。
-  崩溃、网络断开时应先检查工作文件，再决定手动重跑。
-- 时段开始包含、结束不包含；夏令时缺失时刻向后平移，重复时刻只取较早一次。
-  带窗口的未来匹配最多查找 366 天，不匹配的启用排期会被拒绝。
-- 系统休眠、关机或没有服务进程时不能执行。桌面端在 Mac 唤醒期间通过 `prevent-app-suspension` 防止 App Nap 挂起后台计时器，并在系统合盖唤醒时立即按 `graceSeconds` 补跑当日到期任务或跳过隔夜过期任务，**不会自动唤醒 Mac**。
-  此版本不自动修改 launchd 或登录项。损坏的调度文件停止调度并通过 status 报错，不重置文件。
-
-## Compatibility
-
-契约为宿主 `schedule.*` v1；通过宿主 CLI/socket 使用，不依赖 Electron 或外部插件。
-内置 Mission 超级笔记本可通过 `/workflow` 直接编排 `schedule.create`；未来插件复用此接口，不能为宿主员工再创建自己的隐藏会话或绕过员工目录权限。
-插件自有的文档提醒可以继续独立存在。Plan 提供 Table、Board、Timeline、Calendar、Planner、List、Gallery、Chart、Feed、Form 十种调度数据库界面，仍使用同一套 API。
-
-验证：`npm run test:scheduler`。测试使用隔离数据与确定性引擎替身，Codex 参数固定
-`gpt-5.6-luna` / `low`，没有模型推理费用。
-
-## Management authorization
-
-Jobs and runs preserve the requesting principal. Visual relation IDs never grant scheduling authority.
-Every role may create, read, modify, pause/resume and delete its own one-off,
-recurring and event tasks regardless of `createdBy`. Authorization follows the
-current target, not the original author: Manager covers itself and lower-role
-Employees in its Team; Governor covers itself and global Employees/Managers, but not
-another Governor or Secretary; Secretary covers itself and every legitimate employee,
-including other Secretaries. Changing the target requires authority over both the old
-and new target; `createdBy` remains unchanged audit history. Creation, explicit
-update/resume, manual run and signal trigger revalidate the current actor's authority.
-Manual run and trigger use the caller's current authorization, never the original
-author's credentials, and do not re-enable a revoked automatic delegation. Background
-due runs recheck the saved authorization. Missing-employee orphans may have metadata
-maintained only by the user or Secretary and can never execute. Revocation disables
-future automatic jobs and cancels matching active runs; the old automatic authorization
-stays disabled until a legitimate actor explicitly updates or resumes the task.
-Unrelated user/Manager work is retained. Legacy jobs without delegation remain
-operator-owned. `source` is only a label and never grants permission. Manager schedule
-listings cover records within their current target scope, not the global scheduler store.
-
-## Governor 任务的视图目标
-
-Governor 定时任务必须在 `action.viewId` 指定稳定 Team 视图 ID，简写命令可用 `--view VIEW_ID`。创建、修改和执行时校验；模型收到同一目标视图，运行时不查询当前标签作为兜底。视图删除后任务失败，不退回 All Team；此字段不授予权限。普通 Employee / Team Manager 不接收该字段。
-
-```sh
-agents schedule create --name "研发视图检查" --employee GOVERNOR_ID --view VIEW_ID --prompt "查看这个视图的团队布局" --every-seconds 3600 --paused
-```
-
-## Detailed scenario checks
-
-Saved-job preview accepts `{id,patch?,after?,count?}`. A patch is temporary and follows the update replacement rules; it is never persisted. Moving the preview cursor or calendar range does not reset a finite remaining quota. Notes-only edits preserve the next scheduled instant and can annotate a completed one-shot without replaying it. UI fields retain unchanged absolute seconds/milliseconds and the recurrence timezone's cutoff. See `docs/PLAN_SCENARIOS.md` for practical case-by-case assertions, including actual scheduled Mission notebook writes and rich database rendering.
-
-## Plan extension (additive v1)
-
-Plan is now a first-class view over this same scheduler. `afterSeconds`, `employeeId:"self"`, monthly rules, `maxOccurrences`, Plan metadata, creation idempotency and revision checks are documented in [PLAN.md](../../PLAN.md). All previous job IDs and schedules remain valid. Ordinary Employees may schedule themselves through a self-target-only delegation; scheduling others requires a strictly lower role within the existing Team/global control scope. `schedule:changed` broadcasts saved database changes. The host must remain online and awake.
-
-## Read-model layout extension
-
-`plan.durationMinutes` (1–43,200) supplies an optional future work estimate. It is not a timeout, scheduling reservation or automatic stop time. Timeline uses actual timestamps for recorded attempts, displays missing estimates as instants, and uses half-open spans at date boundaries. `plan.analytics` counts all authorized matching schedules or retained actual runs; `plan.feed` never fabricates activity from forecasts. See `docs/PLAN_VIEW_PARITY.md` for APIs and interactive cases.
-
-## Plan 统一调度与严格下行权限
-
-所有角色的定时、重复、事件触发员工工作统一使用本 API，并能在 Core Mission 中查询和调整。各职位都可创建、读取、修改、暂停恢复或删除自己及可管理目标的一次/重复/事件任务，不论记录由谁创建。Employee 只能给自己排期；Manager 可给自己及本 Team 的 Employee 排期；Governor 可给自己及全局 Employee/Manager 排期，不能管理另一 Governor 或 Secretary；Secretary 代表用户管理全局合法员工排期，包括同级其他 Secretary。Manager/Governor 仍不能向同级或上级分派。修改按当前目标权限判定，不按 `createdBy` 作者；变更目标须同时可管理原目标和新目标，原 `createdBy` 审计不重写。用户与 Secretary 可调整全部合法员工规划；Secretary 任免仍由用户控制。
-
-`schedule.create/update/preview/run/resume/trigger` 等目标操作均受同一权限边界保护。撤权后旧自动授权保持停用；合法调用者显式 update/resume 才重新授权，manual run/signal trigger 使用当前调用者的本次授权，不能借用原作者凭据，manual run 也不会重新启用旧自动委派。后台到期运行复核保存的授权，实际执行和异步准备之后再次复核。新增 `action.channelId` 明确关联员工引擎频道，要求目标持续具有发布成员身份。旧 UI 的 `source:channel:ID` 仅迁移为经过校验的频道引用，不授予权限。移除成员会停用关联任务。
-
-事件规则现支持 `signal`、`channel.posted`、`news.arrived`、`message.received`、`session.completed`、`monitor.output`、`monitor.exited`。其中 `news.arrived`（及扩展后的 `channel.posted`）原生支持全库总数满 N 条、按频道/平台/博主独立计数（`countBy: total|channel|platform|source`）、平台/博主/关键词/媒体/链接筛选、超时兜底（`maxWaitSeconds`）、跨源标题去重（`dedupeBy: post|title`）以及最多 8 条子分支的 `matchMode: any|all` 复杂 OR/AND 共振唤醒，并在唤醒时为该批触发文章自动授予内存级临时阅读授权（零收藏夹污染）。先保存事件再执行委派/启动监测程序。忙碌、阈值积攒、冷却和工作时间窗将事件持久排队，每次最多合并 100 条，其余桶继续独立等待；稳定 ID 去重，重启保留队列，已开始后中断的执行不盲目重做。Dot 的首条确认或安静间隔不表示整个任务完成。见 [事件计划与程序监控](../../docs/EVENT_TASKS.md) 和 [外部 Worker](../../docs/BOT_WORKERS.md)。
-
-事件计划立即出现在 Plan，等待时 nextAt 为 null；预览不虚构日期，日历展示真实执行记录。事件与定时任务共用原有持久化、保留策略、执行器和取消入口，不另建计时器或员工会话。频道表单复用完整 PlanEditor，尚未配置发布计划时明确显示自动发布未配置。详细字段和 CLI 示例见 PLAN.md 的 Unified automation 章节。
-
-专项复验：`node test/plan-authority-core-test.mjs` 与 `node test/plan-authority-ui-test.mjs`，均使用隔离构建/数据和确定性协议替身。
-
-## Record administration and bulk cleanup
-
-For task discovery use `plan.query`: it returns IDs/revisions, names, target identity,
-role/Team, exact rules/times and current action capabilities. `schedule.list/get` retain
-the raw-job contract. Secretary reads all Plan records, including orphaned schedules;
-maintenance of missing-target records is separated from actual execution authorization.
-A removed target can be cleaned up or reassigned, never implicitly recreated or run.
-See PLAN.md for the canonical permission and null-identity behavior.
-
-`schedule.delete` accepts either `id` with optional `expectedRevision`, or `ids` with
-an optional complete `expectedRevisions` map. Every selected record is preflighted
-before any side effect; deletion preserves run history and workspace files. A pending
-deletion cannot be re-enabled by a concurrent update/resume. `pause`, `resume` and `run`
-also accept `--expected-revision` to guard against a changed task.
-
-## Conversation notices are separate from Plan
-
-Current conversation offices (Group Owner/Admin/Member, channel Admin) are independent of Aexus managementRole. Ordinary employees need actual conversation Owner/Admin to configure mute, quiet mode and fixed-text notifications; user/Secretary administer all groups; Secretary administers all groups without joining; other Aexus roles still need the actual conversation office. Owner alone dissolves groups or transfers ownership, with user/Secretary administrative recovery. `conversation.notice-*` posts saved text through an independent Core timer/storage without running an Agent or entering Plan. Plan `schedule.*` remains the exclusive API for scheduled employee work. See [CONVERSATION_CONTROLS.md](../../docs/CONVERSATION_CONTROLS.md) for the current, detailed boundary.
-
-
-## Secretary 应用管理
-
-Secretary 代表用户全局管理合法员工的 Plan，包括其他 Secretary。Manager/Governor 保持严格下行和原 Team 范围。任务执行仍检查当前目标、原始委派、初始化、原生执行许可与时效；用户独占 Secretary 任免，不借排期变更身份。

@@ -47,13 +47,12 @@ agents plugin call workspace-notes notes.list --workspace /existing/plugin/works
 
 ## Workspace contract
 
-新 Team 只有 **Build** 本机项目与 **cloud** 云端项目；cloud 绑定已登记的主机和远端目录。插件独立打开，不配置插件团队。用户或 Secretary 在插件“授权人员”中选择具体内容和员工的阅读、修改、新增权限；员工通过 `plugin.resources` 发现内容，再使用 `plugin.call`。Mission 内置超级笔记本改由 Core `notebook.*` 命令直接提供。`autoAttach` 与旧 Work 绑定只保留兼容。
+新 Team 只有 **Build** 本机项目与 **cloud** 云端项目；cloud 绑定已登记的主机和远端目录。插件独立打开，不配置插件团队。用户或 Secretary 在插件“授权人员”中选择具体内容和员工的阅读、修改、新增权限；员工通过 `plugin.resources` 发现内容，再使用 `plugin.call`。`autoAttach` 与旧 Work 绑定只保留兼容。
 
 ```sh
 agents group add Planning --mode build
 agents group list --details --json
-agents notebook resources
-agents notebook call page.get --params '{"pageId":"AUTHORIZED_PAGE_ID"}'
+agents plugin resources
 ```
 
 旧 Work Team 根目录继续使用 `<插件工作区基目录>/<创建时的 Team 名称>`。
@@ -226,15 +225,15 @@ workspace: required
 每个命令至少定义 `method`、`description`，写操作标记 `mutates:true`，参数在
 `options` 中声明类型、必填项、描述，复杂对象提供 `examples`。
 
-## Mission 超级笔记本（已内置为 Core 能力）
+## Built-in Cloud Hosts
 
-原 MiniNotion 笔记本与多视图数据库实现已集成至 Aexus Bot Core 的 `Mission` 视图（`src/shared/mission-notebook/`、`src/main/mission-notebook/`、`src/renderer/src/mission-notebook/`），通过 Core 命令 `notebook.*` 直接暴露；原 `margin-reader` 精读与脑图工作台已集成至 `Library` 视图（`resources/library-reader/`、`src/main/library-reader/`、`reader.*`），原 `cloud-hosts` 云主机管理与终端/SFTP 已集成至 `Library` 视图与 Core `host.*`（`host.resources`、`host.access`、`host.files`），均不再作为外部插件打包或通过 `plugin.*` 调用；完整说明见 [docs/MISSION_NOTEBOOK.md](../../docs/MISSION_NOTEBOOK.md) 与 `docs/LIBRARY.md`。
+原 `cloud-hosts` 云主机管理与终端/SFTP 已集成至 `Library` 视图与 Core `host.*`（`host.resources`、`host.access`、`host.files`），不再作为外部插件打包或通过 `plugin.*` 调用；完整说明见 [docs/LIBRARY.md](../../docs/LIBRARY.md)。
 
 ## Source layout and builds
 
 `plugins.lock.json` 为空列表（`"plugins": []`）：内置功能直接随 Core/UI 构建交付。外部或第三方开发插件源代码仍可放在 `PlugIns/<name>/`（参考 [`examples/plugin-starter`](../../examples/plugin-starter)），并通过 `package.json` 的 `build:plugin` 脚本实现 `--out <directory>` 构建协议；`npm run build:plugins` 会遍历 `plugins.lock.json` 中登记的包输出到 `build/plugins/<name>/`，`agents plugin install` 也可安装任意外部插件到 `$AEXUS_BOT_HOME/plugins/`。
 
-交付 App 直接包含内置的 `Library`（资料库、超级搜索、`Study Reader` 与 `Cloud Hosts`）和 `Mission` 超级笔记本，不需要额外插件仓库 checkout。源码和用户数据分离，现有 Markdown/API 文档规范保持不变。
+交付 App 直接包含内置的 `Library`（资料库、超级搜索与 `Cloud Hosts`）、`Bots` 与 `News`，不需要额外插件仓库 checkout。源码和用户数据分离，现有 Markdown/API 文档规范保持不变。
 
 创建员工默认在 Team 根目录内生成与员工同名的文件夹，保留中文、空格和大小写。Work 员工绑定已有文件夹时必须在插件权限根目录的子级；Build 可以绑定项目根目录之外的物理文件夹。移除员工会清理其 Codex / Claude 原生会话，工作文件与插件文档仍保留。
 
@@ -252,15 +251,10 @@ workspace: required
 
 提交插件必须验证：无 Electron 环境下的创建/读取/修改/错误路径；schema 与 Markdown
 同步；GUI 请求均能通过 CLI 重放；不可达接口或冲突不能导致静默数据丢失。
-使用 `npm run test:coverage`、`npm run test:cli-foundation`、`npm run test:plugins`、`npm run test:mission-notebook`
+使用 `npm run test:coverage`、`npm run test:cli-foundation`、`npm run test:plugins`
 以及插件自身的 headless 测试。`examples/plugin-starter` 提供共享运行时与 schema 校验样例。
 
-## Host scheduling foundation (v1)
-
-插件或内置 `Mission` 笔记本需要安排宿主员工工作时，复用 `agents schedule` / socket `schedule.*`。
-完整规范见 [SCHEDULER.md](../../SCHEDULER.md)。`source` 可保存来源 ID 以便过滤；它不授予权限。
-模型、思考覆盖是临时的，目录和引擎身份来自已有员工；不要另启隐藏会话或私自提升权限。
-宿主运行才会触发，工作流必须呈现真实的失败、跳过、取消结果；内置 `Mission` 超级笔记本已通过 `/workflow` 与 `button.*` 直接接入 `direct.send` / `session.send`、`mission.create` 与 `schedule.create`。
+## Built-in Cloud Hosts and host boundaries
 
 Builtin Cloud Hosts 在 `Library -> Cloud Hosts` 中直接使用 Core `host.*`（含 `host.resources`、`host.access`、`host.files`、`host.terminal-*`、`host.exec`）提供完整配置、SFTP 远程文件与 SSH 交互终端，无需外部插件通道；Secretary 默认全权，普通员工仅可访问明确授权或自身绑定的主机（阅读不返回凭据，修改不含导出私钥或删除主机）。
 

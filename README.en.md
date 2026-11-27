@@ -6,7 +6,7 @@
 
 Follow the world's information. Let your AI team read, discuss, check the evidence, and keep delivering the results you care about.
 
-Aexus Bot brings information channels, a unified document Library, multiple Agents, and persistent Missions into one workspace. Use **Library** for visual storage management, super search, **Aexus Study** mindmaps, and Cloud Hosts; **Bots** to gather information and coordinate members; and **Mission** to manage block-based notebook workflows and ongoing deliveries.
+Aexus Bot brings a unified document Library, multiple AI Bots, and subscribed News channels into one workspace. Use **Library** for folders, Saved Clips, workspaces, basic file viewing, global search, and Cloud Hosts; **Bots** for direct employee chats, group collaboration, and bot management; and **News** for the converged All Feeds stream and subscribed channels.
 
 [Get started](#getting-started) · [Deployment](docs/DEPLOYMENT.md) · [CLI / API](API.md)
 
@@ -31,41 +31,38 @@ The workflow connects private conversations, groups, and threads, with the same 
 | Follow an industry, technology, or topic | Subscribe to sources, divide reading by subject, and prepare briefings with original references. |
 | Understand papers, reports, and long documents | Read the material, identify key points, and explain arguments alongside original pages and charts. |
 | Compare different judgments | Ask members to analyze independently, review the evidence, and discuss the same material together. |
-| Receive a useful daily briefing | Choose the timing, assignees, and format while building a record of reading and delivery. |
-| Turn findings into follow-up work | Save your decisions, assign tasks, and follow results through reminders and supervision. |
+| Stay on top of multi-platform news | Track subscribed channels in News, clip key posts to Library, and hand findings off to Bots for deeper analysis. |
+| Work seamlessly across local and remote files | Browse local workspaces and SSH Cloud Hosts in Library with explicit per-resource employee permissions. |
 
 You arrange the sources, documents, workspaces, and responsibilities. Information work that once required several people can become part of your daily routine.
 
-## Three primary views connect knowledge, collaboration, and delivery
+## Three primary views connect knowledge, collaboration, and news
 
-### Library · Storage, Aexus Study, and Cloud Hosts
+### Library · Files, Saved Clips, Workspaces, and Cloud Hosts
 
-Manage every local and remote file, search across your whole setup, read documents with mindmaps, and configure SSH servers in one dedicated view:
+Manage every local and remote file, search across your whole setup, preview documents, and configure SSH servers in one dedicated view:
 
-- **Storage Overview & All Files:** inspect disk usage across 7 domains (centralized employee workspaces, decoupled Mac-local Private Chat storage, groups & channels, Aexus Study library, Mission Notebook, Shared workspace, and Cloud Hosts), browse thumbnails, and edit files inline.
-- **Global Omni-Search & Command Palette (`⌘K`):** press `⌘K` from any view to search Library files, line-numbered full-text snippets, Aexus Study documents/sets/cards, private/group/channel chat history, Cloud Hosts, Mission pages & scheduled tasks, and quick commands simultaneously.
-- **Built-in Aexus Study (Study Studio):** read PDF, EPUB, DOCX, MOBI, HTML, and Markdown, take ink/excerpt annotations, build multi-layout mindmaps with Pitch Mode, and review FSRS flashcards (`reader.*`), with per-resource employee access grants.
-- **Built-in Cloud Hosts:** configure SSH/VM hosts, encrypted credentials, host fingerprints, remote SFTP files (`host.files`), interactive `@xterm/xterm` SSH terminals (`host.terminal-*`), and per-host employee access.
+- **Folder Shelf, Saved Clips & Storage Overview:** inspect disk usage across centralized employee workspaces, decoupled Mac-local Private Chat storage, groups & channels, Saved Clips, Shared workspace, and Cloud Hosts.
+- **Basic File Viewer & Workspace Explorer:** browse files by workspace or type, preview PDF, Markdown, HTML, images, and code/text inline, and manage files without leaving the app.
+- **Global Omni-Search & Command Palette (`⌘K`):** press `⌘K` from any view to search Library files, line-numbered full-text snippets, private/group/channel chat history, Cloud Hosts, and quick commands simultaneously.
+- **Built-in Cloud Hosts:** configure SSH/VM hosts, encrypted credentials, host fingerprints, remote SFTP files (`host.files`), interactive `@xterm/xterm` SSH terminals (`host.terminal-*`), and per-host employee access (`host.access`).
 
-### Bots · Information, members, and discussion
+### Bots · Direct chats, groups, and bot management
 
-Keep information channels, private conversations, groups, employee creation, and native Agent workbenches together. When something deserves attention, continue with a question, a discussion, or a delegated task.
+Keep private employee conversations, group discussions, bot creation, and native Agent workbenches together.
 
-- **Information channels:** gather content from Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit; filter by source, keywords, and time. Members can read and search through the same APIs.
 - **Rich conversations:** use illustrated messages, quotes, threads, polls, and collaborative checklists to discuss, add context, and bring findings together.
-- **Shared material:** preview images and documents, open group PDFs directly in Library Aexus Study, edit and manage files, and return to the related conversation.
+- **Shared material:** preview images and documents, edit and manage workspace files, and return to the related conversation.
 
 External Workers such as Dot and Grok plus **Codex, Claude Agent, Cline, Pi, OpenCode, Kilo Code, DeepSeek Harness, and Google Antigravity** can be created right inside Bots (under `~/Aexus-bot-workspaces/<employee>` or a registered Cloud Host directory). Desktop, browser, and CLI share the same Core operations. [Native Bot integration](docs/BOT_WORKERS.md) · [The Bots workspace](docs/MESSAGE_EXPERIENCE.md) · [Explore engine capabilities](ENGINE_CAPABILITIES.md).
 
-### Mission · Keep important work moving
+### News · Converged All Feeds and subscribed Channels
 
-Organize one-time, recurring, event-triggered, and persistent goals in calendars, boards, lists, and timelines. Save filters and views around the subjects you follow.
+Follow multi-platform feeds in a dedicated **News** view, separate from direct and group bot conversations:
 
-![Aexus Bot Mission: a weekly calendar of scheduled topics and deliveries](docs/images/mission-calendar.png)
-
-Choose Secretary supervision or independent member execution. Reminders, run records, and deliverables stay connected, and persistent goals end with explicit confirmation of success.
-
-Decisions stay in the conversation: define the choices, use **Other** to write your own answer, and select a timeout decision or continued waiting. Handle other messages and return when you are ready to decide. [Persistent goals and user decisions](docs/MISSIONS_AND_QUESTIONS.md).
+- **All Feeds stream:** browse incoming posts across all subscribed channels in one unified timeline, with filtering by source, keywords, and time.
+- **Subscribed Channels (`channel.*`):** gather content from Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit with native platform icons and source avatars. Members can read and search through the same APIs.
+- **Clip and collaborate:** save important posts to Library Saved Clips or forward them to Bots for follow-up analysis.
 
 ## Connect your documents, tools, and workspaces
 
@@ -73,8 +70,9 @@ Bind workspaces to local directories or registered cloud hosts. Members use thei
 
 | Built-in Surface / Interface | What it brings |
 | --- | --- |
-| **Library** (built-in) | Unified 7-domain storage analytics, file explorer, cross-domain Super Search, Aexus Study mindmaps/FSRS, and Cloud Hosts SFTP/SSH. |
-| **Mission Workflow Notebook** (built-in) | Multi-column block pages, 10-layout structured databases, `/workflow` automation blocks, and Agent/Schedule orchestration. |
+| **Library** (built-in) | Folder shelf, Saved Clips, workspace file explorer, basic file viewer, cross-domain Super Search, and Cloud Hosts SFTP/SSH. |
+| **Bots** (built-in) | Direct employee chats, group collaboration, and multi-engine bot management. |
+| **News** (built-in) | Converged All Feeds stream and subscribed Channels (`channel.*`). |
 | **External Plugins (`plugin.*`)** | Optional third-party CLI-first packages via `examples/plugin-starter`. |
 
 Grant members read, modify, or create access to specific content. Desktop, browser, CLI / API, and native member tools share one Core, so the same work can continue through different interfaces.
@@ -86,8 +84,8 @@ Information collection and server storage are maintained in the separate [xhs_pu
 1. Start the desktop application or connect to your Core Web backend.
 2. Choose an engine in Settings, then configure and authenticate your models.
 3. Create members in **Bots** and optionally register remote SSH hosts in **Library -> Cloud Hosts**.
-4. Connect information sources, import documents into Aexus Study, or ask a specific question.
-5. Organize files in **Library**, collaborate in **Bots**, and arrange ongoing deliveries through **Mission**.
+4. Connect information sources in **News**, or ask a member a specific question in **Bots**.
+5. Organize files in **Library**, collaborate in **Bots**, and track subscribed streams in **News**.
 
 [Explore deployment options](docs/DEPLOYMENT.md): macOS / Windows desktop, or Linux Core / Web with a browser.
 

@@ -6,8 +6,7 @@ The complete Avalon distribution is published under **GNU GPL v3** (`LICENSE`), 
 
 | Component | License | Source |
 | --- | --- | --- |
-| Complete host distribution (including Mission Notebook, multi-column editor & Cloud Hosts) | GPL-3.0-only (with Apache-2.0 notices retained) | `src/`, `bin/`, `scripts/`, `Modules/` |
-| Built-in Study Reader runtime & UI (originally Margin Reader) | MIT | `resources/library-reader/`, `src/main/library-reader/` |
+| Complete host distribution (including Cloud Hosts) | GPL-3.0-only (with Apache-2.0 notices retained) | `src/`, `bin/`, `scripts/`, `Modules/` |
 | Community avatars | MIT | `src/renderer/src/assets/pets/`, full notices in `licenses/` there |
 | Original application and integration icons | Apache-2.0, GPL-compatible | SVG sources and source records beside the assets |
 
@@ -25,7 +24,7 @@ Codex is also a separately detected or explicitly installed execution program. I
 
 ## Artwork and names
 
-The source includes the restored OpenAI and Claude character collection, the MIT-licensed Anthropic Buddy animations and six MIT-licensed community companions. Extracted Finder/MarginNote application icons remain excluded. Source, license and pending review records are documented in `licenses/artwork-review.md`, `licenses/release-review.json`, `THIRD_PARTY_NOTICES.md` and the adjacent asset `sources.json` files. The project GPL does not grant additional rights to vendor artwork or trademarks; attribution and publication do not constitute a redistribution license. Engine/OS names identify compatibility and do not imply endorsement.
+The source includes the restored OpenAI and Claude character collection, the MIT-licensed Anthropic Buddy animations and six MIT-licensed community companions. Extracted vendor application icons remain excluded. Source, license and pending review records are documented in `licenses/artwork-review.md`, `licenses/release-review.json`, `THIRD_PARTY_NOTICES.md` and the adjacent asset `sources.json` files. The project GPL does not grant additional rights to vendor artwork or trademarks; attribution and publication do not constitute a redistribution license. Engine/OS names identify compatibility and do not imply endorsement.
 
 ## Release verification
 
