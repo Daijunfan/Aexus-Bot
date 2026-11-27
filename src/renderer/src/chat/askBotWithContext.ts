@@ -1,32 +1,19 @@
 import type { ChannelPost } from '../../../shared/channels'
+import type { HubAgentPresetId, HubContextSource, HubPostSynthesis, HubWriteBackTarget } from '../../../shared/hub-agent'
 import { employeeReady, type Store, type StoredSession } from '../../../shared/types'
 import { formatHubEntityUri, type HubEntityRef } from '../../../shared/hub-entity'
 import { api } from '../api'
 import { interfaceLanguage } from '../i18n'
 import { closeHubQuickPeek, recordHubHistoryLocation } from '../navigation/hubActivityStore'
+import { dispatchHubAgent, pickRememberedHubBot, rememberHubBotId } from '../components/HubBotDispatcher'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { sliceUtf16Safe } from './utf16Safe'
-
-const LAST_HUB_BOT_KEY = 'aexus.hub.lastAskBotId'
 
 export function pickPreferredHubBot(
   sessions: readonly StoredSession[] | undefined,
   preferredId?: string,
 ): StoredSession | undefined {
-  if (!Array.isArray(sessions) || sessions.length === 0) return undefined
-  const ready = sessions.filter((s) => !s.deleting && employeeReady(s))
-  if (preferredId) {
-    const explicit = ready.find((s) => s.id === preferredId)
-    if (explicit) return explicit
-  }
-  try {
-    const lastId = localStorage.getItem(LAST_HUB_BOT_KEY)
-    if (lastId) {
-      const remembered = ready.find((s) => s.id === lastId)
-      if (remembered) return remembered
-    }
-  } catch {}
-  return ready.find((s) => s.managementRole === 'secretary') ?? ready[0]
+  return pickRememberedHubBot(sessions, preferredId)
 }
 
 export type AskBotWithContextInput = {
@@ -38,6 +25,10 @@ export type AskBotWithContextInput = {
   onChannelPostSaved?: (post: ChannelPost) => void
   preferredEmployeeId?: string
   sessions?: readonly StoredSession[]
+  writeBack?: HubWriteBackTarget
+  preset?: HubAgentPresetId
+  prompt?: string
+  onSynthesis?: (synthesis: HubPostSynthesis) => void
   origin?: {
     label: string
     onReturn?: () => void
@@ -51,8 +42,8 @@ export type AskBotWithContextInput = {
 
 /**
  * 1-click "Ask Bot with Context" bridge across Channels, Quotes, Library, and Quick Peek.
- * Enforces `ARCHITECTURE.md:291` safety rule: idempotently saves unsaved channel posts
- * via `channel.save` before attaching to a native Bot conversation.
+ * Routes through `HubBotDispatcher` for in-place inline synthesis by default (keeping the user
+ * in their current reading stream), or navigates to direct chat when `writeBack: 'direct-chat'` is specified.
  */
 export async function askBotWithContext(input: AskBotWithContextInput): Promise<boolean> {
   const isZh = interfaceLanguage() === 'zh-CN'
@@ -62,7 +53,7 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
     sessions = store?.sessions ?? []
   }
   const targetBot = pickPreferredHubBot(sessions, input.preferredEmployeeId)
-  if (!targetBot) {
+  if (!targetBot || !employeeReady(targetBot)) {
     emitAmbientFeedback({
       source: 'error',
       tone: 'error',
@@ -72,9 +63,7 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
     return false
   }
 
-  try {
-    localStorage.setItem(LAST_HUB_BOT_KEY, targetBot.id)
-  } catch {}
+  rememberHubBotId(targetBot.id)
 
   let fullText = input.text.trim()
   let postId = input.channelPost?.id
@@ -82,20 +71,7 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
 
   if (input.channelPost) {
     let resolvedPost: ChannelPost | null = null
-    const canPrepareReply = Boolean(input.prepareReply && channelId && postId)
-    if (!canPrepareReply && !input.channelPost.saved) {
-      const saveRes = await api
-        .call<ChannelPost | { id: string; saved: false; expired: true }>('channel.save', {
-          id: input.channelPost.id,
-          saved: true,
-        })
-        .catch(() => null)
-      if (saveRes && !('expired' in saveRes)) {
-        resolvedPost = saveRes
-        input.onChannelPostSaved?.(saveRes)
-      }
-    }
-    if (!resolvedPost && input.channelPost.bodyTruncated) {
+    if (input.channelPost.bodyTruncated) {
       resolvedPost = await api.call<ChannelPost>('channel.post', { id: input.channelPost.id }).catch(() => null)
     }
     if (resolvedPost) {
@@ -103,6 +79,68 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
         [resolvedPost.title, resolvedPost.body, resolvedPost.url].filter(Boolean).join('\n\n').trim() || fullText
       postId = resolvedPost.id
       channelId = resolvedPost.channelId
+    }
+  }
+
+  const effectiveWriteBack: HubWriteBackTarget = input.writeBack ?? (postId && channelId ? 'inline-card' : 'direct-chat')
+
+  // Default in-place synthesis via HubBotDispatcher (no disruptive view switch!)
+  if (effectiveWriteBack !== 'direct-chat') {
+    const source: HubContextSource =
+      postId && channelId
+        ? {
+            kind: 'channel-post',
+            channelId,
+            postId,
+            title: input.title,
+            text: fullText,
+            excerpt: sliceUtf16Safe(fullText, 0, 420),
+            entityRef: input.sourceRef,
+          }
+        : {
+            kind: 'text-selection',
+            text: fullText,
+            title: input.title,
+            excerpt: sliceUtf16Safe(fullText, 0, 420),
+            entityRef: input.sourceRef,
+          }
+
+    const res = await dispatchHubAgent(
+      {
+        source,
+        writeBack: effectiveWriteBack,
+        employeeId: targetBot.id,
+        preset: input.preset ?? 'summarize-facts',
+        prompt: input.prompt,
+        title: input.title,
+      },
+      {
+        sessions,
+        onUpdate: input.onSynthesis,
+      },
+    )
+
+    if (res.ok) {
+      emitAmbientFeedback({
+        icon: 'sparkle',
+        tone: 'accent',
+        label: isZh ? `已由「${targetBot.title}」原位展开研判` : `Synthesizing in-place with ${targetBot.title}`,
+      })
+      return true
+    }
+    return false
+  }
+
+  // Explicit `direct-chat` writeBack path
+  if (input.channelPost && !input.prepareReply && !input.channelPost.saved) {
+    const saveRes = await api
+      .call<ChannelPost | { id: string; saved: false; expired: true }>('channel.save', {
+        id: input.channelPost.id,
+        saved: true,
+      })
+      .catch(() => null)
+    if (saveRes && !('expired' in saveRes)) {
+      input.onChannelPostSaved?.(saveRes)
     }
   }
 
@@ -138,9 +176,12 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
   } else {
     try {
       const draftKey = `employee:${targetBot.id}`
-      const promptPrefix = isZh
-        ? `请提炼以下内容的核心论点、关键事实与待核查点：\n\n> ${contextText.replace(/\n/g, '\n> ')}\n\n`
-        : `Summarize the key arguments, facts, and open questions from this context:\n\n> ${contextText.replace(/\n/g, '\n> ')}\n\n`
+      const promptPrefix =
+        input.prompt?.trim()
+          ? `${input.prompt.trim()}\n\n> ${contextText.replace(/\n/g, '\n> ')}\n\n`
+          : isZh
+            ? `请提炼以下内容的核心论点、关键事实与待核查点：\n\n> ${contextText.replace(/\n/g, '\n> ')}\n\n`
+            : `Summarize the key arguments, facts, and open questions from this context:\n\n> ${contextText.replace(/\n/g, '\n> ')}\n\n`
       await api.call('messenger.draft', { conversation: draftKey, text: promptPrefix }).catch(() => {})
     } catch {}
     await api.call('view.open', { kind: 'messages', employee: targetBot.id })
