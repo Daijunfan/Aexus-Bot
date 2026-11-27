@@ -7,12 +7,6 @@ import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { useDialogFocus } from '../office/useDialogFocus'
 import { isImeComposing } from '../utils/clientPlatform'
 import { playMessageMotion } from '../chat/surfaceMotion'
-import {
-  consumePendingTraceFlash,
-  saveSnippetToStudyMindMap,
-  triggerTraceFlashOnElement,
-} from '../chat/saveToStudyMindMap'
-import { saveChatSnippetToMission } from '../chat/saveToMission'
 import { askBotWithContext } from '../chat/askBotWithContext'
 import { highlightQuote } from '../chat/quoteTextRange'
 import { QuoteSelection } from '../chat/QuoteSelection'
@@ -65,9 +59,7 @@ export function ChannelPostDetail({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [closing, setClosing] = useState(false)
-  const [flowBusy, setFlowBusy] = useState<'bot' | 'study' | 'mission' | null>(null)
-  const [pinnedStudy, setPinnedStudy] = useState(false)
-  const [pushedMission, setPushedMission] = useState(false)
+  const [flowBusy, setFlowBusy] = useState<'bot' | null>(null)
 
   const messengerActions = useMessengerActions()
   const isDrawer = presentation === 'drawer'
@@ -195,12 +187,9 @@ export function ChannelPostDetail({
   useLayoutEffect(() => {
     if (!post || loading) return
     const card = scroll.current?.querySelector<HTMLElement>('.channel-news-card') ?? panel.current
-    const stopTrace =
-      card && consumePendingTraceFlash('channel:' + channelId, post.id) ? triggerTraceFlashOnElement(card) : () => {}
     const stopQuote = quote?.text && card?.querySelector('[data-quote-text]') ? highlightQuote(card, post.body, quote) : () => {}
     return () => {
       stopQuote()
-      stopTrace()
     }
   }, [post?.id, post?.body, loading, channelId, quote?.text, quote?.offset])
 
@@ -305,51 +294,6 @@ export function ChannelPostDetail({
     }
   }
 
-  const handlePinStudy = async () => {
-    if (!post || flowBusy) return
-    setFlowBusy('study')
-    try {
-      const fullText = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-      if (!fullText) return
-      const authorLabel = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
-      await saveSnippetToStudyMindMap({
-        text: fullText,
-        title: post.title?.trim() || undefined,
-        sourceTitle: post.sourceName || authorLabel,
-        authorName: authorLabel,
-        conversation: 'channel:' + post.channelId,
-        messageId: post.id,
-        channelId: post.channelId,
-        channelPostId: post.id,
-        url: post.url || undefined,
-      })
-      setPinnedStudy(true)
-    } finally {
-      setFlowBusy(null)
-    }
-  }
-
-  const handlePushMission = async () => {
-    if (!post || flowBusy) return
-    setFlowBusy('mission')
-    try {
-      const fullText = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-      if (!fullText) return
-      const authorLabel = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
-      await saveChatSnippetToMission({
-        sourceTitle: post.title?.trim() || post.sourceName || authorLabel,
-        authorName: authorLabel,
-        text: fullText,
-        conversation: 'channel:' + post.channelId,
-        messageId: post.id,
-        url: post.url || undefined,
-      })
-      setPushedMission(true)
-    } finally {
-      setFlowBusy(null)
-    }
-  }
-
   const hasPostText = Boolean(post && (post.title?.trim() || post.body.trim()))
 
   return (
@@ -394,43 +338,17 @@ export function ChannelPostDetail({
           </span>
           <div className="channel-post-detail-actions">
             {hasPostText && (
-              <>
-                <button
-                  type="button"
-                  className="hub-flow-btn is-icon-only"
-                  data-detail-action="ask-bot"
-                  disabled={flowBusy !== null}
-                  aria-label={isZh ? '交给 Bot 研判' : 'Ask Bot'}
-                  title={isZh ? '交给 Bot 研判' : 'Ask Bot'}
-                  onClick={() => void handleAskBot()}
-                >
-                  <Icon name={flowBusy === 'bot' ? 'loading' : 'comment-discussion'} />
-                </button>
-                <button
-                  type="button"
-                  className="hub-flow-btn is-icon-only"
-                  data-detail-action="to-study"
-                  data-done={pinnedStudy ? 'true' : undefined}
-                  disabled={flowBusy !== null}
-                  aria-label={isZh ? '摘录至精读脑图' : 'Pin to MindMap'}
-                  title={isZh ? '摘录至精读脑图' : 'Pin to MindMap'}
-                  onClick={() => void handlePinStudy()}
-                >
-                  <Icon name={flowBusy === 'study' ? 'loading' : pinnedStudy ? 'check' : 'git-merge'} />
-                </button>
-                <button
-                  type="button"
-                  className="hub-flow-btn is-icon-only"
-                  data-detail-action="to-mission"
-                  data-done={pushedMission ? 'true' : undefined}
-                  disabled={flowBusy !== null}
-                  aria-label={isZh ? '推入 Records 议题' : 'Push to Records'}
-                  title={isZh ? '推入 Records 议题' : 'Push to Records'}
-                  onClick={() => void handlePushMission()}
-                >
-                  <Icon name={flowBusy === 'mission' ? 'loading' : pushedMission ? 'check' : 'notebook'} />
-                </button>
-              </>
+              <button
+                type="button"
+                className="hub-flow-btn is-icon-only"
+                data-detail-action="ask-bot"
+                disabled={flowBusy !== null}
+                aria-label={isZh ? '交给 Bot 研判' : 'Ask Bot'}
+                title={isZh ? '交给 Bot 研判' : 'Ask Bot'}
+                onClick={() => void handleAskBot()}
+              >
+                <Icon name={flowBusy === 'bot' ? 'loading' : 'comment-discussion'} />
+              </button>
             )}
             {post?.url && (
               <button

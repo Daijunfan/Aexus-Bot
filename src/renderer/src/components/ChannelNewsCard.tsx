@@ -1,7 +1,7 @@
 import { formatMessageClock, formatMessageDateTime, formatShortMonthDay } from '../message-time'
 import { ChannelDocument } from './ChannelDocument'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bookmark, Bot, GitMerge, MoreHorizontal, NotebookPen } from 'lucide-react'
+import { Bookmark, Bot, MoreHorizontal } from 'lucide-react'
 import { RichMessageText } from '../chat/RichMessageText'
 import type { ChannelPost, ChannelView } from '../../../shared/channels'
 import type { HubContextSource, HubPostSynthesis } from '../../../shared/hub-agent'
@@ -17,8 +17,6 @@ import { useMessengerActions } from './useMessenger'
 import { useMessageOwner, useMessageRowState } from '../chat/MessageViewport'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { askBotWithContext } from '../chat/askBotWithContext'
-import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
-import { saveChatSnippetToMission } from '../chat/saveToMission'
 import { HubBotPopover, setCachedPostSynthesis, usePostSynthesis } from './HubBotDispatcher'
 import { InlineBotSynthesisCard } from './InlineBotSynthesisCard'
 import { ProvenancePill } from './ProvenancePill'
@@ -219,9 +217,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   const [downloadingMedia, setDownloadingMedia] = useState<Record<string, boolean>>({})
   const [savedMedia, setSavedMedia] = useState<Record<string, boolean>>({})
   const [savingBookmark, setSavingBookmark] = useState(false)
-  const [flowBusy, setFlowBusy] = useState<'study' | 'mission' | null>(null)
-  const [pinnedStudyRef, setPinnedStudyRef] = useState<{ setId: string; cardId?: string; title: string } | null>(null)
-  const [pushedMissionPageId, setPushedMissionPageId] = useState<string | null>(null)
 
   const cachedSynthesis = usePostSynthesis(post.id)
   const activeSynthesis = cachedSynthesis ?? propSynthesis
@@ -284,59 +279,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     setBotPopoverAnchor(rect)
     setBotPopoverOpen(true)
   }, [])
-
-  const pinPostToMindMap = async () => {
-    if (flowBusy) return
-    setFlowBusy('study')
-    setError('')
-    try {
-      const value = await resolveCompletePost()
-      const fullText = [value.title, value.body].filter(Boolean).join('\n\n').trim()
-      if (!fullText) return
-      const authorLabel = formatChannelAuthor(value.plugin, value.authorName || value.sourceName)
-      const res = await saveSnippetToStudyMindMap({
-        text: fullText,
-        title: value.title?.trim() || undefined,
-        sourceTitle: value.sourceName || authorLabel,
-        authorName: authorLabel,
-        conversation: 'channel:' + value.channelId,
-        messageId: value.id,
-        channelId: value.channelId,
-        channelPostId: value.id,
-        url: value.url || undefined,
-      })
-      if (alive.current) setPinnedStudyRef(res)
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message)
-    } finally {
-      if (alive.current) setFlowBusy(null)
-    }
-  }
-
-  const pushPostToMission = async () => {
-    if (flowBusy) return
-    setFlowBusy('mission')
-    setError('')
-    try {
-      const value = await resolveCompletePost()
-      const fullText = [value.title, value.body].filter(Boolean).join('\n\n').trim()
-      if (!fullText) return
-      const authorLabel = formatChannelAuthor(value.plugin, value.authorName || value.sourceName)
-      const pageId = await saveChatSnippetToMission({
-        sourceTitle: value.title?.trim() || value.sourceName || authorLabel,
-        authorName: authorLabel,
-        text: fullText,
-        conversation: 'channel:' + value.channelId,
-        messageId: value.id,
-        url: value.url || undefined,
-      })
-      if (alive.current) setPushedMissionPageId(pageId)
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message)
-    } finally {
-      if (alive.current) setFlowBusy(null)
-    }
-  }
 
   const downloadMediaToFolder = async (mediaId: string) => {
     if (downloadingMedia[mediaId]) return
@@ -452,7 +394,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   )
 
   const showFloatingCapsule = !isPureDocumentPost && (hovered || focusedWithin || kbFocused || botPopoverOpen)
-  const hasProvenance = Boolean(pinnedStudyRef || pushedMissionPageId || post.saved)
+  const hasProvenance = Boolean(post.saved)
   const visibleSynthesis =
     activeSynthesis && activeSynthesis.id !== dismissedSynthesisId ? activeSynthesis : undefined
 
@@ -571,46 +513,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
             <Bot size={13} />
             <span>{isZh ? '问 Bot' : 'Bot'}</span>
             <kbd style={kbdStyle}>B</kbd>
-          </button>
-          <button
-            type="button"
-            className="channel-capsule-btn"
-            data-channel-pin-mindmap={post.id}
-            data-channel-action="pin-to-mindmap"
-            data-hub-action="library"
-            data-triage-action="to-study"
-            disabled={flowBusy !== null}
-            aria-label={isZh ? '入精读 (L)' : 'To Study (L)'}
-            title={isZh ? '摘录至精读脑图 (L)' : 'Pin to Study MindMap (L)'}
-            onClick={(event) => {
-              event.stopPropagation()
-              void pinPostToMindMap()
-            }}
-            style={capsuleBtnStyle}
-          >
-            <GitMerge size={13} />
-            <span>{isZh ? '入精读' : 'Study'}</span>
-            <kbd style={kbdStyle}>L</kbd>
-          </button>
-          <button
-            type="button"
-            className="channel-capsule-btn"
-            data-channel-push-mission={post.id}
-            data-channel-action="save-to-mission"
-            data-hub-action="mission"
-            data-triage-action="to-mission"
-            disabled={flowBusy !== null}
-            aria-label={isZh ? '入议题 (M)' : 'To Records (M)'}
-            title={isZh ? '推入今日 Records (M)' : 'Push to Records (M)'}
-            onClick={(event) => {
-              event.stopPropagation()
-              void pushPostToMission()
-            }}
-            style={capsuleBtnStyle}
-          >
-            <NotebookPen size={13} />
-            <span>{isZh ? '入议题' : 'Records'}</span>
-            <kbd style={kbdStyle}>M</kbd>
           </button>
           <button
             type="button"
@@ -799,8 +701,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
               setCachedPostSynthesis(post.id, null)
             }
           }}
-          onPinnedStudy={(ref) => setPinnedStudyRef(ref)}
-          onPushedMission={(pageId) => setPushedMissionPageId(pageId)}
         />
       )}
 
@@ -821,25 +721,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
               compact
               entity={{ kind: 'library', section: 'saved-clips', title: post.title || author }}
               label={isZh ? '已收藏 · Saved Clips' : 'Saved Clips'}
-            />
-          )}
-          {pinnedStudyRef && (
-            <ProvenancePill
-              compact
-              entity={{
-                kind: 'reader',
-                studySetId: pinnedStudyRef.setId,
-                cardId: pinnedStudyRef.cardId,
-                title: pinnedStudyRef.title,
-              }}
-              label={isZh ? '已入精读脑图' : 'In Study MindMap'}
-            />
-          )}
-          {pushedMissionPageId && (
-            <ProvenancePill
-              compact
-              entity={{ kind: 'mission', pageId: pushedMissionPageId }}
-              label={isZh ? '已入今日 Records' : 'In Records Today'}
             />
           )}
         </div>

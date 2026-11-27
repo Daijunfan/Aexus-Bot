@@ -1,6 +1,6 @@
 import '../styles/hub-bridge.css'
 import { useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react'
-import { ArrowUpRight, BookOpen, FileText, Library, MessageSquare } from 'lucide-react'
+import { ArrowUpRight, Library, MessageSquare, Radio } from 'lucide-react'
 import {
   hubEntityDomain,
   hubEntitySummaryLabel,
@@ -27,10 +27,11 @@ export type ProvenancePillProps = {
 }
 
 function renderDomainIcon(ref: HubEntityRef) {
-  if (ref.kind === 'chat') return <MessageSquare size={12} strokeWidth={1.9} />
-  if (ref.kind === 'reader') return <BookOpen size={12} strokeWidth={1.9} />
-  if (ref.kind === 'library') return <Library size={12} strokeWidth={1.9} />
-  return <FileText size={12} strokeWidth={1.9} />
+  if (ref.kind === 'chat') {
+    if (ref.channelId || ref.conversation.startsWith('channel:')) return <Radio size={12} strokeWidth={1.9} />
+    return <MessageSquare size={12} strokeWidth={1.9} />
+  }
+  return <Library size={12} strokeWidth={1.9} />
 }
 
 export function ProvenancePill({
@@ -69,9 +70,9 @@ export function ProvenancePill({
   const viewName =
     domain === 'bots'
       ? 'Bots'
-      : domain === 'library'
-        ? 'Library'
-        : 'Records'
+      : domain === 'news'
+        ? 'News'
+        : 'Library'
   const modSym = clientModSymbol()
   const tooltip =
     defaultMode === 'peek'

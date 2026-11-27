@@ -171,11 +171,7 @@ export async function dispatchHubAgent(
 
   rememberHubBotId(targetBot.id)
 
-  const postId =
-    request.source.postId ||
-    (request.source.kind === 'study-card' ? request.source.cardId : undefined) ||
-    request.source.pageId ||
-    `ctx_${Date.now()}`
+  const postId = request.source.postId || `ctx_${Date.now()}`
   const channelId = request.source.channelId || ''
   const synthesisId = `syn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
   const now = Date.now()

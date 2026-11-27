@@ -22,7 +22,6 @@ import {ChannelAvatar,ChannelSocialContext,channelPlatform,formatChannelAuthor} 
 import {QuoteSelection} from '../chat/QuoteSelection'
 import {useChatTargetJump,useIsMessageSurfaceVisible} from '../chat/Chat'
 import {isSurfaceNodeActive,useMessageSurfaceState} from '../chat/useMessageSurfaceVisible'
-import {consumePendingTraceFlash,triggerTraceFlashOnElement} from '../chat/saveToStudyMindMap'
 import {useChannelKeyboardTriage} from '../chat/useChannelKeyboardTriage'
 import {highlightQuote} from '../chat/quoteTextRange'
 import {ChannelNewsCard} from './ChannelNewsCard'
@@ -33,7 +32,6 @@ import {ChannelPostsTimeline} from './ChannelPostsTimeline'
 import {ChannelPostDetail} from './ChannelPostDetail'
 import {postPhotos,type ChannelFeedView} from './channel-post-model'
 import {ChannelSourcesDialog} from './ChannelSourcesDialog'
-import {ChannelEventTriggersDialog} from './ChannelEventTriggersDialog'
 import {Icon} from './Icon'
 import {MessageMenu} from './MessageMenu'
 import {hasVisibleModalDialog} from './TeamViews'
@@ -54,13 +52,13 @@ const CHANNEL_VIRTUALIZE_THRESHOLD=24
 export const ChannelConversation=memo(function ChannelConversation({channel,store,onBack,sourceId}:{channel:ChannelView;store:Store;onBack:()=>void;sourceId?:string}){
  useI18n()
  const isZh=interfaceLanguage()==='zh-CN'
- const [profile,setProfile]=useState<{sourceId?:string}|null>(null),[refreshing,setRefreshing]=useState(false),[accessOpen,setAccessOpen]=useState(false),[triggersOpen,setTriggersOpen]=useState<{watchAuthor?:boolean;sourceId?:string}|null>(null),[detailId,setDetailId]=useState<string|null>(null),[contextDrawer,setContextDrawer]=useState<{id:string;quote?:MessageQuote}|null>(null)
+ const [profile,setProfile]=useState<{sourceId?:string}|null>(null),[refreshing,setRefreshing]=useState(false),[accessOpen,setAccessOpen]=useState(false),[detailId,setDetailId]=useState<string|null>(null),[contextDrawer,setContextDrawer]=useState<{id:string;quote?:MessageQuote}|null>(null)
  const [options,setOptions]=useState<{x:number;y:number}|null>(null),optionsButton=useRef<HTMLButtonElement>(null),header=useRef<HTMLDivElement>(null),keepHeaderReading=useRef<()=>boolean>(()=>false),lastHeaderHeight=useRef<number|null>(null)
  const sharedSocial=useContext(ChannelSocialContext)
  const localSocial=useCatalog<SocialElement>('messenger.social',!sharedSocial,event=>event.channel==='channel:changed',80,{includeDisabled:true})
  const social=sharedSocial?.value??localSocial.value,sourcesReady=sharedSocial?.ready??localSocial.ready
  const source=sourceId?social.find(item=>item.id===sourceId):undefined,title=source?.name??channel.name,displayKind=source?.platform??channel.kind,displayAvatar=sourceId?source?.avatar:channel.avatar
- useEffect(()=>{if(source&&source.channelId!==channel.id)void api.call('view.open',{kind:'messages',sourceId:source.id})},[source?.channelId,channel.id])
+ useEffect(()=>{if(source&&source.channelId!==channel.id)void api.call('view.open',{kind:'news',channelId:source.channelId,sourceId:source.id})},[source?.channelId,channel.id])
  const messengerActions=useMessengerActions()!,messengerUI=useMessengerUI()!,messengerMeta=useMessengerMeta()!
  const [input,setInput]=useState(''),[query,setQuery]=useState(''),[searching,setSearching]=useState(false),[saved,setSaved]=useState(false),[manager,setManager]=useState<{sourceId?:string}|null>(null),[revealed,setRevealed]=useState<ChannelPost|null>(null),[jumpError,setJumpError]=useState(''),[away,setAway]=useState(false),[markingLatest,setMarkingLatest]=useState(false),[latestError,setLatestError]=useState('')
  const latestSequence=useRef(0),scrollRaf=useRef(0),smoothToBottom=useRef(false),smoothTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),progressTrack=useRef<HTMLDivElement>(null),progressFill=useRef<HTMLSpanElement>(null)
@@ -89,7 +87,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
  const displayedTimeline=useMemo(()=>timeline.filter(entry=>!entry.post?.telegram?.groupId||!entry.post.files?.length||documentAlbums.get(entry.post.sourceId+'/'+entry.post.telegram.groupId)?.[0].id===entry.id),[timeline,documentAlbums])
  const postItems=useMemo(()=>timeline.flatMap(entry=>entry.post?[entry.post]:[]),[timeline])
  const timelineIds=useMemo(()=>timeline.map(entry=>entry.id),[timeline])
- const modalBlocked=!!(detailId||contextDrawer||profile||manager||accessOpen||triggersOpen||options||messengerUI.library||messengerUI.forward||messengerUI.replyTarget)
+ const modalBlocked=!!(detailId||contextDrawer||profile||manager||accessOpen||options||messengerUI.library||messengerUI.forward||messengerUI.replyTarget)
  const changed=useCallback((id:string,post:ChannelPost|null)=>{history.changed(id,post);setRevealed(previous=>previous?.id===id?post:previous)},[history.changed])
  const handleAuthor=useCallback((id:string)=>setProfile({sourceId:id}),[])
  const changedRef=useRef(changed);changedRef.current=changed
@@ -116,8 +114,8 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   onChanged:changed,
   prepareReply:messengerActions.prepareReply,
  })
- useLayoutEffect(()=>{if(!viewSurfaceVisible){jumpHighlightCleanupRef.current?.();jumpHighlightCleanupRef.current=null;triage.clearFocus();setDetailId(null);setContextDrawer(null);setOptions(null);setAccessOpen(false);setTriggersOpen(null);setProfile(null);setManager(null)}},[viewSurfaceVisible,triage.clearFocus])
- const reading=useChannelReading(channel.id,feed,timelineIds,(view==='conversation'&&readPositioned||view==='posts'||view==='board'&&!detailId)&&!contextDrawer&&!history.loading&&!filtered&&!searching&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!options&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget&&!jumping.current)
+ useLayoutEffect(()=>{if(!viewSurfaceVisible){jumpHighlightCleanupRef.current?.();jumpHighlightCleanupRef.current=null;triage.clearFocus();setDetailId(null);setContextDrawer(null);setOptions(null);setAccessOpen(false);setProfile(null);setManager(null)}},[viewSurfaceVisible,triage.clearFocus])
+ const reading=useChannelReading(channel.id,feed,timelineIds,(view==='conversation'&&readPositioned||view==='posts'||view==='board'&&!detailId)&&!contextDrawer&&!history.loading&&!filtered&&!searching&&!profile&&!manager&&!accessOpen&&!options&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget&&!jumping.current)
  const scopeSources=useMemo(()=>{const ids=new Set(selectedSources);return availableSources.filter(source=>ids.has(source.id))},[availableSources,selectedSources])
  const scopeSummary=selectedSources.length?{unreadCount:scopeSources.reduce((sum,source)=>sum+source.unreadCount,0),firstUnread:scopeSources.find(source=>source.firstUnread&&!timeline.some(entry=>entry.id===source.firstUnread!.id))?.firstUnread??scopeSources.find(source=>source.firstUnread)?.firstUnread}:current
  const firstUnread=timeline.find(entry=>reading.entries.get(entry.id)?.state==='unread')?.id
@@ -164,7 +162,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   }catch(cause){if(sequence===latestSequence.current)setLatestError((cause as Error).message)}
   finally{if(sequence===latestSequence.current)setMarkingLatest(false)}
  }
- const bottomReadError=useReadAtBottom(feed,channel.id+'\n'+view+'\n'+selectedSources.join(','),view==='conversation'&&!filtered&&!searching&&!history.loading&&!history.more&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!options&&!detailId&&!contextDrawer&&!messengerUI.library&&!messengerUI.forward&&!jumping.current&&!!(scopeSummary?.unreadCount||messengerMeta.state.conversations[conversation]?.unread),passive=>readLatest(false,passive))
+ const bottomReadError=useReadAtBottom(feed,channel.id+'\n'+view+'\n'+selectedSources.join(','),view==='conversation'&&!filtered&&!searching&&!history.loading&&!history.more&&!profile&&!manager&&!accessOpen&&!options&&!detailId&&!contextDrawer&&!messengerUI.library&&!messengerUI.forward&&!jumping.current&&!!(scopeSummary?.unreadCount||messengerMeta.state.conversations[conversation]?.unread),passive=>readLatest(false,passive))
  const hasInlineError=!!(history.error||reading.error||jumpError||latestError||bottomReadError.error)
  useLayoutEffect(()=>{lastHeaderHeight.current=null;fitHeader()},[fitHeader,channel.id,availableSources.length,searching,earlierUnread,hasInlineError])
  useEffect(()=>{const node=header.current;if(!node)return;const observer=new ResizeObserver(entries=>{const blockSize=entries[0]?.borderBoxSize?.[0]?.blockSize;fitHeader(typeof blockSize==='number'?blockSize:undefined)});observer.observe(node);return()=>observer.disconnect()},[fitHeader])
@@ -241,7 +239,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
  useEffect(()=>{
   const listener=(event:KeyboardEvent)=>{
    const el=sectionRef.current
-   if(!viewSurfaceVisibleRef.current||!el||!el.isConnected||el.closest('[hidden], [inert], [data-view-frozen="true"]')||(el.closest('.message-view')&&document.documentElement.dataset.presentation&&document.documentElement.dataset.presentation!=='messages'))return
+   if(!viewSurfaceVisibleRef.current||!el||!el.isConnected||el.closest('[hidden], [inert], [data-view-frozen="true"]')||(el.closest('.news-view')&&document.documentElement.dataset.presentation&&document.documentElement.dataset.presentation!=='news'))return
    if(isImeComposing(event))return
    if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='f'&&!hasVisibleModalDialog()){
     event.preventDefault()
@@ -296,7 +294,6 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   jumpHighlightCleanupRef.current?.()
   node.dataset.messageJump='true'
   node.dataset.replyHighlight='true'
-  const stopTrace=consumePendingTraceFlash(conversation,id)?triggerTraceFlashOnElement(node):()=>{}
   const stopQuote=quote&&node.querySelector('[data-quote-text]')?highlightQuote(node,body,quote):()=>{}
   const timer=setTimeout(()=>{
    if(node.isConnected){delete node.dataset.messageJump;delete node.dataset.replyHighlight}
@@ -305,7 +302,6 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   },2400)
   const cleanup=()=>{
    clearTimeout(timer)
-   stopTrace()
    stopQuote()
    if(node.isConnected){delete node.dataset.messageJump;delete node.dataset.replyHighlight}
   }
@@ -374,7 +370,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
     }
     return true
    }finally{if(sequence===jumpSequence.current)jumping.current=false}
-  }catch(cause){if(sequence===jumpSequence.current&&viewSurfaceVisibleRef.current){consumePendingTraceFlash(conversation,id);setJumpError((cause as Error).message);return true}return false}
+  }catch(cause){if(sequence===jumpSequence.current&&viewSurfaceVisibleRef.current){setJumpError((cause as Error).message);return true}return false}
  }
  const loadEarlierUnread=async()=>{earlierRequested.current=true;following.current=false;setReadPositioned(false);if(history.cursor)await history.loadMore()}
  const loadEarlier=()=>{if(view!=='conversation'||!positioned.current||jumping.current||!history.cursor||history.loading||history.more||history.error)return;following.current=false;void history.loadMore()}
@@ -388,7 +384,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   <TelegramWallpaper className="channel-wallpaper" settings={store.preferences?.messageWallpaper} dark={['black','space','midnight','sage'].includes(store.preferences?.viewAppearance?.messages?.theme??store.preferences?.theme??'')}/>
   <FloatingScrollDate scrollRef={feed} active={view==='conversation'} className="is-channel"/>
   <div ref={header} className="channel-reader-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-view-switch > button, .message-thread-actions button')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-view-switch > button, .message-thread-actions button')}>
-  <header className="message-thread-header"><button className="message-back" aria-label={uiText('Back to conversations')} onClick={onBack}><Icon name="arrow-left"/></button><div className="message-person channel-person"><button type="button" className="channel-header-avatar" aria-label={uiText('Channel information')} onClick={()=>setProfile({})}><ChannelAvatar kind={channel.kind} avatar={channel.avatar} name={channel.name}/></button><span><strong>{activeSingleSource?activeSingleSource.name:channel.name}</strong><small className="channel-header-subtitle"><span>{activeSingleSource?`${channelPlatform(activeSingleSource.platform)} · ${activeSingleSource.locator}`:subscriberLabel}</span>{current.postCount>0&&<><b>·</b><span>{uiText(current.postCount===1?'{0} post':'{0} posts',[current.postCount])}</span></>}{jumpUnread>0&&<><b>·</b><span className="channel-header-unread">{uiText('{0} unread',[compactCount(jumpUnread)])}</span></>}</small></span></div><ChannelViewSwitch value={view} onChange={changeView}/><div className="message-thread-actions"><button aria-label={uiText('Search channel')} aria-pressed={searching} title={uiText('Search channel')} onClick={()=>searching?closeSearch():setSearching(true)}><Icon name="search"/></button><button aria-label={uiText('Saved articles')} aria-pressed={saved} title={uiText('Saved articles')} onClick={()=>{setSaved(!saved);setRevealed(null);following.current=true}}><Icon name="bookmark"/></button><span className="channel-header-trigger-slot"><button type="button" data-channel-event-triggers={channel.id} aria-label={uiText('Real-time event triggers')} title={uiText('Real-time event triggers')} onClick={()=>setTriggersOpen({sourceId:activeSingleSource?.id})}><Icon name="radio-tower"/></button></span><button ref={optionsButton} aria-label={uiText('Channel options')} title={uiText('Channel options')} aria-haspopup="menu" aria-expanded={!!options} onClick={event=>{const box=event.currentTarget.getBoundingClientRect();setOptions(options?null:{x:box.right-256,y:box.bottom+8})}}><Icon name={refreshing?'loading':'settings-gear'}/></button></div><div ref={progressTrack} className="reading-progress-track" aria-hidden="true"><span ref={progressFill} className="reading-progress-fill"/></div></header>
+  <header className="message-thread-header"><button className="message-back" aria-label={uiText('Back to conversations')} onClick={onBack}><Icon name="arrow-left"/></button><div className="message-person channel-person"><button type="button" className="channel-header-avatar" aria-label={uiText('Channel information')} onClick={()=>setProfile({})}><ChannelAvatar kind={channel.kind} avatar={channel.avatar} name={channel.name}/></button><span><strong>{activeSingleSource?activeSingleSource.name:channel.name}</strong><small className="channel-header-subtitle"><span>{activeSingleSource?`${channelPlatform(activeSingleSource.platform)} · ${activeSingleSource.locator}`:subscriberLabel}</span>{current.postCount>0&&<><b>·</b><span>{uiText(current.postCount===1?'{0} post':'{0} posts',[current.postCount])}</span></>}{jumpUnread>0&&<><b>·</b><span className="channel-header-unread">{uiText('{0} unread',[compactCount(jumpUnread)])}</span></>}</small></span></div><ChannelViewSwitch value={view} onChange={changeView}/><div className="message-thread-actions"><button aria-label={uiText('Search channel')} aria-pressed={searching} title={uiText('Search channel')} onClick={()=>searching?closeSearch():setSearching(true)}><Icon name="search"/></button><button aria-label={uiText('Saved articles')} aria-pressed={saved} title={uiText('Saved articles')} onClick={()=>{setSaved(!saved);setRevealed(null);following.current=true}}><Icon name="bookmark"/></button><button ref={optionsButton} aria-label={uiText('Channel options')} title={uiText('Channel options')} aria-haspopup="menu" aria-expanded={!!options} onClick={event=>{const box=event.currentTarget.getBoundingClientRect();setOptions(options?null:{x:box.right-256,y:box.bottom+8})}}><Icon name={refreshing?'loading':'settings-gear'}/></button></div><div ref={progressTrack} className="reading-progress-track" aria-hidden="true"><span ref={progressFill} className="reading-progress-fill"/></div></header>
   {availableSources.length>0&&<ChannelSourceTabs channelId={channel.id} sources={availableSources} values={selectedSources} onChange={chooseSources} onAll={toggleAll} onAuthor={handleAuthor}/>}
   {view==='conversation'&&!filtered&&earlierUnread&&<div className="channel-earlier-unread"><span><Icon name="mail"/>{uiText(scopeSummary?.unreadCount===1?'{0} unread update':'{0} unread updates',[scopeSummary?.unreadCount??0])}</span><button disabled={loadingEarlier||!reading.ready} onClick={()=>void loadEarlierUnread()}>{uiText(loadingEarlier?'Loading…':'Load earlier unread ({0})',[earlierCount||(scopeSummary?.unreadCount??0)])}<Icon name="arrow-up"/></button></div>}
   {searching&&<label className="channel-feed-search"><Icon name="search"/><input ref={search} value={input} aria-label={uiText('Search channel articles')} placeholder={uiText('Search articles…')} onChange={event=>{setInput(event.target.value);setRevealed(null);following.current=true}} onKeyDown={event=>{if(event.key==='Escape'&&!isImeComposing(event))closeSearch()}}/><button aria-label={uiText('Close search')} onClick={closeSearch}><Icon name="close"/></button></label>}
@@ -402,14 +398,14 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
    {view==='board'&&history.cursor&&<button className="channel-load-more" disabled={history.loading||history.more} onClick={()=>void history.loadMore()}>{uiText(history.more?'Loading…':'Load earlier articles')}</button>}
    {view==='conversation'&&<MessageViewport items={displayedTimeline} scrollRef={feed} apiRef={viewport} enabled={view==='conversation'} renderAllBelow={CHANNEL_VIRTUALIZE_THRESHOLD} following={()=>following.current} onProgrammaticScroll={()=>{}} renderItem={(entry,index)=><Fragment key={entry.id}>{(!index||new Date(displayedTimeline[index-1].time).toDateString()!==new Date(entry.time).toDateString())&&<MessageDate value={entry.time}/>}{entry.id===(earlierRequested.current?firstUnread:dividerId)&&<div data-channel-unread={entry.id}><UnreadDivider/></div>}<div className="channel-news-item" data-chat-item={entry.id} data-post-time={entry.time}><ChannelNewsCard post={entry.post} sessions={store.sessions} album={entry.post.telegram?.groupId?documentAlbums.get(entry.post.sourceId+'/'+entry.post.telegram.groupId):undefined} sourceAvatar={channel.avatar} onAuthor={handleAuthor} onChanged={getChangedHandler(entry.id)}/><span className="reply-seen-marker" data-channel-read={entry.id} aria-hidden="true"/></div></Fragment>}/>}
   </div>
-  <QuoteSelection container={feed} messages={quotePosts} conversation={conversation} sourceTitle={channel.name} identity={feedKey+':'+view} enabled={surfaceVisible&&view!=='board'&&!detailId&&!contextDrawer&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget} onQuote={handleChannelQuote}/>
+  <QuoteSelection container={feed} messages={quotePosts} conversation={conversation} sourceTitle={channel.name} identity={feedKey+':'+view} enabled={surfaceVisible&&view!=='board'&&!detailId&&!contextDrawer&&!profile&&!manager&&!accessOpen&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget} onQuote={handleChannelQuote}/>
   <div className="channel-reader-controls" hidden={view!=='conversation'} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-jump-latest')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-jump-latest')}>
   <button className="channel-jump-latest" data-visible={showJump?'true':'false'} aria-hidden={!showJump||undefined} tabIndex={showJump?0:-1} disabled={!showJump||markingLatest||history.loading||history.more} aria-busy={markingLatest||history.loading||history.more} aria-label={uiText('Latest messages')} title={uiText('Latest messages')} onClick={()=>void readLatest(true,false,true)}>{jumpUnread>0&&<span className="channel-jump-badge" aria-hidden="true">{compactCount(jumpUnread)}</span>}<Icon name={markingLatest?'loading':'arrow-down'}/></button>
   {filtered&&<div className="channel-filter-note"><button onClick={()=>{setInput('');setQuery('');setSaved(false);following.current=true}}><Icon name="arrow-left"/>{uiText('Back to channel conversation')}</button></div>}
 
   </div>
-  {viewSurfaceVisible&&view==='board'&&detailId&&!contextDrawer&&<ChannelPostDetail key={detailId} id={detailId} channelId={channel.id} sourceId={selectedSourceId} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setDetailId(null)} onChanged={post=>changed(detailId,post)} onAuthor={handleAuthor}/>}
-  {viewSurfaceVisible&&contextDrawer&&<ChannelPostDetail key={'drawer:'+contextDrawer.id} id={contextDrawer.id} channelId={channel.id} presentation="drawer" quote={contextDrawer.quote} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setContextDrawer(null)} onLocateInStream={()=>{const targetId=contextDrawer.id,targetQuote=contextDrawer.quote;setContextDrawer(null);void locateInStream(targetId,targetQuote)}} onChanged={post=>changed(contextDrawer.id,post)} onAuthor={handleAuthor}/>}
+  {viewSurfaceVisible&&view==='board'&&detailId&&!contextDrawer&&<ChannelPostDetail key={detailId} id={detailId} channelId={channel.id} sourceId={selectedSourceId} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setDetailId(null)} onChanged={post=>changed(detailId,post)} onAuthor={handleAuthor}/>}
+  {viewSurfaceVisible&&contextDrawer&&<ChannelPostDetail key={'drawer:'+contextDrawer.id} id={contextDrawer.id} channelId={channel.id} presentation="drawer" quote={contextDrawer.quote} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setContextDrawer(null)} onLocateInStream={()=>{const targetId=contextDrawer.id,targetQuote=contextDrawer.quote;setContextDrawer(null);void locateInStream(targetId,targetQuote)}} onChanged={post=>changed(contextDrawer.id,post)} onAuthor={handleAuthor}/>}
   {viewSurfaceVisible&&options&&<MessageMenu anchor={options} trigger={optionsButton.current} label={uiText('Channel options')} className="channel-options-menu" onClose={()=>setOptions(null)}>
    <span className="messenger-menu-label">{channel.name}</span>
    {view!=='conversation'&&<button role="menuitem" disabled={history.loading||refreshing} onClick={()=>{setOptions(null);void refreshFeed()}}><Icon name="refresh"/>{uiText(view==='board'?'Refresh board':'Refresh posts')}</button>}
@@ -418,13 +414,11 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
    {view==='posts'&&<div className="channel-posts-zoom" role="group" aria-label={uiText('Posts size')}><span>{uiText('Posts size')}</span><button aria-label={uiText('Zoom out posts')} disabled={zoom.value<=.5} onClick={()=>zoom.change(zoom.value-.1)}><Icon name="zoom-out"/></button><button aria-label={uiText('Reset posts size')} title={uiText('Pinch to resize posts')} onClick={()=>zoom.change(1)}>{Math.round(zoom.value*100)}%</button><button aria-label={uiText('Zoom in posts')} disabled={zoom.value>=2} onClick={()=>zoom.change(zoom.value+.1)}><Icon name="zoom-in"/></button></div>}
    <hr/>
    <button role="menuitem" onClick={()=>{setOptions(null);setManager({})}}><Icon name="list-selection"/>{uiText('Manage channels and authors')}</button>
-   <button role="menuitem" onClick={()=>{setOptions(null);setTriggersOpen({sourceId:activeSingleSource?.id})}}><Icon name="radio-tower"/>{uiText('Real-time event triggers')}</button>
    <button role="menuitem" onClick={()=>{setOptions(null);setAccessOpen(true)}}><Icon name="person-add"/>{uiText('Channel access')}</button>
    <button role="menuitem" onClick={()=>{setOptions(null);setProfile({})}}><Icon name="info"/>{uiText('Channel information')}</button>
   </MessageMenu>}
   {accessOpen&&<ChannelAdminDialog channel={channel} store={store} onClose={()=>setAccessOpen(false)} onSaved={()=>{}}/>}
-  {triggersOpen&&<ChannelEventTriggersDialog channel={channel} store={store} selectedSource={(() => {const src = social.find(item => item.id === (triggersOpen.sourceId ?? activeSingleSource?.id)); return src ? {id: src.id, name: src.name, platform: src.platform, locator: src.locator} : undefined})()} initialWatchAuthor={triggersOpen.watchAuthor} onClose={()=>setTriggersOpen(null)}/>}
-  {profile&&<ChannelProfileDialog sourceId={profile.sourceId} channel={channel} onClose={()=>setProfile(null)} onWatchAuthor={profile.sourceId?()=>{const sid=profile.sourceId;setProfile(null);setTriggersOpen({sourceId:sid,watchAuthor:true})}:undefined} onManage={()=>{setManager({sourceId:profile.sourceId});setProfile(null)}}/>}
+  {profile&&<ChannelProfileDialog sourceId={profile.sourceId} channel={channel} onClose={()=>setProfile(null)} onManage={()=>{setManager({sourceId:profile.sourceId});setProfile(null)}}/>}
   {manager&&<ChannelSourcesDialog channelId={channel.id} sourceId={manager.sourceId} onClose={()=>{setManager(null);setRevealed(null)}}/>}
  </section>
 },(prev,next)=>(

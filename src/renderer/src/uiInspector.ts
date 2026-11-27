@@ -23,7 +23,7 @@ function isVisible(el: Element): boolean {
 function snapshot(): UiSnapshot {
   const inSession = !!document.querySelector('.conversation-dialog')
   const inLibrary = [...document.querySelectorAll('.library-view')].some(isVisible)
-  const inPlan = [...document.querySelectorAll('.plan-view, .mission-view, .mission-workspace')].some(isVisible)
+  const inNews = [...document.querySelectorAll('.news-view')].some(isVisible)
   const cards = [...document.querySelectorAll('.message-contact[data-employee]')].map((el) => ({
     title: textOf(el.querySelector('strong')),
     engine: el.getAttribute('data-engine') || '',
@@ -38,7 +38,7 @@ function snapshot(): UiSnapshot {
   }
 
   const base: UiSnapshot = {
-    view: inSession ? 'session' : inLibrary ? 'library' : inPlan ? 'plan' : 'messages',
+    view: inSession ? 'session' : inLibrary ? 'library' : inNews ? 'news' : 'messages',
     cards,
     counts
   }

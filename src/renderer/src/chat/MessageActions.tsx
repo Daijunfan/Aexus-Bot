@@ -1,6 +1,6 @@
 import {api} from '../api'
 import {EmojiPicker} from './EmojiPicker'
-import {interfaceLanguage,translate as uiText,useI18n} from '../i18n'
+import {translate as uiText,useI18n} from '../i18n'
 import {formatMessageDateHeading} from '../message-time'
 import {memo,useEffect,useMemo,useRef,useState} from 'react'
 import {useMessageOwner} from './MessageViewport'
@@ -23,12 +23,10 @@ const ReactionCount=memo(function ReactionCount({value}:{value:number}){
   return <span className="message-reaction-count" data-roll={dir}><em key={value}>{value}</em></span>
 })
 
-export const MessageActions=memo(function MessageActions({text,onReply,onEdit,onPrivate,onThread,onRemove,onSaveToMindMap,onSaveToMission,onTrackMission,onHandoff,protectedContent=false,sharedGroup,reactions=[],sharedPinned,conversation,id,images=0}:{images?:number;text:string;onReply?:()=>void;onEdit?:()=>void;onPrivate?:()=>void;onThread?:()=>void;onRemove?:()=>void;onSaveToMindMap?:(selectedText?:string)=>void|Promise<unknown>;onSaveToMission?:(selectedText?:string)=>void|Promise<unknown>;onTrackMission?:()=>void;onHandoff?:()=>void;protectedContent?:boolean;sharedGroup?:string;sharedPinned?:boolean;reactions?:{emoji:string;count:number;names:string[];my:boolean}[];conversation?:string;id?:string}){
+export const MessageActions=memo(function MessageActions({text,onReply,onEdit,onPrivate,onThread,onRemove,onHandoff,protectedContent=false,sharedGroup,reactions=[],sharedPinned,conversation,id,images=0}:{images?:number;text:string;onReply?:()=>void;onEdit?:()=>void;onPrivate?:()=>void;onThread?:()=>void;onRemove?:()=>void;onHandoff?:()=>void;protectedContent?:boolean;sharedGroup?:string;sharedPinned?:boolean;reactions?:{emoji:string;count:number;names:string[];my:boolean}[];conversation?:string;id?:string}){
   useI18n()
 
-  const isZh=interfaceLanguage()==='zh-CN'
   const [reactionError,setReactionError]=useState(''),[emojiMenu,setEmojiMenu]=useState<ReturnType<typeof messageContextAnchor>|null>(null),[busy,setBusy]=useState(false),[selectedCopy,setSelectedCopy]=useState<string|undefined>()
-  const [doneFlash,setDoneFlash]=useState<'mindmap'|'mission'|null>(null),doneTimerRef=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const actions=useMessengerActions(),meta=useMessengerMeta(),root=useRef<HTMLDivElement>(null),pending=useRef(false),alive=useRef(true),clipboard=useMessageCopy(text),status=clipboard.status,[menu,setMenu]=useState<ReturnType<typeof messageContextAnchor>|null>(null),[acknowledgement,setAcknowledgement]=useState<ReactionAcknowledgement|null>(null)
   const replyRef=useRef(onReply);replyRef.current=onReply
   useMessageOwner(!!menu||!!emojiMenu)
@@ -36,7 +34,7 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
   const currentReaction=sharedGroup?(reactions.find(reaction=>reaction.my&&reaction.emoji===acknowledgement?.emoji)??reactions.find(reaction=>reaction.my))?.emoji:preferences.reaction,pinned=sharedPinned||preferences.pinned
   const owner=(menu||emojiMenu)?root.current?.closest<HTMLElement>('.bubble,[data-chat-item]'):null,trigger=root.current?.querySelector<HTMLButtonElement>('.message-options-trigger'),canAnnotate=!!(actions&&conversation&&id)
   const replay=useMessageExpression(root,currentReaction,acknowledgement),isEmoji=useMemo(()=>images===0&&!!emojiCount(text),[text,images])
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;if(doneTimerRef.current)clearTimeout(doneTimerRef.current)}},[])
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   useEffect(()=>{
     const el=root.current?.closest<HTMLElement>('.bubble,[data-chat-item]')
     if(!el)return
@@ -56,12 +54,6 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
       el.removeEventListener('dblclick',onDblClick)
     }
   },[conversation,id])
-  const flashDone=(kind:'mindmap'|'mission')=>{
-    if(!alive.current)return
-    if(doneTimerRef.current)clearTimeout(doneTimerRef.current)
-    setDoneFlash(kind)
-    doneTimerRef.current=setTimeout(()=>{if(alive.current)setDoneFlash(null)},1500)
-  }
   const perform=async(work:()=>Promise<unknown>,emoji?:string,from?:DOMRect,feedback?:()=>void)=>{if(pending.current)return;pending.current=true;setBusy(true);setReactionError('');try{const accepted=await work();if(!alive.current)return;if(accepted===false){setReactionError('Update not confirmed. Check the current state before retrying.');return}setMenu(current=>current===menu?null:current);setEmojiMenu(current=>current===emojiMenu?null:current);if(emoji&&from)setAcknowledgement({emoji,from});feedback?.()}catch(cause){if(alive.current)setReactionError((cause as Error).message)}finally{pending.current=false;if(alive.current)setBusy(false)}}
   const change=(patch:MessagePreferences,from?:DOMRect)=>{
     if(!canAnnotate)return
@@ -95,20 +87,6 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
       emitAmbientFeedback({icon:'check',tone:'success',label:uiText('Copied to clipboard')})
     }
   }
-  const runQuickMindMap=(excerpt?:string)=>{
-    if(!onSaveToMindMap||busy)return
-    setMenu(null)
-    void Promise.resolve(onSaveToMindMap(excerpt))
-      .then(()=>flashDone('mindmap'))
-      .catch(cause=>{emitAmbientFeedback({source:'error',dedupeKey:'mindmap-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})})
-  }
-  const runQuickMission=(excerpt?:string)=>{
-    if(!onSaveToMission||busy)return
-    setMenu(null)
-    void Promise.resolve(onSaveToMission(excerpt))
-      .then(()=>flashDone('mission'))
-      .catch(cause=>{emitAmbientFeedback({source:'error',dedupeKey:'mission-save-error',tone:'error',icon:'warning',label:cause instanceof Error?cause.message:String(cause)})})
-  }
   const forward=()=>{if(conversation&&id)actions?.setForward({messages:[{conversation,id}],text,images});setMenu(null)}
   if(!text.trim()&&!conversation)return null
   const copied=status==='Copied'
@@ -119,8 +97,6 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
       {canAnnotate&&<span className="message-quick-reacts" role="group" aria-label={uiText('Quick reactions')}>{quickEmojis.map(emoji=>{const selected=sharedGroup?reactions.some(r=>r.emoji===emoji&&r.my):preferences.reaction===emoji;return <button key={emoji} type="button" disabled={busy} className="message-quick-emoji" data-selected={selected?'true':undefined} aria-pressed={selected} aria-label={uiText('Quick react {0}',[emoji])} title={uiText('React {0}',[emoji])} onClick={event=>{event.stopPropagation();react(emoji,event.currentTarget.getBoundingClientRect())}}><span aria-hidden="true">{emoji}</span></button>})}</span>}
       {canAnnotate&&<span className="message-actions-divider" aria-hidden="true"/>}
       {onReply&&<button type="button" className="message-quick-btn" aria-label={uiText('Quick reply')} title={uiText('Reply')} onClick={event=>{event.stopPropagation();onReply()}}><Icon name="reply"/></button>}
-      {hasText&&onSaveToMindMap&&<button type="button" className="message-quick-btn" data-message-quick-action="pin-to-mindmap" data-done={doneFlash==='mindmap'?'true':undefined} disabled={busy} aria-label={isZh?'摘录至精读脑图':'Pin to MindMap'} title={isZh?'摘录至 Library 精读脑图':'Pin to Library MindMap'} onClick={event=>{event.stopPropagation();runQuickMindMap()}}><Icon name={doneFlash==='mindmap'?'check':'git-merge'}/></button>}
-      {hasText&&onSaveToMission&&<button type="button" className="message-quick-btn" data-message-quick-action="save-to-mission" data-done={doneFlash==='mission'?'true':undefined} disabled={busy} aria-label={uiText('Save to Records')} title={uiText('Save to Records')} onClick={event=>{event.stopPropagation();runQuickMission()}}><Icon name={doneFlash==='mission'?'check':'notebook'}/></button>}
       {hasText&&<button type="button" className="message-quick-btn" data-copied={copied?'true':undefined} aria-label={uiText('Quick copy')} title={uiText(copied?'Copied to clipboard':'Copy text')} onClick={event=>{event.stopPropagation();void copy(text)}}><Icon name={copied?'check':'copy'}/></button>}
       {canAnnotate&&<button type="button" className="message-quick-btn" disabled={busy} data-active={preferences.saved?'true':undefined} aria-label={uiText('Quick save')} aria-pressed={!!preferences.saved} title={uiText(preferences.saved?'Remove from saved':'Save message')} onClick={event=>{event.stopPropagation();change({saved:!preferences.saved})}}><Icon name="bookmark"/></button>}
       <button type="button" className="message-options-trigger" aria-label={uiText('Message options')} title={uiText('Message options')} aria-haspopup="menu" aria-expanded={!!menu||!!emojiMenu} onClick={event=>{event.stopPropagation();const bounds=event.currentTarget.getBoundingClientRect();setSelectedCopy(undefined);setEmojiMenu(null);setReactionError('');setMenu(previous=>previous?null:{x:bounds.right+4,y:bounds.bottom+4,originX:bounds.right,originY:bounds.bottom})}}><Icon name="ellipsis"/></button>
@@ -137,9 +113,6 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
       {hasText&&<button disabled={busy} role="menuitem" onClick={()=>void copy()}><Icon name="copy"/>{uiText(status&&status!=='Copied'?status:selectedCopy?'Copy selected text':'Copy text')}</button>}
       {onPrivate&&<button disabled={busy} role="menuitem" onClick={()=>{setMenu(null);onPrivate()}}><Icon name="account"/>{uiText("Open private chat")}</button>}
       {onHandoff&&<button disabled={busy} role="menuitem" data-message-action="handoff" onClick={()=>{setMenu(null);onHandoff()}}><Icon name="arrow-swap"/>{uiText("Hand off to Bot")}</button>}
-      {onTrackMission&&hasText&&<button disabled={busy} role="menuitem" onClick={()=>{setMenu(null);onTrackMission()}}><Icon name="target"/>{uiText("Set as persistent goal")}</button>}
-      {onSaveToMindMap&&hasText&&<button disabled={busy} role="menuitem" data-message-action="pin-to-mindmap" onClick={()=>{const excerpt=selectedCopy;runQuickMindMap(excerpt)}}><Icon name="git-merge"/>{isZh?'摘录至精读脑图':'Pin to MindMap'}</button>}
-      {onSaveToMission&&hasText&&<button disabled={busy} role="menuitem" onClick={()=>{const excerpt=selectedCopy;runQuickMission(excerpt)}}><Icon name="notebook"/>{uiText("Save to Records")}</button>}
       {onEdit&&<button disabled={busy} role="menuitem" onClick={()=>{setMenu(null);onEdit()}}><Icon name="edit"/>{uiText('Edit message')}</button>}
       {!protectedContent&&conversation&&id&&<button disabled={busy} role="menuitem" onClick={forward}><Icon name="arrow-right"/>{uiText("Forward message")}</button>}
       {!protectedContent&&conversation&&id&&<button disabled={busy} role="menuitem" onClick={()=>{actions?.setReplyTarget({conversation,id,text,images});setMenu(null)}}><Icon name="reply"/>{uiText('Reply in another conversation')}</button>}

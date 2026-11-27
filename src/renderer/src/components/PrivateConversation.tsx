@@ -14,13 +14,6 @@ import { useMessageChrome } from '../chat/useMessageChrome'
 import { PendingQuestions } from './ChatQuestions'
 import type { MessageAvatarState } from './MessageListAvatar'
 import { useDirectMessages } from '../chat/useDirectMessages'
-import { emitAmbientFeedback } from '../chat/ambientFeedback'
-import { saveChatSnippetToMission } from '../chat/saveToMission'
-import {
-  consumePendingTraceFlash,
-  saveSnippetToStudyMindMap,
-  triggerTraceFlashOnElement,
-} from '../chat/saveToStudyMindMap'
 import { SOURCE_VIEW_LABELS } from '../../../shared/message-source'
 import { MessageGalleryContext, messageGalleryItems } from '../chat/MessageImage'
 import { type MessageViewportHandle } from '../chat/MessageViewport'
@@ -457,13 +450,11 @@ export const PrivateConversation = memo(function PrivateConversation({
       if (messageMode) {
         const localRawMatch = privateMessages.items.find((item) => item.id === target.id)
         if (localRawMatch && !isDirectItemVisible(localRawMatch)) {
-          consumePendingTraceFlash(empConv, target.id)
           messengerActions.setJump((current) => (current === target ? null : current))
           return
         }
         if (!privateMessages.ready || opening) return
         if (privateMessages.nextBefore === null && privateMessages.items.length === 0) {
-          consumePendingTraceFlash(empConv, target.id)
           messengerActions.setJump((current) => (current === target ? null : current))
           return
         }
@@ -478,13 +469,11 @@ export const PrivateConversation = memo(function PrivateConversation({
             if (cancelled) return
             const remoteMatch = res?.items?.find((item) => item.id === target.id)
             if (!remoteMatch || !isDirectItemVisible(remoteMatch)) {
-              consumePendingTraceFlash(empConv, target.id)
               messengerActions.setJump((current) => (current === target ? null : current))
             }
           })
           .catch(() => {
             if (cancelled) return
-            consumePendingTraceFlash(empConv, target.id)
             messengerActions.setJump((current) => (current === target ? null : current))
           })
         return () => {
@@ -493,7 +482,6 @@ export const PrivateConversation = memo(function PrivateConversation({
       }
       if (opening) return
       const timer = setTimeout(() => {
-        consumePendingTraceFlash(empConv, target.id)
         messengerActions.setJump((current) => (current === target ? null : current))
       }, 120)
       return () => clearTimeout(timer)
@@ -505,13 +493,11 @@ export const PrivateConversation = memo(function PrivateConversation({
     void messageViewport.current?.scrollToMessage(target.id, { block: 'center', signal: cancellation.signal }).then((node) => {
       if (cancellation.signal.aborted) return
       if (!node) {
-        consumePendingTraceFlash(empConv, target.id)
         messengerActions.setJump((current) => (current === target ? null : current))
         return
       }
       node.dataset.messageJump = 'true'
       node.dataset.replyHighlight = 'true'
-      const clearTrace = consumePendingTraceFlash(empConv, target.id) ? triggerTraceFlashOnElement(node) : () => {}
       const source = visibleItems.find((item) => item.id === target.id)
       const clearQuote =
         target.quote && source
@@ -524,7 +510,6 @@ export const PrivateConversation = memo(function PrivateConversation({
       if (transcript.current) transcriptScroll.current.targetTop = transcript.current.scrollTop
       const cleanupDom = () => {
         clearQuote()
-        clearTrace()
         delete node.dataset.messageJump
         delete node.dataset.replyHighlight
       }
@@ -624,46 +609,6 @@ export const PrivateConversation = memo(function PrivateConversation({
   const chooseReply = useCallback((item: Item, quote?: MessageQuote) => {
     composerHandleRef.current?.chooseReply(item, quote)
   }, [])
-  const handleSaveToMindMap = useCallback(
-    (text: string, authorName: string, messageId: string) => {
-      void saveSnippetToStudyMindMap({
-        text,
-        sourceTitle: employee.title,
-        authorName,
-        conversation: conversationKey('employee', employee.id),
-        messageId,
-      }).catch((cause) => {
-        emitAmbientFeedback({
-          source: 'error',
-          dedupeKey: 'mindmap-save-error',
-          tone: 'error',
-          icon: 'warning',
-          label: cause instanceof Error ? cause.message : String(cause),
-        })
-      })
-    },
-    [employee.id, employee.title],
-  )
-  const handleSaveToMission = useCallback(
-    (text: string, authorName: string, messageId?: string) => {
-      void saveChatSnippetToMission({
-        sourceTitle: employee.title,
-        authorName,
-        text,
-        conversation: conversationKey('employee', employee.id),
-        messageId,
-      }).catch((cause) => {
-        emitAmbientFeedback({
-          source: 'error',
-          dedupeKey: 'mission-save-error',
-          tone: 'error',
-          icon: 'warning',
-          label: cause instanceof Error ? cause.message : String(cause),
-        })
-      })
-    },
-    [employee.id, employee.title],
-  )
   const toggleLivePeek = useCallback(() => setLivePeekOpen((v) => !v), [])
   const openLivePeek = useCallback(() => setLivePeekOpen(true), [])
   const attachImage = useCallback((path: string) => {
@@ -932,51 +877,6 @@ export const PrivateConversation = memo(function PrivateConversation({
 
   const clearReturnToMessage = useCallback(() => setReturnToMessage(undefined), [])
   const jumpingToReading = Boolean(jumpScope && messengerUI.jump?.conversation === jumpScope)
-  const [missionConfirmDraft, setMissionConfirmDraft] = useState<{
-    messageId: string
-    text: string
-    reminderSeconds: number
-  } | null>(null)
-  const [missionConfirmBusy, setMissionConfirmBusy] = useState(false)
-  useEffect(() => {
-    setMissionConfirmDraft(null)
-  }, [employee.id])
-  const handleTrackMission = useCallback(
-    (item: Extract<Item, { role: 'user' }>) => {
-      if (employee.managementRole !== 'secretary' || !item.text.trim()) return
-      setMissionConfirmDraft({ messageId: item.id, text: item.text.trim(), reminderSeconds: 1800 })
-    },
-    [employee.managementRole],
-  )
-  const confirmTrackMission = useCallback(async () => {
-    if (!missionConfirmDraft || missionConfirmBusy) return
-    setMissionConfirmBusy(true)
-    try {
-      await api.call('mission.create', {
-        spec: {
-          name: missionConfirmDraft.text.replace(/\s+/g, ' ').slice(0, 150),
-          prompt: missionConfirmDraft.text.slice(0, 64000),
-          employeeIds: [employee.id],
-          type: 'supervised',
-          secretaryId: employee.id,
-          reminderSeconds: missionConfirmDraft.reminderSeconds,
-        },
-        clientRequestId: `private:${employee.id}:${missionConfirmDraft.messageId}`,
-      })
-      setMissionConfirmDraft(null)
-      emitAmbientFeedback({
-        source: 'mission',
-        tone: 'success',
-        icon: 'check',
-        label: uiText('Set as persistent follow-up goal'),
-      })
-    } catch (cause) {
-      onError((cause as Error).message ?? String(cause))
-    } finally {
-      setMissionConfirmBusy(false)
-    }
-  }, [employee.id, missionConfirmBusy, missionConfirmDraft, onError])
-
   return (
     <>
       <div
@@ -1392,9 +1292,6 @@ export const PrivateConversation = memo(function PrivateConversation({
                     hiddenMessages={messengerMeta.state.messages}
                     bubbleGroups={bubbleGroups}
                     chooseReply={chooseReply}
-                    onSaveToMindMap={handleSaveToMindMap}
-                    onSaveToMission={handleSaveToMission}
-                    onTrackMission={employee.managementRole === 'secretary' ? handleTrackMission : undefined}
                     authorNames={authorNames}
                     privateIncoming={privateIncoming}
                   />
@@ -1425,66 +1322,6 @@ export const PrivateConversation = memo(function PrivateConversation({
                       if (item) chooseReply(item, quote)
                     }}
                   />
-                )}
-                {messageMode && employee.managementRole === 'secretary' && missionConfirmDraft && (
-                  <section
-                    className="mission-confirm-card"
-                    data-mission-confirm-card="true"
-                    role="region"
-                    aria-label={uiText('Confirm persistent follow-up goal')}
-                  >
-                    <header>
-                      <Icon name="target" />
-                      <span>{uiText('Set as persistent follow-up goal')}</span>
-                      <button
-                        type="button"
-                        aria-label={uiText('Dismiss')}
-                        disabled={missionConfirmBusy}
-                        onClick={() => setMissionConfirmDraft(null)}
-                      >
-                        <Icon name="close" />
-                      </button>
-                    </header>
-                    <p>{missionConfirmDraft.text}</p>
-                    <footer>
-                      <label>
-                        <span>{uiText('Reminder interval')}</span>
-                        <select
-                          value={String(missionConfirmDraft.reminderSeconds)}
-                          disabled={missionConfirmBusy}
-                          onChange={(event) =>
-                            setMissionConfirmDraft((prev) =>
-                              prev ? { ...prev, reminderSeconds: Number(event.target.value) || 1800 } : null,
-                            )
-                          }
-                        >
-                          <option value="900">{uiText('15 minutes')}</option>
-                          <option value="1800">{uiText('30 minutes')}</option>
-                          <option value="3600">{uiText('1 hour')}</option>
-                          <option value="7200">{uiText('2 hours')}</option>
-                        </select>
-                      </label>
-                      <small>{uiText('Auto-pauses after 3 reminders with no progress; pause or stop anytime.')}</small>
-                      <div className="mission-confirm-card-actions">
-                        <button
-                          type="button"
-                          disabled={missionConfirmBusy}
-                          onClick={() => setMissionConfirmDraft(null)}
-                        >
-                          {uiText('Cancel')}
-                        </button>
-                        <button
-                          type="button"
-                          className="primary"
-                          data-mission-confirm-submit="true"
-                          disabled={missionConfirmBusy}
-                          onClick={() => void confirmTrackMission()}
-                        >
-                          {missionConfirmBusy ? uiText('Creating…') : uiText('Confirm persistent goal')}
-                        </button>
-                      </div>
-                    </footer>
-                  </section>
                 )}
                 <PrivateComposer
                   employee={employee}

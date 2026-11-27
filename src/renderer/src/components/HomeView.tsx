@@ -42,8 +42,8 @@ type Action = (cmd: string, args?: Record<string, unknown>, propagateError?: boo
 
 type NavTarget =
   | { kind: 'library'; librarySection?: 'files' | 'hosts' }
-  | { kind: 'messages'; employee?: string; chatId?: string; channelId?: string; sourceId?: string }
-  | { kind: 'plan'; planViewId?: string }
+  | { kind: 'messages'; employee?: string; chatId?: string }
+  | { kind: 'news'; channelId?: string; sourceId?: string }
   | { kind: 'hub'; ref: HubEntityRef }
 
 const MAX_NAV_HISTORY = 30
@@ -58,12 +58,14 @@ function extractNavTarget(view: ViewState): NavTarget | null {
       kind: 'messages',
       employee: view.employee,
       chatId: view.chatId,
+    }
+  }
+  if (view.kind === 'news') {
+    return {
+      kind: 'news',
       channelId: view.channelId,
       sourceId: view.sourceId,
     }
-  }
-  if (view.kind === 'plan') {
-    return { kind: 'plan', planViewId: view.planViewId }
   }
   return null
 }
@@ -71,17 +73,16 @@ function extractNavTarget(view: ViewState): NavTarget | null {
 function navTargetKey(target: NavTarget): string {
   if (target.kind === 'hub') return `hub:${hubEntityKey(target.ref)}`
   if (target.kind === 'library') return `library:${target.librarySection ?? 'files'}`
-  if (target.kind === 'plan') return `plan:${target.planViewId ?? ''}`
+  if (target.kind === 'news') return target.channelId ? `news:chn:${target.channelId}:${target.sourceId ?? ''}` : 'news:root'
   if (target.employee) return `messages:emp:${target.employee}`
   if (target.chatId) return `messages:grp:${target.chatId}`
-  if (target.channelId) return `messages:chn:${target.channelId}:${target.sourceId ?? ''}`
   return 'messages:root'
 }
 
-function navTargetDomain(target: NavTarget): 'library' | 'messages' | 'plan' {
+function navTargetDomain(target: NavTarget): 'library' | 'messages' | 'news' {
   if (target.kind === 'hub') {
-    if (target.ref.kind === 'library' || target.ref.kind === 'reader') return 'library'
-    if (target.ref.kind === 'mission') return 'plan'
+    if (target.ref.kind === 'library') return 'library'
+    if (target.ref.channelId || target.ref.conversation.startsWith('channel:')) return 'news'
     return 'messages'
   }
   return target.kind
@@ -94,11 +95,19 @@ function sameChatLocation(
   if (ref.kind !== 'chat') return false
   if (msgTarget.employee) return ref.conversation === `employee:${msgTarget.employee}`
   if (msgTarget.chatId) return ref.conversation === `group:${msgTarget.chatId}`
-  if (msgTarget.channelId) {
-    if (ref.conversation !== `channel:${msgTarget.channelId}`) return false
-    return !msgTarget.sourceId || !ref.sourceId || msgTarget.sourceId === ref.sourceId
-  }
   return !ref.conversation
+}
+
+function sameNewsLocation(
+  newsTarget: Extract<NavTarget, { kind: 'news' }>,
+  ref: HubEntityRef,
+): boolean {
+  if (ref.kind !== 'chat') return false
+  if (newsTarget.channelId) {
+    if (ref.conversation !== `channel:${newsTarget.channelId}`) return false
+    return !newsTarget.sourceId || !ref.sourceId || newsTarget.sourceId === ref.sourceId
+  }
+  return false
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -322,8 +331,8 @@ export const HomeView = memo(function HomeView({
       // when they belong to the same view domain, avoiding redundant double-back steps.
       const sameCoarseDomain =
         current &&
-        ((current.kind === 'library' && (ref.kind === 'library' || ref.kind === 'reader')) ||
-          (current.kind === 'plan' && ref.kind === 'mission') ||
+        ((current.kind === 'library' && ref.kind === 'library') ||
+          (current.kind === 'news' && sameNewsLocation(current, ref)) ||
           (current.kind === 'messages' && sameChatLocation(current, ref)))
       if (sameCoarseDomain) {
         state.entries[state.index] = target
@@ -368,8 +377,8 @@ export const HomeView = memo(function HomeView({
     // Don't clobber a fine-grained hub entry when view.revision ticks in the same view.
     if (
       current?.kind === 'hub' &&
-      ((target.kind === 'library' && (current.ref.kind === 'library' || current.ref.kind === 'reader')) ||
-        (target.kind === 'plan' && current.ref.kind === 'mission') ||
+      ((target.kind === 'library' && current.ref.kind === 'library') ||
+        (target.kind === 'news' && sameNewsLocation(target, current.ref)) ||
         (target.kind === 'messages' && sameChatLocation(target, current.ref)))
     ) {
       syncNavState()
@@ -391,7 +400,6 @@ export const HomeView = memo(function HomeView({
     view.chatId,
     view.channelId,
     view.sourceId,
-    view.planViewId,
     syncNavState,
   ])
 
@@ -403,15 +411,17 @@ export const HomeView = memo(function HomeView({
       if (target.kind === 'library') {
         return target.librarySection === 'hosts' ? uiText('Cloud Hosts') : uiText('Library')
       }
-      if (target.kind === 'plan') return uiText('Records')
+      if (target.kind === 'news') {
+        if (target.channelId) {
+          return channels.find((c) => c.id === target.channelId)?.name ?? 'News'
+        }
+        return 'News'
+      }
       if (target.employee) {
         return store.sessions.find((c) => c.id === target.employee)?.title ?? 'Bots'
       }
       if (target.chatId) {
         return groups.find((g) => g.id === target.chatId)?.name ?? 'Bots'
-      }
-      if (target.channelId) {
-        return channels.find((c) => c.id === target.channelId)?.name ?? 'Bots'
       }
       return 'Bots'
     },
@@ -453,16 +463,22 @@ export const HomeView = memo(function HomeView({
         } else {
           void act('view.select', { id: 'library' })
         }
-      } else if (target.kind === 'plan') {
-        void act('view.select', { id: 'plan' })
+      } else if (target.kind === 'news') {
+        if (target.channelId) {
+          void act('view.open', {
+            kind: 'news',
+            channelId: target.channelId,
+            ...(target.sourceId ? { sourceId: target.sourceId } : {}),
+          })
+        } else {
+          void act('view.select', { id: 'news' })
+        }
       } else {
-        if (target.employee || target.chatId || target.channelId) {
+        if (target.employee || target.chatId) {
           void act('view.open', {
             kind: 'messages',
             ...(target.employee ? { employee: target.employee } : {}),
             ...(target.chatId ? { chatId: target.chatId } : {}),
-            ...(target.channelId ? { channelId: target.channelId } : {}),
-            ...(target.sourceId ? { sourceId: target.sourceId } : {}),
           })
         } else {
           void act('view.select', { id: 'messages' })
@@ -575,18 +591,11 @@ export const HomeView = memo(function HomeView({
         return
       }
 
-      // Cmd/Ctrl+[ or Cmd/Ctrl+] -> Arc/Linear Quick Back / Forward Navigation (Mission handles internal history first)
+      // Cmd/Ctrl+[ or Cmd/Ctrl+] -> Arc/Linear Quick Back / Forward Navigation
       if (mod && !event.altKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
         if (hasVisibleModalDialog()) return
         if (isEditableKeyboardTarget(event.target)) return
         const delta: -1 | 1 = event.key === '[' ? -1 : 1
-        if (
-          activeMode === 'plan' &&
-          !window.dispatchEvent(new CustomEvent('shell:history-hotkey', { cancelable: true, detail: { delta } }))
-        ) {
-          event.preventDefault()
-          return
-        }
         event.preventDefault()
         navigateHistory(delta)
         return
@@ -715,8 +724,8 @@ export const HomeView = memo(function HomeView({
   const returnLabel =
     view.returnTo?.kind === 'library'
       ? 'Back to Library'
-      : view.returnTo?.kind === 'plan'
-        ? 'Back to Records'
+      : view.returnTo?.kind === 'news'
+        ? 'Back to News'
         : 'Back to Bots'
 
   useDialogFocus('.office-panel', !!panel || !!cloning)
@@ -728,15 +737,15 @@ export const HomeView = memo(function HomeView({
     )
 
   const messageSurface =
-    activeMode === 'messages'
-      ? view.channelId
-        ? 'channel'
-        : view.chatId
+    activeMode === 'news'
+      ? 'channel'
+      : activeMode === 'messages'
+        ? view.chatId
           ? 'group'
           : view.employee
             ? 'private'
             : undefined
-      : undefined
+        : undefined
 
   return (
     <div

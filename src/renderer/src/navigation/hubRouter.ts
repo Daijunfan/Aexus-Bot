@@ -286,151 +286,6 @@ async function loadHubEntityPreviewUncached(ref: HubEntityRef): Promise<HubEntit
     }
   }
 
-  if (ref.kind === 'mission') {
-    if (ref.pageId) {
-      const pageRes = await api
-        .call<{
-          pageId?: string
-          title?: string
-          blockCount?: number
-          markdown?: string
-        }>('notebook.call', {
-          method: 'page.read-markdown',
-          params: { pageId: ref.pageId },
-        })
-        .catch(() => null)
-      if (pageRes) {
-        const md = trimText(pageRes.markdown, 8000)
-        const title = trimText(pageRes.title, 200) || fallbackTitle
-        const countMeta =
-          typeof pageRes.blockCount === 'number'
-            ? isZh
-              ? `${pageRes.blockCount} 个内容块`
-              : `${pageRes.blockCount} blocks`
-            : undefined
-        return {
-          title,
-          subtitle: isZh ? 'Records 议题手记' : 'Records Issue Page',
-          meta: countMeta,
-          excerpt: summarizeExcerpt(md, 420),
-          body: md,
-          domain,
-          fetchedAt: Date.now(),
-        }
-      }
-    }
-    return {
-      title: fallbackTitle,
-      subtitle: isZh ? 'Records 空间' : 'Records Workspace',
-      domain,
-      fetchedAt: Date.now(),
-    }
-  }
-
-  if (ref.kind === 'reader') {
-    if (ref.studySetId) {
-      const setRes = await api
-        .call<{
-          id?: string
-          title?: string
-          cards?: Array<{
-            id?: string
-            title?: string
-            text?: string
-            note?: string
-            tags?: string[]
-            trace?: { url?: string; author?: string; page?: number }
-          }>
-        }>('reader.call', {
-          method: 'study.get',
-          params: { setId: ref.studySetId },
-        })
-        .catch(() => null)
-      if (setRes) {
-        const cards = Array.isArray(setRes.cards) ? setRes.cards : []
-        const matchedCard = ref.cardId ? cards.find((c) => c?.id === ref.cardId) : undefined
-        if (matchedCard) {
-          const cardText = trimText(matchedCard.text, 6000)
-          const cardNote = trimText(matchedCard.note, 2400)
-          const combined = [cardText, cardNote].filter(Boolean).join('\n\n')
-          return {
-            title: trimText(matchedCard.title, 200) || fallbackTitle,
-            subtitle: trimText(setRes.title, 160) || (isZh ? '精读脑图卡片' : 'Study MindMap Card'),
-            excerpt: summarizeExcerpt(cardText || cardNote, 420),
-            body: combined,
-            url: matchedCard.trace?.url,
-            authorName: matchedCard.trace?.author,
-            tags: Array.isArray(matchedCard.tags) ? matchedCard.tags.slice(0, 8) : undefined,
-            domain,
-            fetchedAt: Date.now(),
-          }
-        }
-        const topTitles = cards
-          .slice(0, 5)
-          .map((c) => trimText(c?.title || c?.text, 120))
-          .filter(Boolean)
-          .map((line) => `• ${line}`)
-          .join('\n')
-        return {
-          title: trimText(setRes.title, 200) || fallbackTitle,
-          subtitle: isZh ? 'Library 精读脑图集' : 'Library Study Set',
-          meta: isZh ? `${cards.length} 张摘录卡片` : `${cards.length} study cards`,
-          excerpt: summarizeExcerpt(topTitles, 420),
-          body: topTitles,
-          domain,
-          fetchedAt: Date.now(),
-        }
-      }
-    }
-
-    if (ref.documentId) {
-      const docRes = await api
-        .call<{
-          id?: string
-          title?: string
-          pageCount?: number
-          format?: string
-          author?: string
-        }>('reader.call', {
-          method: 'document.get',
-          params: { id: ref.documentId },
-        })
-        .catch(() => null)
-      const flowRes =
-        docRes?.format && docRes.format !== 'pdf'
-          ? await api
-              .call<{ text?: string }>('reader.call', {
-                method: 'document.content',
-                params: { id: ref.documentId, section: 0 },
-              })
-              .catch(() => null)
-          : null
-      const quoteBody = trimText(ref.quote, 3000)
-      const flowBody = trimText(flowRes?.text, 4000)
-      const body = quoteBody || flowBody
-      const pageLabel = ref.page ? `P.${ref.page}` : docRes?.pageCount ? `${docRes.pageCount}p` : ''
-      return {
-        title: trimText(docRes?.title, 200) || fallbackTitle,
-        subtitle: [isZh ? 'Library 精读文献' : 'Study Document', pageLabel].filter(Boolean).join(' · '),
-        authorName: trimText(docRes?.author, 120) || undefined,
-        excerpt: summarizeExcerpt(body, 420) || undefined,
-        body: body || undefined,
-        domain,
-        fetchedAt: Date.now(),
-      }
-    }
-
-    const quoteBody = trimText(ref.quote, 2000)
-    return {
-      title: fallbackTitle,
-      subtitle: isZh ? 'Library 精读视图' : 'Library Study Reader',
-      excerpt: quoteBody || undefined,
-      body: quoteBody || undefined,
-      domain,
-      fetchedAt: Date.now(),
-    }
-  }
-
   if (ref.section === 'saved-clips') {
     const saved = await api
       .call<{ posts?: ChannelPost[] }>('channel.posts', { saved: true, limit: 8 })
@@ -542,40 +397,35 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
     const sep = ref.conversation.indexOf(':')
     const prefix = sep > 0 ? ref.conversation.slice(0, sep) : 'employee'
     const rawId = sep > 0 ? ref.conversation.slice(sep + 1) : ref.conversation
-    await api
-      .call('view.open', {
-        kind: 'messages',
-        ...(isInbox
-          ? {}
-          : prefix === 'channel'
-            ? { channelId: rawId, ...(ref.sourceId ? { sourceId: ref.sourceId } : {}) }
+    if (!isInbox && prefix === 'channel') {
+      await api
+        .call('view.open', {
+          kind: 'news',
+          channelId: rawId,
+          ...(ref.sourceId ? { sourceId: ref.sourceId } : {}),
+        })
+        .catch(() => {})
+    } else {
+      await api
+        .call('view.open', {
+          kind: 'messages',
+          ...(isInbox
+            ? {}
             : prefix === 'group'
               ? { chatId: rawId }
               : { employee: rawId }),
-      })
-      .catch(() => {})
-  } else if (ref.kind === 'reader') {
-    const isAssetNode = Boolean(
-      ref.assetPath && ref.assetPath.includes('|') && !ref.documentId && !ref.studySetId && !ref.cardId,
-    )
-    await api
-      .call('view.open', {
-        kind: 'library',
-        librarySection: isAssetNode ? 'files' : 'reader',
-        ...(ref.documentId ? { readerDocumentId: ref.documentId } : {}),
-      })
-      .catch(() => {})
+        })
+        .catch(() => {})
+    }
   } else if (ref.kind === 'library') {
     const viewSection =
       ref.section === 'hosts'
         ? 'hosts'
         : ref.section === 'search' || ref.query
           ? 'search'
-          : ref.section === 'reader'
-            ? 'reader'
-            : ref.section === 'overview'
-              ? 'overview'
-              : 'files'
+          : ref.section === 'overview'
+            ? 'overview'
+            : 'files'
     await api
       .call('view.open', {
         kind: 'library',
@@ -584,8 +434,6 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
         ...(ref.query ? { libraryQuery: ref.query } : {}),
       })
       .catch(() => {})
-  } else if (ref.kind === 'mission') {
-    await api.call('view.open', { kind: 'plan' }).catch(() => {})
   }
 
   if (options?.recordHistory !== false) {

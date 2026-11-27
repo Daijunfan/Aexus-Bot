@@ -52,8 +52,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         label={
           view.returnTo?.kind === 'library'
             ? 'Back to Library'
-            : view.returnTo?.kind === 'plan'
-              ? 'Back to Records'
+            : view.returnTo?.kind === 'news'
+              ? 'Back to News'
               : 'Back to conversation'
         }
         ariaLabel="Close conversation"

@@ -9,24 +9,15 @@ import {useDialogFocus} from '../office/useDialogFocus'
 import {isOsWindowHidden} from '../chat/surfaceMotion'
 import {hasVisibleModalDialog,isSurfaceNodeActive,useIsMessageSurfaceVisible} from '../chat/useMessageSurfaceVisible'
 
-type Summary={employees:Record<string,{open:number;failed:number;supervisedOpen:number;supervisedFailed:number}>}
-type State={missions:Summary['employees'];pending:Record<string,number>;refresh:()=>void;error:string}
-const Context=createContext<State>({missions:{},pending:{},refresh:()=>{},error:''})
+type State={pending:Record<string,number>;refresh:()=>void;error:string}
+const Context=createContext<State>({pending:{},refresh:()=>{},error:''})
 export const useCollaborationStatus=()=>useContext(Context)
 export function CollaborationProvider({children}:{children:ReactNode}){
- const [missions,setMissions]=useState<Summary['employees']>({}),[pending,setPending]=useState<Record<string,number>>({}),[error,setError]=useState(''),[reload,setReload]=useState(0)
+ const [pending,setPending]=useState<Record<string,number>>({}),[error,setError]=useState(''),[reload,setReload]=useState(0)
  const refresh=useCallback(()=>setReload(value=>value+1),[])
- useEffect(()=>{let alive=true,timer:ReturnType<typeof setTimeout>|undefined;const load=()=>void Promise.allSettled([api.call<Summary>('mission.summary'),api.call<{pendingCounts:Record<string,number>}>('question.list',{status:'pending',limit:1})]).then(([missions,questions])=>{if(alive){const failures:string[]=[];if(missions.status==='fulfilled')setMissions(prev=>retainEqual(prev,missions.value.employees));else failures.push(missions.reason.message);if(questions.status==='fulfilled')setPending(prev=>retainEqual(prev,questions.value.pendingCounts));else failures.push(questions.reason.message);setError(failures.join('; '))}}).catch(cause=>{if(alive)setError(cause.message)});load();const off=api.onEvent(event=>{if(['mission:changed','question:changed','client:connected','store:changed'].includes(event.channel)&&!timer)timer=setTimeout(()=>{timer=undefined;load()},100)});return()=>{alive=false;off();clearTimeout(timer)}},[reload])
- const value=useMemo(()=>({missions,pending,error,refresh}),[missions,pending,error,refresh])
+ useEffect(()=>{let alive=true,timer:ReturnType<typeof setTimeout>|undefined;const load=()=>void api.call<{pendingCounts:Record<string,number>}>('question.list',{status:'pending',limit:1}).then(questions=>{if(alive){setPending(prev=>retainEqual(prev,questions.pendingCounts));setError('')}}).catch(cause=>{if(alive)setError((cause as Error).message)});load();const off=api.onEvent(event=>{if(['question:changed','client:connected','store:changed'].includes(event.channel)&&!timer)timer=setTimeout(()=>{timer=undefined;load()},100)});return()=>{alive=false;off();clearTimeout(timer)}},[reload])
+ const value=useMemo(()=>({pending,error,refresh}),[pending,error,refresh])
  return <Context.Provider value={value}>{children}</Context.Provider>
-}
-export function MissionStatus({employee}:{employee:string}){
- const {missions}=useCollaborationStatus(),value=missions[employee]
- if(!value||!value.supervisedOpen&&!value.supervisedFailed)return null
- return <span className="mission-thread-status" aria-label={uiText('Supervised missions')}>
-  {value.supervisedOpen>0&&<span className="mission-count pending" title={uiText('Unfinished missions')}><i/>{value.supervisedOpen}<span>{uiText('unfinished')}</span></span>}
-  {value.supervisedFailed>0&&<span className="mission-count failed" title={uiText('Failed missions still need follow-up')}><i/>{value.supervisedFailed}<span>{uiText('need attention')}</span></span>}
- </span>
 }
 export function QuestionPendingCountBadge({count}:{count:number}){
  return count>0?<span className="question-pending-badge" aria-label={uiText('{0} pending decisions',[count])}><i/>{uiText('Pending')}{count>1&&<b>{count}</b>}</span>:null
