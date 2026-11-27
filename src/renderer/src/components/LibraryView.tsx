@@ -21,7 +21,12 @@ import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
 import { askBotWithContext } from '../chat/askBotWithContext';
 import { pushEntityToMission } from '../chat/saveToMission';
-import { recordHubHistoryLocation, registerHubContextActions } from '../navigation/hubActivityStore';
+import {
+  consumeHubRouteTarget,
+  recordHubHistoryLocation,
+  registerHubContextActions,
+  useHubRouteTarget,
+} from '../navigation/hubActivityStore';
 import { openHubEntity } from '../navigation/hubRouter';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { interfaceLanguage } from '../i18n';
@@ -1339,6 +1344,13 @@ const LibraryViewInner = memo(function LibraryViewInner({
       window.removeEventListener(READER_TARGET_JUMP_EVENT, onReaderJump);
     };
   }, [applyNavigationIntent, applyReaderJump, navigateToFolder]);
+
+  const pendingLibraryRouteIntent = useHubRouteTarget('library');
+  useEffect(() => {
+    if (!active || !pendingLibraryRouteIntent) return;
+    consumeHubRouteTarget('library', pendingLibraryRouteIntent.intentId);
+    applyNavigationIntent(pendingLibraryRouteIntent);
+  }, [active, pendingLibraryRouteIntent, applyNavigationIntent]);
 
   const drillIntoSubfolder = useCallback(
     (folderId: string, label: string) => navigateToFolder(folderId, label, currentTrail),

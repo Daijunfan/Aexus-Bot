@@ -5512,6 +5512,141 @@
       ]
     ]
   },
+  "channel.publish-batch": {
+    "fields": [
+      [
+        "items",
+        "items",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "channel.convergedTimeline": {
+    "fields": [
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "before",
+        "before",
+        "text",
+        false,
+        false
+      ],
+      [
+        "unreadOnly",
+        "unread-only",
+        "boolean",
+        false,
+        false
+      ],
+      [
+        "plugins",
+        "plugins",
+        "json",
+        false,
+        false
+      ],
+      [
+        "hasAttachments",
+        "has-attachments",
+        "boolean",
+        false,
+        false
+      ],
+      [
+        "channelIds",
+        "channel-ids",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "channel.listSyntheses": {
+    "fields": [
+      [
+        "postId",
+        0,
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "channel.saveSynthesis": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "postId",
+        "post-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "channelId",
+        "channel-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "employeeId",
+        "employee-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "employeeName",
+        "employee-name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "sessionId",
+        "session-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "preset",
+        "preset",
+        "text",
+        false,
+        false
+      ],
+      [
+        "summaryMd",
+        "summary-md",
+        "text",
+        false,
+        false
+      ],
+      [
+        "status",
+        "status",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
   "messenger.sticker-list": {
     "fields": [
       [
@@ -8506,6 +8641,31 @@
   "view.list": {
     "fields": [],
     "rawPositionals": true
+  },
+  "hub.search": {
+    "fields": [
+      [
+        "query",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "scope",
+        "scope",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ]
+    ]
   },
   "view.navigation": {
     "fields": [

@@ -9,8 +9,11 @@ import { ensureNativeMissionAdapter } from '../mission-notebook/hostAdapter';
 import { WorkspaceProvider } from '../mission-notebook/store';
 import { MISSION_TARGET_JUMP_EVENT } from '../chat/MessageVisualCard';
 import {
+  consumeHubRouteTarget,
+  getHubRouteTarget,
   HUB_OPEN_ENTITY_EVENT,
   parseHubEntityUri,
+  subscribeHubRouteTargets,
   type HubOpenEntityEventDetail,
 } from '../navigation/hubRouter';
 import { useI18n } from '../i18n';
@@ -124,14 +127,30 @@ const MissionViewInner = memo(function MissionViewInner({
       if (detail) applyOrQueueTarget(detail);
     };
 
+    const consumeStoreMissionIntent = () => {
+      const intent = getHubRouteTarget('mission');
+      if (!intent || intent.entityRef.kind !== 'mission') return;
+      consumeHubRouteTarget('mission', intent.intentId);
+      const ref = intent.entityRef;
+      applyOrQueueTarget({
+        pageId: ref.pageId || (!ref.scheduleId && !ref.missionId ? 'home' : undefined),
+        blockId: ref.blockId,
+        scheduleId: ref.scheduleId,
+        missionId: ref.missionId,
+      });
+    };
+
     const offReady = adapter.onReady(flushPendingNavigation);
+    const offRouteStore = subscribeHubRouteTargets(consumeStoreMissionIntent);
     window.addEventListener(HUB_OPEN_ENTITY_EVENT, onHubEntityEvent);
     window.addEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
+    consumeStoreMissionIntent();
     if (active && adapter.isReady()) {
       flushPendingNavigation();
     }
     return () => {
       offReady();
+      offRouteStore();
       window.removeEventListener(HUB_OPEN_ENTITY_EVENT, onHubEntityEvent);
       window.removeEventListener(MISSION_TARGET_JUMP_EVENT, onJumpEvent);
     };

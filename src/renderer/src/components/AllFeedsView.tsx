@@ -236,10 +236,13 @@ export const AllFeedsView = memo(function AllFeedsView({
     try {
       let clipped = false
       try {
-        await api.call('channel.clip', { url: normalizedUrl })
+        await api.call('reader.call', {
+          method: 'web.import',
+          params: { url: normalizedUrl, folder: '.' },
+        })
         clipped = true
       } catch {
-        // Graceful fallback if channel.clip backend isn't merged yet: save directly to Mission Today
+        // Fallback if reader web.import is unavailable: save directly to Mission Today
         await saveChatSnippetToMission({
           sourceTitle: isZh ? 'URL 网页剪藏' : 'Clipped URL',
           authorName: 'URL Clipper',

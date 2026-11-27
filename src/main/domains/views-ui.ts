@@ -2,6 +2,7 @@ import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { APP_VIEWS, appView } from '../../shared/app-views'
+import type { HubSearchQuery } from '../../shared/hub-agent'
 import { APP_HOME } from '../../shared/protocol'
 import { employeeReady } from '../../shared/types'
 import type { ViewState } from '../../shared/view'
@@ -12,6 +13,7 @@ import { one as channelOne } from '../channel-store'
 import { getChatGroup } from '../chat-groups'
 import type { DomainModule } from '../core/dispatch/types'
 import { openExternalUrl } from '../external'
+import { runHubSearch } from '../hub-search'
 import { assertEmployeeReady, recoverFailedInitialization } from '../initialization-state'
 import { socialIdentity } from '../message-categories'
 import { planRequest } from '../plan'
@@ -70,6 +72,10 @@ export const viewsUiDomain: DomainModule = {
     },
     'settings.get': () => getPreferences(),
     'settings.set': ({ args: a }) => setPreferences(a),
+    'hub.search': ({ cmd, args: a }) => {
+      validateApiArguments(cmd, a)
+      return runHubSearch(undefined, a as HubSearchQuery)
+    },
     'external.open': ({ args: a, s }) => openExternalUrl(s(a.url)),
     'view.shared': ({ args: a }) => setView({ ...getView(), shared: !!a.enabled }),
     'view.list': () => ({

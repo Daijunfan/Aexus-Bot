@@ -75,9 +75,9 @@ const serverCommands = new Set([
   ...[...MISSION_COMMANDS,...QUESTION_COMMANDS,...PLAN_PREFERENCE_COMMANDS].map(command=>command.name),
   ...CHANNEL_FETCH_APIS,
   ...CONVERSATION_CONTROL_APIS,...MESSAGE_COLLABORATION_APIS,
-  ...[...server.matchAll(/case '([a-z][a-z-]*\.[a-z][a-z-]*)'/g)].map((m) => m[1]),
-  ...[...server.matchAll(/(?:req\.cmd|command)\s*===\s*'([a-z][a-z-]*\.[a-z][a-z-]*)'/g)].map((m) => m[1]),
-  ...[...domainSource.matchAll(/^\s*'([a-z][a-z-]*\.[a-z][a-z-]*)'\s*:/gm)].map((m) => m[1])
+  ...[...server.matchAll(/case '([a-z][a-z-]*\.[a-z][a-zA-Z-]*)'/g)].map((m) => m[1]),
+  ...[...server.matchAll(/(?:req\.cmd|command)\s*===\s*'([a-z][a-z-]*\.[a-z][a-zA-Z-]*)'/g)].map((m) => m[1]),
+  ...[...domainSource.matchAll(/^\s*'([a-z][a-z-]*\.[a-z][a-zA-Z-]*)'\s*:/gm)].map((m) => m[1])
 ])
 const cliCommands = new Set(
   [...[...cli.matchAll(/case '([a-z][a-z-]*\.[a-z][a-z-]*)'/g)].map((m) => m[1]),...Object.keys(JSON.parse(readFileSync(join(ROOT,'bin/command-inputs.json'),'utf8')))]

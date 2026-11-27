@@ -296,10 +296,12 @@ function AppContent() {
       }, 65)
     }
     const scheduleViewedSnapshot = (targetSessionId: string) => {
+      if (sessionStore.isDeltaStreamingHealthy(targetSessionId)) return
       if (snapshotTimer) return
       snapshotTimer = setTimeout(() => {
         snapshotTimer = undefined
         if (viewedSession.current !== targetSessionId) return
+        if (sessionStore.isDeltaStreamingHealthy(targetSessionId)) return
         void readSnapshot<Session>('session.snapshot', { id: targetSessionId })
           .then((snapshot) => {
             if (!snapshot || viewedSession.current !== snapshot.id) return

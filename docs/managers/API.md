@@ -3247,7 +3247,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 501 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 506 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3452,6 +3452,10 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel collector-config</code> | <code>[--since-revision N]</code> | Read authoritative collector targets; external access requires the dedicated channel capability | Collector protocol | operator |
 | <code>agents channel media-put</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: upload a source-scoped image; employees cannot publish channel content | Channel publishing | chat |
 | <code>agents channel publish</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: publish source-scoped news; employees read channels through fetch/search APIs and cannot post | Channel publishing | chat |
+| <code>agents channel publish-batch</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: batch-publish up to 100 source-scoped news items in a single transaction | Channel batch publishing | operator |
+| <code>agents channel convergedTimeline</code> | <code>[--limit N] [--before CURSOR] [--unread-only] [--plugins JSON] [--has-attachments] [--channel-ids JSON]</code> | Read a converged timeline across enabled channels with unread/platform/attachment filters, latest Bot syntheses, and 24h pulse summary | Converged feeds | chat |
+| <code>agents channel listSyntheses</code> | <code>POST_ID</code> | List persisted Bot syntheses for a channel post, newest first | Post syntheses | chat |
+| <code>agents channel saveSynthesis</code> | <code>--data JSON&#124;@file</code> | Save or update an inline Bot synthesis for a channel post | Post syntheses | chat |
 | <code>agents messenger sticker-list</code> | <code>[--pack NAME --query TEXT]</code> | List your local sticker packs, including static and animated images; no external service or inference. | Local stickers | operator |
 | <code>agents messenger sticker-save</code> | <code>--name TEXT --pack NAME --image JSON</code> | User/Secretary imports a signature-checked PNG/JPEG/GIF/WebP up to 2 MiB into a local sticker pack. Same image and pack is idempotent; no message is sent. | Import local sticker | operator |
 | <code>agents messenger sticker-image</code> | <code>ID</code> | Read one current local sticker image for the authenticated user; imported stickers do not grant filesystem access. | Sticker preview | operator |
@@ -3554,6 +3558,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel post-trigger-batch</code> | <code>CHANNEL_ID --batch-id ID [--offset N --limit N]</code> | Read the exact counted batch with paged complete posts and explicit unavailable entries; no approximate latest-N window, model call or user-read acknowledgment | Batch source posts | chat |
 | <code>agents card profile</code> | <code>ID [--offset N] [--limit N]</code> | Read employee identity, authorized memberships, named workspaces and paged Plan tasks without opening an engine or changing read receipts | Employee profile | employee.read |
 | <code>agents view list</code> | <code>—</code> | List application views and their shared data contracts | Shared views / group conversations | operator |
+| <code>agents hub search</code> | <code>QUERY [--scope all&#124;messages&#124;channels&#124;library&#124;mission] [--limit N]</code> | Cross-domain instant search across Bots messages, intelligence channels, Library index/reader, and Mission notebook | Global command palette (⌘K) | operator |
 | <code>agents view navigation</code> | <code>mission&#124;plan [--expanded true&#124;false]</code> | Legacy navigation compatibility. Mission opens directly; disclosure requests leave the current view unchanged. | Primary navigation compatibility | operator |
 | <code>agents view select</code> | <code>library&#124;messages&#124;plan</code> | Switch between Library, Bots and Mission directly. | Main views | operator |
 | <code>agents chat list</code> | <code>—</code> | List groups for the current authenticated member | Shared views / group conversations | chat |

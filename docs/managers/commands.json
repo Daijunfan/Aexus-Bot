@@ -10872,6 +10872,173 @@
     "target": "request"
   },
   {
+    "name": "channel.publish-batch",
+    "args": "--data JSON|@file",
+    "summary": "External collector or user import only: batch-publish up to 100 source-scoped news items in a single transaction",
+    "gui": "Channel batch publishing",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "channel.convergedTimeline",
+    "args": "[--limit N] [--before CURSOR] [--unread-only] [--plugins JSON] [--has-attachments] [--channel-ids JSON]",
+    "summary": "Read a converged timeline across enabled channels with unread/platform/attachment filters, latest Bot syntheses, and 24h pulse summary",
+    "gui": "Converged feeds",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 30
+        },
+        "before": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unreadOnly": {
+          "type": "boolean"
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "telegram",
+              "x",
+              "youtube",
+              "zhihu",
+              "linkedin",
+              "reddit"
+            ]
+          },
+          "maxItems": 16
+        },
+        "hasAttachments": {
+          "type": "boolean"
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 200
+        }
+      },
+      "required": []
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "channel.listSyntheses",
+    "args": "POST_ID",
+    "summary": "List persisted Bot syntheses for a channel post, newest first",
+    "gui": "Post syntheses",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "postId"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "channel.saveSynthesis",
+    "args": "--data JSON|@file",
+    "summary": "Save or update an inline Bot synthesis for a channel post",
+    "gui": "Post syntheses",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "employeeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preset": {
+          "enum": [
+            "summarize-facts",
+            "verify-sources",
+            "translate-study",
+            "multi-bot-debate",
+            "custom"
+          ]
+        },
+        "summaryMd": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "streaming",
+            "done",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "postId",
+        "channelId",
+        "employeeId",
+        "summaryMd",
+        "status"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
     "name": "messenger.sticker-list",
     "args": "[--pack NAME --query TEXT]",
     "summary": "List your local sticker packs, including static and animated images; no external service or inference.",
@@ -15396,6 +15563,42 @@
       "additionalProperties": false,
       "properties": {},
       "required": []
+    },
+    "readOnly": true,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "hub.search",
+    "args": "QUERY [--scope all|messages|channels|library|mission] [--limit N]",
+    "summary": "Cross-domain instant search across Bots messages, intelligence channels, Library index/reader, and Mission notebook",
+    "gui": "Global command palette (⌘K)",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "scope": {
+          "enum": [
+            "all",
+            "messages",
+            "channels",
+            "library",
+            "mission"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 80
+        }
+      },
+      "required": [
+        "query"
+      ]
     },
     "readOnly": true,
     "permission": "operator",
@@ -19973,6 +20176,20 @@
         "themeColor": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "shellTheme": {
+          "enum": [
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        "readerPaperTone": {
+          "enum": [
+            "pure",
+            "sepia",
+            "night"
+          ]
         },
         "viewAppearance": {
           "type": "object",
