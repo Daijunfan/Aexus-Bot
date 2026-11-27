@@ -109,10 +109,6 @@
 :root[data-theme=black] { --floor-top:#191c22;--floor-bottom:#111318;--scene-wall:#252832;--window-top:#373c48;--window-bottom:#222834; }
 :root[data-theme=midnight] { --floor-top:#24334e;--floor-bottom:#192740;--scene-wall:#2d405d;--window-top:#45638a;--window-bottom:#253e62; }
 :root[data-theme=sage] { --floor-top:#354a42;--floor-bottom:#293c35;--scene-wall:#41564d;--window-top:#758f88;--window-bottom:#4b6a60; }
-.world-room .room-wall { background:var(--scene-wall);box-shadow:none;opacity:.7; }.world-room .window-panes { background:linear-gradient(var(--window-top),var(--window-bottom)); }
-.world-room .window-frame { background:repeating-linear-gradient(90deg,transparent,transparent 190px,var(--scene-wall) 192px,var(--scene-wall) 198px); }
-.world-room .department-sign { min-height:78px;top:-57px;padding:14px 22px;max-width:calc(100% - 85px);background:var(--bg-elev);border-color:var(--border);color:var(--fg);box-shadow:0 8px 24px #0002; }
-.world-room .department-sign strong { font-size:27px;font-weight:650;line-height:1.3; }.world-room .department-sign small { font-size:13px;color:var(--fg-dim);max-width:390px; }.world-room .sign-number { font-size:14px;color:var(--fg-faint); }
 .company-brand { font-size:21px; }.company-brand small { font-size:9px; }
 .employee-location .employee-badge { min-height:61px;left:0;width:100%;padding:10px 11px;gap:2px 9px;background:var(--bg-elev);border-color:var(--border);box-shadow:0 4px 12px #0002; }
 .employee-location .employee-name { font-size:16px;line-height:1.35;color:var(--fg);font-weight:600; }.employee-location .employee-role { font-size:11px;color:var(--fg-dim);line-height:1.4; }
@@ -122,8 +118,6 @@
 .composer-box:focus-within { border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent); }
 .room-dimension,.empty-room-note { color:var(--fg-faint); }.empty-room-note p { color:var(--fg-dim); }
 .work-permission { background:var(--bg-hover);color:var(--fg-dim); }
-
-:root[data-theme] .world-room .room-dimension,:root[data-theme] .world-room .team-root-label,:root[data-theme] .world-room .empty-room-note,:root[data-theme] .world-room .empty-room-note p,:root[data-theme] .world-room .empty-room-note small { color:var(--room-ink); }
 
 /* Form text uses opaque theme surfaces: no pale text over translucent gradients. */
 .sign-preview { background:var(--bg-alt);border:1px solid var(--border);box-shadow:none;border-left:4px solid color-mix(in srgb,var(--room-accent) 70%,var(--fg));padding:16px 18px;min-height:84px; }

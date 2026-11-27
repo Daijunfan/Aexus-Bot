@@ -2,7 +2,7 @@ import { onPluginFlush } from '../plugins'
 import { useBeforeUnloadGuard } from './useBeforeUnloadGuard'
 import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { retainEqual } from '../snapshot'
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChannelView } from '../../../shared/channels'
 import type { ChatGroupView } from '../../../shared/chat-groups'
 import { hubEntityKey, hubEntitySummaryLabel, type HubEntityRef } from '../../../shared/hub-entity'
@@ -30,7 +30,6 @@ const EmployeeInitialization = lazy(() =>
 )
 const CloneEmployeeForm = lazy(() => import('./CloneEmployeeForm').then((m) => ({ default: m.CloneEmployeeForm })))
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
-const SharedDrawer = lazy(() => import('./SharedDrawer').then((m) => ({ default: m.SharedDrawer })))
 const GlobalCommandPalette = lazy(() =>
   import('./GlobalCommandPalette').then((m) => ({ default: m.GlobalCommandPalette })),
 )
@@ -121,8 +120,6 @@ export const HomeView = memo(function HomeView({
   channels = [],
   view,
   act,
-  assetWidth,
-  onAssetResize,
   children,
   underHeader,
 }: {
@@ -135,8 +132,6 @@ export const HomeView = memo(function HomeView({
   channels?: ChannelView[]
   view: ViewState
   act: Action
-  assetWidth: number
-  onAssetResize: (width: number | undefined) => void
 }) {
   useI18n()
   const channelUnread = useMemo(
@@ -188,35 +183,6 @@ export const HomeView = memo(function HomeView({
     },
     [],
   )
-
-  useEffect(() => {
-    let cancelled = false
-    const warm = () => {
-      if (cancelled) return
-      void import('./GlobalCommandPalette')
-        .then((mod) => {
-          if (!cancelled) mod.warmCommandPaletteIndexes?.()
-        })
-        .catch(() => {})
-    }
-    const ric = (window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
-      cancelIdleCallback?: (id: number) => void
-    }).requestIdleCallback
-    const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
-    if (typeof ric === 'function') {
-      const id = ric(warm, { timeout: 1400 })
-      return () => {
-        cancelled = true
-        cic?.(id)
-      }
-    }
-    const timer = window.setTimeout(warm, 450)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [])
 
   const openSpotlight = useCallback(() => {
     clearTimeout(spotlightExitTimerRef.current)
@@ -745,7 +711,6 @@ export const HomeView = memo(function HomeView({
   const handleOpenShortcuts = useCallback(() => openShortcuts(), [openShortcuts])
   const handleCloseSpotlight = useCallback(() => closeSpotlight(), [closeSpotlight])
   const handleCloseShortcuts = useCallback(() => closeShortcuts(), [closeShortcuts])
-  const handleCloseShared = useCallback(() => void act('view.shared', { enabled: false }), [act])
 
   const returnLabel =
     view.returnTo?.kind === 'library'
@@ -778,9 +743,7 @@ export const HomeView = memo(function HomeView({
       className="home office-home"
       data-focus-mode={focusMode ? 'true' : undefined}
       data-mod-hint={modHint ? 'true' : undefined}
-      data-shared-open={view.shared ? 'true' : undefined}
       data-message-surface={messageSurface}
-      style={{ '--shared-drawer-width': view.shared ? `${assetWidth}px` : '0px' } as CSSProperties}
     >
       <header className="company-header">
         <ApplicationLauncher
@@ -793,7 +756,6 @@ export const HomeView = memo(function HomeView({
           onRefreshHosts={handleRefreshHosts}
           plugins={plugins}
           active={pluginId}
-          sharedOpen={!!view.shared}
           onOpen={handlePluginOpen}
           onSettings={handleOpenSettings}
           onShortcuts={handleOpenShortcuts}
@@ -865,19 +827,8 @@ export const HomeView = memo(function HomeView({
         </Suspense>
       )}
       {underHeader}
-      <div ref={layoutRef} className={'office-layout ' + (view.shared ? 'shared-open' : '')} data-active-view={activeMode}>
+      <div ref={layoutRef} className="office-layout" data-active-view={activeMode}>
         <div ref={viewRevealVeilRef} className="office-view-reveal-veil" data-view-reveal-veil="true" aria-hidden="true" />
-        {view.shared && (
-          <Suspense fallback={null}>
-            <SharedDrawer
-              width={assetWidth}
-              savedWidth={store.preferences?.assetDrawerWidth ?? 320}
-              settingsRevision={(store.revision ?? 0) + (store.preferencesRevision ?? 0)}
-              onResize={onAssetResize}
-              onClose={handleCloseShared}
-            />
-          </Suspense>
-        )}
         {children}
       </div>
 
@@ -1023,8 +974,6 @@ export const HomeView = memo(function HomeView({
   prev.channels === next.channels &&
   prev.view === next.view &&
   prev.act === next.act &&
-  prev.assetWidth === next.assetWidth &&
-  prev.onAssetResize === next.onAssetResize &&
   prev.children === next.children &&
   prev.underHeader === next.underHeader
 ))

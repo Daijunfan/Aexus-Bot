@@ -44,7 +44,7 @@ type Props={
   plugins:PluginDescriptor[];
   active:string|null;
   settingsOpen:boolean;
-  sharedOpen:boolean;
+  sharedOpen?:boolean;
   checkingHosts:boolean;
   canBack?:boolean;
   canForward?:boolean;
@@ -59,7 +59,7 @@ type Props={
   act:(cmd:string,args?:Record<string,unknown>)=>Promise<any>
 }
 /** Global tools occupy the header; content keeps the full window width. */
-export const ApplicationLauncher=memo(function ApplicationLauncher({plugins,active,settingsOpen,sharedOpen,checkingHosts,canBack=false,canForward=false,subscribeNavState,getNavSnapshot,onBack,onForward,onRefreshHosts,onOpen,onSettings,onShortcuts,act}:Props){
+export const ApplicationLauncher=memo(function ApplicationLauncher({plugins,active,settingsOpen,checkingHosts,canBack=false,canForward=false,subscribeNavState,getNavSnapshot,onBack,onForward,onRefreshHosts,onOpen,onSettings,onShortcuts,act}:Props){
  useI18n()
  const [menu,setMenu]=useState<{kind:'settings'|'plugins';x:number;y:number;trigger:HTMLButtonElement}|null>(null),[error,setError]=useState(''),gear=useRef<HTMLButtonElement>(null)
  const modKey=clientModSymbol()
@@ -92,7 +92,6 @@ export const ApplicationLauncher=memo(function ApplicationLauncher({plugins,acti
     <button type="button" role="menuitem" onClick={()=>run(onSettings)}><Icon name="settings-gear"/><span>{t('Settings')}</span><Icon className="application-menu-trailing" name="chevron-right"/></button>
     <hr/>
     <button type="button" role="menuitem" onClick={()=>run(()=>{void act('view.select',{id:'library'})})}><Icon name="library"/><span>{t('Open Library')}</span><kbd className="application-menu-kbd" aria-hidden="true">{modKey}1</kbd></button>
-    <button type="button" role="menuitemcheckbox" aria-checked={sharedOpen} className="application-files" onDragOver={dragOver} onDrop={drop} onClick={()=>run(()=>{void act('view.shared',{enabled:!sharedOpen})})}><Icon name="folder-opened"/><span>{t('Files and assets')}</span>{sharedOpen&&<Icon className="application-menu-trailing" name="check"/>}</button>
     {onShortcuts&&<button type="button" role="menuitem" onClick={()=>run(onShortcuts)}><Icon name="zap"/><span>{t('Keyboard shortcuts')}</span><kbd className="application-menu-kbd" aria-hidden="true">{modKey}/</kbd></button>}
     {api.mode==='web'&&<button type="button" role="menuitem" onClick={()=>run(()=>{void logoutWeb().catch(cause=>setError((cause as Error).message))})}><Icon name="sign-out"/><span>{t('Sign out')}</span></button>}
     <button type="button" role="menuitem" disabled={checkingHosts} aria-busy={checkingHosts} onClick={()=>run(onRefreshHosts)}><Icon className={checkingHosts?'is-checking':''} name="refresh"/><span>{t(checkingHosts?'Checking hosts…':'Refresh host status')}</span></button>

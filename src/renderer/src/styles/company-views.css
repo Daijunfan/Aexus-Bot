@@ -63,3 +63,9 @@
 /* Keep creation labels readable; compact Company navigation uses its own second row. */
 @media(max-width:1000px){html[data-presentation=company] .app.in-office{--company-header-height:116px}html[data-presentation=company] .company-header{grid-template-columns:1fr auto;grid-template-rows:44px 1fr;gap:0;padding:5px 16px}html[data-presentation=company] .company-header .company-brand{grid-row:1;grid-column:1}html[data-presentation=company] .company-header .company-actions{grid-row:1;grid-column:2}html[data-presentation=company] .company-navigation{grid-row:2;grid-column:1/-1}html[data-presentation=company] .company-header .company-actions button{font-size:11px;min-height:34px;width:auto;white-space:nowrap}}
 @media(max-width:480px){html[data-presentation=company] .company-header .company-brand span{display:none}.company-header .company-actions{gap:5px}.company-header .company-actions button{padding:7px 8px}}
+
+/* Consolidated from disclosure-navigation.css */
+.company-navigation .app-view-button>.primary-nav-chevron{font-size:12px!important;margin-left:2px;opacity:.78;flex:none}
+.mission-workspace{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
+@media(max-width:700px){.company-navigation .app-view-button>.primary-nav-chevron{font-size:10px!important;margin-left:0}}
+@media(max-width:600px){html[data-presentation] .app.in-office .company-navigation .app-view-button{flex:none;padding-inline:10px;gap:6px}.company-navigation .app-view-button>span:not(.codicon){flex:none}}

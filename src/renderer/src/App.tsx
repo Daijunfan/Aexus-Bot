@@ -1,7 +1,6 @@
 import { AvatarCatalogContext } from './components/AvatarCatalog'
 import { CharacterActivityContext } from './components/EmployeePortrait'
 import type { MessageAvatarState } from './components/MessageListAvatar'
-import { ConversationNoticeToast } from './components/ConversationNotice'
 import { AmbientFeedbackIsland } from './components/AmbientFeedbackIsland'
 import { dismissAmbientFeedbackByKey, emitAmbientFeedback } from './chat/ambientFeedback'
 import { useHubQuickPeek } from './navigation/hubActivityStore'
@@ -16,12 +15,13 @@ import { useChatCatalog } from './components/useChatCatalog'
 import { PrivateConversation, composerDraftCache, type ComposerDraftCache } from './components/PrivateConversation'
 import { retainEqual, createRefreshQueue } from './snapshot'
 import { readSnapshot } from './readSnapshot'
+import { syncAppStore } from './state/appStore'
 import { sessionStore, useSessionByCardId, useSessionSummaries } from './state/sessionStore'
 import { employeeInitializing, employeeReady, type Session, type Store, type StoredSession } from '../../shared/types'
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type RefObject } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from 'react'
 import { api } from './api'
 import { HomeView } from './components/HomeView'
-import { DEFAULT_PREFERENCES, readableThemeAccent, resolveViewAppearance, presentationForView } from '../../shared/preferences'
+import { DEFAULT_PREFERENCES, mergePreferences, readableThemeAccent, presentationForView, type ShellTheme } from '../../shared/preferences'
 import { VIEW_MUTATIONS } from '../../shared/app-views'
 import type { ViewState } from '../../shared/view'
 
@@ -149,6 +149,9 @@ function AppContent() {
 
   const messengerActions = useMessengerActions()!
   const [store, setStore] = useState<Store>({ sessions: [] })
+  useLayoutEffect(() => {
+    syncAppStore(store)
+  }, [store])
   const avatarCatalog = useMemo(() => store.avatarCatalog, [store.avatarCatalog?.revision])
   useEffect(() => {
     if (store.preferences) setInterfaceLanguage(store.preferences.language ?? DEFAULT_PREFERENCES.language)
@@ -189,26 +192,45 @@ function AppContent() {
     work: composerDraftCache(),
   })
   const lastOpenedRef = useRef(new Map<string, { sessionId: string; mode: 'messages' | 'conversation' }>())
-  const [assetDrawerDraft, setAssetDrawerDraft] = useState<number>()
   const [error, setError] = useState('')
   const [view, setView] = useState<ViewState>({ kind: 'messages', revision: 0 })
 
   const presentation = presentationForView(view)
-  const appearance = resolveViewAppearance(store.preferences)[presentation]
-  const appliedAppearanceRef = useRef<{ theme?: string; themeColor?: string }>({})
+  const mergedPreferences = useMemo(() => mergePreferences(store.preferences), [store.preferences])
+  const shellThemePref: ShellTheme = mergedPreferences.shellTheme
+  const appliedShellThemeRef = useRef<{ resolved?: 'light' | 'dark'; themeColor?: string }>({})
   useLayoutEffect(() => {
     const root = document.documentElement
     if (root.dataset.presentation !== presentation) root.dataset.presentation = presentation
-    if (appliedAppearanceRef.current.theme !== appearance.theme || root.dataset.theme !== appearance.theme) {
-      root.dataset.theme = appearance.theme
-      appliedAppearanceRef.current.theme = appearance.theme
+  }, [presentation])
+
+  // Unified global shell theme: resolves 'system' via prefers-color-scheme and never flashes on view switches.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const media =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null
+    const applyShellTheme = () => {
+      const resolved: 'light' | 'dark' =
+        shellThemePref === 'system' ? (media?.matches ? 'dark' : 'light') : shellThemePref
+      if (appliedShellThemeRef.current.resolved !== resolved || root.dataset.shellTheme !== resolved) {
+        root.dataset.shellTheme = resolved
+        root.dataset.theme = resolved === 'dark' ? 'space' : 'white'
+        appliedShellThemeRef.current.resolved = resolved
+      }
+      const themeColor = mergedPreferences.themeColor || DEFAULT_PREFERENCES.themeColor
+      if (appliedShellThemeRef.current.themeColor !== themeColor) {
+        appliedShellThemeRef.current.themeColor = themeColor
+        root.style.setProperty('--custom-theme-color', themeColor)
+        root.style.setProperty('--custom-theme-accent', readableThemeAccent(themeColor))
+      }
     }
-    if (appliedAppearanceRef.current.themeColor !== appearance.themeColor) {
-      appliedAppearanceRef.current.themeColor = appearance.themeColor
-      root.style.setProperty('--custom-theme-color', appearance.themeColor)
-      root.style.setProperty('--custom-theme-accent', readableThemeAccent(appearance.themeColor))
-    }
-  }, [presentation, appearance.theme, appearance.themeColor])
+    applyShellTheme()
+    if (shellThemePref !== 'system' || !media) return
+    media.addEventListener('change', applyShellTheme)
+    return () => media.removeEventListener('change', applyShellTheme)
+  }, [shellThemePref, mergedPreferences.themeColor])
 
   const messageMode = view.kind === 'messages' || (view.kind === 'settings' && view.returnTo?.kind === 'messages')
   const embeddedAgentConversation = view.kind === 'conversation' && view.returnTo?.kind === 'messages'
@@ -419,7 +441,13 @@ function AppContent() {
       let myToken = 0
       let appliedOptimistic = false
 
-      if (cmd === 'settings.set' && args && (typeof args.theme === 'string' || (args.viewAppearance && typeof args.viewAppearance === 'object'))) {
+      if (
+        cmd === 'settings.set' &&
+        args &&
+        (typeof args.shellTheme === 'string' ||
+          typeof args.theme === 'string' ||
+          (args.viewAppearance && typeof args.viewAppearance === 'object'))
+      ) {
         setStore((prev) => {
           const prevPrefs = prev.preferences ?? { ...DEFAULT_PREFERENCES }
           const prevVa = prevPrefs.viewAppearance ?? {}
@@ -436,6 +464,7 @@ function AppContent() {
             ...prev,
             preferences: {
               ...prevPrefs,
+              ...(typeof args.shellTheme === 'string' ? { shellTheme: args.shellTheme as ShellTheme } : {}),
               ...(typeof args.theme === 'string' ? { theme: args.theme as any } : {}),
               ...(nextVa ? { viewAppearance: nextVa as any } : {}),
             },
@@ -800,10 +829,18 @@ function AppContent() {
   )
   const audioDockElement = useMemo(() => <AudioDock />, [])
 
-  // On-demand heavy view mounting + background idle hibernation (releases PDF.js / MindMap / BlockNote memory).
+  // On-demand heavy view mounting + single-slot LRU background idle hibernation (15s default).
   const [messageMounted, setMessageMounted] = useState(inMessageView)
   const [libraryMounted, setLibraryMounted] = useState(libraryActive)
   const [missionMounted, setMissionMounted] = useState(missionActive)
+
+  const releaseLibraryMemory = useCallback(() => {
+    if (cachedLibraryView) {
+      void import('./library/NativeStudyDocumentPane')
+        .then((m) => m.clearRetainedPdfSessions?.())
+        .catch(() => {})
+    }
+  }, [])
 
   useEffect(() => {
     if (inMessageView) setMessageMounted(true)
@@ -812,40 +849,42 @@ function AppContent() {
   useEffect(() => {
     if (libraryActive) {
       setLibraryMounted(true)
+      // Single-slot LRU: activating Library immediately evicts inactive Mission.
+      setMissionMounted(false)
       return
     }
     if (!libraryMounted) return
     const idleMs = Math.max(
       200,
-      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 60_000,
+      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 15_000,
     )
     const timer = window.setTimeout(() => {
       setLibraryMounted(false)
-      // Also release any retained offscreen PDF.js canvases / document proxies on hibernation.
-      if (cachedLibraryView) {
-        void import('./library/NativeStudyDocumentPane')
-          .then((m) => m.clearRetainedPdfSessions?.())
-          .catch(() => {})
-      }
+      releaseLibraryMemory()
     }, idleMs)
     return () => window.clearTimeout(timer)
-  }, [libraryActive, libraryMounted])
+  }, [libraryActive, libraryMounted, releaseLibraryMemory])
 
   useEffect(() => {
     if (missionActive) {
       setMissionMounted(true)
+      // Single-slot LRU: activating Mission immediately evicts inactive Library.
+      setLibraryMounted((wasMounted) => {
+        if (wasMounted) releaseLibraryMemory()
+        return false
+      })
       return
     }
     if (!missionMounted) return
     const idleMs = Math.max(
       200,
-      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 60_000,
+      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 15_000,
     )
     const timer = window.setTimeout(() => {
       setMissionMounted(false)
     }, idleMs)
     return () => window.clearTimeout(timer)
-  }, [missionActive, missionMounted])
+  }, [missionActive, missionMounted, releaseLibraryMemory])
 
   const showMessage = inMessageView || messageMounted
   const showLibrary = libraryActive || libraryMounted
@@ -980,19 +1019,6 @@ function AppContent() {
     GroupComp,
   ])
 
-  const currentNoticeConversation =
-    view.kind === 'messages'
-      ? view.chatId
-        ? 'group:' + view.chatId
-        : view.channelId
-          ? 'channel:' + view.channelId
-          : view.employee
-            ? 'employee:' + view.employee
-            : undefined
-      : view.kind === 'conversation' && view.employee
-        ? 'employee:' + view.employee
-        : undefined
-
   return (
     <AvatarCatalogContext.Provider value={avatarCatalog}>
       <CharacterActivityContext.Provider value={characterActivity}>
@@ -1001,15 +1027,6 @@ function AppContent() {
             ref={appRef}
             className={`app in-office ${view.pluginId ? 'in-plugin' : ''} ${inMessageView ? 'in-messages' : ''}`}
             data-mounted-views={[showMessage && 'messages', showLibrary && 'library', showMission && 'mission'].filter(Boolean).join(',')}
-            data-shared-open={view.shared ? 'true' : undefined}
-            data-resizing={assetDrawerDraft !== undefined}
-            style={
-              {
-                '--shared-width': view.shared
-                  ? `max(260px,min(${assetDrawerDraft ?? store.preferences?.assetDrawerWidth ?? 320}px,calc(100vw - 360px)))`
-                  : '0px',
-              } as CSSProperties
-            }
           >
             <AudioDockShellObserver appRef={appRef} />
             <MessengerShellState appRef={appRef} />
@@ -1020,8 +1037,6 @@ function AppContent() {
               groups={chatCatalog.groups}
               channels={channelCatalog.channels}
               view={view}
-              assetWidth={assetDrawerDraft ?? store.preferences?.assetDrawerWidth ?? 320}
-              onAssetResize={setAssetDrawerDraft}
               act={act}
             >
               {showMessage && (
@@ -1060,7 +1075,6 @@ function AppContent() {
             {standaloneAgentConversation && conversationNode}
             <AmbientFeedbackIsland />
             <DeferredHubQuickPeekHost />
-            <ConversationNoticeToast currentConversation={currentNoticeConversation} />
           </div>
         </AudioPlaybackProvider>
       </CharacterActivityContext.Provider>
