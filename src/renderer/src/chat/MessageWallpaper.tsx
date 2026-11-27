@@ -1,28 +1,61 @@
-import {memo,useId} from 'react'
-import {DEFAULT_MESSAGE_WALLPAPER,type MessageWallpaperSettings} from '../../../shared/message-wallpaper'
-import {WALLPAPER_MOTIFS,WALLPAPER_FILLERS,WALLPAPER_TILE_SIZE,wallpaperMarks,wallpaperSpeckles} from './wallpaper-patterns'
-import {TelegramWallpaper} from './TelegramWallpaper'
+import { memo } from 'react'
+import type { MessageWallpaperSettings } from '../../../shared/message-wallpaper'
 
-const wrappedOffsets=(value:number,margin:number)=>[0,...(value<margin?[WALLPAPER_TILE_SIZE]:[]),...(value+margin>WALLPAPER_TILE_SIZE?[-WALLPAPER_TILE_SIZE]:[])]
-
-/** One small vector tile is repeated by the browser, independent of conversation length. */
-export const MessageWallpaper=memo(function MessageWallpaper({settings,dark=false}:{settings?:Partial<MessageWallpaperSettings>;dark?:boolean}){
- const {pattern,layout,density,opacity}={...DEFAULT_MESSAGE_WALLPAPER,...settings},id='wallpaper-'+useId().replace(/[^\w-]/g,'')
- if(pattern==='telegram')return <TelegramWallpaper settings={settings} dark={dark} className="message-wallpaper"/>
- const motifs=pattern==='none'?null:WALLPAPER_MOTIFS[pattern],marks=pattern==='none'?[]:wallpaperMarks(pattern,layout),scale=100/density
- return <div className="message-wallpaper" aria-hidden="true" data-wallpaper-pattern={pattern} data-wallpaper-layout={layout} data-wallpaper-density={density} data-wallpaper-opacity={opacity}>
-  {settings?.palette&&settings.palette!=='theme'?<TelegramWallpaper settings={{...settings,pattern:'none'}} dark={dark}/>:<div className="message-wallpaper-mesh"/>}
-  {motifs&&opacity>0&&<svg className="message-wallpaper-pattern" width="100%" height="100%" focusable="false" style={{opacity:opacity/100}}><defs>
-   {motifs.map(([name,d],index)=><path key={name} id={id+'-motif-'+index} d={d}/>)}
-   <pattern id={id} width={WALLPAPER_TILE_SIZE} height={WALLPAPER_TILE_SIZE} patternUnits="userSpaceOnUse" patternTransform={'scale('+scale+')'}>
-    <g fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
-     {marks.flatMap((mark,index)=>{
-      const copies=(value:number)=>wrappedOffsets(value,mark.size*.72)
-      return copies(mark.x).flatMap(dx=>copies(mark.y).map(dy=><use key={index+':'+dx+':'+dy} href={'#'+id+'-motif-'+mark.motif} transform={`translate(${mark.x+dx} ${mark.y+dy}) rotate(${mark.angle}) scale(${mark.size/24}) translate(-12 -12)`}/>))
-     })}
-     {pattern!=='none'&&wallpaperSpeckles(pattern,layout).flatMap((point,index)=>wrappedOffsets(point.x,3).flatMap(dx=>wrappedOffsets(point.y,3).map(dy=><path key={`f${index}:${dx}:${dy}`} d={WALLPAPER_FILLERS[layout==='ordered'?2:index%4]} opacity={layout==='ordered'?.52:.72} strokeWidth={index%4===2?1.8:1} transform={`translate(${point.x+dx} ${point.y+dy})`}/>)))}
-    </g>
-   </pattern>
-  </defs><rect width="100%" height="100%" fill={'url(#'+id+')'}/></svg>}
- </div>
+/**
+ * Clean pure reading canvas + subtle frosted top/bottom backdrop.
+ * Retires noisy scatter/sticker SVG backgrounds for high-SNR editorial reading.
+ */
+export const MessageWallpaper = memo(function MessageWallpaper({
+  settings,
+  dark = false,
+}: {
+  settings?: Partial<MessageWallpaperSettings>
+  dark?: boolean
+}) {
+  return (
+    <div
+      className="message-wallpaper is-clean-canvas"
+      aria-hidden="true"
+      data-wallpaper-pattern="none"
+      data-wallpaper-palette={settings?.palette ?? 'theme'}
+      data-wallpaper-tone={dark ? 'dark' : 'light'}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        pointerEvents: 'none',
+        background: 'var(--bg-canvas, var(--surface-canvas, transparent))',
+      }}
+    >
+      <div
+        className="message-wallpaper-backdrop-top"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 64,
+          background: dark
+            ? 'linear-gradient(180deg, rgba(15, 23, 42, 0.28) 0%, transparent 100%)'
+            : 'linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, transparent 100%)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
+        }}
+      />
+      <div
+        className="message-wallpaper-backdrop-bottom"
+        style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 76,
+          background: dark
+            ? 'linear-gradient(0deg, rgba(15, 23, 42, 0.28) 0%, transparent 100%)'
+            : 'linear-gradient(0deg, rgba(255, 255, 255, 0.45) 0%, transparent 100%)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
+        }}
+      />
+    </div>
+  )
 })

@@ -1,9 +1,12 @@
 import { formatMessageClock, formatMessageDateTime, formatShortMonthDay } from '../message-time'
 import { ChannelDocument } from './ChannelDocument'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Bookmark, Bot, GitMerge, MoreHorizontal, NotebookPen } from 'lucide-react'
 import { RichMessageText } from '../chat/RichMessageText'
-import type { ChannelDownloadResult, ChannelPost, ChannelView } from '../../../shared/channels'
+import type { ChannelPost, ChannelView } from '../../../shared/channels'
+import type { HubContextSource, HubPostSynthesis } from '../../../shared/hub-agent'
 import type { GalleryImage } from '../../../shared/messenger'
+import type { StoredSession } from '../../../shared/types'
 import { api } from '../api'
 import { MessageImageViewer } from '../chat/MessageImageViewer'
 import { interfaceLanguage, interfaceLocale, translate as uiText, useI18n } from '../i18n'
@@ -12,11 +15,13 @@ import { Icon } from './Icon'
 import { ChannelPostActions, type OpenChannelActionsMenu } from './ChannelPostActions'
 import { useMessengerActions } from './useMessenger'
 import { useMessageOwner, useMessageRowState } from '../chat/MessageViewport'
-import { useMessageCopy } from '../chat/useMessageCopy'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { askBotWithContext } from '../chat/askBotWithContext'
 import { saveSnippetToStudyMindMap } from '../chat/saveToStudyMindMap'
 import { saveChatSnippetToMission } from '../chat/saveToMission'
+import { HubBotPopover, setCachedPostSynthesis, usePostSynthesis } from './HubBotDispatcher'
+import { InlineBotSynthesisCard } from './InlineBotSynthesisCard'
+import { ProvenancePill } from './ProvenancePill'
 import { ChannelAvatar, avatarInitials, cachedChannelImage, channelPlatform, formatChannelAuthor } from './ChannelAvatar'
 export { ChannelAvatar, avatarInitials, channelPlatform, formatChannelAuthor } from './ChannelAvatar'
 
@@ -164,6 +169,10 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   fullContent = false,
   postMode = false,
   chatItemId,
+  channelName,
+  unread,
+  synthesis: propSynthesis,
+  sessions,
 }: {
   post: ChannelPost
   postMode?: boolean
@@ -175,6 +184,10 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   onReply?: () => void
   sourceAvatar?: ChannelView['avatar']
   chatItemId?: string
+  channelName?: string
+  unread?: boolean
+  synthesis?: HubPostSynthesis
+  sessions?: readonly StoredSession[]
 }) {
   useI18n()
   const isZh = interfaceLanguage() === 'zh-CN'
@@ -187,6 +200,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
       .find((entry) => entry.telegram?.reactions?.length)?.telegram ?? entries.at(-1)?.telegram
 
   const articleRef = useRef<HTMLElement>(null)
+  const askBotBtnRef = useRef<HTMLButtonElement>(null)
   const openMenuRef = useRef<OpenChannelActionsMenu | null>(null)
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useMessageRowState('channel-expanded', false)
@@ -195,17 +209,24 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   const buttons = useRef(new Map<string, HTMLButtonElement>())
   const alive = useRef(true)
 
-  const [downloadingPost, setDownloadingPost] = useState(false)
-  const [savedPostToFolder, setSavedPostToFolder] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focusedWithin, setFocusedWithin] = useState(false)
+  const [kbFocused, setKbFocused] = useState(false)
+  const [botPopoverAnchor, setBotPopoverAnchor] = useState<DOMRect | null>(null)
+  const [botPopoverOpen, setBotPopoverOpen] = useState(false)
+  const [dismissedSynthesisId, setDismissedSynthesisId] = useState<string | null>(null)
+
   const [downloadingMedia, setDownloadingMedia] = useState<Record<string, boolean>>({})
   const [savedMedia, setSavedMedia] = useState<Record<string, boolean>>({})
   const [savingBookmark, setSavingBookmark] = useState(false)
-  const [flowBusy, setFlowBusy] = useState<'bot' | 'study' | 'mission' | null>(null)
-  const [pinnedStudy, setPinnedStudy] = useState(false)
-  const [pushedMission, setPushedMission] = useState(false)
+  const [flowBusy, setFlowBusy] = useState<'study' | 'mission' | null>(null)
+  const [pinnedStudyRef, setPinnedStudyRef] = useState<{ setId: string; cardId?: string; title: string } | null>(null)
+  const [pushedMissionPageId, setPushedMissionPageId] = useState<string | null>(null)
+
+  const cachedSynthesis = usePostSynthesis(post.id)
+  const activeSynthesis = cachedSynthesis ?? propSynthesis
 
   const messengerActions = useMessengerActions()
-  const quickCopy = useMessageCopy('')
   useMessageOwner(!!gallery)
 
   useEffect(() => {
@@ -213,6 +234,17 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     return () => {
       alive.current = false
     }
+  }, [])
+
+  // Observe J/K keyboard focus attribute set by useChannelKeyboardTriage
+  useEffect(() => {
+    const el = articleRef.current
+    if (!el || typeof MutationObserver === 'undefined') return
+    const sync = () => setKbFocused(el.dataset.kbFocused === 'true')
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(el, { attributes: true, attributeFilter: ['data-kb-focused'] })
+    return () => observer.disconnect()
   }, [])
 
   const registerOpenMenu = useCallback((fn: OpenChannelActionsMenu | null) => {
@@ -247,86 +279,11 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     }
   }
 
-  const copyCardText = async () => {
-    const content = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-    if (!content) return
-    if (await quickCopy.copy(content)) {
-      emitAmbientFeedback({ icon: 'check', tone: 'success', label: uiText('Copied to clipboard') })
-    }
-  }
-
-  const quickForwardPost = async () => {
-    if (!messengerActions) return
-    setError('')
-    try {
-      const value = await resolveCompletePost()
-      const mediaCount = value.media.filter(
-        (media) =>
-          media.id !== value.avatarMediaId &&
-          !value.files?.some((file) => file.thumbnailMediaId === media.id) &&
-          media.mimeType.startsWith('image/'),
-      ).length
-      messengerActions.setForward({
-        messages: [{ conversation: 'channel:' + value.channelId, id: value.id }],
-        text: [value.title, value.body, value.url].filter(Boolean).join('\n\n'),
-        images: mediaCount,
-      })
-      if (
-        typeof document !== 'undefined' &&
-        document.documentElement.dataset.presentation &&
-        document.documentElement.dataset.presentation !== 'messages'
-      ) {
-        void api.call('view.open', { kind: 'messages', channelId: value.channelId }).catch(() => {})
-      }
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message)
-    }
-  }
-
-  const askBotForPost = async () => {
-    if (flowBusy) return
-    setFlowBusy('bot')
-    setError('')
-    try {
-      const value = await resolveCompletePost()
-      const authorLabel = formatChannelAuthor(value.plugin, value.authorName || value.sourceName)
-      const fullText =
-        [value.title, value.body].filter(Boolean).join('\n\n').trim() ||
-        [...(value.files ?? []).map((f) => f.name)].join('\n')
-      if (!fullText) return
-      await askBotWithContext({
-        title: value.title?.trim() || authorLabel,
-        text: fullText,
-        url: value.url || undefined,
-        sourceRef: {
-          kind: 'chat',
-          conversation: 'channel:' + value.channelId,
-          channelId: value.channelId,
-          sourceId: value.sourceId,
-          messageId: value.id,
-          title: value.title?.trim() || authorLabel,
-        },
-        // Core grants ephemeral post read access via messenger.reference + direct.send without polluting saved bookmarks.
-        channelPost: {
-          id: value.id,
-          channelId: value.channelId,
-          saved: Boolean(value.saved || messengerActions?.prepareReply),
-          bodyTruncated: false,
-          title: value.title,
-          body: value.body,
-          url: value.url,
-        },
-        prepareReply: messengerActions?.prepareReply
-          ? (to, reply, textOnly) =>
-              messengerActions.prepareReply(to, { conversation: reply.conversation, id: reply.id }, textOnly)
-          : undefined,
-      })
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message)
-    } finally {
-      if (alive.current) setFlowBusy(null)
-    }
-  }
+  const openBotPopover = useCallback(() => {
+    const rect = askBotBtnRef.current?.getBoundingClientRect() ?? articleRef.current?.getBoundingClientRect() ?? null
+    setBotPopoverAnchor(rect)
+    setBotPopoverOpen(true)
+  }, [])
 
   const pinPostToMindMap = async () => {
     if (flowBusy) return
@@ -337,7 +294,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
       const fullText = [value.title, value.body].filter(Boolean).join('\n\n').trim()
       if (!fullText) return
       const authorLabel = formatChannelAuthor(value.plugin, value.authorName || value.sourceName)
-      await saveSnippetToStudyMindMap({
+      const res = await saveSnippetToStudyMindMap({
         text: fullText,
         title: value.title?.trim() || undefined,
         sourceTitle: value.sourceName || authorLabel,
@@ -348,7 +305,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
         channelPostId: value.id,
         url: value.url || undefined,
       })
-      if (alive.current) setPinnedStudy(true)
+      if (alive.current) setPinnedStudyRef(res)
     } catch (cause) {
       if (alive.current) setError((cause as Error).message)
     } finally {
@@ -365,7 +322,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
       const fullText = [value.title, value.body].filter(Boolean).join('\n\n').trim()
       if (!fullText) return
       const authorLabel = formatChannelAuthor(value.plugin, value.authorName || value.sourceName)
-      await saveChatSnippetToMission({
+      const pageId = await saveChatSnippetToMission({
         sourceTitle: value.title?.trim() || value.sourceName || authorLabel,
         authorName: authorLabel,
         text: fullText,
@@ -373,33 +330,11 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
         messageId: value.id,
         url: value.url || undefined,
       })
-      if (alive.current) setPushedMission(true)
+      if (alive.current) setPushedMissionPageId(pageId)
     } catch (cause) {
       if (alive.current) setError((cause as Error).message)
     } finally {
       if (alive.current) setFlowBusy(null)
-    }
-  }
-
-  const downloadPostToFolder = async () => {
-    if (downloadingPost) return
-    setDownloadingPost(true)
-    setError('')
-    try {
-      await api.call<ChannelDownloadResult>('channel.download', { id: post.id })
-      if (alive.current) {
-        setSavedPostToFolder(true)
-        emitAmbientFeedback({
-          icon: 'check',
-          tone: 'success',
-          label: uiText('Saved to channel folder'),
-          action: { label: uiText('Open in Library'), onClick: () => void openChannelFolderInLibrary(post.channelId) },
-        })
-      }
-    } catch (cause) {
-      if (alive.current) setError((cause as Error).message)
-    } finally {
-      if (alive.current) setDownloadingPost(false)
     }
   }
 
@@ -408,7 +343,7 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     setDownloadingMedia((prev) => ({ ...prev, [mediaId]: true }))
     setError('')
     try {
-      await api.call<ChannelDownloadResult>('channel.download', { id: post.id, mediaId })
+      await api.call('channel.download', { id: post.id, mediaId })
       if (alive.current) {
         setSavedMedia((prev) => ({ ...prev, [mediaId]: true }))
         emitAmbientFeedback({
@@ -455,7 +390,6 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   const mediaIds = JSON.stringify(photos.map((media) => media.id))
   const galleryPhoto = gallery?.mediaIds === mediaIds ? photos[gallery.index] : undefined
 
-  // The viewer snapshots its album. Close it when refreshed news changes that album.
   useEffect(() => {
     setGallery((current) => (current && current.mediaIds !== mediaIds ? null : current))
   }, [mediaIds])
@@ -490,13 +424,37 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     }
   }
 
-  const hasText = Boolean(post.title?.trim() || post.body.trim() || post.bodyTruncated)
   const isPureDocumentPost =
     documents.length > 0 &&
     !photos.length &&
     !post.body.trim() &&
     (!post.title?.trim() || documents.some((item) => item.file.name === post.title?.trim()))
   const hasImages = photos.length > 0
+
+  const hubSource = useMemo<HubContextSource>(
+    () => ({
+      kind: 'channel-post',
+      channelId: post.channelId,
+      postId: post.id,
+      title: post.title?.trim() || author,
+      text: [post.title, post.body, post.url].filter(Boolean).join('\n\n').trim(),
+      excerpt: (post.body || post.title || '').slice(0, 420),
+      entityRef: {
+        kind: 'chat',
+        conversation: 'channel:' + post.channelId,
+        channelId: post.channelId,
+        sourceId: post.sourceId,
+        messageId: post.id,
+        title: post.title?.trim() || author,
+      },
+    }),
+    [post.channelId, post.id, post.title, post.body, post.url, post.sourceId, author],
+  )
+
+  const showFloatingCapsule = !isPureDocumentPost && (hovered || focusedWithin || kbFocused || botPopoverOpen)
+  const hasProvenance = Boolean(pinnedStudyRef || pushedMissionPageId || post.saved)
+  const visibleSynthesis =
+    activeSynthesis && activeSynthesis.id !== dismissedSynthesisId ? activeSynthesis : undefined
 
   const photoGrid = hasImages && (
     <div className="channel-news-images" data-count={Math.min(photos.length, 4)}>
@@ -548,14 +506,154 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
   return (
     <article
       ref={articleRef}
-      className={'channel-news-card' + (documents.length ? ' telegram-document-message' : '')}
+      className={'channel-news-card is-editorial' + (documents.length ? ' telegram-document-message' : '')}
       data-platform={post.plugin}
       data-telegram-album={post.telegram?.groupId}
       data-news-id={post.id}
       data-channel-id={post.channelId}
       data-chat-item={chatItemId}
       data-has-images={hasImages ? 'true' : undefined}
+      data-unread={unread ? 'true' : undefined}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={() => setFocusedWithin(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocusedWithin(false)
+        }
+      }}
+      style={{ position: 'relative' }}
     >
+      {/* Floating frosted-glass action capsule (120ms spring reveal on hover / J/K focus) */}
+      {!isPureDocumentPost && (
+        <div
+          className="channel-editorial-capsule"
+          role="toolbar"
+          aria-label={isZh ? '卡片快捷操作' : 'Card quick actions'}
+          data-visible={showFloatingCapsule ? 'true' : 'false'}
+          style={{
+            position: 'absolute',
+            top: 10,
+            right: 10,
+            zIndex: 12,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 2,
+            padding: '3px 5px',
+            borderRadius: 999,
+            border: '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.28)) 100%, transparent)',
+            background: 'color-mix(in srgb, var(--surface-elevated, rgba(255,255,255,0.88)) 86%, transparent)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            boxShadow: '0 6px 20px rgba(15, 23, 42, 0.12)',
+            opacity: showFloatingCapsule ? 1 : 0,
+            transform: showFloatingCapsule ? 'translate3d(0, 0, 0) scale(1)' : 'translate3d(0, -3px, 0) scale(0.96)',
+            pointerEvents: showFloatingCapsule ? 'auto' : 'none',
+            transition: 'opacity 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
+          <button
+            ref={askBotBtnRef}
+            type="button"
+            className="channel-capsule-btn"
+            data-channel-ask-bot={post.id}
+            data-channel-action="ask-bot"
+            data-hub-action="ask-bot"
+            data-triage-action="ask-bot"
+            aria-label={isZh ? '问 Bot (B)' : 'Ask Bot (B)'}
+            title={isZh ? '问 Bot (B)' : 'Ask Bot (B)'}
+            onClick={(event) => {
+              event.stopPropagation()
+              openBotPopover()
+            }}
+            style={capsuleBtnStyle}
+          >
+            <Bot size={13} />
+            <span>{isZh ? '问 Bot' : 'Bot'}</span>
+            <kbd style={kbdStyle}>B</kbd>
+          </button>
+          <button
+            type="button"
+            className="channel-capsule-btn"
+            data-channel-pin-mindmap={post.id}
+            data-channel-action="pin-to-mindmap"
+            data-hub-action="library"
+            data-triage-action="to-study"
+            disabled={flowBusy !== null}
+            aria-label={isZh ? '入精读 (L)' : 'To Study (L)'}
+            title={isZh ? '摘录至精读脑图 (L)' : 'Pin to Study MindMap (L)'}
+            onClick={(event) => {
+              event.stopPropagation()
+              void pinPostToMindMap()
+            }}
+            style={capsuleBtnStyle}
+          >
+            <GitMerge size={13} />
+            <span>{isZh ? '入精读' : 'Study'}</span>
+            <kbd style={kbdStyle}>L</kbd>
+          </button>
+          <button
+            type="button"
+            className="channel-capsule-btn"
+            data-channel-push-mission={post.id}
+            data-channel-action="save-to-mission"
+            data-hub-action="mission"
+            data-triage-action="to-mission"
+            disabled={flowBusy !== null}
+            aria-label={isZh ? '入议题 (M)' : 'To Mission (M)'}
+            title={isZh ? '推入今日 Mission 议题 (M)' : 'Push to Mission (M)'}
+            onClick={(event) => {
+              event.stopPropagation()
+              void pushPostToMission()
+            }}
+            style={capsuleBtnStyle}
+          >
+            <NotebookPen size={13} />
+            <span>{isZh ? '入议题' : 'Mission'}</span>
+            <kbd style={kbdStyle}>M</kbd>
+          </button>
+          <button
+            type="button"
+            className="channel-capsule-btn"
+            data-channel-bookmark={post.id}
+            data-channel-action="save"
+            data-triage-action="bookmark"
+            data-active={post.saved ? 'true' : undefined}
+            aria-pressed={post.saved}
+            disabled={savingBookmark}
+            aria-label={isZh ? '收藏 (S)' : 'Save (S)'}
+            title={isZh ? (post.saved ? '取消收藏 (S)' : '收藏文章 (S)') : post.saved ? 'Remove bookmark (S)' : 'Save (S)'}
+            onClick={(event) => {
+              event.stopPropagation()
+              void toggleBookmark()
+            }}
+            style={{
+              ...capsuleBtnStyle,
+              color: post.saved ? 'var(--accent, #3b82f6)' : 'inherit',
+            }}
+          >
+            <Bookmark size={13} fill={post.saved ? 'currentColor' : 'none'} />
+            <kbd style={kbdStyle}>S</kbd>
+          </button>
+          <button
+            type="button"
+            className="channel-capsule-btn is-icon-only"
+            data-channel-more={post.id}
+            aria-haspopup="menu"
+            aria-label={uiText('Article actions')}
+            title={uiText('Article actions')}
+            onClick={(event) => {
+              event.stopPropagation()
+              openMenuRef.current?.(event.currentTarget)
+            }}
+            style={capsuleBtnStyle}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Clean resting editorial header */}
       <header>
         <button
           className="channel-author"
@@ -575,92 +673,59 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
             )}
           </span>
           <span>
-            <strong>{author}</strong>
-            <small>
-              {postMode ? (
-                showCommunity ? (
-                  community
-                ) : handle ? (
-                  '@' + handle
-                ) : (
-                  channelPlatform(post.plugin)
-                )
-              ) : (
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {author}
+              {unread && (
+                <span
+                  aria-label={isZh ? '未读' : 'Unread'}
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: 'var(--accent, #3b82f6)',
+                    display: 'inline-block',
+                  }}
+                />
+              )}
+            </strong>
+            <small style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              {channelName && channelName !== author && <span>{channelName}</span>}
+              {showCommunity && (
                 <>
-                  {channelPlatform(post.plugin)}
-                  {showCommunity && (
-                    <>
-                      <b>·</b>
-                      {community}
-                    </>
-                  )}
+                  {channelName && channelName !== author && <b>·</b>}
+                  <span>{community}</span>
                 </>
               )}
-              <b>·</b>
+              {!showCommunity && handle && (
+                <>
+                  {channelName && channelName !== author && <b>·</b>}
+                  <span>@{handle}</span>
+                </>
+              )}
+              {(channelName || showCommunity || handle) && <b>·</b>}
               <time dateTime={new Date(post.publishedAt).toISOString()} title={formatMessageDateTime(post.publishedAt, true)}>
-                {postMode ? relative : formatMessageDateTime(post.publishedAt)}
+                {relative}
               </time>
+              <span
+                className="channel-platform-badge"
+                data-platform={post.plugin}
+                style={{
+                  padding: '1px 6px',
+                  borderRadius: 999,
+                  fontSize: 10.5,
+                  fontWeight: 500,
+                  background: 'color-mix(in srgb, var(--accent, #3b82f6) 11%, transparent)',
+                  color: 'var(--text-secondary, inherit)',
+                  lineHeight: 1.4,
+                }}
+              >
+                {channelPlatform(post.plugin)}
+              </span>
             </small>
           </span>
         </button>
-        {!isPureDocumentPost && (
-          <div className="channel-card-header-tools">
-            {messengerActions && (
-              <button
-                type="button"
-                className="channel-card-quick-btn"
-                data-channel-quick-forward={post.id}
-                aria-label={uiText('Quick forward article')}
-                title={uiText('Forward to employee or group')}
-                onClick={() => void quickForwardPost()}
-              >
-                <Icon name="arrow-right" />
-              </button>
-            )}
-            {(post.title?.trim() || post.body.trim()) && (
-              <button
-                type="button"
-                className="channel-card-quick-btn"
-                data-copied={quickCopy.status === 'Copied' ? 'true' : undefined}
-                aria-label={uiText('Quick copy article')}
-                title={uiText(quickCopy.status === 'Copied' ? 'Copied to clipboard' : 'Copy text')}
-                onClick={() => void copyCardText()}
-              >
-                <Icon name={quickCopy.status === 'Copied' ? 'check' : 'copy'} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="channel-card-quick-btn"
-              data-channel-bookmark={post.id}
-              data-channel-action="save"
-              data-triage-action="bookmark"
-              disabled={savingBookmark}
-              data-active={post.saved ? 'true' : undefined}
-              aria-pressed={post.saved}
-              aria-label={uiText('Quick save article')}
-              title={uiText(post.saved ? 'Remove from saved' : 'Save article')}
-              onClick={() => void toggleBookmark()}
-            >
-              <Icon name="bookmark" />
-            </button>
-            <button
-              type="button"
-              className={'channel-card-download' + (savedPostToFolder ? ' is-saved' : '')}
-              data-channel-post-download={post.id}
-              disabled={downloadingPost}
-              aria-label={uiText(savedPostToFolder ? 'Open in Library' : 'Save to channel folder')}
-              title={uiText(savedPostToFolder ? 'Open channel folder in Library' : 'Save to channel folder in Library')}
-              onClick={() =>
-                savedPostToFolder ? void openChannelFolderInLibrary(post.channelId) : void downloadPostToFolder()
-              }
-            >
-              <Icon name={downloadingPost ? 'loading' : savedPostToFolder ? 'folder-library' : 'cloud-download'} />
-              <span>{uiText(downloadingPost ? 'Saving…' : savedPostToFolder ? 'Open in Library' : 'Download')}</span>
-            </button>
-          </div>
-        )}
       </header>
+
       {fullContent && photoGrid}
       {post.title && !(post.files?.length === 1 && post.files[0].name === post.title) && <h2>{post.title}</h2>}
       {!!documents.length && (
@@ -721,76 +786,100 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
           </span>
         </div>
       )}
-      {!isPureDocumentPost && hasText && (
+
+      {/* Resting-state Bot Summary Strip or expanded InlineBotSynthesisCard */}
+      {visibleSynthesis && (
+        <InlineBotSynthesisCard
+          synthesis={visibleSynthesis}
+          post={post}
+          defaultCollapsed={visibleSynthesis.status === 'done' && !cachedSynthesis}
+          onDismiss={() => {
+            setDismissedSynthesisId(visibleSynthesis.id)
+            if (cachedSynthesis?.id === visibleSynthesis.id) {
+              setCachedPostSynthesis(post.id, null)
+            }
+          }}
+          onPinnedStudy={(ref) => setPinnedStudyRef(ref)}
+          onPushedMission={(pageId) => setPushedMissionPageId(pageId)}
+        />
+      )}
+
+      {/* Already-transferred items show clickable ProvenancePill badges instead of noisy action bars */}
+      {hasProvenance && (
         <div
-          className="hub-flow-actions"
-          role="group"
-          aria-label={isZh ? '跨视图流转操作' : 'Cross-view flow actions'}
-          data-channel-flow-bar={post.id}
-          style={{ display: 'flex', flexWrap: 'wrap', marginTop: postMode ? 8 : 12, gap: 6 }}
+          className="channel-editorial-provenance"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 6,
+            marginTop: 8,
+          }}
         >
-          <button
-            type="button"
-            className="hub-flow-btn"
-            data-channel-ask-bot={post.id}
-            data-hub-action="ask-bot"
-            data-triage-action="ask-bot"
-            disabled={flowBusy !== null}
-            aria-label={isZh ? '交给 Bot 研判' : 'Ask Bot'}
-            title={isZh ? '交给 Bot 研判 (B)' : 'Ask Bot (B)'}
-            onClick={() => void askBotForPost()}
-          >
-            <Icon name={flowBusy === 'bot' ? 'loading' : 'comment-discussion'} />
-            <span>{isZh ? '交给 Bot' : 'Ask Bot'}</span>
-          </button>
-          <button
-            type="button"
-            className="hub-flow-btn"
-            data-channel-pin-mindmap={post.id}
-            data-hub-action="library"
-            data-triage-action="to-study"
-            data-done={pinnedStudy ? 'true' : undefined}
-            disabled={flowBusy !== null}
-            aria-label={isZh ? '摘录至精读脑图' : 'Pin to MindMap'}
-            title={isZh ? '摘录至 Library 精读脑图 (L)' : 'Pin to Study MindMap (L)'}
-            onClick={() => void pinPostToMindMap()}
-          >
-            <Icon name={flowBusy === 'study' ? 'loading' : pinnedStudy ? 'check' : 'git-merge'} />
-            <span>{isZh ? (pinnedStudy ? '已入精读' : '入精读') : pinnedStudy ? 'In Study' : 'To Study'}</span>
-          </button>
-          <button
-            type="button"
-            className="hub-flow-btn"
-            data-channel-push-mission={post.id}
-            data-hub-action="mission"
-            data-triage-action="to-mission"
-            data-done={pushedMission ? 'true' : undefined}
-            disabled={flowBusy !== null}
-            aria-label={isZh ? '推入 Mission 议题' : 'Push to Mission'}
-            title={isZh ? '推入 Mission 今日议题 (M)' : 'Push to Mission (M)'}
-            onClick={() => void pushPostToMission()}
-          >
-            <Icon name={flowBusy === 'mission' ? 'loading' : pushedMission ? 'check' : 'notebook'} />
-            <span>{isZh ? (pushedMission ? '已入议题' : '入议题') : pushedMission ? 'In Mission' : 'To Mission'}</span>
-          </button>
-          <button
-            type="button"
-            className="hub-flow-btn is-icon-only"
-            data-channel-more={post.id}
-            aria-haspopup="menu"
-            aria-label={uiText('Article actions')}
-            title={uiText('Article actions')}
-            onClick={(event) => openMenuRef.current?.(event.currentTarget)}
-          >
-            <Icon name="ellipsis" />
-          </button>
+          {post.saved && (
+            <ProvenancePill
+              compact
+              entity={{ kind: 'library', section: 'saved-clips', title: post.title || author }}
+              label={isZh ? '已收藏 · Saved Clips' : 'Saved Clips'}
+            />
+          )}
+          {pinnedStudyRef && (
+            <ProvenancePill
+              compact
+              entity={{
+                kind: 'reader',
+                studySetId: pinnedStudyRef.setId,
+                cardId: pinnedStudyRef.cardId,
+                title: pinnedStudyRef.title,
+              }}
+              label={isZh ? '已入精读脑图' : 'In Study MindMap'}
+            />
+          )}
+          {pushedMissionPageId && (
+            <ProvenancePill
+              compact
+              entity={{ kind: 'mission', pageId: pushedMissionPageId }}
+              label={isZh ? '已入今日 Mission' : 'In Mission Today'}
+            />
+          )}
         </div>
       )}
+
       {error && (
         <p className="channel-inline-error" role="alert">
           {uiText(error)}
         </p>
       )}
+
+      {botPopoverOpen && (
+        <HubBotPopover
+          source={hubSource}
+          anchorRect={botPopoverAnchor}
+          sessions={sessions}
+          onClose={() => setBotPopoverOpen(false)}
+          onDispatched={() => {
+            setDismissedSynthesisId(null)
+          }}
+          onDirectChat={(employeeId, prompt) => {
+            void askBotWithContext({
+              title: post.title?.trim() || author,
+              text: [post.title, post.body].filter(Boolean).join('\n\n').trim(),
+              url: post.url || undefined,
+              preferredEmployeeId: employeeId,
+              prompt,
+              writeBack: 'direct-chat',
+              sessions,
+              sourceRef: hubSource.entityRef,
+              channelPost: post,
+              prepareReply: messengerActions?.prepareReply
+                ? (to, reply, textOnly) =>
+                    messengerActions.prepareReply(to, { conversation: reply.conversation, id: reply.id }, textOnly)
+                : undefined,
+            })
+          }}
+        />
+      )}
+
       <ChannelPostActions
         post={post}
         onChanged={onChanged}
@@ -814,3 +903,25 @@ export const ChannelNewsCard = memo(function ChannelNewsCard({
     </article>
   )
 })
+
+const capsuleBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  padding: '4px 7px',
+  borderRadius: 999,
+  border: 'none',
+  background: 'transparent',
+  color: 'inherit',
+  fontSize: 11.5,
+  fontWeight: 500,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+}
+
+const kbdStyle: React.CSSProperties = {
+  fontSize: 10,
+  opacity: 0.55,
+  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  marginLeft: 1,
+}

@@ -4,7 +4,6 @@ import {TelegramWallpaper} from '../chat/TelegramWallpaper'
 import {ChannelAdminDialog} from './ChannelAdminDialog'
 import {useCatalog} from './useCatalog'
 import type {SocialElement} from '../../../shared/message-categories'
-import {ConversationWorkspace} from './ConversationWorkspace'
 import {Fragment,memo,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import type {ChannelPost,ChannelView,ChannelAcknowledgment} from '../../../shared/channels'
 import type {MessageQuote} from '../../../shared/message-quotes'
@@ -55,7 +54,7 @@ const CHANNEL_VIRTUALIZE_THRESHOLD=24
 export const ChannelConversation=memo(function ChannelConversation({channel,store,onBack,sourceId}:{channel:ChannelView;store:Store;onBack:()=>void;sourceId?:string}){
  useI18n()
  const isZh=interfaceLanguage()==='zh-CN'
- const [profile,setProfile]=useState<{sourceId?:string}|null>(null),[refreshing,setRefreshing]=useState(false),[accessOpen,setAccessOpen]=useState(false),[triggersOpen,setTriggersOpen]=useState<{watchAuthor?:boolean;sourceId?:string}|null>(null),[workspaceOpen,setWorkspaceOpen]=useState(false),[detailId,setDetailId]=useState<string|null>(null),[contextDrawer,setContextDrawer]=useState<{id:string;quote?:MessageQuote}|null>(null)
+ const [profile,setProfile]=useState<{sourceId?:string}|null>(null),[refreshing,setRefreshing]=useState(false),[accessOpen,setAccessOpen]=useState(false),[triggersOpen,setTriggersOpen]=useState<{watchAuthor?:boolean;sourceId?:string}|null>(null),[detailId,setDetailId]=useState<string|null>(null),[contextDrawer,setContextDrawer]=useState<{id:string;quote?:MessageQuote}|null>(null)
  const [options,setOptions]=useState<{x:number;y:number}|null>(null),optionsButton=useRef<HTMLButtonElement>(null),header=useRef<HTMLDivElement>(null),keepHeaderReading=useRef<()=>boolean>(()=>false),lastHeaderHeight=useRef<number|null>(null)
  const sharedSocial=useContext(ChannelSocialContext)
  const localSocial=useCatalog<SocialElement>('messenger.social',!sharedSocial,event=>event.channel==='channel:changed',80,{includeDisabled:true})
@@ -66,7 +65,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
  const [input,setInput]=useState(''),[query,setQuery]=useState(''),[searching,setSearching]=useState(false),[saved,setSaved]=useState(false),[manager,setManager]=useState<{sourceId?:string}|null>(null),[revealed,setRevealed]=useState<ChannelPost|null>(null),[jumpError,setJumpError]=useState(''),[away,setAway]=useState(false),[markingLatest,setMarkingLatest]=useState(false),[latestError,setLatestError]=useState('')
  const latestSequence=useRef(0),scrollRaf=useRef(0),smoothToBottom=useRef(false),smoothTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),progressTrack=useRef<HTMLDivElement>(null),progressFill=useRef<HTMLSpanElement>(null)
  const sectionRef=useRef<HTMLElement>(null),search=useRef<HTMLInputElement>(null),feed=useRef<HTMLDivElement>(null),viewport=useRef<MessageViewportHandle|null>(null),following=useRef(true),positioned=useRef(false),jumping=useRef(false),jumpSequence=useRef(0),revealController=useRef<AbortController|null>(null),jumpHighlightCleanupRef=useRef<(()=>void)|null>(null)
- const surfaceVisible=useIsMessageSurfaceVisible(feed),{visible:viewSurfaceVisible,activationEpoch:viewActivationEpoch}=useMessageSurfaceState(sectionRef),[jumpRetryTick,setJumpRetryTick]=useState(0),viewSurfaceVisibleRef=useRef(viewSurfaceVisible);viewSurfaceVisibleRef.current=viewSurfaceVisible
+ const surfaceVisible=useIsMessageSurfaceVisible(feed),{visible:viewSurfaceVisible,activationEpoch:viewActivationEpoch}=useMessageSurfaceState(sectionRef),viewSurfaceVisibleRef=useRef(viewSurfaceVisible);viewSurfaceVisibleRef.current=viewSurfaceVisible
  const closeSearch=()=>{setSearching(false);setInput('');setQuery('')}
  const [readPositioned,setReadPositioned]=useState(false),[unreadBoundary,setUnreadBoundary]=useState<string|null>(null),earlierRequested=useRef(false)
  const feedKey=sourceId?'source:'+sourceId:'channel:'+channel.id,savedView=messengerUI.channelViews[feedKey]
@@ -90,7 +89,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
  const displayedTimeline=useMemo(()=>timeline.filter(entry=>!entry.post?.telegram?.groupId||!entry.post.files?.length||documentAlbums.get(entry.post.sourceId+'/'+entry.post.telegram.groupId)?.[0].id===entry.id),[timeline,documentAlbums])
  const postItems=useMemo(()=>timeline.flatMap(entry=>entry.post?[entry.post]:[]),[timeline])
  const timelineIds=useMemo(()=>timeline.map(entry=>entry.id),[timeline])
- const modalBlocked=!!(detailId||contextDrawer||profile||manager||accessOpen||triggersOpen||workspaceOpen||options||messengerUI.library||messengerUI.forward||messengerUI.replyTarget)
+ const modalBlocked=!!(detailId||contextDrawer||profile||manager||accessOpen||triggersOpen||options||messengerUI.library||messengerUI.forward||messengerUI.replyTarget)
  const changed=useCallback((id:string,post:ChannelPost|null)=>{history.changed(id,post);setRevealed(previous=>previous?.id===id?post:previous)},[history.changed])
  const handleAuthor=useCallback((id:string)=>setProfile({sourceId:id}),[])
  const changedRef=useRef(changed);changedRef.current=changed
@@ -117,8 +116,8 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   onChanged:changed,
   prepareReply:messengerActions.prepareReply,
  })
- useLayoutEffect(()=>{if(!viewSurfaceVisible){jumpHighlightCleanupRef.current?.();jumpHighlightCleanupRef.current=null;triage.clearFocus();setDetailId(null);setContextDrawer(null);setOptions(null);setAccessOpen(false);setTriggersOpen(null);setWorkspaceOpen(false);setProfile(null);setManager(null)}},[viewSurfaceVisible,triage.clearFocus])
- const reading=useChannelReading(channel.id,feed,timelineIds,(view==='conversation'&&readPositioned||view==='posts'||view==='board'&&!detailId)&&!contextDrawer&&!history.loading&&!filtered&&!searching&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!workspaceOpen&&!options&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget&&!jumping.current)
+ useLayoutEffect(()=>{if(!viewSurfaceVisible){jumpHighlightCleanupRef.current?.();jumpHighlightCleanupRef.current=null;triage.clearFocus();setDetailId(null);setContextDrawer(null);setOptions(null);setAccessOpen(false);setTriggersOpen(null);setProfile(null);setManager(null)}},[viewSurfaceVisible,triage.clearFocus])
+ const reading=useChannelReading(channel.id,feed,timelineIds,(view==='conversation'&&readPositioned||view==='posts'||view==='board'&&!detailId)&&!contextDrawer&&!history.loading&&!filtered&&!searching&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!options&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget&&!jumping.current)
  const scopeSources=useMemo(()=>{const ids=new Set(selectedSources);return availableSources.filter(source=>ids.has(source.id))},[availableSources,selectedSources])
  const scopeSummary=selectedSources.length?{unreadCount:scopeSources.reduce((sum,source)=>sum+source.unreadCount,0),firstUnread:scopeSources.find(source=>source.firstUnread&&!timeline.some(entry=>entry.id===source.firstUnread!.id))?.firstUnread??scopeSources.find(source=>source.firstUnread)?.firstUnread}:current
  const firstUnread=timeline.find(entry=>reading.entries.get(entry.id)?.state==='unread')?.id
@@ -165,7 +164,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   }catch(cause){if(sequence===latestSequence.current)setLatestError((cause as Error).message)}
   finally{if(sequence===latestSequence.current)setMarkingLatest(false)}
  }
- const bottomReadError=useReadAtBottom(feed,channel.id+'\n'+view+'\n'+selectedSources.join(','),view==='conversation'&&!filtered&&!searching&&!history.loading&&!history.more&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!workspaceOpen&&!options&&!detailId&&!contextDrawer&&!messengerUI.library&&!messengerUI.forward&&!jumping.current&&!!(scopeSummary?.unreadCount||messengerMeta.state.conversations[conversation]?.unread),passive=>readLatest(false,passive))
+ const bottomReadError=useReadAtBottom(feed,channel.id+'\n'+view+'\n'+selectedSources.join(','),view==='conversation'&&!filtered&&!searching&&!history.loading&&!history.more&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!options&&!detailId&&!contextDrawer&&!messengerUI.library&&!messengerUI.forward&&!jumping.current&&!!(scopeSummary?.unreadCount||messengerMeta.state.conversations[conversation]?.unread),passive=>readLatest(false,passive))
  const hasInlineError=!!(history.error||reading.error||jumpError||latestError||bottomReadError.error)
  useLayoutEffect(()=>{lastHeaderHeight.current=null;fitHeader()},[fitHeader,channel.id,availableSources.length,searching,earlierUnread,hasInlineError])
  useEffect(()=>{const node=header.current;if(!node)return;const observer=new ResizeObserver(entries=>{const blockSize=entries[0]?.borderBoxSize?.[0]?.blockSize;fitHeader(typeof blockSize==='number'?blockSize:undefined)});observer.observe(node);return()=>observer.disconnect()},[fitHeader])
@@ -254,32 +253,20 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   return()=>window.removeEventListener('keydown',listener)
  },[])
 
+ // Consume deterministic jump/route intent once surface is visible (no rAF polling loop).
  useLayoutEffect(()=>{
   if(!viewSurfaceVisible)return
   const target=messengerUI.jump
   if(target?.conversation!==conversation)return
-  let frame=0,cancelled=false,attempts=0
-  const scheduleRetry=()=>{
-   if(cancelled||frame)return
-   const poll=()=>{
-    frame=0
-    if(cancelled)return
-    if(isSurfaceNodeActive(sectionRef.current)){viewSurfaceVisibleRef.current=true;setJumpRetryTick(tick=>tick+1);return}
-    if(++attempts<20)frame=requestAnimationFrame(poll)
-   }
-   frame=requestAnimationFrame(poll)
-  }
-  if(!isSurfaceNodeActive(sectionRef.current)){
-   scheduleRetry()
-   return()=>{cancelled=true;if(frame)cancelAnimationFrame(frame)}
-  }
+  if(!isSurfaceNodeActive(sectionRef.current))return
+  let cancelled=false
   void reveal(target.id,target.quote).then(completed=>{
-   if(cancelled)return
-   if(completed)messengerActions.setJump(previous=>previous===target?null:previous)
-   else scheduleRetry()
+   if(!cancelled&&completed){
+    messengerActions.setJump(previous=>previous===target?null:previous)
+   }
   })
-  return()=>{cancelled=true;if(frame)cancelAnimationFrame(frame)}
- },[messengerUI.jump,conversation,viewSurfaceVisible,viewActivationEpoch,jumpRetryTick])
+  return()=>{cancelled=true}
+ },[messengerUI.jump,conversation,viewSurfaceVisible,viewActivationEpoch])
  useLayoutEffect(()=>{
   if(!viewSurfaceVisible||view!=='conversation'||!sourcesReady||history.loading||history.more||!reading.ready||readingMemory.restoring||filtered||jumping.current||messengerUI.jump?.conversation===conversation)return
   if(!positioned.current||earlierRequested.current){
@@ -413,21 +400,20 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
    {view==='posts'&&<ChannelPostsTimeline scrollRef={feed} posts={history.posts} sourceAvatar={channel.avatar} loading={history.loading||history.more} canLoadMore={!!history.cursor} onMore={()=>void history.loadMore()} onRefresh={()=>void refreshFeed()} onChanged={changed} onAuthor={handleAuthor}/>}
    {view==='board'&&postItems.length>0&&<ChannelPostFeed posts={postItems} sourceAvatar={channel.avatar} onOpen={post=>setDetailId(post.id)} onAuthor={handleAuthor} onChanged={changed}/>}
    {view==='board'&&history.cursor&&<button className="channel-load-more" disabled={history.loading||history.more} onClick={()=>void history.loadMore()}>{uiText(history.more?'Loading…':'Load earlier articles')}</button>}
-   {view==='conversation'&&<MessageViewport items={displayedTimeline} scrollRef={feed} apiRef={viewport} enabled={view==='conversation'} renderAllBelow={CHANNEL_VIRTUALIZE_THRESHOLD} following={()=>following.current} onProgrammaticScroll={()=>{}} renderItem={(entry,index)=><Fragment key={entry.id}>{(!index||new Date(displayedTimeline[index-1].time).toDateString()!==new Date(entry.time).toDateString())&&<MessageDate value={entry.time}/>}{entry.id===(earlierRequested.current?firstUnread:dividerId)&&<div data-channel-unread={entry.id}><UnreadDivider/></div>}<div className="channel-news-item" data-chat-item={entry.id} data-post-time={entry.time}><ChannelNewsCard post={entry.post} album={entry.post.telegram?.groupId?documentAlbums.get(entry.post.sourceId+'/'+entry.post.telegram.groupId):undefined} sourceAvatar={channel.avatar} onAuthor={handleAuthor} onChanged={getChangedHandler(entry.id)}/><span className="reply-seen-marker" data-channel-read={entry.id} aria-hidden="true"/></div></Fragment>}/>}
+   {view==='conversation'&&<MessageViewport items={displayedTimeline} scrollRef={feed} apiRef={viewport} enabled={view==='conversation'} renderAllBelow={CHANNEL_VIRTUALIZE_THRESHOLD} following={()=>following.current} onProgrammaticScroll={()=>{}} renderItem={(entry,index)=><Fragment key={entry.id}>{(!index||new Date(displayedTimeline[index-1].time).toDateString()!==new Date(entry.time).toDateString())&&<MessageDate value={entry.time}/>}{entry.id===(earlierRequested.current?firstUnread:dividerId)&&<div data-channel-unread={entry.id}><UnreadDivider/></div>}<div className="channel-news-item" data-chat-item={entry.id} data-post-time={entry.time}><ChannelNewsCard post={entry.post} sessions={store.sessions} album={entry.post.telegram?.groupId?documentAlbums.get(entry.post.sourceId+'/'+entry.post.telegram.groupId):undefined} sourceAvatar={channel.avatar} onAuthor={handleAuthor} onChanged={getChangedHandler(entry.id)}/><span className="reply-seen-marker" data-channel-read={entry.id} aria-hidden="true"/></div></Fragment>}/>}
   </div>
-  <QuoteSelection container={feed} messages={quotePosts} conversation={conversation} sourceTitle={channel.name} identity={feedKey+':'+view} enabled={surfaceVisible&&view!=='board'&&!detailId&&!contextDrawer&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!workspaceOpen&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget} onQuote={handleChannelQuote}/>
+  <QuoteSelection container={feed} messages={quotePosts} conversation={conversation} sourceTitle={channel.name} identity={feedKey+':'+view} enabled={surfaceVisible&&view!=='board'&&!detailId&&!contextDrawer&&!profile&&!manager&&!accessOpen&&!triggersOpen&&!messengerUI.library&&!messengerUI.forward&&!messengerUI.replyTarget} onQuote={handleChannelQuote}/>
   <div className="channel-reader-controls" hidden={view!=='conversation'} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-jump-latest')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-jump-latest')}>
   <button className="channel-jump-latest" data-visible={showJump?'true':'false'} aria-hidden={!showJump||undefined} tabIndex={showJump?0:-1} disabled={!showJump||markingLatest||history.loading||history.more} aria-busy={markingLatest||history.loading||history.more} aria-label={uiText('Latest messages')} title={uiText('Latest messages')} onClick={()=>void readLatest(true,false,true)}>{jumpUnread>0&&<span className="channel-jump-badge" aria-hidden="true">{compactCount(jumpUnread)}</span>}<Icon name={markingLatest?'loading':'arrow-down'}/></button>
   {filtered&&<div className="channel-filter-note"><button onClick={()=>{setInput('');setQuery('');setSaved(false);following.current=true}}><Icon name="arrow-left"/>{uiText('Back to channel conversation')}</button></div>}
 
   </div>
-  {viewSurfaceVisible&&view==='board'&&detailId&&!contextDrawer&&<ChannelPostDetail key={detailId} id={detailId} channelId={channel.id} sourceId={selectedSourceId} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||workspaceOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setDetailId(null)} onChanged={post=>changed(detailId,post)} onAuthor={handleAuthor}/>}
-  {viewSurfaceVisible&&contextDrawer&&<ChannelPostDetail key={'drawer:'+contextDrawer.id} id={contextDrawer.id} channelId={channel.id} presentation="drawer" quote={contextDrawer.quote} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||workspaceOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setContextDrawer(null)} onLocateInStream={()=>{const targetId=contextDrawer.id,targetQuote=contextDrawer.quote;setContextDrawer(null);void locateInStream(targetId,targetQuote)}} onChanged={post=>changed(contextDrawer.id,post)} onAuthor={handleAuthor}/>}
+  {viewSurfaceVisible&&view==='board'&&detailId&&!contextDrawer&&<ChannelPostDetail key={detailId} id={detailId} channelId={channel.id} sourceId={selectedSourceId} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setDetailId(null)} onChanged={post=>changed(detailId,post)} onAuthor={handleAuthor}/>}
+  {viewSurfaceVisible&&contextDrawer&&<ChannelPostDetail key={'drawer:'+contextDrawer.id} id={contextDrawer.id} channelId={channel.id} presentation="drawer" quote={contextDrawer.quote} sourceAvatar={channel.avatar} blocked={!!profile||!!manager||accessOpen||!!triggersOpen||!!messengerUI.library||!!messengerUI.forward||!!messengerUI.replyTarget} onClose={()=>setContextDrawer(null)} onLocateInStream={()=>{const targetId=contextDrawer.id,targetQuote=contextDrawer.quote;setContextDrawer(null);void locateInStream(targetId,targetQuote)}} onChanged={post=>changed(contextDrawer.id,post)} onAuthor={handleAuthor}/>}
   {viewSurfaceVisible&&options&&<MessageMenu anchor={options} trigger={optionsButton.current} label={uiText('Channel options')} className="channel-options-menu" onClose={()=>setOptions(null)}>
    <span className="messenger-menu-label">{channel.name}</span>
    {view!=='conversation'&&<button role="menuitem" disabled={history.loading||refreshing} onClick={()=>{setOptions(null);void refreshFeed()}}><Icon name="refresh"/>{uiText(view==='board'?'Refresh board':'Refresh posts')}</button>}
    <button role="menuitemcheckbox" aria-checked={saved} onClick={()=>{setOptions(null);setSaved(!saved);setRevealed(null);following.current=true}}><Icon name="bookmark"/>{uiText('Saved articles')}</button>
-   <button role="menuitem" onClick={()=>{setOptions(null);setWorkspaceOpen(true)}}><Icon name="cloud-download"/>{uiText('Downloaded files')}</button>
    <button role="menuitem" onClick={()=>{setOptions(null);void openChannelFolderInLibrary(channel.id,channel.name)}}><Icon name="folder-library"/>{uiText('Open channel folder in Library')}</button>
    {view==='posts'&&<div className="channel-posts-zoom" role="group" aria-label={uiText('Posts size')}><span>{uiText('Posts size')}</span><button aria-label={uiText('Zoom out posts')} disabled={zoom.value<=.5} onClick={()=>zoom.change(zoom.value-.1)}><Icon name="zoom-out"/></button><button aria-label={uiText('Reset posts size')} title={uiText('Pinch to resize posts')} onClick={()=>zoom.change(1)}>{Math.round(zoom.value*100)}%</button><button aria-label={uiText('Zoom in posts')} disabled={zoom.value>=2} onClick={()=>zoom.change(zoom.value+.1)}><Icon name="zoom-in"/></button></div>}
    <hr/>
@@ -438,7 +424,6 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
   </MessageMenu>}
   {accessOpen&&<ChannelAdminDialog channel={channel} store={store} onClose={()=>setAccessOpen(false)} onSaved={()=>{}}/>}
   {triggersOpen&&<ChannelEventTriggersDialog channel={channel} store={store} selectedSource={(() => {const src = social.find(item => item.id === (triggersOpen.sourceId ?? activeSingleSource?.id)); return src ? {id: src.id, name: src.name, platform: src.platform, locator: src.locator} : undefined})()} initialWatchAuthor={triggersOpen.watchAuthor} onClose={()=>setTriggersOpen(null)}/>}
-  {workspaceOpen&&<ConversationWorkspace channelDownloads conversation={conversation} onClose={()=>setWorkspaceOpen(false)}/>}
   {profile&&<ChannelProfileDialog sourceId={profile.sourceId} channel={channel} onClose={()=>setProfile(null)} onWatchAuthor={profile.sourceId?()=>{const sid=profile.sourceId;setProfile(null);setTriggersOpen({sourceId:sid,watchAuthor:true})}:undefined} onManage={()=>{setManager({sourceId:profile.sourceId});setProfile(null)}}/>}
   {manager&&<ChannelSourcesDialog channelId={channel.id} sourceId={manager.sourceId} onClose={()=>{setManager(null);setRevealed(null)}}/>}
  </section>
