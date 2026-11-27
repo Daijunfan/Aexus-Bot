@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {APP_HOME} from '../shared/protocol'
 import type {ScriptMonitor} from '../shared/script-monitors'
 import type {PrincipalRef} from '../shared/management'
-import type {ScheduleEvent} from '../shared/scheduler'
+type MonitorEvent={type:'monitor.output'|'monitor.exited';id:string;monitorId:string;data?:unknown}
 import {atomicJson,readJson,readJsonImmutable} from './atomic-file'
 import {onStoreChange,readStoreReadOnly} from './store'
 import {requestContext,withCaller,operatorContext} from './request-context'
@@ -17,7 +17,7 @@ import {StringDecoder} from 'node:string_decoder'
 
 type Running=ReturnType<typeof spawnMonitor>&{output:TerminalOutput;pending:string;launchId:string;running:boolean;exitCode?:number}
 const file=path.join(APP_HOME,'script-monitors.json'),live=new Map<string,Running>(),logs=new Map<string,TerminalOutput>(),locks=new Set<string>()
-let timer:NodeJS.Timeout|undefined,unsubscribeStore:(()=>void)|undefined,publish:(event:ScheduleEvent)=>void=()=>{},changed:()=>void=()=>{},stopping=false
+let timer:NodeJS.Timeout|undefined,unsubscribeStore:(()=>void)|undefined,publish:(event:MonitorEvent)=>void=()=>{},changed:()=>void=()=>{},stopping=false
 const records=()=>readJson<ScriptMonitor[]>(file,()=>[],Array.isArray)
 const recordsReadOnly=()=>readJsonImmutable<readonly ScriptMonitor[]>(file,()=>[],Array.isArray)
 export const monitorRecord=(id:string)=>{const hit=recordsReadOnly().find(m=>m.id===id);return hit?{...hit,program:[...hit.program]}:undefined}

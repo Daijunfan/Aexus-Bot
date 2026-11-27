@@ -10,8 +10,6 @@ import { channelAccess, channelReaderIds } from './channel-access'
 import { listChannels } from './channels'
 import { listCloudHosts } from './cloud-hosts'
 import { hostAccess, hostResources } from './host-access'
-import { readerAccess, readerResources } from './library-reader'
-import { notebookAccess, notebookResources } from './mission-notebook'
 import { findLiveByCardId, queuedMessages, sessionSnapshot } from './sessions'
 import { readStore } from './store'
 import { captureEmployeeState, deliverVisualToConversation } from './visual-capture'
@@ -209,7 +207,7 @@ export async function teamRadar(args: {
 export async function governanceMatrix(args: {
   operation?: 'read' | 'grant' | 'revoke'
   employee?: string
-  module?: 'all' | 'channel' | 'reader' | 'notebook' | 'host'
+  module?: 'all' | 'channel' | 'host'
   resourceId?: string
   rights?: { read?: boolean; write?: boolean; create?: boolean }
 } = {}) {
@@ -220,7 +218,7 @@ export async function governanceMatrix(args: {
 
   if (op === 'grant' || op === 'revoke') {
     if (!args.employee || !args.resourceId || mod === 'all') {
-      throw Error('grant/revoke requires employee, module (channel|reader|notebook|host) and resourceId')
+      throw Error('grant/revoke requires employee, module (channel|host) and resourceId')
     }
     const grant = op === 'grant'
     const read = grant ? (args.rights?.read ?? true) || Boolean(args.rights?.write || args.rights?.create) : false
@@ -234,27 +232,6 @@ export async function governanceMatrix(args: {
         : current.employeeIds.filter((id) => id !== args.employee)
       const updated = channelAccess({ id: args.resourceId, employeeIds: nextIds, expectedRevision: current.revision })
       return { updated: true, module: 'channel', resourceId: args.resourceId, result: updated }
-    }
-    if (mod === 'notebook') {
-      const current = await notebookAccess({})
-      const updated = await notebookAccess({
-        updates: [{ employeeId: args.employee, resourceId: args.resourceId, read, write, create }],
-        expectedRevision: current.revision,
-      })
-      return { updated: true, module: 'notebook', resourceId: args.resourceId, result: updated }
-    }
-    if (mod === 'reader') {
-      const current = await readerAccess({})
-      const resList = (await readerResources()).resources
-      const matched =
-        resList.find((r) => r.id === args.resourceId) ??
-        resList.find((r) => r.id === `document:${args.resourceId}` || r.id === `doc:${args.resourceId}` || r.id === `study:${args.resourceId}` || r.id.endsWith(`:${args.resourceId}`))
-      const resolvedResourceId = matched?.id ?? args.resourceId
-      const updated = await readerAccess({
-        updates: [{ employeeId: args.employee, resourceId: resolvedResourceId, read, write, create }],
-        expectedRevision: current.revision,
-      })
-      return { updated: true, module: 'reader', resourceId: resolvedResourceId, result: updated }
     }
     if (mod === 'host') {
       const current = hostAccess({})
@@ -280,24 +257,6 @@ export async function governanceMatrix(args: {
       kind: ch.kind,
       authorizedEmployeeIds: channelReaderIds(ch.id).filter((id) => !args.employee || id === args.employee),
     }))
-  }
-  if (mod === 'all' || mod === 'notebook') {
-    const res = await notebookResources()
-    const acc = await notebookAccess({})
-    matrix.notebook = {
-      revision: acc.revision,
-      resourceCount: res.resources.length,
-      grants: acc.grants.filter((e: any) => !args.employee || e.employeeId === args.employee),
-    }
-  }
-  if (mod === 'all' || mod === 'reader') {
-    const res = await readerResources()
-    const acc = await readerAccess({})
-    matrix.reader = {
-      revision: acc.revision,
-      resourceCount: res.resources.length,
-      grants: acc.grants.filter((e: any) => !args.employee || e.employeeId === args.employee),
-    }
   }
   if (mod === 'all' || mod === 'host') {
     const res = hostResources()

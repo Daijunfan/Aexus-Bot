@@ -1,14 +1,9 @@
 import {closeConversationDownloads} from './conversation-attachments'
 import {closeWorkspacePdfs} from './workspace-pdf'
 import {startGroupRetention,stopGroupRetention} from './group-history'
-import {startPlanRetention,stopPlanRetention} from './plan-preferences'
-import {startMissions,stopMissions,reconcileMissions,recordMissionFailure} from './missions'
-import {startLibraryAgentBridge,stopLibraryAgentBridge,recordLibraryAgentStart,recordLibraryAgentTurnEnd,recordLibraryAgentFailure} from './library-agent'
-import {startNotebookAgentBridge,stopNotebookAgentBridge,recordNotebookAgentStart,recordNotebookAgentTurnEnd,recordNotebookAgentFailure} from './notebook-agent'
 import {startQuestions,stopQuestions} from './chat-questions'
 import {closeWorkers,setWorkerEmitter} from './native-workers'
 import {startScriptMonitors,stopScriptMonitors} from './script-monitors'
-import {notifyScheduleEvent,notifySessionSchedule} from './scheduler/service'
 import {catalogReadOnly as chatStoredGroupsReadOnly,chatMessageIndex,flushAllPendingChatGroups} from './chat-group-store'
 import {startBotWorkers,stopBotWorkers} from './bot-workers'
 import {ensureChannelContent} from './channel-content'
@@ -16,7 +11,6 @@ import {channelStorageSettings,closeChannelStorageTransport} from './channel-sto
 import {setConversationPolicyEmitter} from './conversation-policy'
 import {setConversationFilesEmitter} from './conversation-workspaces'
 import {startConversationNotices,stopConversationNotices,reconcileConversationNotices} from './conversation-notices'
-import {startPostTriggers,stopPostTriggers,reconcilePostTriggers} from './channel-post-triggers'
 import {closeAssetPreviews} from './asset-previews'
 import {assetIndex} from './asset-index'
 import {closeMessageIndex} from './message-index-client'
@@ -25,7 +19,6 @@ import {startChannels,closeChannels,setChannelsEmitter} from './channels'
 import {syncChannelIngress,closeChannelIngress,channelIngressStatus} from './channel-ingress'
 import {startChannelExports} from './channel-export'
 import {setMessengerEmitter,clearDirectMessengerState} from './messenger'
-import {setPlanEmitter} from './plan'
 import {setChatEmitter,recoverChatDeliveries} from './chat-groups'
 import {recordDiscussionDelivery as updateChatDelivery} from './discussion-context'
 import {recoverChannelDeliveries} from './channel-discussion'
@@ -48,17 +41,13 @@ import {ensureCompanyLauncher,ensureEmployeeBootstrap} from './plugins/documents
 import {initializeManagement} from './management'
 import {closeTransfers} from './transfers'
 import {onPluginWindows,closePluginWindows} from './plugins/windows'
-import { startScheduler, stopScheduler, reconcileSchedules, wakeScheduler } from './scheduler/service'
 import { getLive,sessionSnapshot,setEmitter, closeAll,revokeInvalidDelegations } from './sessions'
 import { flushBackgroundSyncsSync } from './atomic-file'
-import { flushNotebookBackgroundSyncsSync } from './mission-notebook/storage'
 import { onStoreChange } from './store'
 import { onViewChange } from './presentation'
 import { publishCoreOnlyEvent, publishEvent, publishFollowerEvent, setDesktopEvent, startServer, stopServer } from './server'
-import {closeLibraryReader} from './library-reader'
 import {closeLibrarySearchIndex} from './library/search-index'
 import { closePlugins } from './plugins/runtime'
-import { closeMissionNotebook, setNotebookEmitter, warmMissionNotebook } from './mission-notebook'
 import {setTerminalEmitter,closeTerminals} from './terminals'
 import {closeRemoteFiles} from './tunnel'
 import { conversation,markTurnEnd, markTurnStart, recordClaude, recordCodex, recordAgent, recordUser, recordOutboundReceipt, recordError } from './transcripts'
@@ -94,9 +83,8 @@ export function mergeStoreChangesLossless(earlier: StoreChanges, later: StoreCha
   }
 }
 
-/** Wake background schedulers and remote channel sync immediately after host resume/unlock. */
+/** Wake remote channel sync immediately after host resume/unlock. */
 export function wakeRuntime() {
-  wakeScheduler()
   if (channelStorageSettings()) {
     void ensureChannelContent().catch(error => console.error('[Channel storage]', error.message))
   }
@@ -119,9 +107,6 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     const lookupId=messageId??editedMessageId
     const idx=lookupId?chatMessageIndex(id):undefined
     const entry=lookupId&&idx?idx.byId.get(lookupId):undefined
-    if(entry&&!entry.deletedAt&&!entry.bot?.delivery&&(!kind||kind==='published')){
-      notifyScheduleEvent({type:'message.received',conversation:'group:'+id,id:entry.id+':'+(entry.editRevision??0),messageId:entry.id,sequence:entry.sequence},entry.author.kind==='agent'?entry.author.employeeId:undefined)
-    }
     if(kind==='published'&&entry&&entry.author.kind==='agent'&&!entry.notice&&!entry.deletedAt){
       const group=chatStoredGroupsReadOnly().groups.find(group=>group.id===id)
       if(group){
@@ -131,9 +116,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     }
   })
   setConversationFilesEmitter(conversation=>publishEvent('conversation:files-changed',{conversation}))
-  setConversationPolicyEmitter(conversation=>{reconcileSchedules();reconcilePostTriggers();revokeInvalidDelegations();reconcileConversationNotices();publishEvent('conversation:controls',{conversation});if(conversation.startsWith('group:'))publishEvent('chat:changed',{id:conversation.slice(6)})})
-  setPlanEmitter(()=>publishEvent('plan:changed',{}))
-  setNotebookEmitter((channel,payload)=>publishEvent(channel,payload))
+  setConversationPolicyEmitter(conversation=>{revokeInvalidDelegations();reconcileConversationNotices();publishEvent('conversation:controls',{conversation});if(conversation.startsWith('group:'))publishEvent('chat:changed',{id:conversation.slice(6)})})
   setMessengerEmitter(payload=>publishEvent('messenger:changed',payload))
   recoverChatDeliveries()
   recoverChannelDeliveries()
@@ -275,10 +258,8 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       const state=getLive(id),cardId=payload.cardId??state?.cardId
       if (payload && cardId && payload.cardId === undefined) payload.cardId = cardId
       if(cardId&&channel==='session:turn-start'&&state?.currentTask&&!state.privateInitialization&&!state.acknowledging)beginReplyTurn(cardId,state.currentTask.messageId)
-      if(cardId&&!state?.privateInitialization&&(channel==='session:error'||channel==='session:interrupted'||channel==='session:result'&&payload.success===false)){const error=String(payload.error??payload.message??(channel==='session:interrupted'?'Employee turn interrupted':'Employee execution failed'));if(channel!=='session:interrupted')recordMissionFailure(cardId,state?.currentTask,error);recordLibraryAgentFailure(cardId,state?.currentTask,error);recordNotebookAgentFailure(cardId,state?.currentTask,error)}
-      if(cardId&&channel==='session:turn-start'&&!state?.privateInitialization){recordLibraryAgentStart(cardId,state?.currentTask);recordNotebookAgentStart(cardId,state?.currentTask);setManagementTask(cardId,state?.currentTask);updateChatDelivery(cardId,state?.currentTask?.chat,{status:'running',sessionId:id,taskId:state?.currentTask?.messageId})}
+      if(cardId&&channel==='session:turn-start'&&!state?.privateInitialization){setManagementTask(cardId,state?.currentTask);updateChatDelivery(cardId,state?.currentTask?.chat,{status:'running',sessionId:id,taskId:state?.currentTask?.messageId})}
       if(cardId&&state?.currentTask?.chat&&['session:turn-end','session:error','session:interrupted','session:closed'].includes(channel))updateChatDelivery(cardId,state.currentTask.chat,{status:channel==='session:turn-end'?'completed':channel==='session:error'?'failed':'interrupted',...(channel==='session:error'?{error:String(payload.message)}:{})})
-      if(cardId&&channel==='session:turn-end'&&!state?.privateInitialization&&!state?.acknowledging&&state?.currentTask)notifySessionSchedule(cardId,state.currentTask.messageId,id)
       if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel))setManagementTask(cardId)
       if(['session:interrupted','session:error','session:closed','session:end'].includes(channel)){const cid=payload.cardId??getLive(id)?.cardId;if(cid)clearManagementInteraction(cid)}
       if (channel === 'session:message') recordClaude(id, payload.message)
@@ -304,8 +285,8 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       if (channel === 'session:turn-end' || channel === 'session:interrupted') markTurnEnd(id)
       if (channel === 'session:error') recordError(id, payload.message)
       if (['session:user', 'session:turn-end', 'session:interrupted', 'session:error'].includes(channel)) scheduleTranscriptSave(id)
-      if(channel==='session:turn-end'&&!conversation(id).error){const state=getLive(id);if(state&&!state.privateInitialization&&!state.acknowledging){const items=transcriptItemsReadOnly(id) as Item[];publishReply(state.cardId,items,state.currentTask?.messageId);recordLibraryAgentTurnEnd(state.cardId,state.currentTask,items);recordNotebookAgentTurnEnd(state.cardId,state.currentTask,items)}}
-      if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel)){endReplyTurn(cardId,state?.currentTask?.messageId);queueMicrotask(()=>wakeScheduler())}
+      if(channel==='session:turn-end'&&!conversation(id).error){const state=getLive(id);if(state&&!state.privateInitialization&&!state.acknowledging){const items=transcriptItemsReadOnly(id) as Item[];publishReply(state.cardId,items,state.currentTask?.messageId)}}
+      if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel)){endReplyTurn(cardId,state?.currentTask?.messageId)}
       if (channel === 'session:closed') {
         clearSessionPatchTimer(id)
         flushSessionStreamFrames(id, false)
@@ -328,7 +309,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   }
   setEmitter(broadcast)
   setDirectEmitter(employee=>broadcast('direct:changed',{employee,cardId:employee}))
-  setDirectReplyHandlers((employee,reference)=>{recordDirectReply(employee,reference);notifyScheduleEvent({type:'message.received',id:reference.messageId,conversation:'employee:'+employee,messageId:reference.messageId,sequence:reference.sequence},employee)},acknowledgeDirectReply)
+  setDirectReplyHandlers((employee,reference)=>{recordDirectReply(employee,reference)},acknowledgeDirectReply)
   setDirectClearHandler(clearDirectMessengerState)
   setTerminalEmitter(broadcast)
 
@@ -350,10 +331,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
 
   const unsubscribe = onStoreChange((store,changes) => {
     if(changes.authority){
-      reconcileMissions()
-      reconcilePostTriggers()
       reconcileConversationNotices()
-      reconcileSchedules()
       revokeInvalidDelegations()
       pruneManagementActivity()
     }
@@ -368,14 +346,14 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   })
   const unwindows=onPluginWindows(windows=>broadcast('plugin:windows',windows))
   const unview = onViewChange((state,clientId) => publishEvent('view:changed',state,clientId))
-  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startScheduler(broadcast);startMissions(broadcast);startLibraryAgentBridge(broadcast);startNotebookAgentBridge(broadcast);startQuestions(broadcast);startPlanRetention(broadcast);startBotWorkers();startScriptMonitors(notifyScheduleEvent,()=>{reconcileSchedules(false);publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention();startPostTriggers();warmMissionNotebook()})
+  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startQuestions(broadcast);startBotWorkers();startScriptMonitors(()=>{},()=>{publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention()})
   return async (saved?:()=>void) => {
     // Save guards run before teardown. After they pass, cancel every producer
     // before awaiting drains: those drains may themselves be waiting on an engine.
     await closePluginWindows()
     saved?.()
     setDesktopEvent(()=>{})
-    stopPlanRetention();stopQuestions();stopConversationNotices();stopGroupRetention();stopExports()
+    stopQuestions();stopConversationNotices();stopGroupRetention();stopExports()
     setConversationPolicyEmitter(()=>{});setConversationFilesEmitter(()=>{})
     unwindows();unsubscribe();unview();stopServer()
     if (storeFrameTimer) {
@@ -383,20 +361,19 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       storeFrameTimer = undefined
     }
     pendingStoreEvent = undefined
-    const producers=[stopNotebookAgentBridge(),stopLibraryAgentBridge(),stopMissions(),stopBotWorkers(),stopScriptMonitors(),stopPostTriggers(),stopInitializations(),stopScheduler()]
+    const producers=[stopBotWorkers(),stopScriptMonitors(),stopInitializations()]
     await Promise.all([...producers,closeWorkers(),closeAll(),closeTerminals()])
     // A producer already inside a dispatch may have opened a session while the
     // first close was in flight. No producers remain after the drain above.
     await Promise.all([closeWorkers(),closeAll(),closeTerminals()])
     setWorkerEmitter();closeAllMedia();closeEngineLogins();closeConversationDownloads();resetManagementActivity()
-    closeRemoteFiles();closeChannelStorageTransport();closeMissionNotebook()
+    closeRemoteFiles();closeChannelStorageTransport()
     await Promise.all([
       closeChannelIngress(),
       closeInstallations(),
       closeWorkspacePdfs(),
       closeUploads(),
       closeTransfers(),
-      closeLibraryReader(),
       closePlugins(),
       Promise.resolve().then(()=>closeChannels()),
       closeMessageIndex(),
@@ -411,7 +388,6 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     streamFrames.clear()
     await Promise.all([flushAllPendingTranscripts(), flushAllPendingChatGroups(), flushAllPendingDirectMessages()])
     flushBackgroundSyncsSync()
-    flushNotebookBackgroundSyncsSync()
-    setChatEmitter(()=>{});setPlanEmitter(()=>{});setNotebookEmitter(()=>{});setMessengerEmitter(()=>{});setChannelsEmitter(()=>{});releaseLock()
+    setChatEmitter(()=>{});setMessengerEmitter(()=>{});setChannelsEmitter(()=>{});releaseLock()
   }
 }

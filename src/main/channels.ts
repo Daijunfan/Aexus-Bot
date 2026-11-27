@@ -10,7 +10,6 @@ import {channelMemberIds,channelOffices} from './channel-members'
 import {requireConversation} from './conversation-policy'
 import {controlChanged} from './conversation-policy'
 import {channelDocuments,channelFileStatus,downloadChannelFile} from './channel-files'
-import {notifyNewsArrived,reconcileSchedules} from './scheduler/service'
 import {validatedChannelImage,putSourceAvatar,sourceAvatar,readSourceAvatar} from './channel-avatars'
 import {channelEngine,validateChannelEngine,storeChannelEngine,syncEmployeeSources,createProcessSource,employeePublishingSource,sourceEmployee,collectorAllowsSource,authorizeSourcePublisher,assertExternalChannel,recordCollectorActivity,channelConnection,putChannelAvatar,customChannelAvatar,readChannelAvatar} from './channel-engines'
 import {readStoreReadOnly} from './store'
@@ -211,7 +210,7 @@ function updateConfiguredChannel(args:Record<string,any>){
   if(args.avatar!==undefined)putChannelAvatar(row.id,args.avatar)
   return {...channelView(channelRow(row.id)),...(setup?{setup}:{})}
  })
- changed('channels',{channelIds:[row.id]});controlChanged('channel:'+row.id);reconcileSchedules();return result
+ changed('channels',{channelIds:[row.id]});controlChanged('channel:'+row.id);return result
 }
 function defaultChannel(plugin:ChannelSourceInput['plugin'],name:string){return one('SELECT * FROM channels WHERE kind=? AND id NOT IN (SELECT alias FROM channel_aliases) ORDER BY created_at LIMIT 1',plugin)??createChannel(CHANNEL_PLATFORM_NAMES[plugin],plugin)}
 async function aggregateChannels(args:Record<string,any>){
@@ -234,7 +233,7 @@ async function aggregateChannels(args:Record<string,any>){
   for(const row of others)recomputeChannelStats(row.id)
  })
  invalidateChannelSummaries();if(channelStorageSettings())await refreshChannelSummaries(true)
- changed('sources',{channelIds:[target.id,...others.map(row=>row.id)]});reconcileSchedules()
+ changed('sources',{channelIds:[target.id,...others.map(row=>row.id)]})
  return {channel:channelView(channelRow(target.id)),aliases:others.map(row=>row.id)}
 }
 function sourceIdentity(plugin:ChannelSourceInput['plugin'],locator:string){
@@ -285,7 +284,7 @@ function updateSource(id:unknown,patch:ChannelSourcePatch):ChannelSource{
    onChannelStatsSourceChange(row.channel_id,now,patch.name!==undefined?{sourceId:row.id,name:nextName}:undefined)
   }
  })
- changed('sources',{channelIds:[...new Set([row.channel_id,nextChannelId])]});if(patch.channelId!==undefined&&patch.channelId!==row.channel_id)reconcileSchedules();return source(sourceRow(row.id))
+ changed('sources',{channelIds:[...new Set([row.channel_id,nextChannelId])]});return source(sourceRow(row.id))
 }
 export function getChannelPost(id:unknown):ChannelPost{
  try{
@@ -589,7 +588,7 @@ function publish(args:ChannelPublishInput,collector?:ChannelCollector,batchChang
  ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,url=excluded.url,author_name=excluded.author_name,author_url=excluded.author_url,avatar_media_id=excluded.avatar_media_id,updated_at=excluded.updated_at,content_hash=excluded.content_hash,payload_hash=excluded.payload_hash,media_ids=excluded.media_ids`,item.id,src.id,externalId,title,body,url??null,authorName??null,authorUrl??null,avatar??null,publishedAt,item.now,item.now,item.expiresAt,contentHash,payloadHash,JSON.stringify(ids));run('UPDATE posts SET remote_files=?,telegram=? WHERE id=?',JSON.stringify(files),telegram?JSON.stringify(telegram):null,item.id);onChannelStatsPostUpsert({channelId:src.channel_id,postId:item.id,title,publishedAt,sourceName:src.name,isNew:!item.row,now:item.now});if(!item.row)freezeChannelNews(src.channel_id,item.id,sourceEmployee(src.id))})
  clearAbsentChannelPost(item.id)
  if(batchChanged){batchChanged.channelIds.add(src.channel_id);batchChanged.postIds.push(item.id)}else changed('posts',{channelIds:[src.channel_id],postIds:[item.id]})
- if(!item.row){const channelName=one('SELECT name FROM channels WHERE id=?',src.channel_id)?.name;notifyNewsArrived({id:item.id,channelId:src.channel_id,channelName:typeof channelName==='string'?channelName:undefined,sourceId:src.id,sourceName:src.name,sourceLocator:src.locator,sourceTargetId:src.target_id,plugin:src.plugin,authorName,authorUrl,title,body,url,hasMedia:ids.some(id=>id!==avatar),hasLinks:Boolean(url||/https?:\/\//i.test(body)),publishedAt,receivedAt:item.now},sourceEmployee(src.id));deliverChannelNews(src.channel_id,item.id)}return result(item.row?'updated':'created')
+ if(!item.row){deliverChannelNews(src.channel_id,item.id)}return result(item.row?'updated':'created')
 }
 async function publishBatch(args:Record<string,any>,collector:ChannelCollector){
  if(collector.id!==channelStorageSettings()?.collectorId||collector.sourceIds!=='all')throw fail('Only the configured archive collector can batch-publish server items','SOURCE_FORBIDDEN',403)
@@ -888,7 +887,7 @@ export function channelRequest(command:string,args:Record<string,any>={}){
  if(command==='channel.post'){fields(args,['id']);return getChannelPost(args.id)}
  requireAppAdministrator()
  switch(command){
-  case 'channel.access':{fields(args,['id','employeeIds','expectedRevision']);const res=channelAccess(args as any);if(args.employeeIds!==undefined)reconcileSchedules();return res}
+  case 'channel.access':{fields(args,['id','employeeIds','expectedRevision']);return channelAccess(args as any)}
   case 'channel.file-download':fields(args,['postId','fileId']);return downloadChannelFile(text(args.postId,'post ID'),text(args.fileId,'file ID'))
   case 'channel.file-status':fields(args,['postId','fileId']);return channelFileStatus(text(args.postId,'post ID'),text(args.fileId,'file ID'))
   case 'channel.connection':fields(args,['id']);channelRow(args.id);return channelConnection(args.id,getChannelSettings())

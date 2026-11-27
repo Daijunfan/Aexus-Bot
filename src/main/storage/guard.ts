@@ -4,8 +4,6 @@ import type { LibraryDomainId } from '../../shared/library-api'
 import { APP_HOME } from '../../shared/protocol'
 import { directMediaRoot } from '../direct-messages'
 import { isInside, resolveSafePath } from '../fs/path-guard'
-import { ensureLibraryReaderWorkspace } from '../library-reader'
-import { missionNotebookRoot } from '../mission-notebook'
 import { sharedDirectory } from '../shared-directory'
 import { readStore } from '../store'
 
@@ -58,8 +56,6 @@ export function assertNotOtherEmployeePath(targetPath: string, actorEmployeeId?:
 
 export function domainRootForPath(domain: LibraryDomainId, targetPath: string): string {
   if (domain === 'shared') return sharedDirectory()
-  if (domain === 'notebook') return missionNotebookRoot()
-  if (domain === 'reader') return ensureLibraryReaderWorkspace()
   if (domain === 'privateChats') return path.join(APP_HOME, 'direct')
   if (domain === 'groupsAndChannels') {
     const chatsRoot = path.join(APP_HOME, 'chats')

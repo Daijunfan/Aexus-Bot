@@ -7,8 +7,6 @@ import { authorize } from '../authorization'
 import { catalog as chatCatalog } from '../chat-group-store'
 import { groupMediaRoot } from '../chat-groups'
 import { cloudHostTarget, listCloudHosts } from '../cloud-hosts'
-import { ensureLibraryReaderWorkspace } from '../library-reader'
-import { missionNotebookRoot } from '../mission-notebook'
 import { sharedDirectory } from '../shared-directory'
 import { readStore } from '../store'
 import { executeRemote } from '../tunnel'
@@ -32,7 +30,7 @@ export async function storageScan(args: {
   const selected = new Set<LibraryDomainId>(
     args.domains?.length
       ? args.domains
-      : ['employees', 'privateChats', 'groupsAndChannels', 'reader', 'notebook', 'shared', 'hosts'],
+      : ['employees', 'privateChats', 'groupsAndChannels', 'shared', 'hosts'],
   )
 
   const domainReports: Record<string, any> = {}
@@ -108,22 +106,6 @@ export async function storageScan(args: {
     }
     grandBytes += bytes
     grandFiles += files
-  }
-
-  if (selected.has('reader')) {
-    const root = ensureLibraryReaderWorkspace()
-    const report = walkStorageTree(root, { top, staleCutoffMs, includeDuplicates: false })
-    domainReports.reader = { domain: 'reader', ...report }
-    grandBytes += report.totalBytes
-    grandFiles += report.fileCount
-  }
-
-  if (selected.has('notebook')) {
-    const root = missionNotebookRoot()
-    const report = walkStorageTree(root, { top, staleCutoffMs, includeDuplicates: false })
-    domainReports.notebook = { domain: 'notebook', ...report }
-    grandBytes += report.totalBytes
-    grandFiles += report.fileCount
   }
 
   if (selected.has('shared')) {

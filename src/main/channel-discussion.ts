@@ -1,5 +1,4 @@
 import {requireSavedChannelEntry,channelEntrySaved,savedChannelMessages} from './channel-content-policy'
-import {recordPostForTriggers,pumpPostTriggers,postBatchMetadata,type PostBatch} from './channel-post-triggers'
 import {canReadChannel,requireChannelReader} from './channel-access'
 import {channelMemberIds,channelOffices,saveChannelOffices} from './channel-members'
 import {requireConversation,conversationMuted,controlChanged} from './conversation-policy'
@@ -68,8 +67,8 @@ function route(context:ChannelTaskContext,caller:RequestContext,workScopes=new M
  })))
 }
 /** Called inside the news insert transaction; only thin references survive in the delivery ledger. */
-export function freezeChannelNews(channelId:string,postId:string,publisherId?:string){if(channelEntrySaved(channelId,postId))freeze(channelId,postId,'news',recordPostForTriggers(channelId,postId,publisherId))}
-export function deliverChannelNews(channelId:string,entryId:string){void pumpPostTriggers();const caller=operatorContext();caller.requestId='channel-news-'+entryId;void route({channelId,entryId},caller).catch(cause=>console.error('[Channel news delivery]',(cause as Error).message))}
+export function freezeChannelNews(_channelId:string,_postId:string,_publisherId?:string){}
+export function deliverChannelNews(channelId:string,entryId:string){const caller=operatorContext();caller.requestId='channel-news-'+entryId;void route({channelId,entryId},caller).catch(cause=>console.error('[Channel news delivery]',(cause as Error).message))}
 async function publishMessage(args:Record<string,any>,workTargets:string[],acknowledgment=false,administrativeSend=false){
  const row=readable(args.id),principal=requestContext().principal,attachments=await sharedAttachments('channel:'+row.id,args.images,args.files),text=args.text??'';if(principal.kind==='agent'&&emptyAgentPost(text))throw Error('Public replies require nonempty text');if(typeof text!=='string'||text!==text.trim()||!text&&!attachments.length||Array.from(text).length>(principal.kind==='agent'?2000:16000))throw Error('Provide a concise channel message')
  if(principal.kind==='agent'&&conversationMuted('channel:'+row.id,principal.employeeId)!==undefined)throw Error('You are muted in this channel')
@@ -106,16 +105,4 @@ export function publishChannelNotice(channelId:string,text:string,publisherId:st
  const card=readStore().sessions.find(card=>card.id===publisherId&&!card.deleting)!,sequence=Number(one('SELECT COALESCE(MAX(sequence),0)+1 AS value FROM channel_messages WHERE channel_id=?',channelId)!.value)
  transaction(()=>{run('INSERT INTO channel_messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,channelId,sequence,Date.now(),JSON.stringify({kind:'agent',employeeId:publisherId}),card.title,text,'message','[]',null,null,null,notice.occurrenceId,createHash('sha256').update(text).digest('hex'));run('INSERT INTO channel_message_notices VALUES(?,?)',id,JSON.stringify(notice))})
  changed('messages',{channelIds:[channelId],messageIds:[id]});return message(messageRow(channelId,id))
-}
-
-/** Count-trigger requests retain the configuring actor and explicit automatic provenance. */
-export function publishChannelTriggerRequest(batch:PostBatch){
- const id='cm_'+batch.id,prior=one('SELECT * FROM channel_messages WHERE id=? AND channel_id=?',id,batch.channelId);if(prior)return message(prior)
- const actor=batch.createdBy,card=actor.kind==='agent'?readStore().sessions.find(card=>card.id===actor.employeeId):undefined,sequence=Number(one('SELECT COALESCE(MAX(sequence),0)+1 AS value FROM channel_messages WHERE channel_id=?',batch.channelId)!.value)
- transaction(()=>{run('INSERT INTO channel_messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,batch.channelId,sequence,Date.now(),JSON.stringify(actor),card?.title??'You',batch.prompt,'message',JSON.stringify([batch.employeeId]),null,id,null,batch.id,createHash('sha256').update(batch.prompt).digest('hex'));run('INSERT INTO channel_message_triggers VALUES(?,?)',id,JSON.stringify(postBatchMetadata(batch)));freeze(batch.channelId,id,'message',[batch.employeeId],[batch.employeeId])})
- changed('messages',{channelIds:[batch.channelId],messageIds:[id]});return message(messageRow(batch.channelId,id))
-}
-export function routeChannelTrigger(batch:PostBatch){
- const context={channelId:batch.channelId,entryId:batch.messageId!},delegation:Delegation={requestedBy:batch.createdBy,requestId:batch.id,credentialHash:batch.credentialHash,channelTrigger:{...context,batchId:batch.id,employeeId:batch.employeeId}}
- return route(context,requestContext(),new Map([[batch.employeeId,{delegation}]]))
 }

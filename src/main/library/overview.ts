@@ -5,11 +5,9 @@ import { APP_HOME } from '../../shared/core-paths';
 import { requireAppAdministrator } from '../authorization';
 import { listCloudHosts } from '../cloud-hosts';
 import { directStorageAsync } from '../direct-messages';
-import { ensureLibraryReaderWorkspace, readerStatus } from '../library-reader';
-import { missionNotebookRoot, notebookStatus } from '../mission-notebook';
 import { sharedDirectory } from '../shared-directory';
 import { readStoreReadOnly } from '../store';
-import { collectDomainRoots, DIRECT_STORAGE_TTL_MS, insertBounded, isReaderCompatibleFile, MAX_HIGHLIGHT_CANDIDATES, OVERVIEW_TTL_MS, scanDirectory, walkBytesOnly, yieldToEventLoop } from './scan';
+import { collectDomainRoots, DIRECT_STORAGE_TTL_MS, insertBounded, MAX_HIGHLIGHT_CANDIDATES, OVERVIEW_TTL_MS, scanDirectory, yieldToEventLoop } from './scan';
 
 let overviewCache: { at: number; value: LibraryOverview } | null = null;
 let inFlightOverview: Promise<LibraryOverview> | null = null;
@@ -48,26 +46,11 @@ export async function libraryOverview(options: { refresh?: boolean } = {}): Prom
 async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> {
   const { descriptors, privateCount, groupCount } = collectDomainRoots();
   const hosts = listCloudHosts();
-  const readerStats = await readerStatus().catch(() => ({
-    root: ensureLibraryReaderWorkspace(),
-    documentCount: 0,
-    studySetCount: 0,
-    cardCount: 0,
-    reviewDueCount: 0,
-    revision: 0,
-  }));
-  const notebookStats = await notebookStatus().catch(() => ({
-    root: missionNotebookRoot(APP_HOME),
-    pageCount: 0,
-    revision: 0,
-  }));
 
   const domainBytes: Record<LibraryDomainId, number> = {
     employees: 0,
     privateChats: 0,
     groupsAndChannels: 0,
-    reader: 0,
-    notebook: 0,
     shared: 0,
     hosts: 0,
   };
@@ -75,8 +58,6 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
     employees: 0,
     privateChats: 0,
     groupsAndChannels: 0,
-    reader: 0,
-    notebook: 0,
     shared: 0,
     hosts: 0,
   };
@@ -95,7 +76,6 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
     const scanned = await scanDirectory(desc.root, {
       maxFiles: 600,
       collectFiles: true,
-      includeHiddenBytes: desc.domain === 'reader' || desc.domain === 'notebook',
     });
     domainBytes[desc.domain] += scanned.totalBytes;
     domainFiles[desc.domain] += scanned.fileCount;
@@ -121,7 +101,6 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
         employeeId: desc.employeeId,
         conversation: desc.conversation,
         hostId: desc.hostId,
-        canOpenInReader: isReaderCompatibleFile(file.name),
       };
       insertBounded(recentHighlights, highlight, MAX_HIGHLIGHT_CANDIDATES, (a, b) => b.modifiedAt - a.modifiedAt);
       insertBounded(
@@ -179,28 +158,6 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
       remoteCount: remoteCounts.groupsAndChannels ?? 0,
     },
     {
-      id: 'reader',
-      name: 'Aexus Study Library',
-      description: 'PDF/EPUB/DOCX/MOBI reading library, excerpts, mind maps & FSRS cards',
-      section: 'reader',
-      assetRootId: 'reader:library',
-      path: readerStats.root,
-      bytes: domainBytes.reader,
-      fileCount: domainFiles.reader,
-      itemCount: readerStats.documentCount + readerStats.studySetCount,
-    },
-    {
-      id: 'notebook',
-      name: 'Mission Notebook & Exports',
-      description: 'Block pages, structured databases, automation & Plan exports',
-      section: 'files',
-      assetRootId: 'plan',
-      path: missionNotebookRoot(APP_HOME),
-      bytes: domainBytes.notebook,
-      fileCount: domainFiles.notebook,
-      itemCount: Number((notebookStats as any).pageCount ?? 0),
-    },
-    {
       id: 'shared',
       name: 'Shared Workspace',
       description: 'Cross-team exchange hub and dropped reference materials',
@@ -247,19 +204,6 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
     byKind,
     recentFiles,
     largestFiles,
-    reader: {
-      root: readerStats.root,
-      documentCount: readerStats.documentCount,
-      studySetCount: readerStats.studySetCount,
-      cardCount: readerStats.cardCount,
-      reviewDueCount: readerStats.reviewDueCount,
-      revision: readerStats.revision,
-    },
-    notebook: {
-      root: missionNotebookRoot(APP_HOME),
-      pageCount: Number((notebookStats as any).pageCount ?? 0),
-      revision: Number((notebookStats as any).revision ?? 0),
-    },
     hosts: {
       total: hosts.length,
       connected,

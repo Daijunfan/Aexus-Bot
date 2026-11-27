@@ -22,17 +22,13 @@ const sourceApi=read('API.md'),prefix=sourceApi.includes(begin)?sourceApi.slice(
 const api=prefix+'\n\n'+begin+'\n'+index.trimEnd()+'\n'+end+'\n'
 if(check){if(sourceApi!==api)throw Error('Root API command index is stale')}
 else fs.writeFileSync(path.join(root,'API.md'),api)
-const scheduler=read('SCHEDULER.md').replace(/^---\n[\s\S]*?\n---\n\n/,'').replace(/^# Host scheduler CLI API/m,'### Host scheduler CLI API')
 const guide=[
   '# Aexus Bot Manager CLI 完整手册','',
   read('docs/managers/INTRO.md').trim(),'',
   '## 根项目 API 全文','',
-  managerLinks(api).trim(),'',
-  '## 定时任务完整规范','',
-  '以下为宿主调度器全文，包括一次性、间隔和按周任务、时区与工作时段、模型/思考覆盖、运行记录和取消。','',
-  managerLinks(scheduler).trim(),''
+  managerLinks(api).trim(),''
 ].join('\n')
-const files=new Map([['commands.json',JSON.stringify(commands,null,2)+'\n'],['API.md',guide],...['PLAN.md','SCHEDULER.md','PLUGIN_SPEC.md','ENGINE_CAPABILITIES.md','ARCHITECTURE.md','PERMISSIONS.md'].map(name=>[name,managerLinks(read(name))])])
+const files=new Map([['commands.json',JSON.stringify(commands,null,2)+'\n'],['API.md',guide],...['PLUGIN_SPEC.md','ENGINE_CAPABILITIES.md','ARCHITECTURE.md','PERMISSIONS.md'].map(name=>[name,managerLinks(read(name))])])
 if(read('docs/managers/AGENTS.md')!==read('docs/managers/CLAUDE.md'))throw Error('Manager agent instructions must match across engines')
 for(const name of files.keys())if(fs.existsSync(path.join(root,'Agents-Managers',name)))throw Error('Manager Team root must not contain documentation: '+name)
 for(const [name,content] of files){const file=path.join(destination,name);if(check){if(!fs.existsSync(file)||fs.readFileSync(file,'utf8')!==content)throw Error('Manager documentation is stale: '+name)}else fs.writeFileSync(file,content)}

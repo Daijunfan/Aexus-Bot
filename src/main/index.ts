@@ -12,9 +12,7 @@ import {getPreferences, readStoreReadOnly} from './store'
 import {presentationForView} from '../shared/preferences'
 import { offscreenRenderPool } from './offscreen-render-pool'
 import { startRuntime, wakeRuntime } from './runtime'
-import { missionNotebookMimeType, readMissionNotebookAsset, setNotebookPdfRenderer } from './mission-notebook'
 import { setVisualHtmlRenderer, type VisualHtmlRenderOptions, type VisualHtmlRenderResult } from './visual-capture'
-import { readLibraryReaderAsset, statLibraryReaderAsset } from './library-reader'
 import { handleRequest, setUiHandler, setViewGuard } from './server'
 import { getView } from './presentation'
 import {SnapshotEncoder,snapshotCommand} from '../shared/snapshot-wire'
@@ -39,7 +37,6 @@ app.setPath('userData', process.env.AEXUS_BOT_HOME ? join(process.env.AEXUS_BOT_
 let mainWindow:BrowserWindow|undefined
 let pluginDesktop:ReturnType<typeof attachPluginDesktop>|undefined
 let quitting=false,preparingQuit=false
-const notebookPrintJobs=new Map<string,{workspace:unknown;dataDirectory:string}>()
 
 function resolveWindowBackgroundColor(): string {
   try {
@@ -124,52 +121,6 @@ function installApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-async function renderNotebookPdf(document:string|{workspace:unknown;dataDirectory:string},output:string):Promise<void>{
-  const jobId=randomUUID()
-  let tempHtml:string|undefined
-  try{
-    if(typeof document==='string'){
-      tempHtml=join(app.getPath('temp'),`aexus-notebook-pdf-${jobId}.html`)
-      await fsPromises.writeFile(tempHtml,document,'utf8')
-    }else{
-      notebookPrintJobs.set(jobId,document)
-    }
-    const pdfBytes=await offscreenRenderPool.run({width:1380,height:920,backgroundColor:'#ffffff'},async win=>{
-      if(tempHtml){
-        await win.loadFile(tempHtml)
-      }else{
-        if(process.env.ELECTRON_RENDERER_URL){
-          const target=new URL('mission-notebook.html',process.env.ELECTRON_RENDERER_URL)
-          target.searchParams.set('printJob',jobId)
-          await win.loadURL(target.href)
-        }else{
-          await win.loadFile(join(__dirname,'../renderer/mission-notebook.html'),{query:{printJob:jobId}})
-        }
-        await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
-          const start=Date.now();
-          const check=()=>{
-            const startupBtn=document.querySelector('.startup-state button');
-            if(startupBtn)return reject(new Error(document.querySelector('.startup-state')?.textContent||'页面加载失败'));
-            const ready=document.querySelector('.page-title, .database-view, .folder-document, .home-scroll');
-            const pending=document.querySelector('.loading-surface, .page-symbol-pending');
-            if(ready&&!pending)return resolve(null);
-            if(Date.now()-start>30000)return reject(new Error('页面内容加载超时，未生成不完整的 PDF'));
-            setTimeout(check,20);
-          };
-          check();
-        }).then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(null))))))`)
-      }
-      await win.webContents.executeJavaScript('Promise.all([document.fonts.ready,...Array.from(document.images).map(image=>{image.loading="eager";return image.complete?Promise.resolve():new Promise(resolve=>{image.onload=image.onerror=()=>resolve(null)})})])')
-      const landscape=Boolean(await win.webContents.executeJavaScript('!!document.querySelector(".plan-hourWeek")'))
-      return win.webContents.printToPDF({printBackground:true,pageSize:'A4',landscape,margins:{top:0.4,bottom:0.4,left:0.3,right:0.3}})
-    })
-    await fsPromises.mkdir(dirname(output),{recursive:true})
-    await fsPromises.writeFile(output,pdfBytes)
-  }finally{
-    notebookPrintJobs.delete(jobId)
-    if(tempHtml)await fsPromises.rm(tempHtml,{force:true}).catch(()=>{})
-  }
-}
 async function renderVisualHtmlToPng(options:VisualHtmlRenderOptions):Promise<VisualHtmlRenderResult>{
   const width=Math.max(360,Math.min(1920,Math.round(options.width||780)))
   const initialHeight=Math.max(160,Math.min(4800,Math.round(options.height||160)))
@@ -255,7 +206,7 @@ ipcMain.handle('shell:openExternal', async (event, url: string) => {
 
 setFileRevealer(file=>shell.showItemInFolder(file))
 
-const INSTANT_VIEW_KINDS = new Set(['library', 'messages', 'plan', 'settings'])
+const INSTANT_VIEW_KINDS = new Set(['library', 'messages', 'news', 'settings'])
 
 setViewGuard(async (nextKind) => {
   if (!mainWindow || !rendererReady(mainWindow.webContents)) return
@@ -364,7 +315,7 @@ function createWindow() {
   win.webContents.on('did-start-navigation', details => { if(details.isMainFrame&&!details.isSameDocument)setRendererReady(win.webContents,false) })
   win.webContents.on('render-process-gone', () => setRendererReady(win.webContents,false))
   win.webContents.setWindowOpenHandler(({url}) => {if(REMOTE_WEB_URL&&/^https?:\/\//.test(url))void shell.openExternal(url);return {action:'deny'}})
-  win.webContents.on('will-navigate',(event,url)=>{const expected=REMOTE_WEB_URL||process.env.ELECTRON_RENDERER_URL||new URL(`file://${join(__dirname,'../renderer/index.html')}`).href;const notebookUrl=new URL('mission-notebook.html',expected).href;if(url!==expected&&!url.startsWith(notebookUrl))event.preventDefault()})
+  win.webContents.on('will-navigate',(event,url)=>{const expected=REMOTE_WEB_URL||process.env.ELECTRON_RENDERER_URL||new URL(`file://${join(__dirname,'../renderer/index.html')}`).href;if(url!==expected)event.preventDefault()})
   let closing=false
   win.on('close',event=>{
     if(preparingQuit&&!quitting){event.preventDefault();return}
@@ -405,96 +356,11 @@ app.whenReady().then(() => {
     const url=new URL(request.url),window=mainWindow,expected=process.env.ELECTRON_RENDERER_URL?new URL(process.env.ELECTRON_RENDERER_URL).origin:null
     const validInitiator=!initiator||(expected?initiator===expected:['null','file://'].includes(initiator))
     if(!validInitiator)return new Response(null,{status:403})
-    if(url.host==='notebook-print'){
-      if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{'access-control-allow-origin':'*','access-control-allow-methods':'GET, OPTIONS'}})
-      const parts=url.pathname.replace(/^\/+/,'').split('/')
-      const id=decodeURIComponent(parts[0]||'')
-      const job=notebookPrintJobs.get(id)
-      if(!job)return new Response(null,{status:404})
-      if(parts[1]==='snapshot'&&parts.length===2){
-        return new Response(JSON.stringify({workspace:job.workspace,dataPath:job.dataDirectory,version:app.getVersion()}),{status:200,headers:{'content-type':'application/json','access-control-allow-origin':'*','x-content-type-options':'nosniff'}})
-      }
-      if(parts[1]==='asset'&&parts.length===3){
-        const filename=decodeURIComponent(parts[2]||'')
-        if(!filename||basename(filename)!==filename||filename==='.'||filename==='..')return new Response(null,{status:403})
-        const file=join(job.dataDirectory,'attachments',filename)
-        try{
-          const bytes=await fsPromises.readFile(file)
-          return new Response(new Uint8Array(bytes),{status:200,headers:{'content-type':missionNotebookMimeType(filename),'access-control-allow-origin':'*','x-content-type-options':'nosniff'}})
-        }catch{
-          return new Response(null,{status:404})
-        }
-      }
-      return new Response(null,{status:404})
-    }
-    if(url.host==='notebook'){
-      const rel=url.pathname.replace(/^\/+/,'')
-      if(!rel)return new Response(null,{status:404})
-      try{
-        const asset=await readMissionNotebookAsset(rel)
-        return new Response(new Uint8Array(asset.bytes),{status:200,headers:{'content-type':asset.mimeType,'access-control-allow-origin':'*','x-content-type-options':'nosniff'}})
-      }catch{
-        return new Response(null,{status:404})
-      }
-    }
-    if(url.host==='reader'){
-      if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{'access-control-allow-origin':'*','access-control-allow-methods':'GET, HEAD, OPTIONS','access-control-allow-headers':'Range','access-control-expose-headers':'Accept-Ranges, Content-Range, Content-Length'}})
-      const rel=url.pathname.replace(/^\/+/,'')
-      if(!rel)return new Response(null,{status:404})
-      const ws=url.searchParams.get('workspace')||undefined
-      try{
-        const statInfo=await statLibraryReaderAsset(ws,rel)
-        if(statInfo?.filePath){
-          const size=statInfo.size
-          const baseHeaders:Record<string,string>={
-            'content-type':statInfo.mimeType,
-            'accept-ranges':'bytes',
-            'x-total-bytes':String(size),
-            'access-control-allow-origin':'*',
-            'access-control-expose-headers':'Accept-Ranges, Content-Range, Content-Length, X-Total-Bytes',
-            'x-content-type-options':'nosniff',
-          }
-          const queryRange=url.searchParams.get('range')
-          const rangeHeader=request.headers.get('range') ?? (queryRange ? `bytes=${queryRange}` : null)
-          if(rangeHeader && /^bytes=/i.test(rangeHeader) && size>0){
-            const spec=rangeHeader.replace(/^bytes=/i,'').split(',')[0].trim()
-            const [startStr,endStr]=spec.split('-')
-            let start=startStr?Number.parseInt(startStr,10):NaN
-            let end=endStr?Number.parseInt(endStr,10):size-1
-            if(Number.isNaN(start)&&!Number.isNaN(end)){start=Math.max(0,size-end);end=size-1}
-            if(Number.isNaN(start)||Number.isNaN(end)||start<0||start>=size||end<start){
-              return new Response(null,{status:416,headers:{...baseHeaders,'content-range':`bytes */${size}`}})
-            }
-            end=Math.min(end,size-1)
-            const chunkLen=end-start+1
-            const headers={...baseHeaders,'content-range':`bytes ${start}-${end}/${size}`,'content-length':String(chunkLen)}
-            if(request.method==='HEAD')return new Response(null,{status:206,headers})
-            const nodeStream=createReadStream(statInfo.filePath,{start,end})
-            nodeStream.on('error',()=>{})
-            request.signal?.addEventListener('abort',()=>nodeStream.destroy(),{once:true})
-            const webStream=Readable.toWeb(nodeStream) as unknown as ReadableStream
-            return new Response(webStream,{status:206,headers})
-          }
-          const headers={...baseHeaders,'content-length':String(size)}
-          if(request.method==='HEAD')return new Response(null,{status:200,headers})
-          const nodeStream=createReadStream(statInfo.filePath)
-          nodeStream.on('error',()=>{})
-          request.signal?.addEventListener('abort',()=>nodeStream.destroy(),{once:true})
-          const webStream=Readable.toWeb(nodeStream) as unknown as ReadableStream
-          return new Response(webStream,{status:200,headers})
-        }
-        const asset=await readLibraryReaderAsset(ws,rel)
-        return new Response(new Uint8Array(asset.bytes),{status:200,headers:{'content-type':asset.mimeType,'content-length':String(asset.bytes.length),'access-control-allow-origin':'*','x-content-type-options':'nosniff'}})
-      }catch{
-        return new Response(null,{status:404})
-      }
-    }
     if(!window)return new Response(null,{status:403})
     if(url.host!=='preview'||!/^\/[a-f0-9-]{36}$/.test(url.pathname))return new Response(null,{status:403})
     const id=url.pathname.slice(1),context={...operatorContext(),clientId:'desktop-media-'+window.webContents.id}
     return mediaResponse(request,id,(cmd,args)=>handleRequest({cmd,args},context),()=>!window.isDestroyed()&&mediaAvailable(id))
   })
-  setNotebookPdfRenderer(renderNotebookPdf)
   setVisualHtmlRenderer(renderVisualHtmlToPng)
   stop = startRuntime((channel, payload) => {
     if(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()){

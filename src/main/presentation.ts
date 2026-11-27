@@ -5,13 +5,13 @@ import type { ViewState } from '../shared/view'
 import { atomicJson, readJsonImmutable } from './atomic-file'
 import { currentClientId } from './request-context'
 
-type MessageLocation = Pick<ViewState, 'employee' | 'chatId' | 'channelId' | 'sourceId'> & { kind: 'messages' }
-type MissionLocation = Pick<ViewState, 'planViewId'>
+type MessageLocation = Pick<ViewState, 'employee' | 'chatId'> & { kind: 'messages' }
+type NewsLocation = Pick<ViewState, 'channelId' | 'sourceId'> & { kind: 'news' }
 type LibraryLocation = Pick<ViewState, 'librarySection' | 'libraryHostId'>
 
 const views = new Map<string, ViewState>()
 const messageFile = join(APP_HOME, 'message-navigation.json')
-const missionFile = join(APP_HOME, 'mission-navigation.json')
+const newsFile = join(APP_HOME, 'news-navigation.json')
 const libraryFile = join(APP_HOME, 'library-navigation.json')
 
 type FileCache<T> = { mtimeMs: number; size: number; data: Record<string, T> }
@@ -45,18 +45,6 @@ function writeCachedMap<T>(file: string, next: Record<string, T>): void {
   }
 }
 
-const isMissionMap = (value: unknown): value is Record<string, MissionLocation> =>
-  !!value &&
-  typeof value === 'object' &&
-  !Array.isArray(value) &&
-  Object.values(value).every(
-    (view: any) =>
-      view &&
-      typeof view === 'object' &&
-      !Array.isArray(view) &&
-      (view.planViewId === undefined || typeof view.planViewId === 'string'),
-  )
-
 const isLibraryMap = (value: unknown): value is Record<string, LibraryLocation> =>
   !!value &&
   typeof value === 'object' &&
@@ -67,7 +55,7 @@ const isLibraryMap = (value: unknown): value is Record<string, LibraryLocation> 
       typeof view === 'object' &&
       !Array.isArray(view) &&
       (view.librarySection === undefined ||
-        ['overview', 'files', 'search', 'reader', 'hosts'].includes(view.librarySection)) &&
+        ['overview', 'files', 'search', 'hosts'].includes(view.librarySection)) &&
       (view.libraryHostId === undefined || typeof view.libraryHostId === 'string'),
   )
 
@@ -78,15 +66,26 @@ const isMessageMap = (value: unknown): value is Record<string, MessageLocation> 
   Object.values(value).every(
     (view: any) =>
       view?.kind === 'messages' &&
-      ['employee', 'chatId', 'channelId', 'sourceId'].every(
+      ['employee', 'chatId'].every(
         (key) => view[key] === undefined || typeof view[key] === 'string',
       ),
   )
 
-// Legacy extra fields in mission-navigation.json are ignored; saved database layout remains usable.
-const missions = () => readCachedMap<MissionLocation>(missionFile, isMissionMap)
+const isNewsMap = (value: unknown): value is Record<string, NewsLocation> =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.values(value).every(
+    (view: any) =>
+      view?.kind === 'news' &&
+      ['channelId', 'sourceId'].every(
+        (key) => view[key] === undefined || typeof view[key] === 'string',
+      ),
+  )
+
 const libraries = () => readCachedMap<LibraryLocation>(libraryFile, isLibraryMap)
 const messages = () => readCachedMap<MessageLocation>(messageFile, isMessageMap)
+const news = () => readCachedMap<NewsLocation>(newsFile, isNewsMap)
 
 const listeners = new Set<(state: ViewState, clientId: string) => void>()
 
@@ -94,20 +93,19 @@ export const getView = (): ViewState => {
   const id = currentClientId() ?? 'desktop'
   const cached = views.get(id)
   if (cached) return cached
-  const savedMission = missions()[id]
   return {
     ...(messages()[id] ?? { kind: 'messages' as const }),
-    ...(savedMission?.planViewId ? { planViewId: savedMission.planViewId } : {}),
     librarySection: 'files',
     ...libraries()[id],
-    missionNavigationOpen: false,
-    planNavigationOpen: false,
     revision: 0,
   }
 }
 
 export const getMessagesView = (): Omit<ViewState, 'revision'> =>
   messages()[currentClientId() ?? 'desktop'] ?? { kind: 'messages' }
+
+export const getNewsView = (): Omit<ViewState, 'revision'> =>
+  news()[currentClientId() ?? 'desktop'] ?? { kind: 'news' }
 
 export function setView(next: Omit<ViewState, 'revision'>): ViewState {
   const id = currentClientId() ?? 'desktop'
@@ -116,25 +114,10 @@ export function setView(next: Omit<ViewState, 'revision'>): ViewState {
     shared: before.shared,
     librarySection: before.librarySection ?? 'files',
     libraryHostId: before.libraryHostId,
-    planViewId: before.planViewId,
-    missionNavigationOpen: before.missionNavigationOpen,
-    planNavigationOpen: before.planNavigationOpen,
     ...next,
     revision: before.revision + 1,
   }
-  if (next.kind !== before.kind) {
-    value.missionNavigationOpen = false
-    value.planNavigationOpen = false
-  }
-  value.missionNavigationOpen = false
-  value.planNavigationOpen = false
 
-  if (value.planViewId !== before.planViewId) {
-    const saved = missions()
-    if (saved[id]?.planViewId !== value.planViewId) {
-      writeCachedMap(missionFile, { ...saved, [id]: { planViewId: value.planViewId } })
-    }
-  }
   if (
     value.kind === 'library' &&
     (value.librarySection !== before.librarySection || value.libraryHostId !== before.libraryHostId)
@@ -155,18 +138,31 @@ export function setView(next: Omit<ViewState, 'revision'>): ViewState {
       !prev ||
       prev.kind !== 'messages' ||
       prev.employee !== value.employee ||
-      prev.chatId !== value.chatId ||
-      prev.channelId !== value.channelId ||
-      prev.sourceId !== value.sourceId
+      prev.chatId !== value.chatId
     ) {
       saved[id] = {
         kind: 'messages',
         employee: value.employee,
         chatId: value.chatId,
+      }
+      writeCachedMap(messageFile, saved)
+    }
+  }
+  if (value.kind === 'news') {
+    const saved = news()
+    const prev = saved[id]
+    if (
+      !prev ||
+      prev.kind !== 'news' ||
+      prev.channelId !== value.channelId ||
+      prev.sourceId !== value.sourceId
+    ) {
+      saved[id] = {
+        kind: 'news',
         channelId: value.channelId,
         sourceId: value.sourceId,
       }
-      writeCachedMap(messageFile, saved)
+      writeCachedMap(newsFile, saved)
     }
   }
   views.set(id, value)

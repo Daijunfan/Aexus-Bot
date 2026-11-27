@@ -8,7 +8,6 @@ import {fileVersion} from './read-cache'
 import {workspacePath} from './files'
 import {atomicJson,readJson} from './atomic-file'
 import {onPluginWindows,pluginWindows} from './plugins/windows'
-import {onReaderSessions,readerSessions} from './library-reader'
 let active=0;const waiting:Array<()=>void>=[]
 /** Bound preview scratch space; only derived covers survive a preview. */
 export async function temporaryFile<T>(end:FileEndpoint,limit:number,work:(local:FileEndpoint)=>Promise<T>):Promise<T>{
@@ -21,9 +20,8 @@ export async function temporaryFile<T>(end:FileEndpoint,limit:number,work:(local
 type Cached={localVersion:string;sourceVersion:string}
 const tracked=new Map<string,string>(),manifest=(root:string)=>path.join(root,'.source-files.json')
 function cleanup(root:string){const data=readJson<Record<string,Cached>>(manifest(root),()=>({}));for(const [relative,entry]of Object.entries(data)){try{const file=workspacePath(root,relative);if(fileVersion(file)===entry.localVersion)fs.unlinkSync(file)}catch{}}}
-const isActiveReaderWorkspace=(root:string)=>pluginWindows().some(window=>window.workspace===root)||readerSessions().some(session=>session.workspace===root)
+const isActiveReaderWorkspace=(root:string)=>pluginWindows().some(window=>window.workspace===root)
 onPluginWindows(states=>{for(const [id,root]of tracked)if(!states.some(state=>state.id===id)){if(!isActiveReaderWorkspace(root))cleanup(root);tracked.delete(id)}})
-onReaderSessions(sessions=>{for(const [id,root]of tracked)if(!sessions.some(session=>session.id===id)&&!pluginWindows().some(w=>w.id===id)){if(!isActiveReaderWorkspace(root))cleanup(root);tracked.delete(id)}})
 /** Remote originals are a temporary reading cache, never a mirror of the group folder. */
 export async function readingFile(end:FileEndpoint,conversation:string,version:string){
  if(!end.remote)return {root:end.root,path:end.path}

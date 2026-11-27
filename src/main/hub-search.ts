@@ -9,10 +9,8 @@ import type { MessengerMessage, MessengerResults } from '../shared/messenger'
 import { plainMessagePreview } from '../shared/messenger'
 import { requireAppAdministrator } from './authorization'
 import { channelRequest } from './channels'
-import { readerCall } from './library-reader'
 import { queryLibrarySearchIndexFast, type FastLibraryIndexHit } from './library/search'
 import { messengerRequest } from './messenger'
-import { notebookCall } from './mission-notebook'
 
 export type HubSearchChannelEntry = {
   id: string
@@ -23,35 +21,11 @@ export type HubSearchChannelEntry = {
   updatedAt?: number
 }
 
-export type HubSearchNotebookHit = {
-  id: string
-  title?: string
-  excerpt?: string
-  database?: boolean
-  kind?: string
-  updatedAt?: number
-  createdAt?: number
-  trashedAt?: number | null
-}
-
-export type HubSearchReaderHit = {
-  kind?: string
-  setId?: string
-  cardId?: string
-  documentId?: string
-  title?: string
-  subtitle?: string
-  snippet?: string
-  updatedAt?: number
-}
-
 export type HubSearchDeps = {
   authorize?: () => void
   searchMessages?: (query: string, limit: number) => Promise<MessengerMessage[]>
   listChannels?: () => Promise<HubSearchChannelEntry[]> | HubSearchChannelEntry[]
   searchLibraryIndex?: (query: string, limit: number) => Promise<FastLibraryIndexHit[]> | FastLibraryIndexHit[]
-  searchReader?: (query: string, limit: number) => Promise<HubSearchReaderHit[]>
-  searchNotebook?: (query: string, limit: number) => Promise<HubSearchNotebookHit[]>
 }
 
 const DEFAULT_LIMIT = 36
@@ -97,56 +71,14 @@ function defaultListChannels(): HubSearchChannelEntry[] {
   }
 }
 
-async function defaultSearchReader(query: string, limit: number): Promise<HubSearchReaderHit[]> {
-  try {
-    if (query) {
-      const res = (await readerCall('library.search', { query, limit })) as { hits?: HubSearchReaderHit[] }
-      return Array.isArray(res?.hits) ? res.hits : []
-    }
-    const studies = (await readerCall('study.list', {})) as {
-      sets?: Array<{ id?: string; title?: string; description?: string; updatedAt?: number; deletedAt?: number | null }>
-      studySets?: Array<{ id?: string; title?: string; description?: string; updatedAt?: number; deletedAt?: number | null }>
-    }
-    const list = studies?.sets ?? studies?.studySets ?? []
-    return list
-      .filter((s) => !s?.deletedAt && s?.id)
-      .slice(0, limit)
-      .map((s) => ({
-        kind: 'study-set',
-        setId: s.id,
-        title: s.title || 'Study Set',
-        subtitle: 'Aexus Study',
-        snippet: s.description || undefined,
-        updatedAt: s.updatedAt,
-      }))
-  } catch {
-    return []
-  }
-}
-
-async function defaultSearchNotebook(query: string, limit: number): Promise<HubSearchNotebookHit[]> {
-  try {
-    if (query) {
-      const found = (await notebookCall('search', { query, limit })) as HubSearchNotebookHit[] | undefined
-      return Array.isArray(found) ? found.filter((p) => !p?.trashedAt && p?.id) : []
-    }
-    const ws = (await notebookCall('workspace.get', {})) as { pages?: HubSearchNotebookHit[] } | undefined
-    return Array.isArray(ws?.pages)
-      ? ws.pages.filter((p) => !p?.trashedAt && p?.id).slice(0, limit)
-      : []
-  } catch {
-    return []
-  }
-}
-
 function scopeIncludes(scope: HubSearchScope, target: Exclude<HubSearchScope, 'all'>): boolean {
   return scope === 'all' || scope === target
 }
 
 /**
  * Unified cross-domain omni-search for `⌘K` (`hub.search`).
- * Concurrently queries message/channel search, SQLite WAL library index + study reader,
- * and Mission notebook lightweight index, returning ranked `HubSearchItem[]` with `entityRef`.
+ * Concurrently queries message/channel search and SQLite WAL library index,
+ * returning ranked `HubSearchItem[]` with `entityRef`.
  */
 export async function runHubSearch(
   deps: HubSearchDeps | undefined,
@@ -168,15 +100,12 @@ export async function runHubSearch(
   const searchMessages = deps?.searchMessages ?? defaultSearchMessages
   const listChannels = deps?.listChannels ?? defaultListChannels
   const searchLibraryIndex = deps?.searchLibraryIndex ?? queryLibrarySearchIndexFast
-  const searchReader = deps?.searchReader ?? defaultSearchReader
-  const searchNotebook = deps?.searchNotebook ?? defaultSearchNotebook
 
   const wantMessages = scopeIncludes(scope, 'messages')
   const wantChannels = scopeIncludes(scope, 'channels')
   const wantLibrary = scopeIncludes(scope, 'library')
-  const wantMission = scopeIncludes(scope, 'mission')
 
-  const [messagesRes, channelsRes, libraryIdxRes, readerRes, notebookRes] = await Promise.all([
+  const [messagesRes, channelsRes, libraryIdxRes] = await Promise.all([
     wantMessages || wantChannels
       ? withSoftTimeout(
           query ? searchMessages(query, perDomainLimit) : Promise.resolve([]),
@@ -192,12 +121,6 @@ export async function runHubSearch(
           [] as FastLibraryIndexHit[],
         )
       : Promise.resolve([] as FastLibraryIndexHit[]),
-    wantLibrary
-      ? withSoftTimeout(searchReader(query, perDomainLimit), [] as HubSearchReaderHit[])
-      : Promise.resolve([] as HubSearchReaderHit[]),
-    wantMission
-      ? withSoftTimeout(searchNotebook(query, perDomainLimit), [] as HubSearchNotebookHit[])
-      : Promise.resolve([] as HubSearchNotebookHit[]),
   ])
 
   const items: HubSearchItem[] = []
@@ -266,90 +189,11 @@ export async function runHubSearch(
       snippet: hit.snippet,
       updatedAt: hit.modifiedAt,
       score: hit.score,
-      entityRef: hit.canOpenInReader
-        ? {
-            kind: 'reader',
-            assetPath: hit.assetNodeId,
-            title: hit.title,
-          }
-        : {
-            kind: 'library',
-            section: 'files',
-            folderId: hit.assetNodeId,
-            title: hit.title,
-          },
-    })
-  }
-
-  // 4. Study Reader cards / documents / study sets
-  for (const hit of readerRes) {
-    if (hit.kind === 'card' && hit.cardId) {
-      const title = hit.title || 'Study Card'
-      pushUnique({
-        id: `reader-card:${hit.cardId}`,
-        scope: 'library',
-        title,
-        subtitle: `Aexus Study Card · ${hit.subtitle || 'Study Set'}`,
-        snippet: hit.snippet,
-        updatedAt: hit.updatedAt,
-        score: scoreTextMatch(title, needle, 88),
-        entityRef: {
-          kind: 'reader',
-          studySetId: hit.setId,
-          cardId: hit.cardId,
-          title,
-        },
-      })
-    } else if (hit.kind === 'study-set' && hit.setId) {
-      const title = hit.title || 'Study Set'
-      pushUnique({
-        id: `reader-study:${hit.setId}`,
-        scope: 'library',
-        title,
-        subtitle: hit.subtitle || 'Aexus Study',
-        snippet: hit.snippet,
-        updatedAt: hit.updatedAt,
-        score: scoreTextMatch(title, needle, 82),
-        entityRef: {
-          kind: 'reader',
-          studySetId: hit.setId,
-          title,
-        },
-      })
-    } else if (hit.documentId) {
-      const title = hit.title || 'Study Document'
-      pushUnique({
-        id: `reader-doc:${hit.documentId}`,
-        scope: 'library',
-        title,
-        subtitle: `Aexus Study · ${hit.subtitle || 'Document'}`,
-        snippet: hit.snippet,
-        updatedAt: hit.updatedAt,
-        score: scoreTextMatch(title, needle, 86),
-        entityRef: {
-          kind: 'reader',
-          documentId: hit.documentId,
-          title,
-        },
-      })
-    }
-  }
-
-  // 5. Mission Notebook pages
-  for (const page of notebookRes) {
-    const title = String(page.title ?? 'Untitled')
-    pushUnique({
-      id: `mission:${page.id}`,
-      scope: 'mission',
-      title,
-      subtitle: page.database || page.kind === 'database' ? 'Mission · Database' : 'Mission · Page',
-      snippet: typeof page.excerpt === 'string' && page.excerpt ? page.excerpt : undefined,
-      updatedAt: page.updatedAt ?? page.createdAt,
-      score: scoreTextMatch(title, needle, page.excerpt ? 82 : 76),
       entityRef: {
-        kind: 'mission',
-        pageId: page.id,
-        title,
+        kind: 'library',
+        section: 'files',
+        folderId: hit.assetNodeId,
+        title: hit.title,
       },
     })
   }

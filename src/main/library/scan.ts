@@ -9,8 +9,6 @@ import { groupMediaRoot } from '../chat-groups';
 import { all as queryChannels } from '../channel-store';
 import { workspaceForMember } from '../conversation-workspaces';
 import { directMediaRoot } from '../direct-messages';
-import { ensureLibraryReaderWorkspace } from '../library-reader';
-import { missionNotebookRoot } from '../mission-notebook';
 import { sharedDirectory } from '../shared-directory';
 import { readStore } from '../store';
 
@@ -333,37 +331,6 @@ export function collectDomainRoots(): { descriptors: DomainRootDescriptor[]; pri
     } catch {
       /* Ignore channel without materialized local workspace. */
     }
-  }
-
-  const readerRoot = ensureLibraryReaderWorkspace();
-  descriptors.push({
-    assetId: 'reader:library',
-    root: readerRoot,
-    domain: 'reader',
-    domainLabel: 'Study Reader',
-    ownerLabel: 'Study Reader',
-  });
-
-  const notebookRoot = missionNotebookRoot(APP_HOME);
-  if (fs.existsSync(notebookRoot)) {
-    descriptors.push({
-      assetId: 'notebook:files',
-      root: notebookRoot,
-      domain: 'notebook',
-      domainLabel: 'Mission Notebook',
-      ownerLabel: 'Mission Notebook',
-    });
-  }
-
-  const planAssets = path.join(APP_HOME, 'plan-assets');
-  if (fs.existsSync(planAssets)) {
-    descriptors.push({
-      assetId: 'plan:exports',
-      root: planAssets,
-      domain: 'notebook',
-      domainLabel: 'Mission Notebook',
-      ownerLabel: 'Mission Exports',
-    });
   }
 
   return {

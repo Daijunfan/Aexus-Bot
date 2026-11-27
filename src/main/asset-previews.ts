@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto'
 import {Worker} from 'node:worker_threads'
 import {assetCatalog,assetReference,locateAsset} from './assets'
 import {requestContext,withCaller} from './request-context'
-import {libraryReaderPreviewWorkerPath} from './library-reader/paths'
+import {previewWorkerPath} from './resources'
 import {workspacePath,workspaceFiles} from './files'
 import {liveChannelPost,projectChannelDocuments} from './channel-store'
 import {APP_HOME} from '../shared/core-paths'
@@ -175,7 +175,7 @@ async function previewEndpoint(end:FileEndpoint,format:string,allowRemote=false)
   return value
  }
  let workerPath:string
- try{workerPath=libraryReaderPreviewWorkerPath()}catch{return fallback('Study Reader preview renderer is not available')}
+ try{workerPath=previewWorkerPath()}catch{return fallback('Preview renderer is not available')}
  const stamp=version(stat),key=['v2',workerPath,filename,stamp,format].join('|'),diskFile=previewDiskCacheFile(filename,format),context=requestContext()
  await end.validate?.('copy-info',{path:end.path})
  if(cache.has(key)){const value=cache.get(key)!;cache.delete(key);cache.set(key,value);return value}

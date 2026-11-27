@@ -314,26 +314,12 @@ export async function postChatMessage(args:Record<string,any>,acknowledgment=fal
   const failedTargets=new Set<string>()
   if(workTargets.length){
    const caller=requestContext()
-   let missionsLoaded=false
    for(const targetId of workTargets){
     try{
      delegations.set(targetId,delegationFor(targetId,caller))
     }catch(error){
-     try{
-      if(principal.kind!=='agent')throw error
-      if(!missionsLoaded){await import('./missions');missionsLoaded=true}
-      const relayDelegation:Delegation={
-       requestedBy:principal,
-       requestId:caller.requestId,
-       credentialHash:caller.credentialHash,
-       missionNotice:{id:`group-relay:${group.id}:${message.id}`,authorityRequestId:targetId},
-      }
-      validateDelegation(relayDelegation,targetId)
-      delegations.set(targetId,relayDelegation)
-     }catch(relayError){
-      failedTargets.add(targetId)
-      recordChatDelivery(targetId,{groupId:group.id,messageId:message.id},{status:'failed',error:(relayError as Error).message})
-     }
+     failedTargets.add(targetId)
+     recordChatDelivery(targetId,{groupId:group.id,messageId:message.id},{status:'failed',error:(error as Error).message})
     }
    }
   }

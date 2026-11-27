@@ -1,15 +1,11 @@
-import {canControl,canSchedule,canReadEmployee,canDeleteEmployee} from './employee-authority'
-export {canControl,canSchedule,canReadEmployee,canDeleteEmployee} from './employee-authority'
-import {validateEventAccess} from './scheduler/event-access'
-import {CHANNEL_POST_TRIGGER_APIS} from '../shared/message-collaboration'
-import {validatePostTriggerDelegation} from './channel-post-triggers'
+import {canControl,canReadEmployee,canDeleteEmployee} from './employee-authority'
+export {canControl,canReadEmployee,canDeleteEmployee} from './employee-authority'
 import {channelMemberIds} from './channel-members'
 import {isAppAdministrator} from './application-authority'
 import {hostCommandAllowed,hostRights} from './host-access'
 export {isAppAdministrator,requireAppAdministrator} from './application-authority'
 import {requireConversation} from './conversation-policy'
 import {one as channelRow,liveChannelPost} from './channel-store'
-import {validateScheduleChannels} from './scheduler/channel-policy'
 import {EmployeeInitializationError} from './initialization-state'
 import {credentialActive} from './agent-access'
 import {requestContext,operatorContext,withCaller} from './request-context'
@@ -28,10 +24,10 @@ import {readApiDocument} from './api-documents'
 import {catalog as chatCatalog,messages as chatMessages} from './chat-group-store'
 
 type DelegationValidator=(delegation:Delegation,target:string)=>void
-const delegationValidators:Partial<Record<'missionNotice'|'questionReply',DelegationValidator>>={}
+const delegationValidators:Partial<Record<'questionReply',DelegationValidator>>={}
 /** Stateful services register their policy without making authorization import execution services. */
-export function registerDelegationValidator(kind:'missionNotice'|'questionReply',validate:DelegationValidator){delegationValidators[kind]=validate}
-function validateNotice(kind:'missionNotice'|'questionReply',delegation:Delegation,target:string){const validate=delegationValidators[kind];if(!validate)throw Error('Delegation validation is unavailable: '+kind);validate(delegation,target)}
+export function registerDelegationValidator(kind:'questionReply',validate:DelegationValidator){delegationValidators[kind]=validate}
+function validateNotice(kind:'questionReply',delegation:Delegation,target:string){const validate=delegationValidators[kind];if(!validate)throw Error('Delegation validation is unavailable: '+kind);validate(delegation,target)}
 
 export const isGlobal=(principal:PrincipalRef)=>principal.kind==='operator'||hasGlobalRole(undefined,employeeIndex().get(principal.employeeId))
 export function canReadHostCredentials(id:string,principal=requestContext().principal){
@@ -56,16 +52,14 @@ export function delegationFor(targetId:string,context=requestContext()):Delegati
   return {requestedBy:context.principal,globalGrantId,requestId:context.requestId,credentialHash:context.credentialHash}
 }
 export function validateDelegation(delegation:Delegation|undefined,targetId:string){
-  if(!delegation)return // Old persisted user schedules retain operator ownership.
+  if(!delegation)return
   const context={principal:delegation.requestedBy,requestId:delegation.requestId,credentialHash:delegation.credentialHash}
-  if(delegation.missionNotice){authorize('mission.get',{},undefined,context);validateNotice('missionNotice',delegation,targetId);return}
   if(delegation.questionReply){authorize('question.get',{},undefined,context);validateNotice('questionReply',delegation,targetId);return}
   if(delegation.groupRetry){
     const retry=delegation.groupRetry,group=chatCatalog().groups.find(group=>group.id===retry.groupId),message=chatMessages(retry.groupId).find(message=>message.id===retry.messageId)
     if(!isAppAdministrator(delegation.requestedBy)||!group?.memberIds.includes(targetId)||!message?.deliveries.some(delivery=>delivery.employeeId===targetId))throw Error('Group retry authorization revoked')
     authorize('chat.history',{id:retry.groupId},undefined,context)
   }
-  if(delegation.channelTrigger){validatePostTriggerDelegation(delegation,targetId);return}
   if(delegation.channelNotice){
     const notice=delegation.channelNotice,current=channelRow('SELECT admin_ids FROM channels WHERE id=?',notice.channelId),admins: string[]=current?channelMemberIds(notice.channelId):[],delivery=channelRow('SELECT kind,mode FROM channel_deliveries WHERE channel_id=? AND entry_id=? AND employee_id=?',notice.channelId,notice.entryId,targetId)
     if(notice.employeeId!==targetId||!admins.includes(targetId)||delivery?.mode!=='awareness'||!readStore().sessions.some(card=>card.id===targetId&&!card.deleting))throw Error('Channel notification is no longer authorized')
@@ -80,20 +74,12 @@ export function validateDelegation(delegation:Delegation|undefined,targetId:stri
     if(notice.employeeId!==targetId||!group?.memberIds.includes(targetId)||!message?.deliveries.some(delivery=>delivery.employeeId===targetId&&delivery.mode==='awareness')||(!delegation.groupRetry&&(author?.kind!==sender.kind||sender.kind==='agent'&&(author?.kind!=='agent'||author.employeeId!==sender.employeeId||!isAppAdministrator(sender)&&!group.memberIds.includes(sender.employeeId))))||!!delegation.groupRetry&&(delegation.groupRetry.groupId!==notice.groupId||delegation.groupRetry.messageId!==notice.messageId)||!readStore().sessions.some(card=>card.id===targetId&&!card.deleting))throw Error('Group notification is no longer authorized')
     return
   }
-  if(delegation.schedule){
-    authorize('schedule.create',{},targetId,context)
-    validateScheduleChannels(targetId,delegation.schedule,delegation.requestedBy)
-    if(delegation.schedule.eventRule)validateEventAccess(targetId,delegation.schedule.eventRule,delegation.requestedBy)
-  }
-  if(delegation.selfSchedule){
-    if(delegation.requestedBy.kind!=='agent'||delegation.requestedBy.employeeId!==targetId)throw Error('Invalid self-schedule delegation')
-    authorize('schedule.create',{},targetId,context)
-  }else authorize('session.send',{id:targetId},targetId,context)
+  authorize('session.send',{id:targetId},targetId,context)
   if(delegation.globalGrantId&&(delegation.requestedBy.kind!=='agent'||readStore().access?.globalGrants?.[delegation.requestedBy.employeeId]!==delegation.globalGrantId))throw Error('Global delegation grant revoked')
 }
 /** Visual geometry has its own scope; it never grants task or filesystem control. */
-const USER_ONLY_APIS=new Set([...COMMANDS.filter(command=>(command.name.startsWith('messenger.')||command.name.startsWith('channel.')&&!CHANNEL_POST_TRIGGER_APIS.has(command.name)&&!['channel.fetch-text','channel.fetch-images','channel.search','channel.sources','channel.source-info','channel.source-order','channel.list','channel.get','channel.context','channel.history','channel.timeline','channel.post','channel.image','channel.message-post','channel.publish','channel.media-put','channel.archive-media'].includes(command.name))).map(command=>command.name),'library.overview','library.search','storage.scan','storage.approve','storage.execute-clean','team.radar','governance.matrix','governance.recycle','notion.config','reader.access','reader.open','reader.close','host.access','notebook.access','notebook.asset','plugin.access','plugin.open','plugin.view','plugin.windows','plugin.place','plugin.mode','plugin.dismiss','plugin.close','plugin.install','chat.edit','chat.acknowledge',"system.directories","engine.list","engine.providers","engine.check","engine.configure","engine.install-plan","engine.install","engine.install-status","engine.cancel-install","engine.login","engine.login-status","engine.cancel-login","transfer.upload-begin","transfer.upload-chunk","transfer.upload-commit","transfer.upload-abort","transfer.download-save","transfer.download-info","transfer.download-chunk",'auth.agent-token','auth.revoke','management.global','session.acknowledge','ui.click','ui.type','ui.drag','ui.wheel'])
-const HUMAN_ONLY_APIS=new Set(['notebook.asset','conversation.download-local','channel.publish','channel.media-put','channel.aggregate','ui.dom','ui.text','ui.screenshot','channel.save','channel.export','channel.download','messenger.message','messenger.state','workspace.reveal','assets.naming','assets.info','assets.preview','assets.browse','assets.tree','assets.children','assets.locate','assets.search','assets.file','channel.file-download','transfer.upload-begin','transfer.upload-chunk','transfer.upload-commit','transfer.upload-abort','transfer.download-save','transfer.download-info','transfer.download-chunk','auth.agent-token','auth.revoke','session.acknowledge','chat.acknowledge','channel.acknowledge','chat.edit','messenger.profile','messenger.profile-image','messenger.forward','messenger.forward-draft','messenger.forward-status','messenger.reference','messenger.media-open','messenger.media-info','messenger.media-read','messenger.media-close','ui.click','ui.type','ui.drag','ui.wheel'])
+const USER_ONLY_APIS=new Set([...COMMANDS.filter(command=>(command.name.startsWith('messenger.')||command.name.startsWith('channel.')&&!['channel.fetch-text','channel.fetch-images','channel.search','channel.sources','channel.source-info','channel.source-order','channel.list','channel.get','channel.context','channel.history','channel.timeline','channel.post','channel.image','channel.message-post','channel.publish','channel.media-put','channel.archive-media'].includes(command.name))).map(command=>command.name),'library.overview','library.search','storage.scan','storage.approve','storage.execute-clean','team.radar','governance.matrix','governance.recycle','notion.config','host.access','plugin.access','plugin.open','plugin.view','plugin.windows','plugin.place','plugin.mode','plugin.dismiss','plugin.close','plugin.install','chat.edit','chat.acknowledge',"system.directories","engine.list","engine.providers","engine.check","engine.configure","engine.install-plan","engine.install","engine.install-status","engine.cancel-install","engine.login","engine.login-status","engine.cancel-login","transfer.upload-begin","transfer.upload-chunk","transfer.upload-commit","transfer.upload-abort","transfer.download-save","transfer.download-info","transfer.download-chunk",'auth.agent-token','auth.revoke','management.global','session.acknowledge','ui.click','ui.type','ui.drag','ui.wheel'])
+const HUMAN_ONLY_APIS=new Set(['conversation.download-local','channel.publish','channel.media-put','channel.aggregate','ui.dom','ui.text','ui.screenshot','channel.save','channel.export','channel.download','messenger.message','messenger.state','workspace.reveal','assets.naming','assets.info','assets.preview','assets.browse','assets.tree','assets.children','assets.locate','assets.search','assets.file','channel.file-download','transfer.upload-begin','transfer.upload-chunk','transfer.upload-commit','transfer.upload-abort','transfer.download-save','transfer.download-info','transfer.download-chunk','auth.agent-token','auth.revoke','session.acknowledge','chat.acknowledge','channel.acknowledge','chat.edit','messenger.profile','messenger.profile-image','messenger.forward','messenger.forward-draft','messenger.forward-status','messenger.reference','messenger.media-open','messenger.media-info','messenger.media-read','messenger.media-close','ui.click','ui.type','ui.drag','ui.wheel'])
 const humanOnly=(command:string)=>HUMAN_ONLY_APIS.has(command)||command.startsWith('messenger.upload-')
 function authorizeAccess(command:string,args:Record<string,any>={},targetId?:string,context=requestContext()){
   const policy=COMMAND_BY_NAME.get(command);if(!policy)throw Error('Unknown API command')
@@ -103,7 +89,7 @@ function authorizeAccess(command:string,args:Record<string,any>={},targetId?:str
   if(caller){
     assertManagementKind(caller,isGlobal(principal),employeeSettings(readStore(),caller).mode==='cloud')
     if(caller.initialization&&caller.initialization.status!=='ready'){
-      const reading=['card.profile','avatar.list','avatar.get','engine.capabilities','auth.whoami','api.list','api.describe','api.docs','management.roles','management.topology','host.list','host.resources','plugin.list','plugin.describe','reader.status','reader.guide','reader.methods','notebook.status','notebook.guide','notebook.methods','session.status','session.info'].includes(command)||['workspace.list','workspace.read'].includes(command)&&args.employee===caller.id
+      const reading=['card.profile','avatar.list','avatar.get','engine.capabilities','auth.whoami','api.list','api.describe','api.docs','management.roles','management.topology','host.list','host.resources','plugin.list','plugin.describe','session.status','session.info'].includes(command)||['workspace.list','workspace.read'].includes(command)&&args.employee===caller.id
       if(!reading)throw new EmployeeInitializationError(caller.initialization.status==='failed')
     }
   }
@@ -118,7 +104,6 @@ function authorizeAccess(command:string,args:Record<string,any>={},targetId?:str
   if(!administrator&&(humanOnly(command)||USER_ONLY_APIS.has(command)||command.startsWith('ui.')))throw Error('Only the user or a Secretary may call '+command)
   if(!roleAllows(caller!.managementRole,policy.permission))throw Error('Forbidden: '+command)
   assertRoleBoundaries(command,args,targetId,caller!)
-  if(policy.permission==='schedule'&&targetId&&!canSchedule(principal,targetId))throw Error('Forbidden schedule target: choose yourself or a subordinate within your role scope')
   // Worker ownership stays stable; Secretary administers them on the user's behalf.
   if(policy.permission==='worker'){if(!administrator&&args.employee&&args.employee!==caller!.id)throw Error('Forbidden: only directly owned Workers may be controlled');return}
   if(administrator)return
@@ -138,7 +123,6 @@ function authorizeAccess(command:string,args:Record<string,any>={},targetId?:str
     case 'employee.create':if(rolePolicy(caller!.managementRole).creates.includes(args.managementRole??'employee'))return;return deny()
     case 'employee.delete':if(targetId&&canDeleteEmployee(principal,targetId))return;return deny()
     case 'workspace':if(args.employee===caller!.id&&!args.shared)return;return deny()
-    case 'schedule':if(!targetId||own||canControl(principal,targetId))return;return deny()
     default:return deny()
   }
 }

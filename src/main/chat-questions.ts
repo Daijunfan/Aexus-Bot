@@ -1,4 +1,3 @@
-import {missionTaskId,missionTaskState,questionMissionId,recordMissionProgress} from './missions'
 import {join} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
 import {APP_HOME} from '../shared/protocol'
@@ -33,12 +32,10 @@ function scheduleQuestionTimer(){
  clearQuestionTimer()
  if(!running||serviceError)return
  let hasPending=false
- let hasMissionBoundPending=false
  let earliestDeadline=Infinity
  for(const item of data().questions){
   if(item.status!=='pending')continue
   hasPending=true
-  if(item.missionId)hasMissionBoundPending=true
   if(typeof item.deadline==='number'&&item.deadline>0&&item.deadline<earliestDeadline)earliestDeadline=item.deadline
  }
  // Zero idle CPU when no questions are pending.
@@ -47,9 +44,6 @@ function scheduleQuestionTimer(){
  let delayMs=60_000
  if(Number.isFinite(earliestDeadline)){
   delayMs=Math.max(10,Math.min(delayMs,earliestDeadline-now))
- }
- if(hasMissionBoundPending){
-  delayMs=Math.min(delayMs,1000)
  }
  timer=setTimeout(reconcilePendingQuestions,delayMs)
  timer.unref()
@@ -63,7 +57,6 @@ function reconcilePendingQuestions(){
   const now=Date.now()
   for(const item of data().questions){
    if(item.status!=='pending')continue
-   if(item.missionId&&['succeeded','cancelled','missing'].includes(missionTaskState(item.missionId))){item.status='cancelled';item.closedReason='mission-completed';item.revision++;save(item);continue}
    if(!activeAuthors.has(item.authorId)){item.status='cancelled';item.revision++;item.deliveryError='Question author was removed';save(item);continue}
    if(item.deadline!==null&&item.deadline<=now){try{validateAuthor(item);const answer=choice(item,item.fallback?.optionId,item.fallback?.text);settle(item,{...answer,at:Date.now(),by:'timeout'})}catch(error){item.deliveryError=(error as Error).message;item.deadline=null;item.revision++;save(item)}}
   }
@@ -90,9 +83,8 @@ function validateAuthor(item:Saved){
 }
 export function validateQuestionReply(delegation:Delegation,target:string){
  const item=data().questions.find(item=>item.id===delegation.questionReply?.id)
- if(!item||item.status==='pending'||item.status==='cancelled'||item.authorId!==target||delegation.questionReply?.missionId!==item.missionId||delegation.requestedBy.kind!=='agent'||delegation.requestedBy.employeeId!==target||delegation.credentialHash!==item.credentialHash)throw Error('Question continuation is no longer authorized')
+ if(!item||item.status==='pending'||item.status==='cancelled'||item.authorId!==target||delegation.requestedBy.kind!=='agent'||delegation.requestedBy.employeeId!==target||delegation.credentialHash!==item.credentialHash)throw Error('Question continuation is no longer authorized')
  validateAuthor(item)
- if(item.missionId&&!['open','failed'].includes(missionTaskState(item.missionId)))throw Error('The linked mission is unavailable or already complete; the decision remains saved')
 }
 registerDelegationValidator('questionReply',validateQuestionReply)
 function choice(item:ChatQuestion,optionId:unknown,text:unknown){
@@ -102,20 +94,18 @@ function choice(item:ChatQuestion,optionId:unknown,text:unknown){
 }
 async function resume(item:Saved){
  if(item.resume||creating.has(item.id)||item.status==='cancelled'||item.status==='pending')return
- if(item.missionId&&['succeeded','cancelled','missing'].includes(missionTaskState(item.missionId))){item.resume='not-needed';save(item);return}
  item.resume='claimed';save(item)
- const context:RequestContext={principal:{kind:'agent',employeeId:item.authorId},requestId:'question:'+item.id,credentialHash:item.credentialHash},delegation:Delegation={requestedBy:context.principal,requestId:context.requestId,credentialHash:item.credentialHash,selfSchedule:true,questionReply:{id:item.id,missionId:item.missionId}}
+ const context:RequestContext={principal:{kind:'agent',employeeId:item.authorId},requestId:'question:'+item.id,credentialHash:item.credentialHash},delegation:Delegation={requestedBy:context.principal,requestId:context.requestId,credentialHash:item.credentialHash,questionReply:{id:item.id}}
  try{await withCaller(context,async()=>{
   validateDelegation(delegation,item.authorId)
   const opened=await startSession({cardId:item.authorId,delegation});validateDelegation(delegation,item.authorId)
   if(!running)throw Error('Service stopped before question continuation was queued')
-  const text='[Aexus saved question decision]\n'+JSON.stringify({id:item.id,conversation:item.conversation,question:item.question,missionId:item.missionId,answer:item.answer,chosenLabel:item.options.find(option=>option.id===item.answer?.optionId)?.label??'Other'})+'\nContinue the original task using this recorded decision. When missionId is present, read mission.get to recover the goal and acceptance criteria before continuing. Newer messages and mission notifications are separate tasks. Do not ask the same question again or invent another user answer.'
-  enqueueMessage(opened.sessionId,text,[],delegation,undefined,undefined,undefined,undefined,[],undefined,item.conversation.startsWith('employee:')?'messages':'plan')
- });item.resume='queued';item.deliveryError=undefined}catch(error){if(item.missionId&&['succeeded','cancelled','missing'].includes(missionTaskState(item.missionId))){item.resume='not-needed';item.closedReason='mission-completed';item.deliveryError=undefined}else item.deliveryError=(error as Error).message}save(item)
+  const text='[Aexus saved question decision]\n'+JSON.stringify({id:item.id,conversation:item.conversation,question:item.question,answer:item.answer,chosenLabel:item.options.find(option=>option.id===item.answer?.optionId)?.label??'Other'})+'\nContinue the original task using this recorded decision. Newer messages are separate tasks. Do not ask the same question again or invent another user answer.'
+  enqueueMessage(opened.sessionId,text,[],delegation,undefined,undefined,undefined,undefined,[],undefined,'messages')
+ });item.resume='queued';item.deliveryError=undefined}catch(error){item.deliveryError=(error as Error).message}save(item)
 }
 function settle(item:Saved,answer:NonNullable<ChatQuestion['answer']>){
  item.answer=answer;item.status=answer.by==='user'?'answered':'decided';item.revision++
- if(item.missionId)recordMissionProgress(item.missionId)
  if(waiters.get(item.id)?.size)item.resume='waiter'
  save(item);void resume(item).catch(error=>console.error('[Question continuation]',error.message))
 }
@@ -127,13 +117,12 @@ export function startQuestions(broadcast:typeof emit){
  reconcilePendingQuestions()
 }
 export function stopQuestions(){running=false;unsubscribeStore?.();unsubscribeStore=undefined;clearQuestionTimer();for(const listeners of waiters.values())for(const resolve of listeners)resolve()}
-export function missionPendingQuestions(id:string){return data().questions.filter(item=>item.status==='pending'&&item.missionId===id).map(item=>({id:item.id,authorId:item.authorId}))}
 /** A different incoming task remains free to run; only the asking turn is gated. */
 export function assertQuestionGate(command:string,context:RequestContext){
- if(context.principal.kind!=='agent'||apiReadOnly(command)||['direct.post','chat.post','mission.fail','mission.pause','mission.stop','question.cancel','mission.archive','mission.delete','plan.archive'].includes(command))return
- const employee=context.principal.employeeId,live=listLive().map(({id})=>getLive(id)).find(live=>live?.cardId===employee),current=live?.running?live.currentTask:undefined,missionId=missionTaskId(employee,current)
+ if(context.principal.kind!=='agent'||apiReadOnly(command)||['direct.post','chat.post','question.cancel'].includes(command))return
+ const employee=context.principal.employeeId,live=listLive().map(({id})=>getLive(id)).find(live=>live?.cardId===employee),current=live?.running?live.currentTask:undefined
  if(command.startsWith('question.'))return
- const blocking=data().questions.filter(item=>item.status==='pending'&&(item.authorId===employee&&item.originTaskId===current?.messageId&&!!current||missionId&&item.missionId===missionId))
+ const blocking=data().questions.filter(item=>item.status==='pending'&&item.authorId===employee&&item.originTaskId===current?.messageId&&!!current)
  if(blocking.length)throw Error('This task is waiting for a saved user question: '+blocking.map(item=>item.id).join(', ')+'. Read question.get when authorized; only its author calls question.wait. Report the wait or yield this goal. Other incoming tasks remain independent.')
 }
 export async function questionRequest(method:string,args:Record<string,any>){
@@ -153,10 +142,8 @@ export async function questionRequest(method:string,args:Record<string,any>){
   if(args.timeoutSeconds===null&&args.fallback)throw Error('An indefinite user decision cannot have an automatic fallback')
   const fingerprint=questionFingerprint(args),previous=data().questions.find(item=>item.authorId===authorId&&item.clientRequestId===args.clientRequestId)
   if(previous){readable(previous);if(previous.fingerprint!==fingerprint)throw Error('Question request key already used with different content');return publicQuestion(previous)}
-  const live=listLive().map(({id})=>getLive(id)).find(live=>live?.cardId===authorId&&live.running),now=Date.now(),item:Saved={conversation:args.conversation,question:args.question,options:args.options,timeoutSeconds:args.timeoutSeconds,fallback:args.fallback,clientRequestId:args.clientRequestId,id:'question_'+randomUUID(),authorId,createdAt:now,deadline:args.timeoutSeconds===null?null:now+args.timeoutSeconds*1000,revision:1,status:'pending',missionId:(args.missionId??missionTaskId(authorId,live?.currentTask))?questionMissionId(args.missionId??missionTaskId(authorId,live?.currentTask)!,context.principal):undefined,credentialHash:context.credentialHash,fingerprint,originTaskId:live?.currentTask?.messageId}
+  const live=listLive().map(({id})=>getLive(id)).find(live=>live?.cardId===authorId&&live.running),now=Date.now(),item:Saved={conversation:args.conversation,question:args.question,options:args.options,timeoutSeconds:args.timeoutSeconds,fallback:args.fallback,clientRequestId:args.clientRequestId,id:'question_'+randomUUID(),authorId,createdAt:now,deadline:args.timeoutSeconds===null?null:now+args.timeoutSeconds*1000,revision:1,status:'pending',credentialHash:context.credentialHash,fingerprint,originTaskId:live?.currentTask?.messageId}
   if(item.fallback)choice(item,item.fallback.optionId,item.fallback.text)
-  const unanswered=item.missionId&&data().questions.find(previous=>previous.authorId===authorId&&previous.missionId===item.missionId&&previous.status==='pending'&&questionFingerprint(previous,false)===questionFingerprint(item,false))
-  if(unanswered)return publicQuestion(unanswered)
   data().questions.push(item);creating.add(item.id);save(item)
   try{
    const publication=item.conversation.startsWith('employee:')?await postDirectMessage({text:item.question,clientMessageId:'question:'+item.id}):await postChatMessage({id:item.conversation.slice(6),text:Array.from(item.question).slice(0,1800).join(''),kind:'question',clientMessageId:'question:'+item.id})

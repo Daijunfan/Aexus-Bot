@@ -65,7 +65,7 @@ function jsonArgument(value) {
 function messageSourceOption(parts) {
   const index=parts.indexOf('--source-view');if(index<0)return {}
   const sourceView=parts[index+1]
-  if(!['messages','plan'].includes(sourceView))throw Error('--source-view requires messages or plan')
+  if(!['messages','news'].includes(sourceView))throw Error('--source-view requires messages or news')
   parts.splice(index,2);return {sourceView}
 }
 /** Preserve literal message words while consuming only the established send options. */
@@ -82,82 +82,6 @@ function positionalMessage(argv) {
   const textOnly=parts.indexOf('--reply-text-only')
   if(textOnly>=0){input.replyTextOnly=true;parts.splice(textOnly,1)}
   return {...input,text:parts.join(' ')}
-}
-
-function scheduleSpec(p) {
-  if (p.enabled !== undefined && !['true','false','on','off'].includes(p.enabled)) throw new Error('--enabled must be true|false|on|off')
-  if (p.paused !== undefined && p.paused !== true) throw new Error('--paused is a flag; use --enabled true|false')
-  if (p.enabled !== undefined && p.paused !== undefined) throw new Error('Choose --enabled or --paused')
-  if (p.spec && (p.enabled !== undefined || p.paused !== undefined)) throw new Error('Set enabled inside --spec instead of combining it with --enabled or --paused')
-  if (p.spec) return jsonArgument(p.spec)
-  const timezone = p.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
-  if ([p.at, p['after-seconds'], p['every-seconds'], p.time, p['on-event']].filter(v => v !== undefined).length !== 1) throw new Error('Choose one: --at, --after-seconds, --every-seconds, --time, --on-event')
-  if (p.thinking !== undefined && !['on','off'].includes(p.thinking)) throw new Error('--thinking must be on|off')
-  if(p['month-day']!==undefined&&(!p.time||p.days))throw Error('--month-day requires --time and cannot be combined with --days')
-  const listOpt = (name, value, allowFile = true) => {
-    if (value === undefined) return undefined
-    if (typeof value !== 'string' || !value.trim()) throw new Error(`--${name} requires a value`)
-    const trimmed = value.trim()
-    if (trimmed.startsWith('[')) {
-      const parsed = jsonArgument(trimmed)
-      if (!Array.isArray(parsed)) throw new Error(`--${name} JSON must be an array`)
-      return parsed
-    }
-    if (allowFile && trimmed.startsWith('@') && existsSync(trimmed.slice(1))) {
-      const parsed = jsonArgument(trimmed)
-      if (!Array.isArray(parsed)) throw new Error(`--${name} file must contain a JSON array`)
-      return parsed
-    }
-    return trimmed.split(/[,，]/).map(s => s.trim()).filter(Boolean)
-  }
-  const boolOpt = (name, value) => {
-    if (value === undefined) return undefined
-    if (typeof value !== 'string' || !['true', 'false'].includes(value)) throw new Error(`--${name} must be true|false`)
-    return value === 'true'
-  }
-  const intOpt = (name, value) => {
-    if (value === undefined) return undefined
-    if (typeof value !== 'string' || !value.trim()) throw new Error(`--${name} requires an integer value`)
-    const n = Number(value)
-    if (!Number.isInteger(n)) throw new Error(`--${name} must be an integer`)
-    return n
-  }
-  const eventFlags=['event-channel','event-channels','event-platforms','event-sources','event-authors','event-keywords-any','event-keywords-all','event-exclude-keywords','event-has-media','event-has-links','event-min-count','event-count-by','event-max-wait-seconds','event-dedupe-by','event-match-mode','event-branches','event-conversation','event-employee','monitor-id','cooldown-seconds']
-  if(eventFlags.some(k=>p[k]!==undefined)&&!p['on-event'])throw Error('Event options require --on-event')
-  const rule = p['on-event']?{
-    kind:'event',
-    event:p['on-event'],
-    ...(p['event-channel']!==undefined?{channelId:p['event-channel']}:{}),
-    ...(p['event-channels']!==undefined?{channelIds:listOpt('event-channels',p['event-channels'])}:{}),
-    ...(p['event-platforms']!==undefined?{platforms:listOpt('event-platforms',p['event-platforms'])}:{}),
-    ...(p['event-sources']!==undefined?{sourceIds:listOpt('event-sources',p['event-sources'])}:{}),
-    ...(p['event-authors']!==undefined?{authors:listOpt('event-authors',p['event-authors'],false)}:{}),
-    ...(p['event-keywords-any']!==undefined?{keywordsAny:listOpt('event-keywords-any',p['event-keywords-any'])}:{}),
-    ...(p['event-keywords-all']!==undefined?{keywordsAll:listOpt('event-keywords-all',p['event-keywords-all'])}:{}),
-    ...(p['event-exclude-keywords']!==undefined?{excludeKeywords:listOpt('event-exclude-keywords',p['event-exclude-keywords'])}:{}),
-    ...(p['event-has-media']!==undefined?{hasMedia:boolOpt('event-has-media',p['event-has-media'])}:{}),
-    ...(p['event-has-links']!==undefined?{hasLinks:boolOpt('event-has-links',p['event-has-links'])}:{}),
-    ...(p['event-min-count']!==undefined?{minCount:intOpt('event-min-count',p['event-min-count'])}:{}),
-    ...(p['event-count-by']!==undefined?{countBy:p['event-count-by']}:{}),
-    ...(p['event-max-wait-seconds']!==undefined?{maxWaitSeconds:intOpt('event-max-wait-seconds',p['event-max-wait-seconds'])}:{}),
-    ...(p['event-dedupe-by']!==undefined?{dedupeBy:p['event-dedupe-by']}:{}),
-    ...(p['event-match-mode']!==undefined?{matchMode:p['event-match-mode']}:{}),
-    ...(p['event-branches']!==undefined?{branches:typeof p['event-branches']==='string'?jsonArgument(p['event-branches']):(() => { throw new Error('--event-branches requires a JSON array or @file') })()}:{}),
-    ...(p['event-conversation']!==undefined?{conversation:p['event-conversation']}:{}),
-    ...(p['event-employee']!==undefined?{employeeId:p['event-employee']}:{}),
-    ...(p['monitor-id']!==undefined?{monitorId:p['monitor-id']}:{}),
-    cooldownSeconds:p['cooldown-seconds']===undefined?60:intOpt('cooldown-seconds',p['cooldown-seconds']),
-  }:p['after-seconds']!==undefined?undefined:p.at ? { kind: 'once', at: p.at }
-    : p.time&&p['month-day']!==undefined?{kind:'monthly',time:p.time,timezone,day:p['month-day']==='last'?'last':Number(p['month-day'])}:p.time ? { kind: 'weekly', time: p.time, timezone, days: (p.days || '1,2,3,4,5,6,7').split(',').map(Number) }
-    : { kind: 'interval', everySeconds: Number(p['every-seconds']), anchor: p.start }
-  let window
-  if (p.window) {
-    if (typeof p.window !== 'string' || !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(p.window)) throw new Error('--window must be HH:mm-HH:mm')
-    const [start,end] = p.window.split('-')
-    window = { start,end,timezone,days:p['window-days']?.split(',').map(Number) }
-  }
-  return { name:p.name,action:{type:'agent',employeeId:p.employee,channelId:p.channel,prompt:p['prompt-file']?readInputFile(p['prompt-file']):p.prompt,viewId:p.view,model:p.model,effort:p.effort,thinking:p.thinking===undefined?undefined:p.thinking==='on'},rule,window,until:p.until,
-    timeoutSeconds:p.timeout===undefined?undefined:Number(p.timeout),graceSeconds:p.grace===undefined?undefined:Number(p.grace),enabled:p.enabled===undefined?!p.paused:['true','on'].includes(p.enabled),source:p.source,afterSeconds:p['after-seconds']===undefined?undefined:Number(p['after-seconds']),maxOccurrences:p['max-occurrences']===undefined?undefined:Number(p['max-occurrences']),...(p.priority||p.tags||p.notes||p['notes-file']||p['duration-minutes']!==undefined?{plan:{priority:p.priority??'normal',tags:p.tags?jsonArgument(p.tags):[],notes:p['notes-file']?readInputFile(p['notes-file']):p.notes??'',...(p['duration-minutes']===undefined?{}:{durationMinutes:Number(p['duration-minutes'])})}}:{}) }
 }
 
 function send(req, { stream = false } = {}) {
@@ -292,11 +216,6 @@ async function main() {
     case 'transfer.upload-begin': {const p=parse(rest);return out(await call('transfer.upload-begin',{to:jsonArgument(p.to),name:p.name,bytes:Number(p.bytes)}))}
     case 'transfer.upload-chunk': {const p=parse(rest);return out(await call('transfer.upload-chunk',{id:p._[0],offset:Number(p.offset),data:p['data-file']?readInputFile(p['data-file']).trim():p.data}))}
     case 'transfer.download-info': case 'transfer.download-chunk': {const p=parse(rest);return out(await call('transfer.'+sub,{from:jsonArgument(p.from),offset:Number(p.offset??0),modifiedAt:p['modified-at']===undefined?undefined:Number(p['modified-at'])}))}
-    case 'schedule.list': { const p=parse(rest); return out(await call('schedule.list',{employee:p.employee,source:p.source})) }
-    case 'schedule.create': { const p=parse(rest);return out(await call('schedule.create',{spec:scheduleSpec(p),clientRequestId:p['client-request-id']})) }
-    case 'schedule.update': { const p=parse(rest);return out(await call('schedule.update',{id:p._[0],patch:jsonArgument(p.patch),expectedRevision:p['expected-revision']===undefined?undefined:Number(p['expected-revision'])})) }
-    case 'schedule.preview': { const p=parse(rest);return out(await call('schedule.preview',{id:p._[0],spec:p.spec||p.name?scheduleSpec(p):undefined,patch:p.patch?jsonArgument(p.patch):undefined,after:p.after,count:p.count===undefined?undefined:Number(p.count)})) }
-    case 'schedule.history': { const p=parse(rest);return out(await call('schedule.history',{id:p._[0],employee:p.employee,limit:p.limit===undefined?undefined:Number(p.limit)})) }
     case 'view.shared': {if(!['on','off'].includes(rest[0]))throw Error('view shared accepts on|off');return out(await call('view.shared',{enabled:rest[0]==='on'}))}
     case 'transfer.start': {const p=parse(rest);return out(await call('transfer.start',{from:jsonArgument(p.from),to:jsonArgument(p.to)}))}
     case 'settings.set': {
@@ -305,7 +224,7 @@ async function main() {
       if(p['library-item-order']!==undefined)a.libraryItemOrder=jsonArgument(p['library-item-order'])
       if(p['view-appearance']!==undefined)a.viewAppearance=jsonArgument(p['view-appearance'])
       if(p.view!==undefined){
-        if(!['library','messages','plan'].includes(p.view))throw Error('--view accepts library, messages or plan')
+        if(!['library','messages','news'].includes(p.view))throw Error('--view accepts library, messages or news')
         if(p['view-appearance']!==undefined)throw Error('Choose --view or --view-appearance')
         if(a.theme===undefined&&a.themeColor===undefined)throw Error('--view requires --theme or --theme-color')
         a.viewAppearance={[p.view]:{...(a.theme!==undefined?{theme:a.theme}:{}),...(a.themeColor!==undefined?{themeColor:a.themeColor}:{})}};delete a.theme;delete a.themeColor
@@ -341,7 +260,7 @@ async function main() {
     case 'chat.mute': {const p=parse(rest);return out(await call('chat.mute',{id:p._[0],member:p.member,muted:!p.off,durationSeconds:p.for===undefined?undefined:Number(p.for)}))}
     case 'chat.send':case 'chat.post': {const p=parse(rest);if(p.silent!==undefined)throw Error('Silent publication is removed. To remain silent, do not call chat post');const a={id:p._[0],text:p.file?readInputFile(p.file):p.text,images:p.images===undefined?undefined:jsonArgument(p.images),files:p.files===undefined?undefined:jsonArgument(p.files),clientMessageId:p['client-message-id'],replyTo:p['reply-to'],replyConversation:p['reply-conversation'],replyTextOnly:p['reply-text-only']?true:undefined,replyQuote:p['reply-quote']===undefined?undefined:jsonArgument(p['reply-quote'])};if(sub==='send'){a.mentions=p.mentions===undefined?[]:p.mentions==='all'?'all':jsonArgument(p.mentions)}else{a.kind=p.kind;if(p.mentions!==undefined)a.mentions=jsonArgument(p.mentions)}return out(await call('chat.'+sub,a))}
     case 'view.open': {
-      const p=parse(rest);return out(await call('view.open',{kind:p._[0],...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),...(p['reader-workspace']?{readerWorkspace:p['reader-workspace']}:{}),...(p['reader-document']?{readerDocumentId:p['reader-document']}:{}),name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,planViewId:p['plan-view'],pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
+      const p=parse(rest);return out(await call('view.open',{kind:p._[0],...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
     }
     case 'view.details': return out(await call('view.details',{enabled:rest[0]==='on'}))
     case 'remote.check': {const p=parse(rest);return out(await call('remote.check',{employee:p.employee,hostId:p['host-id'],directory:p['remote-dir']??p.directory,remote:remoteFlags(p)}))}
@@ -527,7 +446,7 @@ async function main() {
     case 'ui.view':
       return out(await call('ui.view'), (d) => {
         const lines = [`view        ${d.view}`]
-        if (d.view === 'messages' || d.view === 'plan') {
+        if (d.view === 'messages' || d.view === 'news') {
           lines.push(`cards       ${d.cards.length}`)
           for (const c of d.cards) lines.push(`  · ${c.title}  [${c.engine}]`)
         } else if (d.session) {

@@ -3,7 +3,6 @@ import {botGroup} from './bot-workers'
 import {MESSAGE_COLLABORATION_COMMANDS} from '../shared/message-collaboration'
 import {workspaceCatalog} from './workspace-catalog'
 import {conversationEntry,downloadAttachment,downloadStatus,downloadAttachmentLocal} from './conversation-attachments'
-import {postTriggerRequest} from './channel-post-triggers'
 import {uploadSharedFile,sharedUploadStatus} from './conversation-uploads'
 import type {FileLocation} from '../shared/transfers'
 import type {FileEndpoint} from './transfers'
@@ -23,5 +22,5 @@ export function messageCollaborationRequest(command:string,args:Record<string,an
  if(command==='conversation.download')return downloadAttachment(args,resolve)
  if(command==='conversation.download-local')return downloadAttachmentLocal(args)
  if(command==='conversation.download-status')return downloadStatus(args)
- return postTriggerRequest(command,args)
+ throw Error('Unknown Message collaboration API')
 }

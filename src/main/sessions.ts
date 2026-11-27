@@ -119,7 +119,7 @@ function nativeInputContext(state:Live,prompt:string,directOverride?:string,sour
  if(directId)origin={kind:'direct',name,id:state.cardId,messageId:directId}
  else if(sourceOverride===undefined&&task?.chat&&'groupId' in task.chat)origin={kind:'group',id:task.chat.groupId,messageId:task.chat.messageId,name:chatCatalog().groups.find(g=>g.id===(task.chat as any).groupId)?.name??'Former group'}
  else if(sourceOverride===undefined&&task?.chat&&'channelId' in task.chat)origin={kind:'channel',id:task.chat.channelId,messageId:task.chat.entryId,name:'Channel'}
- else origin={kind:source==='plan'?'plan':'company',name:SOURCE_VIEW_LABELS[source??'messages']}
+ else origin={kind:source==='news'?'news':'company',name:SOURCE_VIEW_LABELS[source??'messages']}
  return {origin,phase:state.acknowledging?'read':'work',prompt}
 }
 let broadcast: Emitter = () => {}

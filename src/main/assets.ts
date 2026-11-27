@@ -15,7 +15,6 @@ import {catalog,indexFile as chatGroupIndexFile} from './chat-group-store'
 import {fileVersion} from './read-cache'
 import {directMediaRoot} from './direct-messages'
 import {listCloudHosts,getCloudHost} from './cloud-hosts'
-import {libraryReaderRoot} from './library-reader/paths'
 import {all,projectChannelDocuments,postSelect,revision as channelRevision} from './channel-store'
 import {workspaceForMember} from './conversation-workspaces'
 import {sharedDirectory} from './shared-directory'
@@ -72,7 +71,6 @@ export function assetCatalog(){
   fileVersion(chatGroupIndexFile),
   fileVersion(path.join(APP_HOME,'cloud-hosts','hosts.json')),
   fileVersion(path.join(APP_HOME,'direct','media')),
-  fileVersion(path.join(APP_HOME,'mission-notebook')),
  ].join('|')
  if(cachedCatalogEntry&&cachedCatalogEntry.key===cacheKey){
   return cachedCatalogEntry.value
@@ -91,22 +89,15 @@ export function assetCatalog(){
  const aliasedChannelIds=new Set(all('SELECT alias FROM channel_aliases').map(row=>String(row.alias)))
  const groups=catalog().groups.map(item=>{const node=conversation('group',item);const published=add({id:'published:group:'+item.id,name:'Published',label:item.name+' / Published',root:groupMediaPath(item.id),scope:{group:item.id},kind:'published',owner:{view:'Messages',label:item.name,conversation:'group:'+item.id},readOnly:true});published.external=true;node.children=[published];return node}),channels=all('SELECT id,name FROM channels').filter(item=>!aliasedChannelIds.has(String(item.id))||hasLegacyChannelWorkspaceFiles(String(item.id))).map(item=>conversation('channel',{id:String(item.id),name:String(item.name)}))
  const directNodes=store.sessions.filter(card=>!card.deleting&&fs.existsSync(directMediaRoot(card.id))).map(card=>add({id:'published:direct:'+card.id,name:card.title,label:card.title+' (Private chat media)',root:directMediaRoot(card.id),scope:{},kind:'published',owner:{view:'Messages',label:card.title+' / Private chat',employee:card.id,employeeName:card.title,avatar:card.avatar,color:card.color},readOnly:true}))
- const planChildren:AssetNode[]=[add({id:'plan:exports',name:'Exports',label:"Mission exports",root:path.join(APP_HOME,'plan-assets'),scope:{},kind:'exports',owner:{view:'Plan',label:'Exports'}})]
- const notebookRoot=path.join(APP_HOME,'mission-notebook')
- if(fs.existsSync(notebookRoot))planChildren.push(add({id:'notebook:files',name:'Notebook',label:'Mission Notebook',root:notebookRoot,scope:{},kind:'exports',owner:{view:'Plan',label:'Mission Notebook'},readOnly:true}))
- const readerNode=add({id:'reader:library',name:'Study Reader',label:'Study Reader Library',root:libraryReaderRoot(APP_HOME),scope:{},kind:'reader',owner:{view:'Reader',label:'Study Reader'}})
  const hostNodes=listCloudHosts().filter(host=>!host.vm||host.vm.access==='ssh').map(host=>add({id:'host:'+host.id,name:host.name,label:`${host.name} (${host.host})`,root:host.defaultDirectory,scope:{hostId:host.id},kind:'cloud-host',owner:{view:'Hosts',label:host.name},host:{id:host.id,name:host.name,kind:'remote',os:host.os,distribution:host.distribution},remote:true,lazyRemote:true}))
  const messageFolders=[folder('groups','Groups',groups),folder('channels','Channels',channels),...(directNodes.length?[folder('direct','Private Chats',directNodes)]:[])]
- const value={tree:folder('root','Workspaces',[folder('agents','Agents',agents),folder('messages','Messages',messageFolders),folder('plan','Plan',planChildren),folder('reader','Study Reader',[readerNode]),folder('hosts','Cloud Hosts',hostNodes)]),mounts}
+ const value={tree:folder('root','Workspaces',[folder('agents','Agents',agents),folder('messages','Messages',messageFolders),folder('hosts','Cloud Hosts',hostNodes)]),mounts}
  cachedCatalogEntry={key:cacheKey,value}
  return value
 }
 export function assetLocation(id:string,value?:string){
  operator();const parsed=assetReference(id,value);id=parsed.asset;value=parsed.path;const store=readStore()
  if(id==='shared')return {shared:true,path:value}
- if(id==='plan:exports'){const root=path.join(APP_HOME,'plan-assets');fs.mkdirSync(root,{recursive:true});return {local:true,path:workspacePath(root,value)}}
- if(id==='notebook:files'){if(value.split('/').some(part=>part.toLowerCase()==='.mininotion'))throw Error('Notebook metadata is managed through notebook APIs');const root=path.join(APP_HOME,'mission-notebook');fs.mkdirSync(root,{recursive:true});return {local:true,path:workspacePath(root,value)}}
- if(id==='reader:library'){if(value.split('/').some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is managed through Study Reader APIs');const root=libraryReaderRoot(APP_HOME);fs.mkdirSync(root,{recursive:true});return {local:true,path:workspacePath(root,value)}}
  if(id.startsWith('published:direct:')){const empId=id.slice(17),root=directMediaRoot(empId);if(!fs.existsSync(root))throw Error('Private media folder no longer exists');return {local:true,path:workspacePath(root,value)}}
  if(id.startsWith('host:')){const hostId=id.slice(5);getCloudHost(hostId);return {hostId,path:value}}
  if(id.startsWith('published:group:'))return {group:id.slice(16),path:value}
@@ -146,7 +137,7 @@ type Catalog=ReturnType<typeof assetCatalog>
 type QueryScope=AssetFilters&{sharedConversations:string[]}
 function queryScope(args:Record<string,any>,catalog:Catalog):QueryScope{
  const store=readStore(),employee=args.employee?store.sessions.find(card=>card.id===args.employee&&!card.deleting):undefined
- if(args.view!==undefined&&!['Agents','Messages','Plan','Reader','Hosts'].includes(args.view))throw Error('Choose Agents, Messages, Plan, Reader or Hosts')
+ if(args.view!==undefined&&!['Agents','Messages','Hosts'].includes(args.view))throw Error('Choose Agents, Messages or Hosts')
  if(args.employee!==undefined&&!employee)throw Error('Employee no longer exists; clear the employee filter')
  if(args.kind!==undefined&&!['folder','all','document','image','audio','video','code','archive','other'].includes(args.kind))throw Error('Choose a supported asset type')
  if(args.storage!==undefined&&!['local','remote','cloud'].includes(args.storage))throw Error('Choose local, remote or cloud storage')
@@ -180,7 +171,7 @@ function enrichedTree(catalog:Catalog,scope:QueryScope):AssetNode{
   const mount=mountsMap.get(node.id),members=mount?memberNodes(mount):[],published=node.id.startsWith('channel:')?[publishedWorkspace(node.id.slice(8),mount?.label??node.name)]:[]
   const children=[...(node.children??[]),...members,...published].map(visit).filter((node):node is AssetNode=>!!node)
   if(node.location&&(!owns(node.owner,scope)||scope.host&&node.host?.id!==scope.host)&&!children.length)return
-  if(!node.location&&!['root','agents','messages','groups','channels','direct','plan','reader','hosts'].includes(node.id)&&!children.length)return
+  if(!node.location&&!['root','agents','messages','groups','channels','direct','hosts'].includes(node.id)&&!children.length)return
   return {...node,children:children.length||node.children?children:undefined}
  }
  const built=visit(catalog.tree)!
@@ -291,10 +282,8 @@ export async function assetRequest(command:string,args:Record<string,any>,call:C
   const mount=catalog.mounts.find(root=>root.id===id);if(!mount)throw Error('Workspace no longer exists; refresh the file list')
   const {id:_,operation:__,trashId,...options}=args,parameters={...options,path:ref.path,...(trashId?{id:trashId}:{})}
   let result:any
-  if(id==='plan:exports'||id==='reader:library'||id==='notebook:files'||id.startsWith('published:direct:')){
-   if((id==='notebook:files'||id.startsWith('published:direct:'))&&!['list','read','image','info','chunk'].includes(operation))throw Error('This collection is read-only')
-   if(id==='reader:library'&&ref.path.split('/').some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is managed through Study Reader APIs')
-   if(id==='notebook:files'&&ref.path.split('/').some(part=>part.toLowerCase()==='.mininotion'))throw Error('Notebook metadata is managed through notebook APIs')
+  if(id.startsWith('published:direct:')){
+   if(!['list','read','image','info','chunk'].includes(operation))throw Error('This collection is read-only')
    fs.mkdirSync(mount.root,{recursive:true});result=workspaceFiles(mount.root,operation==='image'?'read-image':operation==='info'?'copy-info':operation==='chunk'?'copy-read':operation,{...parameters,length:262144})
   }else if(id.startsWith('host:')){
    result=await call('host.files',{id:id.slice(5),operation,...parameters})

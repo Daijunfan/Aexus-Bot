@@ -28,3 +28,14 @@ export function applicationRoot(): string {
 }
 export const rendererDirectory = () => path.join(applicationRoot(), 'out', 'renderer')
 export const applicationVersion = () => resolveAppPackage().version
+
+/** Resolve standalone PDF/document preview worker path (unpacked when running from ASAR). */
+export function previewWorkerPath(): string {
+  const root = applicationRoot()
+  if (root.endsWith('.asar') || root.includes('.asar' + path.sep)) {
+    const unpacked = root.replace(/\.asar(?=$|[\\/])/, '.asar.unpacked')
+    const candidate = path.join(unpacked, 'resources', 'preview-worker', 'preview-worker.cjs')
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return path.join(root, 'resources', 'preview-worker', 'preview-worker.cjs')
+}

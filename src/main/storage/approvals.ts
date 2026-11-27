@@ -160,7 +160,7 @@ export async function storageRequestClean(args: {
       throw Error('Forbidden: employees cannot request cleanup for another employee')
     }
     assertNotOtherEmployeePath(args.targetPath, caller.id)
-    if (args.domain === 'privateChats' || args.domain === 'reader' || args.domain === 'notebook') {
+    if (args.domain === 'privateChats') {
       throw Error('Forbidden: employees cannot request cleanup of ' + args.domain)
     }
   }

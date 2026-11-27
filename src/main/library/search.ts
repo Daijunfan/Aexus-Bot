@@ -4,11 +4,9 @@ import { type LibrarySearchDomain, type LibrarySearchItem, type LibrarySearchRes
 import { requireAppAdministrator } from '../authorization';
 import { cloudHostTarget, listCloudHosts } from '../cloud-hosts';
 import { directFiles, directSearch } from '../direct-messages';
-import { readerCall } from '../library-reader';
-import { notebookCall } from '../mission-notebook';
 import { readStore } from '../store';
 import { remoteFiles } from '../tunnel';
-import { collectDomainRoots, isReaderCompatibleFile, type DomainRootDescriptor } from './scan';
+import { collectDomainRoots, type DomainRootDescriptor } from './scan';
 import { queryIndexedLocalRoots, syncLocalRoots } from './search-index';
 
 let latestSearchToken = 0;
@@ -80,7 +78,7 @@ export async function librarySearch(args: {
   const query = String(args.query ?? '').trim();
   const needle = query.toLowerCase();
   const selectedDomains = new Set<LibrarySearchDomain>(
-    args.domains?.length ? args.domains : ['files', 'content', 'conversations', 'notebook', 'reader', 'hosts'],
+    args.domains?.length ? args.domains : ['files', 'content', 'conversations', 'hosts'],
   );
   const limit = Math.max(1, Math.min(200, Number(args.limit ?? 80)));
   const items: LibrarySearchItem[] = [];
@@ -88,8 +86,6 @@ export async function librarySearch(args: {
     files: 0,
     content: 0,
     conversations: 0,
-    notebook: 0,
-    reader: 0,
     hosts: 0,
   };
 
@@ -161,7 +157,6 @@ export async function librarySearch(args: {
               hostId: desc.hostId,
               storage: 'local',
               score: exactName,
-              canOpenInReader: isReaderCompatibleFile(hit.name),
             });
           }
           if (selectedDomains.has('content') && hit.matchedContent && hit.snippet) {
@@ -183,7 +178,6 @@ export async function librarySearch(args: {
               hostId: desc.hostId,
               storage: 'local',
               score: 82,
-              canOpenInReader: isReaderCompatibleFile(hit.name),
             });
           }
         }
@@ -229,7 +223,6 @@ export async function librarySearch(args: {
                 hostId: desc.hostId,
                 storage: 'remote',
                 score: needle ? exactName : Math.round((f.modifiedAt ?? 0) / 1e9),
-                canOpenInReader: isReaderCompatibleFile(f.name),
               });
             }
           }
@@ -256,7 +249,6 @@ export async function librarySearch(args: {
                 hostId: desc.hostId,
                 storage: 'remote',
                 score: 82,
-                canOpenInReader: isReaderCompatibleFile(c.name),
               });
             }
           }
@@ -310,7 +302,6 @@ export async function librarySearch(args: {
             employeeId: card.id,
             storage: 'local',
             score: 76,
-            canOpenInReader: isReaderCompatibleFile(f.name),
           });
         }
       } catch {
@@ -319,183 +310,7 @@ export async function librarySearch(args: {
     }
   }
 
-  // 4. Mission Notebook Pages & Databases
-  if (selectedDomains.has('notebook') && !args.hostId && !args.employeeId && (!args.kind || args.kind === 'all' || args.kind === 'document')) {
-    try {
-      if (needle) {
-        // One Core search call replaces a serial page.read-markdown loop over
-        // every page in the workspace.
-        const found = (await notebookCall('search', { query, limit: 30 })) as Array<any>;
-        for (const page of (found ?? []).filter((p) => !p.trashedAt)) {
-          const title = String(page.title ?? 'Untitled');
-          const modifiedAt = page.updatedAt ?? page.createdAt;
-          if (args.updatedAfter !== undefined && (modifiedAt ?? 0) < args.updatedAfter) continue;
-          const titleLower = title.toLowerCase();
-          let score = titleLower === needle ? 95 : titleLower.includes(needle) ? 80 : 0;
-          const snippet = typeof page.excerpt === 'string' && page.excerpt ? page.excerpt : undefined;
-          if (score === 0) score = snippet ? 78 : 0;
-          if (score === 0) continue;
-          counts.notebook++;
-          items.push({
-            id: 'notebook:' + page.id,
-            domain: 'notebook',
-            title,
-            subtitle: `Mission Notebook · ${page.database ? 'Database' : 'Page'}`,
-            snippet,
-            kind: 'document',
-            modifiedAt,
-            pageId: page.id,
-            storage: 'local',
-            score,
-          });
-        }
-      } else {
-        const ws = (await notebookCall('workspace.get', {})) as { pages?: Array<any> };
-        for (const page of (ws?.pages ?? []).filter((p) => !p.trashedAt)) {
-          const title = String(page.title ?? 'Untitled');
-          const modifiedAt = page.updatedAt ?? page.createdAt;
-          if (args.updatedAfter !== undefined && (modifiedAt ?? 0) < args.updatedAfter) continue;
-          counts.notebook++;
-          items.push({
-            id: 'notebook:' + page.id,
-            domain: 'notebook',
-            title,
-            subtitle: `Mission Notebook · ${page.kind === 'database' ? 'Database' : 'Page'}`,
-            kind: 'document',
-            modifiedAt,
-            pageId: page.id,
-            storage: 'local',
-            score: 50,
-          });
-        }
-      }
-    } catch {
-      /* Ignore if Mission Notebook is empty or unavailable. */
-    }
-  }
-
-  // 5. Study Reader Documents, Study Sets, Cards & Mindmaps
-  if (selectedDomains.has('reader') && !args.hostId && !args.employeeId && (!args.kind || args.kind === 'all' || args.kind === 'document')) {
-    try {
-      const docs = (await readerCall('document.list', {})) as { documents?: Array<any> };
-      const seenDocIds = new Set<string>();
-      if (needle) {
-        const readerHits = (await readerCall('library.search', { query, limit: 30 })) as {
-          hits?: Array<{
-            kind?: string;
-            setId?: string;
-            cardId?: string;
-            documentId?: string;
-            title?: string;
-            subtitle?: string;
-            snippet?: string;
-          }>;
-        };
-        for (const hit of readerHits?.hits ?? []) {
-          if (hit.kind === 'card') {
-            counts.reader++;
-            items.push({
-              id: 'reader-card:' + (hit.cardId || randomFallbackId(hit)),
-              domain: 'reader',
-              title: hit.title || 'Study Card',
-              subtitle: `Aexus Study Card · ${hit.subtitle || 'Study Set'}`,
-              snippet: hit.snippet,
-              kind: 'document',
-              studySetId: hit.setId,
-              cardId: hit.cardId,
-              storage: 'local',
-              score: 86,
-              canOpenInReader: true,
-            });
-          } else {
-            const docItemId = 'reader-doc:' + (hit.documentId || randomFallbackId(hit));
-            if (seenDocIds.has(docItemId)) continue;
-            seenDocIds.add(docItemId);
-            counts.reader++;
-            items.push({
-              id: docItemId,
-              domain: 'reader',
-              title: hit.title || path.basename(hit.subtitle || 'Document'),
-              subtitle: `Aexus Study · ${hit.subtitle || 'Document'}`,
-              snippet: hit.snippet,
-              kind: 'document',
-              assetId: 'reader:library',
-              assetPath: hit.subtitle,
-              documentId: hit.documentId,
-              storage: 'local',
-              score: 88,
-              canOpenInReader: true,
-            });
-          }
-        }
-        for (const doc of (docs.documents ?? []).filter((d) => !d.trashed)) {
-          const docItemId = 'reader-doc:' + doc.id;
-          if (seenDocIds.has(docItemId)) continue;
-          const title = String(doc.title ?? '');
-          const relPath = String(doc.path ?? '');
-          if (`${title} ${relPath}`.toLowerCase().includes(needle)) {
-            seenDocIds.add(docItemId);
-            counts.reader++;
-            items.push({
-              id: docItemId,
-              domain: 'reader',
-              title: title || path.basename(relPath || 'Document'),
-              subtitle: `Aexus Study · ${relPath || doc.format || 'Document'}`,
-              kind: 'document',
-              assetId: 'reader:library',
-              assetPath: relPath,
-              documentId: doc.id,
-              storage: 'local',
-              score: 84,
-              canOpenInReader: true,
-            });
-          }
-        }
-      } else {
-        for (const doc of (docs.documents ?? []).filter((d) => !d.trashed).slice(0, 20)) {
-          counts.reader++;
-          items.push({
-            id: 'reader-doc:' + doc.id,
-            domain: 'reader',
-            title: doc.title || path.basename(doc.path || 'Document'),
-            subtitle: `Aexus Study · ${doc.path || doc.format || 'Document'}`,
-            kind: 'document',
-            assetId: 'reader:library',
-            assetPath: doc.path,
-            documentId: doc.id,
-            storage: 'local',
-            score: 70,
-            canOpenInReader: true,
-          });
-        }
-      }
-      const studies = (await readerCall('study.list', {})) as { sets?: Array<any>; studySets?: Array<any> };
-      for (const set of (studies.sets ?? studies.studySets ?? []).filter((s) => !s.deletedAt)) {
-        const title = String(set.title ?? '');
-        const desc = String(set.description ?? '');
-        if (!needle || `${title} ${desc}`.toLowerCase().includes(needle)) {
-          counts.reader++;
-          items.push({
-            id: 'reader-study:' + set.id,
-            domain: 'reader',
-            title: title || 'Study Set',
-            subtitle: `Aexus Study Mindmap · ${set.cardCount ?? 0} cards`,
-            snippet: desc || undefined,
-            kind: 'document',
-            studySetId: set.id,
-            modifiedAt: set.updatedAt ?? set.createdAt,
-            storage: 'local',
-            score: 84,
-            canOpenInReader: true,
-          });
-        }
-      }
-    } catch {
-      /* Ignore if Study Reader workspace has no indexed state yet. */
-    }
-  }
-
-  // 6. Cloud Hosts
+  // 4. Cloud Hosts
   if (selectedDomains.has('hosts') && !args.employeeId && (!args.kind || args.kind === 'all')) {
     for (const host of listCloudHosts()) {
       if (args.hostId && host.id !== args.hostId) continue;
@@ -536,10 +351,6 @@ export async function librarySearch(args: {
   };
 }
 
-function randomFallbackId(match: Record<string, any>): string {
-  return String(match.id ?? match.path ?? Math.random().toString(36).slice(2));
-}
-
 export type FastLibraryIndexHit = {
   id: string;
   title: string;
@@ -547,7 +358,6 @@ export type FastLibraryIndexHit = {
   snippet?: string;
   modifiedAt: number;
   assetNodeId: string;
-  canOpenInReader: boolean;
   score: number;
 };
 
@@ -591,7 +401,6 @@ export function queryLibrarySearchIndexFast(query: string, limit = 24): FastLibr
       snippet: hit.snippet,
       modifiedAt: hit.modifiedAt,
       assetNodeId,
-      canOpenInReader: isReaderCompatibleFile(hit.name),
       score: hit.score,
     });
   }

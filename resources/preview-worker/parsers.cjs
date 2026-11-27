@@ -182,8 +182,7 @@ async function parseDocument({ bytes, filename, workspace, resourceDir, password
   const format = path.extname(filename).slice(1).toLowerCase();
   assert(FORMATS.includes(format), 'UNSUPPORTED_FORMAT', `Unsupported document extension: .${format || '(none)'}`);
   let result;
-  if(require('./av-document.cjs').FORMATS.includes(format))result=await require('./av-document.cjs').probe(bytes,filename,resourceDir);
-  else if (format === 'pdf') result = await parsePdf(bytes, password, Boolean(fullText));
+  if (format === 'pdf') result = await parsePdf(bytes, password, Boolean(fullText));
   else if (format === 'epub') result = await parseEpub(bytes);
   else if (['mobi','azw','azw3','kf8'].includes(format)) result = await parseMobi(bytes, format, resourceDir);
   else {

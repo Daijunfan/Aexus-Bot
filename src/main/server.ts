@@ -53,14 +53,11 @@ import { employeeId, fileEndpoint } from './domains/shared-helpers'
 import { readingFile, trackReadingWindow } from './file-snapshots'
 import { requireGroupExport } from './group-history'
 import { assertEmployeeReady, assertInitializationRequest } from './initialization-state'
-import { openLibraryReaderSession } from './library-reader'
 import { beginManagementInteraction } from './management-activity'
 import { messageCollaborationRequest } from './message-collaboration'
 import { stickerRequest } from './message-stickers'
 import { resolveConversationReply } from './messenger'
-import { missionRequest, registerSecretaryRequest } from './missions'
 import { workerControlRequest } from './native-workers'
-import { planPreferencesRequest } from './plan-preferences'
 import { getView, setView } from './presentation'
 import { lookupPrivateSendReceipt, withPrivateSendReceipt, type PrivateSendAttempt } from './private-send-receipts'
 import { protocolJson, protocolLines } from './protocol-lines'
@@ -162,8 +159,8 @@ export async function handleRequest(req: Request, context?: RequestContext & { s
 }
 setRequestDispatcher(handleRequest)
 
-const VALIDATED_PREFIXES = ['worker.', 'mission.', 'question.', 'capture.', 'visual.', 'notion.', 'storage.', 'team.', 'governance.', 'library.agent-', 'notebook.agent-'] as const
-const VALIDATED_EXACT = new Set(['plan.preferences', 'plan.archive', 'workspace.health', 'channel.archive-media'])
+const VALIDATED_PREFIXES = ['worker.', 'question.', 'capture.', 'visual.', 'notion.', 'storage.', 'team.', 'governance.'] as const
+const VALIDATED_EXACT = new Set(['workspace.health', 'channel.archive-media'])
 
 async function handleCurrentRequest(req: Request): Promise<any> {
   const caller = requestContext()
@@ -182,7 +179,7 @@ async function handleCurrentRequest(req: Request): Promise<any> {
   }
   if (req.cmd.startsWith('card.')) target = employeeId(req.cmd === 'card.rename' ? a.cardId : a.id)
   if (req.cmd.startsWith('config.') || req.cmd.startsWith('commands.') || req.cmd.startsWith('approval.') || ['engine.inspect', 'engine.skill'].includes(req.cmd)) target = employeeId(a.id)
-  if (req.cmd.startsWith('worker.') || req.cmd.startsWith('library.agent-') || req.cmd.startsWith('notebook.agent-')) target = undefined
+  if (req.cmd.startsWith('worker.')) target = undefined
   if (req.cmd.startsWith('terminal.') && a.id) {
     const terminal = listTerminals().find((t) => t.id === a.id)
     if (terminal?.worker) throw Error('Native Worker terminals require worker.* ownership checks')
@@ -206,8 +203,6 @@ async function handleCurrentRequest(req: Request): Promise<any> {
   if (VALIDATED_EXACT.has(req.cmd) || VALIDATED_PREFIXES.some((prefix) => req.cmd.startsWith(prefix))) validateApiArguments(req.cmd, a)
   assertQuestionGate(req.cmd, caller)
 
-  if(['plan.preferences','plan.archive'].includes(req.cmd))return planPreferencesRequest(req.cmd.slice(5),a)
-  if(req.cmd.startsWith('mission.'))return missionRequest(req.cmd.slice(8),a)
   if(req.cmd.startsWith('question.'))return questionRequest(req.cmd.slice(9),a)
   if (req.cmd.startsWith('monitor.')) return monitorRequest(req.cmd, a)
   if (req.cmd.startsWith('bot.')) return botRequest(req.cmd, a)
@@ -243,12 +238,9 @@ function grantChannelReplySnapshot(replyConversation: string | undefined, replyT
 
 async function handleDirectSend(a: Record<string, any>, target: string | undefined, caller: RequestContext) {
   for (const key of Object.keys(a)) {
-    if (!['employee', 'text', 'images', 'files', 'mode', 'clientMessageId', 'replyTo', 'replyQuote', 'replyConversation', 'replyTextOnly', 'viewId', 'persistentMission'].includes(key)) {
+    if (!['employee', 'text', 'images', 'files', 'mode', 'clientMessageId', 'replyTo', 'replyQuote', 'replyConversation', 'replyTextOnly', 'viewId'].includes(key)) {
       throw Error('Unknown direct.send field: ' + key)
     }
-  }
-  if (a.persistentMission !== undefined && typeof a.persistentMission !== 'boolean') {
-    throw Error('persistentMission must be a boolean')
   }
   if (!isAppAdministrator()) throw Error('Only the user or Secretary may send private user input')
   if (!target) throw Error('Unknown employee conversation')
@@ -273,8 +265,6 @@ async function handleDirectSend(a: Record<string, any>, target: string | undefin
   }
   const entry = await prepareDirectInput(target, { ...args, resolvedReply: reply, initialDeliveryState: mode === 'enqueue' && isSessionQueueing(target) ? 'queued' : 'preparing' })
   const work = async (attempt: PrivateSendAttempt) => {
-    const mission = await registerSecretaryRequest(target, entry, caller, Boolean(args.persistentMission))
-    const workArgs = mission ? { ...args, text: String(args.text ?? '') + '\n\n[Aexus Mission]\n' + JSON.stringify({ id: mission.id, registered: true }) } : args
     const decorated: PrivateSendAttempt = {
       directMessageId: entry.id,
       get queueId() { return attempt.queueId },
@@ -286,7 +276,7 @@ async function handleDirectSend(a: Record<string, any>, target: string | undefin
     }
     return handleAuthorizedRequest(
       { cmd: mode === 'enqueue' ? 'session.enqueue' : 'session.send' },
-      { ...workArgs, id: undefined, employee: target, ...(reply ? { crossReply: reply } : {}), replyConversation: undefined },
+      { ...args, id: undefined, employee: target, ...(reply ? { crossReply: reply } : {}), replyConversation: undefined },
       target,
       caller,
       decorated,
@@ -414,24 +404,6 @@ async function dispatchRequest(req: Request, privateSend?: PrivateSendAttempt): 
     return result
   }
   if(CONVERSATION_CONTROL_APIS.has(req.cmd))return conversationControlRequest(req.cmd,a)
-  if (req.cmd === 'conversation.file-open') {
-    const source = await sharedFileForReading(a)
-    await beforeViewChange()
-    await source.validate()
-    const local = await readingFile(source.end, a.conversation, source.version)
-    await source.validate()
-    const reader = await openLibraryReaderSession({ workspace: local.root, path: local.path })
-    trackReadingWindow(reader.id, local.root)
-    await source.validate()
-    const previous = getView()
-    const returnTo = previous.kind === 'messages'
-      ? { kind: 'messages' as const, employee: previous.employee, ...(previous.chatId ? { chatId: previous.chatId } : {}), ...(previous.channelId ? { channelId: previous.channelId, ...(previous.sourceId ? { sourceId: previous.sourceId } : {}) } : {}) }
-      : previous.kind === 'plan'
-        ? { kind: 'plan' as const, planViewId: previous.planViewId }
-        : previous.returnTo
-    setView({ kind: 'library', librarySection: 'reader', readerWorkspace: local.root, readerDocumentId: reader.document?.id, ...(returnTo ? { returnTo } : {}) })
-    return { reader, document: reader.document, source: { conversation: a.conversation, path: a.path, version: source.version } }
-  }
   if (req.cmd === 'conversation.files') return listConversationFiles(a)
   if (req.cmd === 'conversation.file-trash') return trashConversationFiles(a)
   if (req.cmd === 'conversation.file-restore') return restoreConversationFiles(a)

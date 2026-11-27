@@ -6,8 +6,6 @@ import { authorize, isAppAdministrator, requestContext } from '../authorization'
 import { getChannel, listChannels } from '../channels'
 import { listChatGroups, readChatMessages } from '../chat-groups'
 import { libraryOverview } from '../library'
-import { readerResources } from '../library-reader'
-import { notebookResources } from '../mission-notebook'
 import { listLive } from '../sessions'
 import { readStore } from '../store'
 import { captureChannelPost } from './capture-channel'
@@ -16,7 +14,7 @@ import { deliverVisualToConversation, persistCapture, renderVisualPng, saveCaptu
 import { baseThemeCss, esc, formatTime } from './templates'
 
 export async function captureAppView(args: {
-  view: 'library' | 'messages' | 'plan' | 'mission' | 'notebook' | 'reader' | 'hosts' | 'employee' | 'group' | 'channel'
+  view: 'library' | 'messages' | 'news' | 'hosts' | 'employee' | 'group' | 'channel'
   targetId?: string
   component?: string
   region?: CaptureRegion
@@ -36,7 +34,7 @@ export async function captureAppView(args: {
   // full global views & arbitrary region crops belong to Secretary/User!
   if (!admin) {
     if (args.region) throw Error('Custom rectangular region capture requires Secretary or User authority')
-    if (!['employee', 'group', 'channel', 'plan', 'mission'].includes(args.view)) {
+    if (!['employee', 'group', 'channel', 'news'].includes(args.view)) {
       throw Error('Global view capture across Library/Messages/Hosts requires Secretary or User authority')
     }
   }
@@ -70,11 +68,8 @@ export async function captureAppView(args: {
   const store = readStore()
   const titleMap: Record<string, string> = {
     library: 'Library · 统一资料与存储视图',
-    messages: 'Message · 全局会话与频道视图',
-    plan: 'Mission · 排期与目标看板',
-    mission: 'Mission · 超级笔记本与排期',
-    notebook: 'Mission Notebook · 页面快照',
-    reader: 'Study Reader · 文献精读快照',
+    messages: 'Bots · 全局会话视图',
+    news: 'News · 资讯频道视图',
     hosts: 'Cloud Hosts · 云主机面板快照',
     group: 'Group · 群聊实时现场',
     channel: 'Channel · 频道订阅流快照',
@@ -90,7 +85,6 @@ export async function captureAppView(args: {
     summaryRows.push(
       { label: '总存储体积', value: formatBytes(overview.totalBytes) },
       { label: '总文件数', value: String(overview.totalFiles) },
-      { label: '精读文献', value: String(overview.reader.documentCount) },
       { label: '云主机', value: `${overview.hosts.connected}/${overview.hosts.total}` },
     )
     for (const d of overview.domains) {
@@ -102,16 +96,6 @@ export async function captureAppView(args: {
     summaryRows.push({ label: '群聊消息', value: String(msgs.length) })
     for (const m of msgs) bodyLines.push(`[${m.authorName}] ${m.text.slice(0, 140)}`)
     jump = { kind: 'group-chat', groupId: args.targetId, label: '打开群聊' }
-  } else if (args.view === 'notebook') {
-    const res = await notebookResources()
-    summaryRows.push({ label: '页面总数', value: String(res.resources.length) })
-    for (const r of res.resources.slice(0, 12)) bodyLines.push(`📄 ${r.title} (${r.id})`)
-    if (args.targetId) jump = { kind: 'notebook-page', pageId: args.targetId, label: '打开页面' }
-  } else if (args.view === 'reader') {
-    const res = await readerResources()
-    summaryRows.push({ label: '资料条目', value: String(res.resources.length) })
-    for (const r of res.resources.slice(0, 12)) bodyLines.push(`📚 ${r.title} (${r.kind})`)
-    jump = { kind: 'library-section', section: 'reader', label: '打开精读工作台' }
   } else {
     const live = listLive()
     const groups = listChatGroups()
