@@ -91,7 +91,6 @@ export const ApplicationLauncher=memo(function ApplicationLauncher({plugins,acti
    {menu.kind==='plugins'?plugins.map(plugin=>pluginButton(plugin)):<>
     <button type="button" role="menuitem" onClick={()=>run(onSettings)}><Icon name="settings-gear"/><span>{t('Settings')}</span><Icon className="application-menu-trailing" name="chevron-right"/></button>
     <hr/>
-    <button type="button" role="menuitem" onClick={()=>run(()=>{void act('view.select',{id:'library'})})}><Icon name="library"/><span>{t('Open Library')}</span><kbd className="application-menu-kbd" aria-hidden="true">{modKey}1</kbd></button>
     {onShortcuts&&<button type="button" role="menuitem" onClick={()=>run(onShortcuts)}><Icon name="zap"/><span>{t('Keyboard shortcuts')}</span><kbd className="application-menu-kbd" aria-hidden="true">{modKey}/</kbd></button>}
     {api.mode==='web'&&<button type="button" role="menuitem" onClick={()=>run(()=>{void logoutWeb().catch(cause=>setError((cause as Error).message))})}><Icon name="sign-out"/><span>{t('Sign out')}</span></button>}
     <button type="button" role="menuitem" disabled={checkingHosts} aria-busy={checkingHosts} onClick={()=>run(onRefreshHosts)}><Icon className={checkingHosts?'is-checking':''} name="refresh"/><span>{t(checkingHosts?'Checking hosts…':'Refresh host status')}</span></button>

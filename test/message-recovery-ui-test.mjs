@@ -29,13 +29,15 @@ try{
  else{await f.stop();const env={...f.env,AEXUS_BOT_HIDDEN:'1',AEXUS_BOT_WIDTH:'1440',AEXUS_BOT_HEIGHT:'1000'};delete env.ELECTRON_RUN_AS_NODE;const application=process.env.AEXUS_BOT_TEST_APP;app=await electron.launch({executablePath:application?desktopExecutable(application):require('electron'),args:application?[]:[root],env});page=await app.firstWindow()}
  page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));await page.locator('.company-navigation').waitFor();await page.evaluate(()=>window.agents.call('view.select',{id:'messages'}))
  const choose=async type=>{await page.locator('[id="message-folder-type:'+type+'"]').click()}
- await choose('private')
- for(const bot of bots){const row=page.locator('.message-contact[data-chat="'+bot.id+'"]');await expect(row).toBeVisible();await row.click();await expect(page.locator('.message-thread-header')).toContainText(bot.name)}
- fs.mkdirSync(out,{recursive:true});await page.screenshot({animations:'disabled',path:path.join(out,'private-conversations.png')});
- await choose('outsource');for(const bot of bots)await expect(page.locator('.message-contact[data-chat="'+bot.id+'"]')).toBeVisible()
+ await choose('private');for(const bot of bots)await expect(page.locator('.message-contact[data-chat="'+bot.id+'"]')).toHaveCount(0)
+ await expect(page.locator('[id="message-folder-type:outsource"]')).toHaveCount(0)
  await choose('groups');for(const bot of bots)await expect(page.locator('.message-contact[data-chat="'+bot.id+'"]')).toHaveCount(0)
+ await page.evaluate(()=>window.agents.call('view.select',{id:'chats',chatsSubpage:'dot-grok'}))
+ for(const bot of bots){const row=page.locator('.dot-grok-sidebar .message-contact[data-chat="'+bot.id+'"]');await expect(row).toBeVisible();await row.click();await expect(page.locator('.dot-grok-stage .message-thread-header')).toContainText(bot.name)}
+ fs.mkdirSync(out,{recursive:true});await page.screenshot({animations:'disabled',path:path.join(out,'private-conversations.png')});
+ await page.evaluate(()=>window.agents.call('view.select',{id:'messages'}))
  await page.locator('.message-contact[data-chat="'+group.id+'"]').click()
- checks.push('All three exact synced Dot/Grok endpoints, including the native room, open in Private and Outsource; Groups excludes native endpoints and preserves their raw kind and IDs across restart')
+ checks.push('All three exact synced Dot/Grok endpoints, including the native room, open in Chats -> Dot & Grok; Bots excludes native endpoints and preserves their raw kind and IDs across restart')
 
  const sid=(await rpc('session.open',{cardId:reviewer.id})).sessionId,hold=path.join(f.control,reviewer.id+'.hold-user');fs.writeFileSync(hold,'')
  const job=await rpc('schedule.create',{spec:{name:'Reservation fixture',enabled:false,afterSeconds:3600,action:{type:'agent',employeeId:reviewer.id,prompt:'SCHEDULE_HOLD'}}});await rpc('schedule.run',{id:job.id})

@@ -43,8 +43,9 @@ export const messagingChannelsDomain: DomainModule = {
     'messenger.forward-status': ({ args: a }) => forwardStatus(a),
     'messenger.upload-begin': async ({ cmd, args: a, s }) => {
       validateApiArguments(cmd, a)
-      const conv = s(a.conversation)
-      if (conv.startsWith('employee:') && a.scope !== 'work' && !botGroup(conv.slice(9))) {
+      const rawConv = s(a.conversation)
+      const conv = rawConv.startsWith('employee:') && botGroup(rawConv.slice(9)) ? 'group:' + rawConv.slice(9) : rawConv
+      if (conv.startsWith('employee:') && a.scope !== 'work') {
         const to = directUploadDirectory(conv.slice(9))
         const end = { root: to.root, path: '.', referencePrefix: to.referencePrefix }
         const upload = await beginUpload({ conversation: conv, path: to.referencePrefix }, end, s(a.name), Number(a.bytes), true)

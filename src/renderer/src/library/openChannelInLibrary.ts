@@ -52,7 +52,11 @@ export async function openSearchHitInLibrary(hit: LibrarySearchItem): Promise<vo
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<LibrarySearchItem>(LIBRARY_OPEN_HIT_EVENT, { detail: hit }));
   }
-  await api.call('view.select', { id: 'library' });
+  await api.call('view.open', {
+    kind: 'settings',
+    settings: 'library',
+    librarySection: hit.domain === 'hosts' ? 'hosts' : 'files',
+  });
 
   recordHubHistoryLocation({
     kind: 'library',

@@ -1,0 +1,122 @@
+import type { ChatAttachmentDescriptor } from '../../shared/chats'
+import { resolveStagedAttachment, stageAttachment } from './attachments'
+import { getChatsConfig } from './config'
+import { ExtensionBridgeServer } from './ext-ws-server'
+import { RelayEngine } from './relay-engine'
+import { ChatCharacterStore } from './store'
+import type { ChatsConfig, ChatsEmitFn, ChatsFollowSnapshot } from './types'
+
+export type ChatsRuntime = {
+  config: ChatsConfig
+  store: ChatCharacterStore
+  extBridge: ExtensionBridgeServer
+  engine: RelayEngine
+  boundExtPort: number
+}
+
+let activeRuntime: ChatsRuntime | null = null
+let startupPromise: Promise<ChatsRuntime> | null = null
+
+export function startChatsRuntime(
+  emit: ChatsEmitFn = () => {},
+  overrides: Partial<ChatsConfig> = {},
+): Promise<ChatsRuntime> {
+  if (startupPromise) return startupPromise
+
+  const config = getChatsConfig(overrides)
+  const store = new ChatCharacterStore(config.chatsRootDir)
+  store.recoverInterruptedRounds()
+
+  const extBridge = new ExtensionBridgeServer()
+  const engine = new RelayEngine(config, store, {
+    extBridge,
+    emit,
+  })
+
+  const runtime: ChatsRuntime = {
+    config,
+    store,
+    extBridge,
+    engine,
+    boundExtPort: 0,
+  }
+  activeRuntime = runtime
+
+  startupPromise = (async () => {
+    if (!config.fixtureMode && process.env.AEXUS_BOT_CHATS_DISABLE_EXT !== '1') {
+      runtime.boundExtPort = await extBridge.listen(config.host, config.port, '/ext-ws')
+    }
+    await engine.start({ checkProviders: false })
+    return runtime
+  })()
+
+  return startupPromise
+}
+
+export async function ensureChatsRuntime(): Promise<ChatsRuntime> {
+  if (startupPromise) return await startupPromise
+  if (activeRuntime) return activeRuntime
+  throw Error('Chats runtime is not started')
+}
+
+export async function stopChatsRuntime(): Promise<void> {
+  const pending = startupPromise
+  const current = activeRuntime
+  startupPromise = null
+  activeRuntime = null
+  if (pending) {
+    await pending.catch(() => {})
+  }
+  if (!current) return
+  await current.engine.stop().catch(() => {})
+  current.extBridge.close()
+  await current.store.flush().catch(() => {})
+  current.store.close()
+}
+
+export function getChatsRuntime(): ChatsRuntime {
+  if (!activeRuntime) {
+    throw Error('Chats runtime is not started')
+  }
+  return activeRuntime
+}
+
+export async function getChatsFollowSnapshot(opts: { runId?: string; characterId?: string }): Promise<ChatsFollowSnapshot> {
+  const rt = await ensureChatsRuntime()
+  return rt.engine.getFollowSnapshot(opts)
+}
+
+export async function stageChatsAttachment(input: {
+  name?: string
+  mimeType?: string
+  dataBase64?: string
+  path?: string
+}): Promise<ChatAttachmentDescriptor> {
+  const { config } = await ensureChatsRuntime()
+  return stageAttachment(input, config.attachmentsDir)
+}
+
+export function resolveChatsAttachment(
+  storedName: string,
+  opts: { allowAbsolute?: boolean } = {},
+): {
+  id: string
+  storedName: string
+  fullPath: string
+  mimeType: string
+  name: string
+} {
+  const { config } = getChatsRuntime()
+  return resolveStagedAttachment(storedName, config.attachmentsDir, opts)
+}
+
+export { getChatsConfig, resolveExtensionDir } from './config'
+export { ExtensionBridgeServer } from './ext-ws-server'
+export { CDPClient } from './cdp-client'
+export { HeadlessChromeLauncher, readLiveDevToolsEndpoint, reapStaleHeadlessChrome } from './chrome-launcher'
+export { discoverChromeProfile, syncChromeProfile, copySqliteSafe } from './profile-sync'
+export { ChatCharacterStore } from './store'
+export { RelayEngine } from './relay-engine'
+export { stageAttachment, resolveStagedAttachment } from './attachments'
+export { guessMimeType, MIME_MAP } from './web-features'
+export * from './adapters/index'

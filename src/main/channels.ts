@@ -15,7 +15,7 @@ import {channelEngine,validateChannelEngine,storeChannelEngine,syncEmployeeSourc
 import {readStoreReadOnly} from './store'
 import type {ChannelEngineInput} from '../shared/channels'
 import {updateChannelAdmins,channelAdminIds,freezeChannelNews,deliverChannelNews,channelHistory,channelContext,sendChannelMessage,postChannelMessage,getChannelMessage} from './channel-discussion'
-import {channelTimeline,convergedTimeline} from './channel-timeline'
+import {channelTimeline} from './channel-timeline'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomBytes,randomUUID} from 'node:crypto'
@@ -855,7 +855,6 @@ export function channelRequest(command:string,args:Record<string,any>={}){
  if(['channel.publish','channel.media-put'].includes(command)&&(!isAppAdministrator()||args.channelId))throw fail('Only external collectors publish channel content','CHANNEL_READ_ONLY',403)
  if(!isAppAdministrator()&&['channel.history','channel.timeline'].includes(command))requireChannelReader(args.id)
  if(command==='channel.timeline')return channelTimeline(args)
- if(command==='channel.convergedTimeline')return convergedTimeline(args)
  if(command==='channel.listSyntheses'){fields(args,['postId']);const postIdVal=text(args.postId,'post ID');return listPostSyntheses(postIdVal)}
  if(command==='channel.saveSynthesis'){
   fields(args,['id','postId','channelId','employeeId','employeeName','sessionId','preset','summaryMd','status'])

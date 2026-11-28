@@ -41,7 +41,7 @@ const EmployeeForm = lazy(() => import('../office/OfficeForms').then((m) => ({ d
 type Action = (cmd: string, args?: Record<string, unknown>, propagateError?: boolean) => Promise<any>
 
 type NavTarget =
-  | { kind: 'library'; librarySection?: 'files' | 'hosts' }
+  | { kind: 'chats' }
   | { kind: 'messages'; employee?: string; chatId?: string }
   | { kind: 'news'; channelId?: string; sourceId?: string }
   | { kind: 'hub'; ref: HubEntityRef }
@@ -50,8 +50,8 @@ const MAX_NAV_HISTORY = 30
 const MODAL_EXIT_MS = 135
 
 function extractNavTarget(view: ViewState): NavTarget | null {
-  if (view.kind === 'library') {
-    return { kind: 'library', librarySection: view.librarySection === 'hosts' ? 'hosts' : 'files' }
+  if (view.kind === 'chats') {
+    return { kind: 'chats' }
   }
   if (view.kind === 'messages') {
     return {
@@ -72,14 +72,14 @@ function extractNavTarget(view: ViewState): NavTarget | null {
 
 function navTargetKey(target: NavTarget): string {
   if (target.kind === 'hub') return `hub:${hubEntityKey(target.ref)}`
-  if (target.kind === 'library') return `library:${target.librarySection ?? 'files'}`
+  if (target.kind === 'chats') return 'chats:root'
   if (target.kind === 'news') return target.channelId ? `news:chn:${target.channelId}:${target.sourceId ?? ''}` : 'news:root'
   if (target.employee) return `messages:emp:${target.employee}`
   if (target.chatId) return `messages:grp:${target.chatId}`
   return 'messages:root'
 }
 
-function navTargetDomain(target: NavTarget): 'library' | 'messages' | 'news' {
+function navTargetDomain(target: NavTarget): 'chats' | 'library' | 'messages' | 'news' {
   if (target.kind === 'hub') {
     if (target.ref.kind === 'library') return 'library'
     if (target.ref.channelId || target.ref.conversation.startsWith('channel:')) return 'news'
@@ -172,6 +172,9 @@ export const HomeView = memo(function HomeView({
     navigating: false,
     navigatingUntil: 0,
   })
+  const inSettingsLibrary = view.kind === 'settings' && view.settings === 'library'
+  const inSettingsLibraryRef = useRef(inSettingsLibrary)
+  inSettingsLibraryRef.current = inSettingsLibrary
   const libraryNavRef = useRef({ canBack: false, canForward: false })
   const lastNavWasLibraryRef = useRef(false)
   const navSnapshotRef = useRef({ canBack: false, canForward: false })
@@ -265,7 +268,9 @@ export const HomeView = memo(function HomeView({
 
   const syncNavState = useCallback(() => {
     const { entries, index } = navHistoryRef.current
-    const inLibrary = activeModeRef.current === 'library'
+    const inLibrary =
+      inSettingsLibraryRef.current ||
+      Boolean(document.querySelector('.view-preferences-panel[data-settings-mode="library"] .settings-library-host'))
     const canBack = index > 0 || (inLibrary && libraryNavRef.current.canBack)
     const canForward =
       (index >= 0 && index < entries.length - 1) || (inLibrary && libraryNavRef.current.canForward)
@@ -283,13 +288,18 @@ export const HomeView = memo(function HomeView({
       }
       syncNavState()
     }
+    const onSettingsModeChange = () => syncNavState()
     window.addEventListener('library:nav-state', onLibraryNavState)
-    return () => window.removeEventListener('library:nav-state', onLibraryNavState)
+    window.addEventListener('settings:mode-change', onSettingsModeChange)
+    return () => {
+      window.removeEventListener('library:nav-state', onLibraryNavState)
+      window.removeEventListener('settings:mode-change', onSettingsModeChange)
+    }
   }, [syncNavState])
 
   useEffect(() => {
     syncNavState()
-  }, [activeMode, syncNavState])
+  }, [activeMode, inSettingsLibrary, syncNavState])
 
   // Listen for fine-grained HubEntityRef location reports from Library (documents/pages) & Mission (pages/schedules).
   useEffect(() => {
@@ -331,8 +341,7 @@ export const HomeView = memo(function HomeView({
       // when they belong to the same view domain, avoiding redundant double-back steps.
       const sameCoarseDomain =
         current &&
-        ((current.kind === 'library' && ref.kind === 'library') ||
-          (current.kind === 'news' && sameNewsLocation(current, ref)) ||
+        ((current.kind === 'news' && sameNewsLocation(current, ref)) ||
           (current.kind === 'messages' && sameChatLocation(current, ref)))
       if (sameCoarseDomain) {
         state.entries[state.index] = target
@@ -377,8 +386,7 @@ export const HomeView = memo(function HomeView({
     // Don't clobber a fine-grained hub entry when view.revision ticks in the same view.
     if (
       current?.kind === 'hub' &&
-      ((target.kind === 'library' && current.ref.kind === 'library') ||
-        (target.kind === 'news' && sameNewsLocation(target, current.ref)) ||
+      ((target.kind === 'news' && sameNewsLocation(target, current.ref)) ||
         (target.kind === 'messages' && sameChatLocation(target, current.ref)))
     ) {
       syncNavState()
@@ -395,7 +403,6 @@ export const HomeView = memo(function HomeView({
     syncNavState()
   }, [
     view.kind,
-    view.librarySection,
     view.employee,
     view.chatId,
     view.channelId,
@@ -408,8 +415,8 @@ export const HomeView = memo(function HomeView({
       if (target.kind === 'hub') {
         return hubEntitySummaryLabel(target.ref, interfaceLanguage() === 'zh-CN')
       }
-      if (target.kind === 'library') {
-        return target.librarySection === 'hosts' ? uiText('Cloud Hosts') : uiText('Library')
+      if (target.kind === 'chats') {
+        return 'Chats'
       }
       if (target.kind === 'news') {
         if (target.channelId) {
@@ -431,7 +438,10 @@ export const HomeView = memo(function HomeView({
   const navigateHistory = useCallback(
     (delta: -1 | 1) => {
       const state = navHistoryRef.current
-      if (activeModeRef.current === 'library') {
+      if (
+        inSettingsLibraryRef.current ||
+        Boolean(document.querySelector('.view-preferences-panel[data-settings-mode="library"] .settings-library-host'))
+      ) {
         const allowLibraryStep =
           delta < 0
             ? libraryNavRef.current.canBack
@@ -457,12 +467,8 @@ export const HomeView = memo(function HomeView({
 
       if (target.kind === 'hub') {
         void openHubEntity(target.ref, { mode: 'jump', recordHistory: false })
-      } else if (target.kind === 'library') {
-        if (target.librarySection === 'hosts') {
-          void act('view.open', { kind: 'library', librarySection: 'hosts' })
-        } else {
-          void act('view.select', { id: 'library' })
-        }
+      } else if (target.kind === 'chats') {
+        void act('view.select', { id: 'chats' })
       } else if (target.kind === 'news') {
         if (target.channelId) {
           void act('view.open', {
@@ -593,9 +599,16 @@ export const HomeView = memo(function HomeView({
 
       // Cmd/Ctrl+[ or Cmd/Ctrl+] -> Arc/Linear Quick Back / Forward Navigation
       if (mod && !event.altKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
-        if (hasVisibleModalDialog()) return
+        const settingsLib = document.querySelector('.view-preferences-panel[data-settings-mode="library"]')
+        if (hasVisibleModalDialog(settingsLib)) return
         if (isEditableKeyboardTarget(event.target)) return
         const delta: -1 | 1 = event.key === '[' ? -1 : 1
+        if (settingsLib) {
+          if (!window.dispatchEvent(new CustomEvent('shell:history-hotkey', { cancelable: true, detail: { delta } }))) {
+            event.preventDefault()
+          }
+          return
+        }
         event.preventDefault()
         navigateHistory(delta)
         return
@@ -722,11 +735,13 @@ export const HomeView = memo(function HomeView({
   const handleCloseShortcuts = useCallback(() => closeShortcuts(), [closeShortcuts])
 
   const returnLabel =
-    view.returnTo?.kind === 'library'
-      ? 'Back to Library'
-      : view.returnTo?.kind === 'news'
-        ? 'Back to News'
-        : 'Back to Bots'
+    view.returnTo?.kind === 'chats'
+      ? 'Back to Chats'
+      : view.returnTo?.kind === 'library'
+        ? 'Back to Library'
+        : view.returnTo?.kind === 'news'
+          ? 'Back to News'
+          : 'Back to Bots'
 
   useDialogFocus('.office-panel', !!panel || !!cloning)
   const lastEmployee =
@@ -852,6 +867,9 @@ export const HomeView = memo(function HomeView({
             backLabel={returnLabel}
             initialView={presentationForView(view)}
             value={mergePreferences(store.preferences)}
+            store={store}
+            view={view}
+            act={act}
             onSave={(value) => act('settings.set', value, true)}
             onClose={() => void act('view.close')}
           />

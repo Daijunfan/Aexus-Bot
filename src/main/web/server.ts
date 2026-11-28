@@ -3,6 +3,7 @@ import {SnapshotEncoder,snapshotCommand} from '../../shared/snapshot-wire'
 import {apiReadOnly} from '../../shared/api-effects'
 import {mediaResponse} from '../media-response'
 import {mediaAvailable,closeMedia} from '../media'
+import {resolveChatsAttachment} from '../chats'
 import {Readable as NodeReadable,pipeline} from 'node:stream'
 import {rendererDirectory} from '../resources'
 import http from 'node:http'
@@ -151,7 +152,7 @@ export async function startWebServer(options:Options={}){
       if(url.pathname.startsWith('/api/')){
         const requestId=String(req.headers['x-request-id']??randomUUID())
         if(!/^[\w-]{1,100}$/.test(requestId))throw failure('Invalid request ID')
-        if((url.pathname==='/api/download'||url.pathname.startsWith('/api/media/'))&&['GET','HEAD'].includes(req.method??''))req.headers['x-agents-client']=url.searchParams.get('client')??''
+        if((url.pathname==='/api/download'||url.pathname.startsWith('/api/media/')||url.pathname.startsWith('/api/chats-attachments/'))&&['GET','HEAD'].includes(req.method??'')&&!req.headers['x-agents-client'])req.headers['x-agents-client']=url.searchParams.get('client')??''
         const current=auth.context(req,requestId)
         if(url.pathname.startsWith('/api/media/')){
           const id=url.pathname.slice('/api/media/'.length),grant=mediaSessions.get(id)
@@ -161,6 +162,16 @@ export async function startWebServer(options:Options={}){
           res.setHeader('cross-origin-resource-policy','same-origin');res.writeHead(response.status,Object.fromEntries(response.headers))
           if(!response.body){res.end();return}
           const source=NodeReadable.fromWeb(response.body as any);trackStream(res,valid,()=>{source.destroy();res.end()});pipeAuthorized(source,res,valid);return
+        }
+        if(url.pathname.startsWith('/api/chats-attachments/')&&(req.method==='GET'||req.method==='HEAD')){
+          if(!isAppAdministrator(current.context.principal))throw failure('Only the user or Secretary may read Chats attachments',403)
+          const storedName=decodeURIComponent(url.pathname.slice('/api/chats-attachments/'.length))
+          let resolved:{fullPath:string;mimeType:string;name:string}
+          try{resolved=resolveChatsAttachment(storedName,{allowAbsolute:false})}catch{throw failure('Attachment not found',404)}
+          const data=fs.readFileSync(resolved.fullPath)
+          res.writeHead(200,{'content-type':resolved.mimeType,'content-length':String(data.length),'cache-control':'no-store','x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin'})
+          if(req.method==='HEAD')res.end();else res.end(data)
+          return
         }
         if(url.pathname==='/api/download'&&req.method==='GET'){
           if(!isAppAdministrator(current.context.principal))throw failure('Only the user may download a file',403)
@@ -190,7 +201,7 @@ export async function startWebServer(options:Options={}){
         const pluginView=request.cmd==='plugin.call'&&request.args?.viewId?grants.get(String(request.args.viewId)):undefined
         if(request.cmd==='plugin.call'&&request.args?.viewId&&(!pluginView||pluginView.session!==current.session||pluginView.clientId!==current.context.clientId||pluginView.plugin!==request.args.id||pluginView.workspace!==request.args.workspace||!pluginWindows().some(view=>view.id===request.args!.viewId)))throw failure('Plugin view does not belong to this authenticated client',403)
         if(url.pathname==='/api/follow'){
-          if(request.cmd!=='session.follow')throw failure('Only session.follow is allowed here')
+          if(!['session.follow','chats.follow'].includes(request.cmd))throw failure('Only session.follow or chats.follow is allowed here')
           const token=req.headers.authorization?.replace(/^Bearer /,'')??fs.readFileSync(path.join(APP_HOME,'control.token'),'utf8').trim()
           const upstream=net.connect(SOCKET_PATH)
           const valid=()=>{try{if(current.session)return auth.valid(current.session);authenticate(token);return true}catch{return false}}

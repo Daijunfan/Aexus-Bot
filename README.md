@@ -6,7 +6,7 @@
 
 订阅世界的信息，让 AI 团队替你阅读、讨论、核对，持续交付你关心的结果。
 
-Aexus Bot 把文件资料库、多个 Agent 与资讯频道放进同一个工作台。用 **Library** 统一可视管理本机与云端文件、收藏剪藏、基础文件预览、全局搜索与 SSH 云主机，用 **Bots** 进行私聊、群组协作并管理原生 Agent 角色，用 **News** 聚合全部订阅信息流与频道。
+Aexus Bot 把网页端 AI 多会话工作台、Coding Agent 团队协作与资讯频道放进同一个工作台。用 **Chats** 管理一人一会话的网页端 AI 角色并支持多会话并行发送，用 **Bots** 进行私聊、群组协作并管理原生 Coding Agent 角色，用 **News** 浏览和管理订阅频道，并在 **Settings -> Library** 中统一可视管理本机与云端文件、收藏剪藏、基础文件预览、全局搜索与 SSH 云主机。
 
 [开始使用](#开始使用) · [部署指南](docs/DEPLOYMENT.md) · [CLI / API](API.md)
 
@@ -57,12 +57,11 @@ Aexus Bot 把文件资料库、多个 Agent 与资讯频道放进同一个工作
 
 Dot、Grok 等外部 Worker 以及 **Codex、Claude Agent、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness、Google Antigravity** 均可在 Bots 中创建（本地默认集中在 `~/Aexus-bot-workspaces/<员工名>`，或指定云主机目录）并管理。界面和 CLI 使用同一套管理接口。[原生 Bot 接入](docs/BOT_WORKERS.md) · [Bots 工作台](docs/MESSAGE_EXPERIENCE.md) · [查看引擎能力](ENGINE_CAPABILITIES.md)。
 
-### News · 全量信息流与订阅频道中心
+### News · 订阅频道中心
 
 把多平台资讯汇聚到独立的 **News** 主视图中，与日常员工对话清晰分离：
 
-- **All Feeds 聚合信息流**：在一个时间线中统一浏览所有已订阅频道的最新动态，支持按来源、关键词和时间筛选。
-- **订阅频道管理（`channel.*`）**：汇集 Telegram、X、YouTube、知乎、LinkedIn 与 Reddit 的内容；平台保留原生图标，订阅来源显示自己的头像，成员也能通过同一套接口阅读、搜索与下载。
+- **订阅频道管理（`channel.*`）**：直接浏览并管理已订阅的 Telegram、X、YouTube、知乎、LinkedIn 与 Reddit 频道内容；平台保留原生图标，订阅来源显示自己的头像，成员也能通过同一套接口阅读、搜索与下载。
 - **一键剪藏与流转**：将有价值的帖子保存至 Library 收藏剪藏，或直接转发给 Bots 中的成员继续研究。
 
 ## 让资料、工具与工作空间协同
@@ -71,9 +70,10 @@ Dot、Grok 等外部 Worker 以及 **Codex、Claude Agent、Cline、Pi、OpenCod
 
 | 内置工作台 / 能力 | 用途 |
 | --- | --- |
-| **Library 资料库**（内置） | 存储全景、文件夹书架、Saved Clips、工作区浏览、基础文件预览、全局搜索与 Cloud Hosts 云主机管理（SFTP/SSH）。 |
-| **Bots 协作台**（内置） | 员工私聊、群组协作、多引擎原生 Bot 管理与工作区联动。 |
-| **News 资讯台**（内置） | All Feeds 聚合流与多平台订阅频道（`channel.*`）。 |
+| **Chats 对话台**（内置） | 网页端 AI 一人一会话角色工作台（`chats.*`），支持多会话并行发送与分叉克隆。 |
+| **Bots 协作台**（内置） | 员工私聊、群组协作与多引擎原生 Agent 管理与工作区联动。 |
+| **News 资讯台**（内置） | 多平台只读订阅频道（`channel.*`）。 |
+| **Library 资料库**（Settings 内置） | 存储全景、文件夹书架、Saved Clips、工作区浏览、基础文件预览、全局搜索与 Cloud Hosts 云主机管理（SFTP/SSH）。 |
 | **外部插件接口** | 通过 `plugin.*` 与 `examples/plugin-starter` 加载可选第三方本地插件。 |
 
 按具体内容为成员分配阅读、修改或新增权限。桌面、浏览器、CLI / API 与成员工具共用一个 Core，让同一项工作可以从不同入口继续完成。

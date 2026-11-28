@@ -4,7 +4,7 @@ import { useDialogFocus } from '../office/useDialogFocus'
 import { isClientMac, isImeComposing } from '../utils/clientPlatform'
 import { Icon } from './Icon'
 
-type ActiveHubPresentation = 'library' | 'messages' | 'news'
+type ActiveHubPresentation = 'chats' | 'messages' | 'news'
 
 type ShortcutRow = {
   id: string
@@ -25,7 +25,7 @@ function detectPresentation(explicit?: ActiveHubPresentation): ActiveHubPresenta
   if (explicit) return explicit
   if (typeof document !== 'undefined') {
     const raw = document.documentElement.dataset.presentation
-    if (raw === 'library' || raw === 'messages' || raw === 'news') return raw
+    if (raw === 'chats' || raw === 'messages' || raw === 'news') return raw
   }
   return 'messages'
 }
@@ -102,7 +102,7 @@ export function ShortcutCheatsheetModal({
         matchesViews: [],
         rows: [
           { id: 'cmdk', label: uiText('Global search & commands'), keys: [mod, 'K'], keywords: 'spotlight omni search find jump' },
-          { id: 'view-lib', label: uiText('Switch to Library'), keys: [mod, '1'], keywords: 'files shelf' },
+          { id: 'view-chats', label: uiText('Switch to Chats'), keys: [mod, '1'], keywords: 'chats web ai dot grok' },
           { id: 'view-bots', label: uiText('Switch to Bots'), keys: [mod, '2'], keywords: 'chat messages groups' },
           { id: 'view-news', label: uiText('Switch to News'), keys: [mod, '3'], keywords: 'channels feeds news' },
           { id: 'nav-back', label: uiText('Navigate back'), keys: [mod, '['], keywords: 'history previous alt left' },
@@ -140,9 +140,9 @@ export function ShortcutCheatsheetModal({
       },
       {
         id: 'library',
-        title: uiText('Library'),
+        title: uiText('Library (Settings)'),
         icon: 'library',
-        matchesViews: ['library'],
+        matchesViews: [],
         rows: [
           { id: 'quick-look', label: uiText('Quick Look selected file'), keys: ['Space'], keywords: 'preview pdf image asset' },
           { id: 'prov-peek', label: bi('Peek or jump provenance pill', '速览或跳转双向溯源胶囊'), keys: [bi('Click', '单击'), `${mod}+Click`], keywords: 'aexus trace source backlink' },
@@ -153,8 +153,8 @@ export function ShortcutCheatsheetModal({
       },
     ]
 
-    if (presentation === 'library') {
-      return [baseGroups[3], baseGroups[0], baseGroups[1], baseGroups[2]]
+    if (presentation === 'chats') {
+      return [baseGroups[0], baseGroups[2], baseGroups[1], baseGroups[3]]
     }
     if (presentation === 'news') {
       return [baseGroups[1], baseGroups[0], baseGroups[2], baseGroups[3]]
@@ -182,7 +182,7 @@ export function ShortcutCheatsheetModal({
   if (!open) return null
 
   const activeViewLabel =
-    presentation === 'library' ? 'Library' : presentation === 'news' ? 'News' : 'Bots'
+    presentation === 'chats' ? 'Chats' : presentation === 'news' ? 'News' : 'Bots'
 
   return (
     <div

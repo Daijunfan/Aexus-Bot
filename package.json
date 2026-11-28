@@ -251,6 +251,13 @@
         "to": "cli"
       },
       {
+        "from": "resources/chrome-extension",
+        "to": "chrome-extension",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "Modules/Tunnel",
         "to": "Modules/Tunnel",
         "filter": [

@@ -14,7 +14,7 @@ Reddit 来源与其他平台使用同一用户/Secretary 订阅管理权、频�
 
 ## 客户端导航
 
-`view.select` / `view.open` 仅控制当前客户端在 Library、Bots、News 主视图间的展示状态，沿用现有用户/Secretary 界面管理权限。视图切换不改变业务身份、工作区、任务范围或运行状态。
+`view.select` / `view.open` / `view.close` 仅控制当前客户端在 Chats、Bots、News 主视图与 Settings/Library 间的展示状态，仅限用户与 Secretary（应用管理者）调用；Employee、Manager 与 Governor 均无权切换或更改设置。视图切换不改变业务身份、工作区、任务范围或运行状态。
 
 ## 聊天选择题与用户决策
 
@@ -222,7 +222,7 @@ All 右侧固定显示外包、私聊、群组、频道四个类别筛选；不�
 
 ## 每个主视图的外观
 
-`settings.set` 沿用既有全局管理能力，Secretary 也可代用户配置。`viewAppearance.library/messages/news` 分别保存配色与自定义颜色，局部修改在 Core 合并，不会覆盖未提供的其他视图；非法视图、字段或颜色整次拒绝。旧 `theme/themeColor` 仅映射 Messages。`settings.set --employee-workspaces-root` 配置所有新建本地员工的集中工作空间根目录（留空使用 `~/Aexus-bot-workspaces`）。界面语言与页面缩放继续共用，外观不改变员工、原生会话、工作区或群消息/新闻数据。
+`settings.set` 仅限用户与 Secretary（应用管理者）调用；Employee、Manager 与 Governor 均拒绝。`viewAppearance.chats/messages/news` 分别保存配色与自定义颜色，局部修改在 Core 合并，不会覆盖未提供的其他视图；非法视图、字段或颜色整次拒绝。旧 `theme/themeColor` 仅映射 Messages。`settings.set --employee-workspaces-root` 配置所有新建本地员工的集中工作空间根目录（留空使用 `~/Aexus-bot-workspaces`）。界面语言与页面缩放继续共用，外观不改变员工、原生会话、工作区或群消息/新闻数据。
 
 `settings.set {messageWallpaper:{pattern,layout,density,opacity}}` 复用既有设置权限和偏好存储。它只调整 Messages 装饰：五组原创小图案、整齐/散落布局、密度和浓淡；局部修改保留其他字段，非法输入整次拒绝。预览、改变花纹和恢复默认都不读取或修改消息、任务、已读、成员或凭据。各主视图配色和权限保持独立。
 

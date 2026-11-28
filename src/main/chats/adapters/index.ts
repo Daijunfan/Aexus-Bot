@@ -1,0 +1,40 @@
+import type { ChatProviderId } from '../../../shared/chats'
+import type { ProviderAdapter } from '../types'
+import { FIXTURE_PROVIDER } from './fixture'
+import { PROVIDERS } from './providers'
+
+export function getProviderAdapters(
+  customProviders: ProviderAdapter[] | null = null,
+  includeFixture = true,
+): ProviderAdapter[] {
+  const list = customProviders ?? (includeFixture ? [...PROVIDERS, FIXTURE_PROVIDER] : PROVIDERS)
+  return list.map((p) => ({ ...p }))
+}
+
+export function getProviderById(
+  id: string,
+  adapters: ProviderAdapter[] = [...PROVIDERS, FIXTURE_PROVIDER],
+): ProviderAdapter | null {
+  return adapters.find((p) => p.id === (id as ChatProviderId)) ?? null
+}
+
+export { FIXTURE_PROVIDER, FixtureRelayDriver } from './fixture'
+export { PROVIDERS } from './providers'
+export {
+  cleanExtractedText,
+  computeDelta,
+  isChallengePage,
+  getAllowedProviderDomains,
+  validateProviderUrl,
+  DOM_TO_MARKDOWN_SNIPPET,
+  buildPageInspectExpression,
+  buildResponseSnapshotExpression,
+  buildFocusInputExpression,
+  buildReadInputValueExpression,
+  buildInjectContentEditableExpression,
+  buildDispatchEnterExpression,
+  buildSetInputValueExpression,
+  buildClickSendExpression,
+  buildClickStopExpression,
+  buildDebugTabExpression,
+} from './base'

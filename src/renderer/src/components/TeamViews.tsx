@@ -63,19 +63,15 @@ export const TeamViews = memo(function TeamViews({
     ).length + groupUnread
   const hubActivities = useHubActivities()
   const domainPulse = useMemo(() => {
-    let library: 'running' | 'attention' | null = null
     let news: 'running' | 'attention' | null = null
     for (const item of hubActivities) {
       if (item.status === 'completed') continue
-      if (item.domain === 'library') {
-        if (item.status === 'attention') library = 'attention'
-        else if (!library) library = 'running'
-      } else if (item.domain === 'news') {
+      if (item.domain === 'news') {
         if (item.status === 'attention') news = 'attention'
         else if (!news) news = 'running'
       }
     }
-    return { library, news }
+    return { news }
   }, [hubActivities])
   const modKey = clientModSymbol()
 
@@ -140,7 +136,7 @@ export const TeamViews = memo(function TeamViews({
       ro.observe(child)
     }
     return () => ro.disconnect()
-  }, [activeMode, language, unread, channelUnread, domainPulse.library, domainPulse.news])
+  }, [activeMode, language, unread, channelUnread, domainPulse.news])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -179,12 +175,7 @@ export const TeamViews = memo(function TeamViews({
       <span ref={pillRef} className="nav-active-pill" aria-hidden="true" />
       {APP_VIEWS.map((mode, index) => {
         const text = mode.label
-        const pulse =
-          mode.id === 'library'
-            ? domainPulse.library
-            : mode.id === 'news'
-              ? domainPulse.news
-              : null
+        const pulse = mode.id === 'news' ? domainPulse.news : null
         return (
           <button
             key={mode.id}

@@ -77,7 +77,8 @@ const stop=()=>{if(closing)return;closing=true;void started.then(async app=>{con
  checks.push('Secretary genuinely appoints, demotes and removes Governors; company filters do not constrain authority and no Governor task-view field is imposed')
 
  await rpc('settings.set',{pageZoom:1.1},token);assert.equal((await rpc('settings.get',{},token)).pageZoom,1.1)
- await rpc('settings.set',{pageZoom:1},governorToken);assert.equal((await rpc('settings.get')).pageZoom,1,'existing Governor settings ability is retained')
+ await deny(governorToken,'settings.set',{pageZoom:1});await deny(governorToken,'view.select',{id:'chats'});assert.equal((await rpc('settings.get')).pageZoom,1.1,'Governor cannot alter application settings')
+ await rpc('settings.set',{pageZoom:1},token);assert.equal((await rpc('settings.get')).pageZoom,1)
  assert.equal((await rpc('chat.create',{name:'Administer without joining',members:[worker.id]},token)).ownerId,worker.id)
  const group=await rpc('chat.create',{name:'Secretary managed group',members:[worker.id,other.id],ownerId:worker.id})
  await rpc('chat.update',{id:group.id,name:'Global Secretary administration'},token);assert.deepEqual((await rpc('chat.post',{id:group.id,text:'Explicit nonmember publication'},token)).author,{kind:'agent',employeeId:secretary.id})

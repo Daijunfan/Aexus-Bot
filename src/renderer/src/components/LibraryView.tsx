@@ -15,6 +15,7 @@ import type {
   LibrarySearchResponse,
 } from '../../../shared/library-api';
 import type { CloudHost } from '../../../shared/remote';
+import { affectsMembers } from '../../../shared/store-changes';
 import type { Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { api } from '../api';
@@ -35,11 +36,13 @@ import {
   entriesShallowEqual,
   fetchLibraryCatalog,
   folderCacheKey,
+  getLibraryCatalogInvalidationEpoch,
   invalidateLibraryAssetRoot,
   invalidateLibraryChannelFolders,
   invalidateLibraryFolderCache,
   invalidateLibraryHostFolders,
   loadLibraryPrefs,
+  patchLibraryCatalogCache,
   peekLibraryCatalogCache,
   peekLibraryFolderCache,
   saveLibraryPrefs,
@@ -197,15 +200,17 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const [messagesSectionSignal, setMessagesSectionSignal] = useState(0);
   const [quickLook, setQuickLook] = useState<{ files: AssetNode[]; initialIndex: number } | null>(null);
 
+  const isLibraryViewTarget =
+    view.kind === 'library' || (view.kind === 'settings' && view.settings === 'library');
   const initialPendingTarget = useRef<{ folderId: string; label?: string } | null>(null);
   if (initialPendingTarget.current === null && active) {
     initialPendingTarget.current = consumePendingTargetFolder();
   }
   const initialFolder = initialPendingTarget.current?.folderId
     ? initialPendingTarget.current.folderId
-    : view.libraryHostId
+    : isLibraryViewTarget && view.libraryHostId
       ? `host:${view.libraryHostId}`
-      : view.librarySection === 'hosts'
+      : isLibraryViewTarget && view.librarySection === 'hosts'
         ? 'hosts'
         : 'root';
   const initialFolderLabel =
@@ -362,7 +367,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const folderReqSeqRef = useRef(0);
 
-  const [searchQuery, setSearchQuery] = useState(view.libraryQuery ?? '');
+  const [searchQuery, setSearchQuery] = useState(isLibraryViewTarget ? (view.libraryQuery ?? '') : '');
   const [searchDomain, setSearchDomain] = useState<'all' | LibrarySearchDomain>('all');
   const [searchResult, setSearchResult] = useState<LibrarySearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
@@ -409,6 +414,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const storeRef = useRef(store);
   storeRef.current = store;
   const lastSessionSignatureRef = useRef('');
+  const pendingStoreMemberChangeRef = useRef(false);
   const catalogEventTimerRef = useRef(0);
   const pendingCatalogChannelsRef = useRef<Set<string>>(new Set());
   const activeRef = useRef(active);
@@ -433,8 +439,15 @@ const LibraryViewInner = memo(function LibraryViewInner({
   );
 
   const refreshCatalogs = useCallback(
-    async (force = true) => {
+    async (force = true): Promise<void> => {
+      const startEpoch = getLibraryCatalogInvalidationEpoch();
       const snap = await fetchLibraryCatalog(force, applyCatalogSnapshot);
+      if (getLibraryCatalogInvalidationEpoch() !== startEpoch) {
+        if (!snap.tree && activeRef.current) {
+          return refreshCatalogs(true);
+        }
+        return;
+      }
       applyCatalogSnapshot(snap);
       lastSessionSignatureRef.current = sessionSignature(storeRef.current.sessions);
     },
@@ -492,7 +505,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
       !eventChannels.has('channel:changed');
     if (storeOnly) {
       const next = sessionSignature(storeRef.current.sessions);
-      if (next === lastSessionSignatureRef.current) return;
+      if (next === lastSessionSignatureRef.current && !pendingStoreMemberChangeRef.current) return;
+      pendingStoreMemberChangeRef.current = false;
       lastSessionSignatureRef.current = next;
     }
 
@@ -502,7 +516,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
         api
           .call<AssetTree>('assets.tree', {})
           .then((tree) => {
-            if (tree) setAssetsTree((prev) => (prev === tree ? prev : tree));
+            if (tree) {
+              patchLibraryCatalogCache({ tree });
+              setAssetsTree((prev) => (prev === tree ? prev : tree));
+            }
           })
           .catch(() => {}),
       );
@@ -513,6 +530,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
           .call<CloudHost[]>('host.list', {})
           .then((hosts) => {
             const nextHosts = Array.isArray(hosts) ? hosts : [];
+            patchLibraryCatalogCache({ cloudHosts: nextHosts });
             setCloudHosts((prev) => (cloudHostsEqual(prev, nextHosts) ? prev : nextHosts));
           })
           .catch(() => {}),
@@ -523,7 +541,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
         api
           .call<ChatGroupView[]>('chat.list', {})
           .then((groups) => {
-            if (Array.isArray(groups)) setChatGroups(groups);
+            if (Array.isArray(groups)) {
+              patchLibraryCatalogCache({ chatGroups: groups });
+              setChatGroups(groups);
+            }
           })
           .catch(() => {}),
       );
@@ -533,7 +554,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
         api
           .call<ChannelView[]>('channel.list', {})
           .then((items) => {
-            if (Array.isArray(items)) setChannels(items);
+            if (Array.isArray(items)) {
+              patchLibraryCatalogCache({ channels: items });
+              setChannels(items);
+            }
           })
           .catch(() => {}),
       );
@@ -542,7 +566,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   }, []);
 
   useEffect(() => {
-    void refreshCatalogs(false);
+    void refreshCatalogs(true);
     const overviewTimer = window.setTimeout(() => {
       void loadOverview();
     }, 500);
@@ -569,8 +593,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
         invalidateLibraryFolderCache();
         clearLibraryWorkspaceCaches();
       } else if (e.channel === 'store:changed') {
+        const memberChange = affectsMembers(e.payload);
         const nextSig = sessionSignature(storeRef.current.sessions);
-        if (nextSig !== lastSessionSignatureRef.current) {
+        if (memberChange || nextSig !== lastSessionSignatureRef.current) {
+          if (memberChange) pendingStoreMemberChangeRef.current = true;
           invalidateLibraryFolderCache();
           clearLibraryWorkspaceCaches();
         }
@@ -898,7 +924,14 @@ const LibraryViewInner = memo(function LibraryViewInner({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
-      if (!activeRef.current || modalOpenRef.current || activeDialog()) return;
+      const blocker = activeDialog();
+      if (
+        !activeRef.current ||
+        modalOpenRef.current ||
+        (blocker && !blocker.classList.contains('view-preferences-panel'))
+      ) {
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === '\\') {
         e.preventDefault();
         setSidebarCollapsed((prev) => {
@@ -1055,64 +1088,151 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [navigateToFolder],
   );
 
+  const navigateToFolderRef = useRef(navigateToFolder);
+  navigateToFolderRef.current = navigateToFolder;
+  const applyNavigationIntentRef = useRef(applyNavigationIntent);
+  applyNavigationIntentRef.current = applyNavigationIntent;
+
+  const deepLinkKey = isLibraryViewTarget
+    ? `${view.revision}|${view.settings ?? ''}|${view.librarySection ?? ''}|${view.libraryHostId ?? ''}|${view.libraryQuery ?? ''}`
+    : '';
+  const lastAppliedDeepLinkKeyRef = useRef<string>(
+    active && isLibraryViewTarget ? deepLinkKey : '',
+  );
+  const suppressTrailingSectionRef = useRef<{
+    section: string;
+    hostId?: string;
+    query?: string;
+    at: number;
+  } | null>(null);
+  const hasMountedRef = useRef(false);
+  const viewStateRef = useRef(view);
+  viewStateRef.current = view;
+  const isLibraryViewTargetRef = useRef(isLibraryViewTarget);
+  isLibraryViewTargetRef.current = isLibraryViewTarget;
+
+  const armSuppressTrailingViewChange = useCallback(
+    (section: string, hostId?: string, query?: string) => {
+      suppressTrailingSectionRef.current = {
+        section,
+        hostId,
+        query,
+        at: performance.now(),
+      };
+    },
+    [],
+  );
+
   useEffect(() => {
     if (active && navigationIntent) {
-      applyNavigationIntent(navigationIntent);
+      applyNavigationIntentRef.current(navigationIntent);
     }
-  }, [active, navigationIntent, applyNavigationIntent]);
+  }, [active, navigationIntent]);
 
   useEffect(() => {
     if (!active) return;
     const pendingHit = consumePendingLibrarySearchHit();
     if (pendingHit) {
+      if (isLibraryViewTarget) lastAppliedDeepLinkKeyRef.current = deepLinkKey;
       void openSearchHitTarget(pendingHit, openDepsRef.current);
       return;
     }
     const pendingIntent = consumePendingLibraryNavigationIntent();
     if (pendingIntent) {
-      applyNavigationIntent(pendingIntent);
+      if (isLibraryViewTarget) lastAppliedDeepLinkKeyRef.current = deepLinkKey;
+      applyNavigationIntentRef.current(pendingIntent);
       return;
     }
     const pendingFolder = consumePendingTargetFolder();
     if (pendingFolder) {
+      if (isLibraryViewTarget) lastAppliedDeepLinkKeyRef.current = deepLinkKey;
       setDocumentTarget(null);
       setInspectTarget(null);
       if (pendingFolder.folderId.startsWith('channel:') || pendingFolder.folderId.startsWith('group:')) {
         setMessagesSectionSignal((n) => n + 1);
       }
-      navigateToFolder(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
-    } else if (view.libraryHostId) {
+      navigateToFolderRef.current(pendingFolder.folderId, pendingFolder.label || pendingFolder.folderId);
+      return;
+    }
+    if (!isLibraryViewTarget || !deepLinkKey || deepLinkKey === lastAppliedDeepLinkKeyRef.current) {
+      return;
+    }
+    lastAppliedDeepLinkKeyRef.current = deepLinkKey;
+    const suppressed = suppressTrailingSectionRef.current;
+    if (
+      suppressed &&
+      performance.now() - suppressed.at < 500 &&
+      view.librarySection === suppressed.section &&
+      (view.libraryHostId ?? undefined) === suppressed.hostId &&
+      (view.libraryQuery ?? undefined) === suppressed.query
+    ) {
+      suppressTrailingSectionRef.current = null;
+      return;
+    }
+    suppressTrailingSectionRef.current = null;
+
+    if (view.libraryHostId) {
       setDocumentTarget(null);
       setInspectTarget(null);
-      navigateToFolder(`host:${view.libraryHostId}`, view.libraryHostId);
+      navigateToFolderRef.current(`host:${view.libraryHostId}`, view.libraryHostId);
     } else if (view.librarySection === 'hosts') {
       setDocumentTarget(null);
       setInspectTarget(null);
-      navigateToFolder('hosts', lt('Cloud Hosts', '云主机'));
+      navigateToFolderRef.current('hosts', lt('Cloud Hosts', '云主机'));
+    } else if (view.librarySection === 'overview' || view.librarySection === 'files') {
+      setDocumentTarget(null);
+      setInspectTarget(null);
+      navigateToFolderRef.current('root', lt('All Spaces', '全部空间'));
     }
     if (view.libraryQuery !== undefined) {
       setSearchQuery(view.libraryQuery);
+    } else if (view.librarySection === 'search') {
+      setDocumentTarget(null);
+      setInspectTarget(null);
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    } else {
+      setSearchQuery('');
+      setSearchResult(null);
     }
-  }, [active, applyNavigationIntent, navigateToFolder, view.librarySection, view.libraryHostId, view.libraryQuery]);
+  }, [active, deepLinkKey, isLibraryViewTarget, view.librarySection, view.libraryHostId, view.libraryQuery]);
 
   useEffect(() => {
     const onOpenFolder = (event: Event) => {
       const detail = (event as CustomEvent<LibraryFolderJumpDetail>).detail;
       if (!detail?.folderId) return;
+      if (activeRef.current) {
+        consumePendingTargetFolder();
+        armSuppressTrailingViewChange('files');
+      }
       if (detail.folderId.startsWith('channel:') || detail.folderId.startsWith('group:')) {
         setMessagesSectionSignal((n) => n + 1);
       }
-      navigateToFolder(detail.folderId, detail.label || detail.folderId);
+      navigateToFolderRef.current(detail.folderId, detail.label || detail.folderId);
     };
     const onHubNavigationIntent = (event: Event) => {
       const intent = (event as CustomEvent<HubNavigationIntent | undefined>).detail;
-      if (intent) applyNavigationIntent(intent);
+      if (intent) {
+        if (activeRef.current && intent.domain === 'library' && intent.entityRef.kind === 'library') {
+          const ref = intent.entityRef;
+          const sec =
+            ref.section === 'hosts'
+              ? 'hosts'
+              : ref.section === 'search' || ref.query
+                ? 'search'
+                : ref.section === 'overview'
+                  ? 'overview'
+                  : 'files';
+          armSuppressTrailingViewChange(sec, ref.hostId, ref.query);
+        }
+        applyNavigationIntentRef.current(intent);
+      }
     };
     const onOpenHit = (event: Event) => {
       if (!activeRef.current) return;
       const hit = (event as CustomEvent<LibrarySearchItem>).detail;
       if (!hit) return;
       consumePendingLibrarySearchHit();
+      armSuppressTrailingViewChange(hit.domain === 'hosts' ? 'hosts' : 'files');
       void openSearchHitTarget(hit, openDepsRef.current);
     };
     window.addEventListener(LIBRARY_OPEN_FOLDER_EVENT, onOpenFolder);
@@ -1123,14 +1243,44 @@ const LibraryViewInner = memo(function LibraryViewInner({
       window.removeEventListener(HUB_NAVIGATION_INTENT_EVENT, onHubNavigationIntent);
       window.removeEventListener(LIBRARY_OPEN_HIT_EVENT, onOpenHit);
     };
-  }, [applyNavigationIntent, navigateToFolder]);
+  }, [armSuppressTrailingViewChange]);
 
   const pendingLibraryRouteIntent = useHubRouteTarget('library');
   useEffect(() => {
     if (!active || !pendingLibraryRouteIntent) return;
     consumeHubRouteTarget('library', pendingLibraryRouteIntent.intentId);
-    applyNavigationIntent(pendingLibraryRouteIntent);
-  }, [active, pendingLibraryRouteIntent, applyNavigationIntent]);
+    if (
+      pendingLibraryRouteIntent.domain === 'library' &&
+      pendingLibraryRouteIntent.entityRef.kind === 'library'
+    ) {
+      const ref = pendingLibraryRouteIntent.entityRef;
+      const sec =
+        ref.section === 'hosts'
+          ? 'hosts'
+          : ref.section === 'search' || ref.query
+            ? 'search'
+            : ref.section === 'overview'
+              ? 'overview'
+              : 'files';
+      const currentView = viewStateRef.current;
+      const alreadyAtTargetView =
+        isLibraryViewTargetRef.current &&
+        currentView.librarySection === sec &&
+        (currentView.libraryHostId ?? undefined) === ref.hostId &&
+        (currentView.libraryQuery ?? undefined) === ref.query;
+      if (hasMountedRef.current || !alreadyAtTargetView) {
+        armSuppressTrailingViewChange(sec, ref.hostId, ref.query);
+      }
+    }
+    applyNavigationIntentRef.current(pendingLibraryRouteIntent);
+  }, [active, pendingLibraryRouteIntent, armSuppressTrailingViewChange]);
+
+  useEffect(() => {
+    hasMountedRef.current = true;
+    return () => {
+      hasMountedRef.current = false;
+    };
+  }, []);
 
   const drillIntoSubfolder = useCallback(
     (folderId: string, label: string) => navigateToFolder(folderId, label, currentTrail),
@@ -1242,7 +1392,14 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   useEffect(() => {
     const onShellHistoryHotkey = (event: Event) => {
-      if (!activeRef.current || modalOpenRef.current || activeDialog()) return;
+      const blocker = activeDialog();
+      if (
+        !activeRef.current ||
+        modalOpenRef.current ||
+        (blocker && !blocker.classList.contains('view-preferences-panel'))
+      ) {
+        return;
+      }
       const delta = (event as CustomEvent<{ delta?: number }>).detail?.delta;
       const nav = libraryHistoryNavRef.current;
       if (delta === -1 && nav.canGoBack) {
@@ -1753,7 +1910,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
     [searchQuery],
   );
   const onOpenChannelFeed = useCallback(
-    (channelId: string) => void act('view.open', { kind: 'messages', channelId }),
+    (channelId: string) => void act('view.open', { kind: 'news', channelId }),
     [act],
   );
   const onOpenMkdir = useCallback(() => setFolderDialog({ kind: 'mkdir', initialValue: '' }), []);
@@ -1827,9 +1984,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
     <section
       className={`library-view${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}`}
       data-tone={
-        ['default', 'black', 'space', 'midnight', 'sage'].includes(
-          store.preferences?.viewAppearance?.library?.theme ?? store.preferences?.theme ?? 'white',
-        )
+        store.preferences?.shellTheme === 'dark' ||
+        (typeof document !== 'undefined' && document.documentElement.dataset.shellTheme === 'dark')
           ? 'dark'
           : 'light'
       }
@@ -2054,13 +2210,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
     prev.view === next.view &&
     prev.act === next.act &&
     prev.store.preferences?.language === next.store.preferences?.language &&
+    prev.store.preferences?.shellTheme === next.store.preferences?.shellTheme &&
     prev.store.preferences?.theme === next.store.preferences?.theme &&
     prev.store.preferences?.themeColor === next.store.preferences?.themeColor &&
     prev.navigationIntent?.intentId === next.navigationIntent?.intentId &&
-    prev.store.preferences?.viewAppearance?.library?.theme ===
-      next.store.preferences?.viewAppearance?.library?.theme &&
-    prev.store.preferences?.viewAppearance?.library?.themeColor ===
-      next.store.preferences?.viewAppearance?.library?.themeColor &&
     libraryItemOrderEqual(
       prev.store.preferences?.libraryItemOrder,
       next.store.preferences?.libraryItemOrder,

@@ -206,7 +206,7 @@ ipcMain.handle('shell:openExternal', async (event, url: string) => {
 
 setFileRevealer(file=>shell.showItemInFolder(file))
 
-const INSTANT_VIEW_KINDS = new Set(['library', 'messages', 'news', 'settings'])
+const INSTANT_VIEW_KINDS = new Set(['chats', 'messages', 'news', 'settings'])
 
 setViewGuard(async (nextKind) => {
   if (!mainWindow || !rendererReady(mainWindow.webContents)) return

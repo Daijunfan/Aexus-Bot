@@ -6,7 +6,7 @@
 
 Follow the world's information. Let your AI team read, discuss, check the evidence, and keep delivering the results you care about.
 
-Aexus Bot brings a unified document Library, multiple AI Bots, and subscribed News channels into one workspace. Use **Library** for folders, Saved Clips, workspaces, basic file viewing, global search, and Cloud Hosts; **Bots** for direct employee chats, group collaboration, and bot management; and **News** for the converged All Feeds stream and subscribed channels.
+Aexus Bot brings Web AI multi-session chats, Coding Agent collaboration, and subscribed News channels into one workspace. Use **Chats** for 1:1 Web AI character sessions and multi-session parallel sending, **Bots** for direct employee chats and group collaboration, **News** for subscribed channels, and **Settings -> Library** for folders, Saved Clips, workspaces, basic file viewing, global search, and Cloud Hosts.
 
 [Get started](#getting-started) · [Deployment](docs/DEPLOYMENT.md) · [CLI / API](API.md)
 
@@ -56,12 +56,11 @@ Keep private employee conversations, group discussions, bot creation, and native
 
 External Workers such as Dot and Grok plus **Codex, Claude Agent, Cline, Pi, OpenCode, Kilo Code, DeepSeek Harness, and Google Antigravity** can be created right inside Bots (under `~/Aexus-bot-workspaces/<employee>` or a registered Cloud Host directory). Desktop, browser, and CLI share the same Core operations. [Native Bot integration](docs/BOT_WORKERS.md) · [The Bots workspace](docs/MESSAGE_EXPERIENCE.md) · [Explore engine capabilities](ENGINE_CAPABILITIES.md).
 
-### News · Converged All Feeds and subscribed Channels
+### News · Subscribed Channels
 
 Follow multi-platform feeds in a dedicated **News** view, separate from direct and group bot conversations:
 
-- **All Feeds stream:** browse incoming posts across all subscribed channels in one unified timeline, with filtering by source, keywords, and time.
-- **Subscribed Channels (`channel.*`):** gather content from Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit with native platform icons and source avatars. Members can read and search through the same APIs.
+- **Subscribed Channels (`channel.*`):** browse and manage your subscribed channels from Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit with native platform icons and source avatars. Members can read and search through the same APIs.
 - **Clip and collaborate:** save important posts to Library Saved Clips or forward them to Bots for follow-up analysis.
 
 ## Connect your documents, tools, and workspaces
@@ -70,9 +69,10 @@ Bind workspaces to local directories or registered cloud hosts. Members use thei
 
 | Built-in Surface / Interface | What it brings |
 | --- | --- |
-| **Library** (built-in) | Folder shelf, Saved Clips, workspace file explorer, basic file viewer, cross-domain Super Search, and Cloud Hosts SFTP/SSH. |
-| **Bots** (built-in) | Direct employee chats, group collaboration, and multi-engine bot management. |
-| **News** (built-in) | Converged All Feeds stream and subscribed Channels (`channel.*`). |
+| **Chats** (built-in) | 1:1 Web AI character sessions (`chats.*`) with parallel multi-session dispatch and fork-as-clone. |
+| **Bots** (built-in) | Direct employee chats, group collaboration, and multi-engine Coding Agent management. |
+| **News** (built-in) | Subscribed read-only Channels (`channel.*`). |
+| **Library** (in Settings) | Folder shelf, Saved Clips, workspace file explorer, basic file viewer, cross-domain Super Search, and Cloud Hosts SFTP/SSH. |
 | **External Plugins (`plugin.*`)** | Optional third-party CLI-first packages via `examples/plugin-starter`. |
 
 Grant members read, modify, or create access to specific content. Desktop, browser, CLI / API, and native member tools share one Core, so the same work can continue through different interfaces.

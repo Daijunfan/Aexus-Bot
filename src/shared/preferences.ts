@@ -11,11 +11,11 @@ const LEGACY_DARK_THEMES = new Set<string>(['black', 'midnight', 'space', 'graph
 function deriveShellTheme(theme: unknown): ShellTheme {
   return typeof theme === 'string' && LEGACY_DARK_THEMES.has(theme) ? 'dark' : 'light'
 }
-export const PRESENTATION_VIEWS=['library','messages','news'] as const
+export const PRESENTATION_VIEWS=['chats','messages','news'] as const
 export type PresentationView=typeof PRESENTATION_VIEWS[number]
 export type ViewAppearance={theme:typeof THEMES[number];themeColor:string}
 export type ViewAppearanceMap=Record<PresentationView,ViewAppearance>
-export const DEFAULT_VIEW_APPEARANCE:ViewAppearanceMap={library:{theme:'white',themeColor:'#526dc3'},messages:{theme:'white',themeColor:'#526dc3'},news:{theme:'white',themeColor:'#526dc3'}}
+export const DEFAULT_VIEW_APPEARANCE:ViewAppearanceMap={chats:{theme:'white',themeColor:'#526dc3'},messages:{theme:'white',themeColor:'#526dc3'},news:{theme:'white',themeColor:'#526dc3'}}
 export const LIBRARY_ORDER_SECTIONS=['workspaces','messages'] as const
 export type LibraryOrderSection=typeof LIBRARY_ORDER_SECTIONS[number]
 export type LibraryItemOrder=Partial<Record<LibraryOrderSection,string[]>>
@@ -130,8 +130,8 @@ export function mergePreferences(current:Partial<Preferences>={},patch:Preferenc
 }
 export const resolveViewAppearance=(preferences?:Partial<Preferences>)=>mergePreferences(preferences).viewAppearance
 export function presentationForView(view:{kind:string;returnTo?:{kind:string}}):PresentationView{
-  const kind=view.kind==='news'||view.kind==='library'?view.kind:view.returnTo?.kind
-  return kind==='news'?'news':kind==='library'?'library':'messages'
+  const kind=view.kind==='chats'||view.kind==='news'||view.kind==='messages'?view.kind:view.returnTo?.kind
+  return kind==='chats'?'chats':kind==='news'?'news':'messages'
 }
 
 const appearanceSchema={type:'object',additionalProperties:false,properties:{theme:{enum:THEMES},themeColor:{type:'string',pattern:'^#[0-9a-fA-F]{6}$'}}}

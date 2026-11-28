@@ -269,17 +269,18 @@ bundled runtime. Installation never changes global PATH or replaces existing nat
 credentials. Native validation uses loopback model fixtures; real-provider verification
 is a separate explicitly authorized `engine.probe` call.
 
-## Library, Bots and News: primary views and centralized workspaces
+## Chats, Bots and News: primary views and centralized workspaces
 
-Three primary Core views exist: **Library** (`library`), **Bots** (`messages`), and **News** (`news`). Library hosts the folder shelf, Saved Clips, workspaces, basic file viewing, global search and Cloud Hosts; Bots hosts employee creation, direct messaging, group chats and embedded native Agent workbenches; News hosts the converged All Feeds stream and subscribed channels (`channel.*`).
+Three primary Core views exist: **Chats** (`chats`), **Bots** (`messages`), and **News** (`news`). Chats hosts Web AI 1:1 character sessions (`chats.*`) and Dot & Grok; Bots hosts employee creation, direct messaging, group chats and embedded native Agent workbenches; News hosts subscribed channels (`channel.*`). **Library** is accessible inside Settings (`view.open { kind: 'settings', settings: 'library' }`, or backward-compatible `view.open { kind: 'library' }`) and hosts the folder shelf, Saved Clips, workspaces, basic file viewing, global search and Cloud Hosts.
 
 A Worker is a separate native runtime (`worker.*`) and never passes through employee onboarding, role instructions or Aexus message wrappers. Only explicit Worker input enters its own native conversation; native user configuration and its own history remain. Existing Worker IDs, workspaces and native sessions are not migrated or replaced.
 
 ```sh
-agents view select library --json
+agents view select chats --json
 agents view select messages --json
 agents view select news --json
 agents view open news --channel CHANNEL_ID --json
+agents view open library --section hosts --json
 agents worker create --engine codex --cwd /path/to/existing/project --title Worker --json
 ```
 
@@ -502,7 +503,7 @@ successfully call `identity` and `index` before returning `OK`; saying that they
 read is insufficient. The shared-message reading stage has no tools. Core records receipt only after
 that native turn succeeds; no acknowledgment API call is required.
 
-Library, Bots, and News are the primary **Core views**. Library hosts unified storage, folders, Saved Clips, basic file viewing, Super Search, and Cloud Hosts (`agents host`); Bots hosts direct employee chats, group chats, and bot management; News hosts the converged All Feeds stream and subscribed channels (`agents channel`). Optional third-party plugins remain separate from Core views and are listed after them.
+Chats, Bots, and News are the primary **Core views**. Chats hosts Web AI 1:1 character sessions (`agents chats`); Bots hosts direct employee chats, group chats, and bot management; News hosts subscribed channels (`agents channel`). Library lives inside Settings and hosts unified storage, folders, Saved Clips, basic file viewing, Super Search, and Cloud Hosts (`agents host`). Optional third-party plugins remain separate from Core views and are listed after them.
 
 All roles may read complete public documentation. `api.list` and `api.describe`
 retain their caller-filtered defaults; `--all` exposes public command metadata
@@ -1297,7 +1298,7 @@ agents management topology --creator unknown --json
 
 ## Messages
 
-The header centers **Library**, **Bots**, and **News** buttons. **Bots** (`messages`) hosts employee creation, private DMs (plus Mac-local private history & file storage decoupled from employee workspaces), embedded native Agent sessions, group chats and external bots; **News** (`news`) hosts the converged All Feeds stream and read-only subscribed channels. Each employee row renders with its character, name, role, latest public message and unread indicator.
+The header centers **Chats**, **Bots**, and **News** buttons. **Bots** (`messages`) hosts employee creation, private DMs (plus Mac-local private history & file storage decoupled from employee workspaces), embedded native Agent sessions, group chats and external bots; **News** (`news`) hosts read-only subscribed channels. Each employee row renders with its character, name, role, latest public message and unread indicator.
 The **New employee** control and **New group** action live directly in Message.
 The built-in All tab combines direct messages, groups and news channels. Users may add their own
 mixed conversation folders. Search matches names, roles, engines and the bounded latest-message preview;
@@ -1564,23 +1565,24 @@ feature audit; these APIs alone do not establish full commercial UI parity.
 
 ### Shared application views and read receipts
 
-`agents view list --json` returns the `library`, `messages` and `news` presentation definitions
+`agents view list --json` returns the `chats`, `messages` and `news` presentation definitions
 and current navigation shared across primary views.
 Definitions live in `src/shared/app-views.ts`; adding another presentation does not create
 another employee, transcript, role, binding or read-receipt store.
 
 ```sh
-agents view select library --json
+agents view select chats --json
 agents view select messages --json
 agents view select news --json
+agents view open library --json
 agents view open messages --employee EMPLOYEE_ID --json
 agents view open messages --chat GROUP_ID --json
 agents view open news --channel CHANNEL_ID --json
 ```
 
-`view.select {id:"library"|"messages"|"news"}` checks the destination and flushes
+`view.select {id:"chats"|"messages"|"news"}` checks the destination and flushes
 editors before changing it. Messages resumes this client’s
-last employee/group, or its list if that destination is unavailable. `view.open {kind:"news",channelId}` validates one existing channel;
+last employee/group, or its list if that destination is unavailable. `view.open {kind:"library"}` (or `{kind:"settings",settings:"library"}`) opens the Library viewer inside Settings; `view.open {kind:"news",channelId}` validates one existing channel;
 employee, chatId and channelId are mutually exclusive. Closing a covering settings
 or workbench view returns to the originating view just as for an existing chat.
 Opening a news channel creates no native session or message-read receipt.
@@ -3102,7 +3104,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 431 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 451 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3138,6 +3140,27 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents team radar</code> | <code>[--stuck-minutes N --include-screenshots true&#124;false --capture-blocked true&#124;false --send-to JSON]</code> | User/Secretary: panoramic real-time company radar across all Governors, Managers and Employees — live state, stuck/blocked turns, pending approvals, pending questions, queue depths, workspace disk usage, optional offscreen workbench screenshots and morning-briefing card delivery | Secretary · Team operations radar | operator |
 | <code>agents governance matrix</code> | <code>[--operation read&#124;grant&#124;revoke --employee ID --module all&#124;channel&#124;host --resource-id ID --rights JSON]</code> | User/Secretary: read the unified cross-module access matrix (Channels, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations | Secretary · Cross-module permission orchestration | operator |
 | <code>agents governance recycle</code> | <code>[--scope all&#124;stale-channel-media&#124;abandoned-uploads&#124;archived-employees --stale-days N --dry-run true&#124;false --approval-id ID]</code> | User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data | Secretary · Lifecycle housekeeping | operator |
+| <code>agents chats status</code> | <code>—</code> | User or Secretary: read Web AI relay mode, Chrome extension connection, port and provider status | Chats 中继状态 | operator |
+| <code>agents chats sync</code> | <code>[--provider-id ID]</code> | User or Secretary: refresh Chrome login readiness and sidebar conversation metadata across providers | 同步 Chrome 登录态 | operator |
+| <code>agents chats connect-devtools</code> | <code>[--port N]</code> | User or Secretary: explicitly opt in to Chrome DevToolsActivePort hidden-target attachment | 连接 Chrome DevTools | operator |
+| <code>agents chats providers</code> | <code>[--refresh]</code> | User or Secretary: list Web AI providers and readiness status | Web AI 服务列表 | operator |
+| <code>agents chats list</code> | <code>[--provider-id ID]</code> | User or Secretary: list strict 1-character-1-session Web AI characters | Chats 角色列表 | operator |
+| <code>agents chats get</code> | <code>ID</code> | User or Secretary: read one Web AI character and its complete local transcript | Chats 角色详情 | operator |
+| <code>agents chats create</code> | <code>--name NAME --provider-id PROVIDER [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON] [--session-url URL]</code> | User or Secretary: create a 1:1 Web AI character bound to one provider session | 创建 Chats 角色 | operator |
+| <code>agents chats update</code> | <code>ID [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON]</code> | User or Secretary: update a Web AI character profile or preferred model/tools | 编辑 Chats 角色 | operator |
+| <code>agents chats delete</code> | <code>ID</code> | User or Secretary: delete a Web AI character and close its isolated relay tab | 删除 Chats 角色 | operator |
+| <code>agents chats new-chat</code> | <code>ID [--keep-history]</code> | User or Secretary: start a fresh remote Web AI thread for this character | 新建 Chats 对话 | operator |
+| <code>agents chats fork</code> | <code>ID [--round-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB]</code> | User or Secretary: fork a Web AI character up to a round into a brand-new independent cloned character | Fork 克隆角色 | operator |
+| <code>agents chats send</code> | <code>--characters JSON [--prompt TEXT] [--attachments JSON] [--new-chat] [--model M] [--tools JSON] [--async]</code> | User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs | 多角色并发发送 | operator |
+| <code>agents chats follow</code> | <code>[RUN_ID] [--character ID]</code> | User or Secretary: stream live chats:stream events for an active run or character until completion | 跟踪 Chats 流式输出 | operator |
+| <code>agents chats stop</code> | <code>[--run-id ID] [--character-id ID]</code> | User or Secretary: abort active Web AI generation and click remote Stop button when connected | 停止 Chats 生成 | operator |
+| <code>agents chats history</code> | <code>ID [--limit N]</code> | User or Secretary: read saved transcript rounds for a Web AI character | 读取 Chats 历史 | operator |
+| <code>agents chats models</code> | <code>[--provider-id ID] [--character-id ID] [--refresh]</code> | User or Secretary: discover available models on a Web AI provider or character tab | 读取 Web AI 模型列表 | operator |
+| <code>agents chats model-set</code> | <code>CHARACTER_ID MODEL</code> | User or Secretary: switch active model on a Web AI character tab and persist selection | 切换 Web AI 模型 | operator |
+| <code>agents chats tool-toggle</code> | <code>CHARACTER_ID TOOL [--enabled true&#124;false]</code> | User or Secretary: toggle a web-native AI tool/mode (think, web_search, deep_research, image, canvas, temp_chat) | 切换 Web AI 工具开关 | operator |
+| <code>agents chats chrome-sessions</code> | <code>PROVIDER_ID [--refresh]</code> | User or Secretary: scrape sidebar conversation history from Chrome for a Web AI provider | Chrome 历史会话列表 | operator |
+| <code>agents chats chrome-open</code> | <code>PROVIDER_ID [--url URL] [--title TITLE] [--character-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE]</code> | User or Secretary: open and import a Chrome sidebar conversation into a 1:1 Web AI character | 导入 Chrome 会话 | operator |
+| <code>agents chats attachment-upload</code> | <code>[--name NAME --data-base64 B64 &#124; --path PATH] [--mime-type MIME]</code> | User or Secretary: stage an attachment in APP_HOME/chats-web/attachments for Web AI prompt upload | 上传 Chats 附件 | operator |
 | <code>agents worker commands</code> | <code>ID [--filter TEXT]</code> | List Worker controls and commands actually reported by its native engine. No employee identity or inference. | Worker slash menu | worker |
 | <code>agents worker command</code> | <code>ID --text TEXT [--client-message-id KEY]</code> | Run an owned Worker slash command. Settings and queries stay local controls; native skills/review/compact use their documented protocol. Reset/fork retry identities are preserved. | Worker slash commands | worker |
 | <code>agents worker inspect</code> | <code>ID --section capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config</code> | Read the connected Worker native capabilities, commands, skills, MCP, account, usage or redacted configuration; cannot inspect another owner’s Worker. | Worker tools and usage | worker |
@@ -3249,7 +3272,6 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel media-put</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: upload a source-scoped image; employees cannot publish channel content | Channel publishing | chat |
 | <code>agents channel publish</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: publish source-scoped news; employees read channels through fetch/search APIs and cannot post | Channel publishing | chat |
 | <code>agents channel publish-batch</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: batch-publish up to 100 source-scoped news items in a single transaction | Channel batch publishing | operator |
-| <code>agents channel convergedTimeline</code> | <code>[--limit N] [--before CURSOR] [--unread-only] [--plugins JSON] [--has-attachments] [--channel-ids JSON]</code> | Read a converged timeline across enabled channels with unread/platform/attachment filters, latest Bot syntheses, and 24h pulse summary | Converged feeds | chat |
 | <code>agents channel listSyntheses</code> | <code>POST_ID</code> | List persisted Bot syntheses for a channel post, newest first | Post syntheses | chat |
 | <code>agents channel saveSynthesis</code> | <code>--data JSON&#124;@file</code> | Save or update an inline Bot synthesis for a channel post | Post syntheses | chat |
 | <code>agents messenger sticker-list</code> | <code>[--pack NAME --query TEXT]</code> | List your local sticker packs, including static and animated images; no external service or inference. | Local stickers | operator |
@@ -3354,7 +3376,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents card profile</code> | <code>ID [--offset N] [--limit N]</code> | Read employee identity, authorized memberships and named workspaces without opening an engine or changing read receipts | Employee profile | employee.read |
 | <code>agents view list</code> | <code>—</code> | List application views and their shared data contracts | Shared views / group conversations | operator |
 | <code>agents hub search</code> | <code>QUERY [--scope all&#124;messages&#124;channels&#124;library] [--limit N]</code> | Cross-domain instant search across Bots messages, News channels, and Library index | Global command palette (⌘K) | operator |
-| <code>agents view select</code> | <code>library&#124;messages&#124;news</code> | Switch between Library, Bots and News directly. | Main views | operator |
+| <code>agents view select</code> | <code>chats&#124;messages&#124;news [--subpage web&#124;dot-grok]</code> | Switch between Chats, Bots and News directly. | Main views | operator |
 | <code>agents chat list</code> | <code>—</code> | List groups for the current authenticated member | Shared views / group conversations | chat |
 | <code>agents chat create</code> | <code>--name NAME [--members JSON] [--owner-id ID] [--storage JSON] [--client-request-id ID]</code> | Create a group with an Agent Owner. User/Secretary can choose local or registered-host storage, create a custom named folder or bind an existing folder; employees keep their centralized cwd. Stable clientRequestId retries the same caller-owned creation | Shared views / group conversations | chat |
 | <code>agents chat update</code> | <code>ID --patch JSON</code> | Conversation Owner/Admin: edit group name and membership; Aexus role does not confer access | Shared views / group conversations | chat |
@@ -3420,11 +3442,11 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents transfer list</code> | <code>—</code> | List transfer progress and results for this service run | 传输列表 | operator |
 | <code>agents transfer get</code> | <code>ID</code> | Read a transfer result and byte progress | 传输进度 | operator |
 | <code>agents transfer cancel</code> | <code>ID</code> | Cancel a queued or running copy; preserve source files | 取消传输 | operator |
-| <code>agents settings get</code> | <code>—</code> | Read independent Library, Bots and News appearances, shared controls, workspaces root and default employee models | 应用设置 | operator |
+| <code>agents settings get</code> | <code>—</code> | Read independent Chats, Bots and News appearances, shared controls, workspaces root and default employee models | 应用设置 | operator |
 | <code>agents engine models</code> | <code>--engine codex&#124;claude&#124;cline&#124;pi&#124;opencode&#124;kilo&#124;deepseek&#124;antigravity [--kind worker&#124;cloud-native-worker] [--host-id ID] [--model MODEL]</code> | List available models before employee creation, without inference; Cloud Native reads the selected host | 创建员工和默认模型设置 | operator |
-| <code>agents settings set</code> | <code>[--view library&#124;messages&#124;news &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
+| <code>agents settings set</code> | <code>[--view chats&#124;messages&#124;news &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
 | <code>agents view get</code> | <code>—</code> | Read service-owned navigation, including without a window | 当前面板 | operator |
-| <code>agents view open</code> | <code>library&#124;messages&#124;news&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--section overview&#124;files&#124;search&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]</code> | Open Library sections, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
+| <code>agents view open</code> | <code>chats&#124;library&#124;messages&#124;news&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--subpage web&#124;dot-grok] [--section overview&#124;files&#124;search&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]</code> | Open Chats (Web AI or Dot & Grok), Library sections in Settings, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
 | <code>agents view close</code> | <code>—</code> | Close the current panel after saving workspace edits; keep engines running | × / Escape / 收起面板 | operator |
 | <code>agents view details</code> | <code>on&#124;off</code> | Show or hide employee details inside a conversation | 员工资料 / 返回会话 | operator |
 | <code>agents status</code> | <code>—</code> | Is the app running, and how many sessions are live | The app window being open | operator |
@@ -3433,7 +3455,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents session new</code> | <code>[--engine claude&#124;codex&#124;cline&#124;pi&#124;opencode&#124;kilo&#124;deepseek&#124;antigravity] [--folder-name NAME] [--model M]</code> | Create a session | 创建员工 | operator |
 | <code>agents session rename</code> | <code>&lt;card-or-session-id&gt; &lt;title&gt;</code> | Rename an employee and its one conversation without moving the folder | 会话名称 / 员工名牌 | operator |
 | <code>agents session open</code> | <code>&lt;cardId&gt;</code> | Open a stored card (resumes its engine context) | Clicking an employee | employee.message |
-| <code>agents session send</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view library&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Send a message to a Worker session | 对话输入框 | employee.message |
+| <code>agents session send</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view chats&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Send a message to a Worker session | 对话输入框 | employee.message |
 | <code>agents host fingerprints</code> | <code>&lt;id&gt;</code> | Read SSH host key fingerprints without trusting them | 查看主机指纹 | operator |
 | <code>agents host trust</code> | <code>&lt;id&gt; --fingerprint SHA256:...</code> | Trust an explicitly confirmed and matching SSH host fingerprint | 确认信任主机 | operator |
 | <code>agents host terminal-open</code> | <code>&lt;id&gt; [--directory PATH --cols N --rows N]</code> | Open a persistent SSH PTY without an employee | Library 云主机工作台 | operator |
@@ -3475,11 +3497,11 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents external open</code> | <code>&lt;https-url&gt;</code> | Validate an external URL and open it when a desktop is attached | 原生授权链接 | operator |
 | <code>agents engine inspect</code> | <code>&lt;id&gt; [capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config]</code> | Inspect an opened native session; use id=sessionId from session.status, not employeeId | 引擎工具面板 | operator |
 | <code>agents engine skill</code> | <code>&lt;id&gt; &lt;name&gt; [prompt]</code> | Invoke a discovered engine skill | 使用技能 | operator |
-| <code>agents session steer</code> | <code>&lt;id&gt; &lt;text&gt; [--source-view library&#124;messages&#124;news]</code> | Append instructions to the active native turn with optional per-message presentation context | 运行中追加 | operator |
+| <code>agents session steer</code> | <code>&lt;id&gt; &lt;text&gt; [--source-view chats&#124;messages&#124;news]</code> | Append instructions to the active native turn with optional per-message presentation context | 运行中追加 | operator |
 | <code>agents session background</code> | <code>&lt;id&gt;</code> | List agent-owned background terminals | 后台进程 | operator |
 | <code>agents session background-stop</code> | <code>&lt;id&gt; [--process ID]</code> | Stop one or all agent-owned background terminals | 停止后台进程 | operator |
 | <code>agents session review</code> | <code>&lt;id&gt; [--base BRANCH&#124;--commit SHA&#124;--instructions TEXT]</code> | Run native Codex review for a chosen target | /review | operator |
-| <code>agents session enqueue</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view library&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Queue a message after the active turn | 排队发送 | employee.message |
+| <code>agents session enqueue</code> | <code>&lt;id&gt; &lt;text&gt; &#124; --employee ID --text TEXT [--source-view chats&#124;messages&#124;news] [--client-message-id ID] [--images JSON] [--files JSON] [--reply-to MESSAGE_ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Queue a message after the active turn | 排队发送 | employee.message |
 | <code>agents session queue</code> | <code>&lt;id&gt;</code> | List queued messages | 待发送消息 | employee.read |
 | <code>agents session dequeue</code> | <code>&lt;id&gt; &lt;messageId&gt;</code> | Remove a queued message | 取消排队 | employee.message |
 | <code>agents session export</code> | <code>&lt;id&gt; [--format markdown&#124;json] [--path RELATIVE]</code> | Export conversation into the employee workspace | 导出会话 | operator |
@@ -3527,7 +3549,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents workspace move</code> | <code>&lt;path&gt; --to PATH [--shared&#124;--employee ID]</code> | Rename or move a file | 重命名文件 | workspace |
 | <code>agents workspace trash</code> | <code>&lt;path&gt; [--shared&#124;--employee ID]</code> | Move a file to recoverable workspace trash | 移到回收站 | workspace |
 | <code>agents workspace restore</code> | <code>--id ID [--shared&#124;--employee ID]</code> | Restore a trashed file | 撤销删除 | workspace |
-| <code>agents ui view</code> | <code>—</code> | Which view is showing (library, messages, news, or a session) | The screen itself | operator |
+| <code>agents ui view</code> | <code>—</code> | Which view is showing (chats, messages, news, library, or a session) | The screen itself | operator |
 | <code>agents ui dom</code> | <code>[--sel CSS]</code> | Query the live interface | The screen itself | operator |
 | <code>agents ui text</code> | <code>—</code> | All visible text, as rendered | The screen itself | operator |
 | <code>agents ui click</code> | <code>&lt;selector&gt;</code> | Click an element in the interface | That click | operator |

@@ -8,15 +8,16 @@
 - 当前消息保留来源、回复方式、群组/消息 ID、引用与附件等动态信息；这些事实不能从上一次任务继承。
 - API 参数和具体操作流程按任务查询 `describe` 或对应文档，禁止初始化时加载整套手册。执行成功后按需回读真实结果。
 
-## 三个主视图
+## 三个主视图与 Settings 中的 Library
 
 | 显示名称 | 内容 | 接口示例 |
 | --- | --- | --- |
-| Library | 文件夹书架、Saved Clips、工作区与基础文件预览、超级搜索、SSH 云主机 | `library.*`、`host.*`、`assets.*` |
-| Bots | 员工创建与集中工作区、私聊、嵌入式原生工作台、群聊与外部 Worker | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*`、`bot.*` |
-| News | All Feeds 聚合信息流与多平台只读订阅频道 | `channel.*` |
+| Chats | 网页端 AI 一人一会话角色对话（`chats.*`）与 Dot/Grok 子页 | `chats.*`、`bot.*` |
+| Bots | 员工创建与集中工作区、私聊、嵌入式原生工作台与群聊 | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*` |
+| News | 多平台只读订阅频道与文章阅读 | `channel.*` |
+| Library（位于 Settings 内） | 文件夹书架、Saved Clips、工作区与基础文件预览、超级搜索、SSH 云主机 | `library.*`、`host.*`、`assets.*` |
 
-内部兼容标识 `library/messages/news`、工具名 `aexus_bot_*`、既有目录和原生会话 ID 保持稳定。它们不是界面名称，不代表另一个视图。
+内部兼容标识 `chats/messages/news`、`library`（Settings 查看入口）、工具名 `aexus_bot_*`、既有目录和原生会话 ID 保持稳定。它们不是界面名称，不代表另一个视图。
 
 ## 回复到哪里
 

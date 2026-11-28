@@ -4,12 +4,12 @@ import {APP_VIEWS,type AppViewId} from './app-views.ts'
 export type MessageSourceView=AppViewId
 /** Exact application-owned input shown only in the native Agent conversation. */
 export type NativeInputContext={origin:{kind:'direct'|'group'|'channel'|'company'|'news'|'unknown';name:string;id?:string;messageId?:string};phase:'work'|'read';prompt:string;executionInstructions?:string}
-export const SOURCE_VIEW_LABELS:Record<string,string>={company:'Agent',messages:'Bots',news:'News',library:'Library'}
+export const SOURCE_VIEW_LABELS:Record<string,string>={company:'Agent',chats:'Chats',messages:'Bots',news:'News',library:'Library'}
 export const AGENT_CONTEXT_REVISION='aexus-context-1'
-export const SOURCE_VIEW_SCHEMA={type:'string',enum:APP_VIEWS.map(view=>view.id),description:'Sender-declared origin for this input. messages: tagged private input, reply via direct.post. news: channel intelligence context. Omitted: native Agent conversation reply, without private/group tags. Not an execution target or permission. Preserve on unchanged retries.'}
+export const SOURCE_VIEW_SCHEMA={type:'string',enum:APP_VIEWS.map(view=>view.id),description:'Sender-declared origin for this input. messages: tagged private input, reply via direct.post. news: channel intelligence context. chats: Web AI / Dot & Grok context. Omitted: native Agent conversation reply, without private/group tags. Not an execution target or permission. Preserve on unchanged retries.'}
 export function messageSourceView(value:unknown):MessageSourceView|undefined{
  if(value===undefined)return undefined
- if(!APP_VIEWS.some(view=>view.id===value))throw Error('sourceView must be library, messages or news')
+ if(!APP_VIEWS.some(view=>view.id===value))throw Error('sourceView must be chats, messages or news')
  return value as MessageSourceView
 }
 

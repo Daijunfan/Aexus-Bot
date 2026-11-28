@@ -121,8 +121,6 @@ function isHiddenOrFrozenSurfaceNode(el: Element): boolean {
 export function isLibrarySurfaceActive(el?: Element | null, activeProp?: boolean): boolean {
   if (activeProp === false) return false;
   if (typeof document === 'undefined') return true;
-  const pres = document.documentElement?.dataset?.presentation;
-  if (pres && pres !== 'library') return false;
   if (el) {
     if (el.isConnected === false || isHiddenOrFrozenSurfaceNode(el)) return false;
     const scopedView = typeof el.closest === 'function' ? el.closest('.library-view') : null;

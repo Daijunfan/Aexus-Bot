@@ -19,11 +19,10 @@ import {defaultRangeExtractor,useVirtualizer} from '@tanstack/react-virtual'
 import type {Store} from '../../../shared/types'
 import {api} from '../api'
 import {Icon} from './Icon'
-import {CONVERGED_CHANNEL_ID,CONVERGED_CONVERSATION_ID,type ChannelView} from '../../../shared/channels'
+import type {ChannelView} from '../../../shared/channels'
 import {openHubQuickPeek,registerHubContextActions} from '../navigation/hubActivityStore'
 import {openHubEntity} from '../navigation/hubRouter'
 import {clientModSymbol,isImeComposing,isPrimaryModEvent} from '../utils/clientPlatform'
-import {AllFeedsView} from './AllFeedsView'
 
 const ChannelSourcesDialog=lazy(()=>import('./ChannelSourcesDialog').then(m=>({default:m.ChannelSourcesDialog})))
 
@@ -102,6 +101,7 @@ const NewsChannelRow=memo(function NewsChannelRow({
 
 type Props={
   active?:boolean
+  autoSelectChannel?:boolean
   store:Store
   channels:ChannelView[]
   channelId?:string
@@ -114,7 +114,7 @@ type Props={
 type InnerProps=Props&{language:string;actions:MessengerActions;meta:MessengerMeta}
 
 const NewsViewInner=memo(function NewsViewInner({
-  active=true,language,actions,meta,store,channels,channelId,sourceId,onChannel,onRefresh,children,
+  active=true,autoSelectChannel=true,language,actions,meta,store,channels,channelId,sourceId,onChannel,onRefresh,children,
 }:InnerProps){
   const isZh=language==='zh-CN'
   const stageRef=useRef<HTMLDivElement>(null)
@@ -128,8 +128,7 @@ const NewsViewInner=memo(function NewsViewInner({
   const [context,setContext]=useState<ReturnType<typeof messageContextAnchor>&{key:string;owner:HTMLElement|null}|null>(null)
   const [error,setError]=useState('')
 
-  const allFeedsActive=!channelId||channelId===CONVERGED_CHANNEL_ID
-  const activeKey=allFeedsActive?CONVERGED_CONVERSATION_ID:(sourceId?'source:'+sourceId:conversationKey('channel',channelId!))
+  const activeKey=channelId?(sourceId?'source:'+sourceId:conversationKey('channel',channelId)):''
 
   const toggleSidebar=useCallback((force?:boolean)=>{
     setSidebarCollapsed(prev=>{
@@ -230,8 +229,6 @@ const NewsViewInner=memo(function NewsViewInner({
     return set
   },[catalog,meta.state.conversations])
 
-  const totalUnreadChannelPosts=useMemo(()=>channels.reduce((sum,c)=>sum+(c.unreadCount??0),0),[channels])
-
   const needle=query.trim().toLocaleLowerCase()
   const searchHaystackByKey=useMemo(()=>{
     const map=new Map<string,string>()
@@ -318,25 +315,32 @@ const NewsViewInner=memo(function NewsViewInner({
     setContext({key,x:box.right+4,y:box.bottom+4,originX:box.right,originY:box.bottom,owner:button.closest<HTMLElement>('.message-contact-wrap')})
   },[])
 
-  const openAllFeeds=useCallback(()=>{
-    void onChannel(CONVERGED_CHANNEL_ID)
-  },[onChannel])
-
   const displayEntriesRef=useRef(displayEntries);displayEntriesRef.current=displayEntries
   const conversationsPrefsRef=useRef(meta.state.conversations);conversationsPrefsRef.current=meta.state.conversations
+
+  const userBackedRef=useRef(false)
+  const prevChannelIdRef=useRef(channelId)
+  useEffect(()=>{
+    if(!active){
+      userBackedRef.current=false
+    }else if(prevChannelIdRef.current&&!channelId){
+      userBackedRef.current=true
+    }else if(channelId){
+      userBackedRef.current=false
+    }
+    prevChannelIdRef.current=channelId
+  },[active,channelId])
+
+  useEffect(()=>{
+    if(!active||!autoSelectChannel||channelId||userBackedRef.current||!channels.length||channelManager||hasVisibleModalDialog())return
+    const preferred=displayEntries.find(entry=>entry.kind==='channel')?.channel.id??channels[0]?.id
+    if(preferred)void onChannel(preferred)
+  },[active,autoSelectChannel,channelId,channels,displayEntries,channelManager,onChannel])
 
   useEffect(()=>{
     if(!active)return
     const mod=clientModSymbol()
     return registerHubContextActions('news-shell',[
-      {
-        id:'news:all-feeds',
-        title:isZh?'打开汇合流 · All Feeds':'Open All Feeds',
-        icon:'radio-tower',
-        badge:totalUnreadChannelPosts>0?compactUnreadLabel(totalUnreadChannelPosts):'News',
-        keywords:'all feeds pulse news 汇合流 全部资讯',
-        run:openAllFeeds,
-      },
       {
         id:'news:toggle-unread',
         title:unreadOnly?(isZh?'显示全部频道':'Show all channels'):(isZh?'仅看未读频道':'Filter unread channels'),
@@ -363,7 +367,7 @@ const NewsViewInner=memo(function NewsViewInner({
         run:()=>setChannelManager(true),
       },
     ])
-  },[active,unreadOnly,sidebarCollapsed,unreadKeys.size,totalUnreadChannelPosts,isZh,toggleSidebar,openAllFeeds])
+  },[active,unreadOnly,sidebarCollapsed,unreadKeys.size,isZh,toggleSidebar])
 
   useEffect(()=>{
     if(!active)return
@@ -411,13 +415,12 @@ const NewsViewInner=memo(function NewsViewInner({
     />
   )
 
-  const showAllFeedsRow=scope==='all'&&(!needle||(isZh?'汇合流 all feeds 全部情报 资讯':'all feeds news pulse').includes(needle))
   const msgThemeDark=['black','space','midnight','sage'].includes(store.preferences?.viewAppearance?.news?.theme??store.preferences?.theme??'')
   const wp=store.preferences?.messageWallpaper
   const resetOrder=(key:string)=>{setListMenu(null);void actions.reorder(key,null,meta.state.orders?.[key]??[])}
 
   return <ChannelSocialContext.Provider value={socialContextValue}>
-    <div className={`message-view news-view has-conversation${sidebarCollapsed?' is-sidebar-collapsed':''}`} hidden={!active} inert={!active} data-view-frozen={!active?'true':undefined} style={!active?{contain:'layout style paint'}:undefined}>
+    <div className={`message-view news-view${channelId?' has-conversation':''}${sidebarCollapsed?' is-sidebar-collapsed':''}`} hidden={!active} inert={!active} data-view-frozen={!active?'true':undefined} style={!active?{contain:'layout style paint'}:undefined}>
       <MessageWallpaper settings={wp} dark={msgThemeDark}/>
       <aside className="message-sidebar" aria-label={isZh?'资讯频道':'News channels'} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-contact, .message-archive-entry')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-contact, .message-archive-entry')}>
         <header className="message-list-heading">
@@ -468,19 +471,6 @@ const NewsViewInner=memo(function NewsViewInner({
         <span className="message-sort-status" role="status" aria-live="polite">{sorting.announcement}</span>
 
         <div ref={contacts} {...sorting.bindings} onFocusCapture={event=>{const k=(event.target as Element|null)?.closest<HTMLElement>('[data-conversation-key]')?.dataset.conversationKey;if(k)focusedSidebarKeyRef.current=k}} onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))focusedSidebarKeyRef.current=null}} className="message-contacts message-sortable" aria-label={isZh?'资讯频道列表':'News channels'} aria-busy={sorting.phase==='saving'} role="list">
-          {showAllFeedsRow&&<div role="listitem" className="message-contact-wrap" data-conversation-key={CONVERGED_CONVERSATION_ID} data-selected={allFeedsActive?'true':undefined}>
-            <button type="button" className={`message-contact${allFeedsActive?' selected':''}`} data-channel={CONVERGED_CHANNEL_ID} data-unread={totalUnreadChannelPosts>0||undefined} aria-current={allFeedsActive?'true':undefined} onClick={openAllFeeds}>
-              <span className="message-contact-avatar" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:40,height:40,borderRadius:12,background:'color-mix(in srgb, var(--accent, #3b82f6) 15%, transparent)',color:'var(--accent, #3b82f6)'}}><Icon name="radio-tower"/></span>
-              <span className="message-contact-content">
-                <span className="message-contact-line"><strong>{isZh?'汇合流 · All Feeds':'All Feeds'}</strong></span>
-                <span className="message-contact-line message-contact-preview">
-                  <span className="message-snippet">{isZh?`${channels.length} 个频道 · 今日脉搏与多源信号`:`${channels.length} channels · Today's Pulse`}</span>
-                  {totalUnreadChannelPosts>0&&<i className="message-unread-dot message-unread-badge" data-unread-count={totalUnreadChannelPosts}>{compactUnreadLabel(totalUnreadChannelPosts)}</i>}
-                </span>
-              </span>
-            </button>
-          </div>}
-
           {!virtualizeSidebar?displayEntries.map(entry=>renderChannelRow(entry)):(()=>{
             const vRows=sidebarVirtual.getVirtualItems(),nodes:ReactNode[]=[];let end=0
             for(const vRow of vRows){
@@ -530,9 +520,12 @@ const NewsViewInner=memo(function NewsViewInner({
 
       <div ref={stageRef} className="message-stage">
         {sidebarCollapsed&&<button type="button" className="message-sidebar-expand" data-sidebar-expand="true" aria-label={isZh?'展开资讯侧边栏':'Expand News sidebar'} title={`${isZh?'展开侧边栏':'Expand sidebar'} (${clientModSymbol()}\\)`} onClick={()=>toggleSidebar(false)}><Icon name="layout-sidebar-left"/>{unreadKeys.size>0&&<span className="message-sidebar-expand-badge">{compactUnreadLabel(unreadKeys.size)}</span>}</button>}
-        {allFeedsActive
-          ?<AllFeedsView channels={channels} store={store} onBack={openAllFeeds} onOpenChannel={(id,sid)=>void onChannel(id,sid)}/>
-          :children}
+        {children??<div className="message-welcome hub-news-welcome">
+          <Icon name="radio-tower"/>
+          <h2>{channels.length?(isZh?'选择一个订阅频道':'Choose a subscribed channel'):(isZh?'尚未订阅资讯频道':'No channels subscribed yet')}</h2>
+          <p>{channels.length?(isZh?'在左侧选择任意频道，开始阅读最新资讯与收藏文章。':'Select a channel on the left to read recent posts and saved articles.'):(isZh?'订阅 X、Telegram、YouTube、Reddit、知乎等高信噪比信息源。':'Subscribe to X, Telegram, YouTube, Reddit, Zhihu and RSS feeds.')}</p>
+          {channels.length===0&&<button type="button" className="btn primary" onClick={()=>setChannelManager(true)}><Icon name="add"/> {isZh?'添加 / 管理频道':'Add / Manage Channels'}</button>}
+        </div>}
       </div>
     </div>
   </ChannelSocialContext.Provider>
@@ -540,6 +533,7 @@ const NewsViewInner=memo(function NewsViewInner({
   if(prev.active===false&&next.active===false)return true
   return (
     prev.active===next.active&&
+    prev.autoSelectChannel===next.autoSelectChannel&&
     prev.language===next.language&&
     prev.actions===next.actions&&
     prev.meta===next.meta&&

@@ -603,7 +603,7 @@
 }
 
 .library-view .library-list-table .library-card-actions {
-  display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; position: static; opacity: 1; transform: none; box-shadow: none; border-color: transparent; background: transparent;
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; position: static; opacity: 1; pointer-events: auto; transform: none; box-shadow: none; border-color: transparent; background: transparent;
 }
 
 .library-view .library-list-cell-name {
@@ -1982,9 +1982,12 @@ html[data-window-hidden='true'] .library-view * {
   pointer-events: none;
   transition: opacity 130ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.library-view :is(.library-section, .library-section-header, .library-section-head, .library-saved-clip-card, .library-sidebar-section, .library-shelf-section):is(:hover, :focus-within) .library-section-perm-btn,
+.library-view :is(.library-tree-section, .library-section-heading, .library-section, .library-section-header, .library-section-head, .library-saved-clip-card, .library-sidebar-section, .library-shelf-section):is(:hover, :focus-within) .library-section-perm-btn,
 .library-view .library-section-perm-btn:focus-visible {
   opacity: 1;
+  pointer-events: auto;
+}
+.library-view .library-section-actions > .library-section-perm-btn {
   pointer-events: auto;
 }
 .library-view .library-section-perm-btn:hover {

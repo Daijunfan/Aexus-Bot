@@ -362,3 +362,43 @@ export function recordHubHistoryLocation(ref: HubEntityRef): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent<HubEntityRef>(HUB_HISTORY_RECORD_EVENT, { detail: ref }))
 }
+
+export type ChatsSubpageIntent = {
+  intentId: number
+  subpage: 'web' | 'dot-grok'
+  botGroupId?: string
+}
+
+let chatsSubpageIntent: ChatsSubpageIntent | null = null
+const chatsSubpageListeners = new Set<() => void>()
+
+export function dispatchChatsSubpageIntent(input: { subpage: 'web' | 'dot-grok'; botGroupId?: string }): ChatsSubpageIntent {
+  chatsSubpageIntent = {
+    intentId: ++nextIntentId,
+    subpage: input.subpage,
+    ...(input.botGroupId ? { botGroupId: input.botGroupId } : {}),
+  }
+  for (const listener of chatsSubpageListeners) listener()
+  return chatsSubpageIntent
+}
+
+export function consumeChatsSubpageIntent(intentId: number): void {
+  if (!chatsSubpageIntent || chatsSubpageIntent.intentId !== intentId) return
+  chatsSubpageIntent = null
+  for (const listener of chatsSubpageListeners) listener()
+}
+
+function subscribeChatsSubpageIntent(listener: () => void): () => void {
+  chatsSubpageListeners.add(listener)
+  return () => {
+    chatsSubpageListeners.delete(listener)
+  }
+}
+
+export function useChatsSubpageIntent(): ChatsSubpageIntent | null {
+  return useSyncExternalStore(
+    subscribeChatsSubpageIntent,
+    () => chatsSubpageIntent,
+    () => chatsSubpageIntent,
+  )
+}

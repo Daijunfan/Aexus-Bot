@@ -752,7 +752,7 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
       Array.isArray(appearance) ||
       Object.keys(appearance).some((view) => !PRESENTATION_VIEWS.includes(view as any))
     )
-      throw Error('Choose Library, Messages or Plan appearance')
+      throw Error('Choose Chats, Bots or News appearance')
     for (const change of Object.values(appearance)) {
       if (
         !change ||

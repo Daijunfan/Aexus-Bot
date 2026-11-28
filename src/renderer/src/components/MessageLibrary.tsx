@@ -15,6 +15,7 @@ import {ChannelSourcesDialog} from './ChannelSourcesDialog'
 import {MessageFile} from '../chat/MessageAttachments'
 import {askBotWithContext} from '../chat/askBotWithContext'
 import {openHubEntity} from '../navigation/hubRouter'
+import {dispatchChatsSubpageIntent} from '../navigation/hubActivityStore'
 import {translate as uiText,useI18n,interfaceLocale,interfaceLanguage} from '../i18n'
 import {useEffect,useRef,useState,useMemo} from 'react'
 import {useMessenger} from './useMessenger'
@@ -95,7 +96,7 @@ export function MessageLibrary({store}:{store:Store}){
  useEffect(()=>{let alive=true;if(config.conversation?.startsWith('group:')&&groupInfo&&!groupInfo.bot)void api.call<{id:string;name:string}[]>('chat.topic-list',{id:config.conversation.slice(6)}).then(value=>{if(alive)setTopics(value)}).catch(()=>{});return()=>{alive=false}},[config.conversation,!!groupInfo,groupInfo?.bot])
  const shareFiles=async(files:File[])=>{if(uploading||!files.length||!config.conversation?.startsWith('group:')||groupInfo?.bot)return;setUploading(true);setError('');try{for(const file of files)await uploadBrowserFile(api,file,{conversation:config.conversation,path:'.'});setRetry(value=>value+1)}catch(cause){setError((cause as Error).message)}finally{setUploading(false)}}
 
- const reveal=async(conversation:string,id:string)=>{const [kind,target]=conversation.split(':');await api.call('view.open',kind==='channel'?{kind:'news',channelId:target}:{kind:'messages',...(kind==='group'?{chatId:target}:{employee:target})});messenger.setJump({conversation,id});messenger.setLibrary(null)}
+ const reveal=async(conversation:string,id:string)=>{const [kind,target]=conversation.split(':');if(kind==='group'&&groupInfo?.bot){dispatchChatsSubpageIntent({subpage:'dot-grok',botGroupId:target});await api.call('view.open',{kind:'chats',chatsSubpage:'dot-grok',chatId:target})}else{await api.call('view.open',kind==='channel'?{kind:'news',channelId:target}:{kind:'messages',...(kind==='group'?{chatId:target}:{employee:target})})}messenger.setJump({conversation,id});messenger.setLibrary(null)}
  const open=async(message:MessengerMessage)=>{try{await reveal(message.news?'channel:'+message.news.channelId:message.conversation,message.id)}catch(cause){setError((cause as Error).message)}}
  const resolveMessageAuthor=(message:MessengerMessage)=>message.authorIdentity?.kind==='operator'?uiText('You'):!message.authorIdentity&&message.role==='user'?uiText('Original sender'):message.author
  const handleAskBot=async(message:MessengerMessage)=>{

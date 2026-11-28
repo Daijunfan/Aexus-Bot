@@ -251,7 +251,11 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       void openHubEntity(item.target, { mode: 'jump' });
       return;
     }
-    const targetView = item.domain === 'library' ? 'library' : item.domain === 'news' ? 'news' : 'messages';
+    if (item.domain === 'library') {
+      void act('view.open', { kind: 'settings', settings: 'library' });
+      return;
+    }
+    const targetView = item.domain === 'news' ? 'news' : 'messages';
     void act('view.select', { id: targetView });
   };
 

@@ -2,6 +2,7 @@ import type { AssetInfo, AssetNode, AssetTree } from '../../../shared/asset-sche
 import type { ChannelView } from '../../../shared/channels';
 import type { ChatGroupView } from '../../../shared/chat-groups';
 import type { CloudHost } from '../../../shared/remote';
+import { affectsMembers } from '../../../shared/store-changes';
 import { api } from '../api';
 import { defaultSortDir, type FolderSort, type FolderSortDir } from './libraryTypes';
 
@@ -109,26 +110,58 @@ export function consumeInspectorPrefill(assetRoot: string, path: string): string
 
 let cachedSnapshot: LibraryCatalogSnapshot | null = null;
 let inflight: Promise<LibraryCatalogSnapshot> | null = null;
+let catalogReqSeq = 0;
+let invalidationEpoch = 0;
 
 const folderCache = new Map<string, LibraryFolderSnapshot>();
 const assetInfoCache = new Map<string, CachedAssetInfoEntry>();
 const assetInfoInFlight = new Map<string, Promise<AssetInfo | null>>();
 const assetRootWorkspaceCache = new Map<string, string>();
 
-function mergeCache(patch: Partial<LibraryCatalogSnapshot>): LibraryCatalogSnapshot {
+function mergeCache(
+  patch: Partial<LibraryCatalogSnapshot>,
+  fetchedAt = Date.now(),
+): LibraryCatalogSnapshot {
   const next: LibraryCatalogSnapshot = {
     tree: patch.tree !== undefined ? patch.tree : (cachedSnapshot?.tree ?? null),
     cloudHosts: patch.cloudHosts !== undefined ? patch.cloudHosts : (cachedSnapshot?.cloudHosts ?? []),
     chatGroups: patch.chatGroups !== undefined ? patch.chatGroups : (cachedSnapshot?.chatGroups ?? []),
     channels: patch.channels !== undefined ? patch.channels : (cachedSnapshot?.channels ?? []),
-    fetchedAt: Date.now(),
+    fetchedAt,
   };
   cachedSnapshot = next;
   return next;
 }
 
+export function getLibraryCatalogInvalidationEpoch(): number {
+  return invalidationEpoch;
+}
+
 export function peekLibraryCatalogCache(): LibraryCatalogSnapshot | null {
   return cachedSnapshot;
+}
+
+export function invalidateLibraryCatalogCache(): void {
+  invalidationEpoch += 1;
+  catalogReqSeq += 1;
+  inflight = null;
+  if (cachedSnapshot) {
+    cachedSnapshot = { ...cachedSnapshot, fetchedAt: 0 };
+  }
+}
+
+export function clearLibraryCatalogCache(): void {
+  invalidationEpoch += 1;
+  catalogReqSeq += 1;
+  inflight = null;
+  cachedSnapshot = null;
+}
+
+export function patchLibraryCatalogCache(
+  patch: Partial<Pick<LibraryCatalogSnapshot, 'tree' | 'cloudHosts' | 'chatGroups' | 'channels'>>,
+): void {
+  if (!cachedSnapshot) return;
+  mergeCache(patch, cachedSnapshot.fetchedAt);
 }
 
 export function fetchLibraryCatalog(
@@ -139,13 +172,17 @@ export function fetchLibraryCatalog(
     return Promise.resolve(cachedSnapshot);
   }
   if (!force && inflight) return inflight;
+  const seq = ++catalogReqSeq;
+  const startEpoch = invalidationEpoch;
+  const applyPatch = (patch: Partial<LibraryCatalogSnapshot>) => {
+    if (seq !== catalogReqSeq || invalidationEpoch !== startEpoch) return;
+    const snap = mergeCache(patch, 0);
+    onPartial?.(snap);
+  };
   const pTree = api
     .call<AssetTree>('assets.tree', {})
     .then((tree) => {
-      if (tree) {
-        const snap = mergeCache({ tree });
-        onPartial?.(snap);
-      }
+      if (tree) applyPatch({ tree });
       return tree;
     })
     .catch(() => null);
@@ -153,8 +190,7 @@ export function fetchLibraryCatalog(
     .call<CloudHost[]>('host.list', {})
     .then((hostsRes) => {
       const cloudHosts = Array.isArray(hostsRes) ? hostsRes : [];
-      const snap = mergeCache({ cloudHosts });
-      onPartial?.(snap);
+      applyPatch({ cloudHosts });
       return cloudHosts;
     })
     .catch((): CloudHost[] => []);
@@ -162,8 +198,7 @@ export function fetchLibraryCatalog(
     .call<ChatGroupView[]>('chat.list', {})
     .then((groupsRes) => {
       const chatGroups = Array.isArray(groupsRes) ? groupsRes : [];
-      const snap = mergeCache({ chatGroups });
-      onPartial?.(snap);
+      applyPatch({ chatGroups });
       return chatGroups;
     })
     .catch((): ChatGroupView[] => []);
@@ -171,21 +206,34 @@ export function fetchLibraryCatalog(
     .call<ChannelView[]>('channel.list', {})
     .then((channelsRes) => {
       const channels = Array.isArray(channelsRes) ? channelsRes : [];
-      const snap = mergeCache({ channels });
-      onPartial?.(snap);
+      applyPatch({ channels });
       return channels;
     })
     .catch((): ChannelView[] => []);
 
-  const req = Promise.all([pTree, pHosts, pGroups, pChannels])
-    .then(([tree, cloudHosts, chatGroups, channels]) =>
-      mergeCache({
-        ...(tree ? { tree } : {}),
-        cloudHosts,
-        chatGroups,
-        channels,
-      }),
-    )
+  const req: Promise<LibraryCatalogSnapshot> = Promise.all([pTree, pHosts, pGroups, pChannels])
+    .then(([tree, cloudHosts, chatGroups, channels]): LibraryCatalogSnapshot | Promise<LibraryCatalogSnapshot> => {
+      if (seq !== catalogReqSeq || invalidationEpoch !== startEpoch) {
+        if (inflight && inflight !== req) return inflight;
+        if (cachedSnapshot) return cachedSnapshot;
+        return {
+          tree: null,
+          cloudHosts: [],
+          chatGroups: [],
+          channels: [],
+          fetchedAt: 0,
+        };
+      }
+      return mergeCache(
+        {
+          ...(tree ? { tree } : {}),
+          cloudHosts,
+          chatGroups,
+          channels,
+        },
+        Boolean(tree) ? Date.now() : 0,
+      );
+    })
     .finally(() => {
       if (inflight === req) inflight = null;
     });
@@ -404,3 +452,62 @@ export function fetchAssetInfoCached(
   assetInfoInFlight.set(key, req);
   return req;
 }
+
+let catalogEventUnsubscribe: (() => void) | null = null;
+
+export function ensureLibraryCacheSubscriptions(): void {
+  if (catalogEventUnsubscribe || typeof window === 'undefined' || typeof api?.onEvent !== 'function') {
+    return;
+  }
+  catalogEventUnsubscribe = api.onEvent((event) => {
+    if (event.channel === 'client:connected' || event.channel === 'client:authentication') {
+      invalidateLibraryFolderCache();
+      clearLibraryWorkspaceCaches();
+      clearLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'conversation:files-changed') {
+      if (typeof event.payload?.conversation === 'string') {
+        invalidateLibraryAssetRoot(event.payload.conversation);
+      }
+      invalidateLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'channel:changed') {
+      if (['channels', 'posts', 'sources'].includes(event.payload?.kind)) {
+        invalidateLibraryChannelFolders();
+        invalidateLibraryCatalogCache();
+      }
+      return;
+    }
+    if (event.channel === 'hosts:changed') {
+      invalidateLibraryHostFolders();
+      clearLibraryWorkspaceCaches();
+      invalidateLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'host:health') {
+      invalidateLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'access:changed') {
+      invalidateLibraryFolderCache();
+      clearLibraryWorkspaceCaches();
+      invalidateLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'chat:changed') {
+      invalidateLibraryCatalogCache();
+      return;
+    }
+    if (event.channel === 'store:changed') {
+      if (affectsMembers(event.payload)) {
+        invalidateLibraryFolderCache();
+        clearLibraryWorkspaceCaches();
+      }
+      invalidateLibraryCatalogCache();
+    }
+  });
+}
+
+ensureLibraryCacheSubscriptions();

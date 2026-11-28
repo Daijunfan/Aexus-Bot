@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Aexus Bot Chats Relay",
+  "version": "1.0.0",
+  "description": "将 Aexus Bot 桌面端、Web UI 与 CLI 的请求静默中转至已登录的 Chrome AI 网页端，彻底告别 Allow 远程调试弹窗。",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://chatgpt.com/*",
+    "https://grok.com/*",
+    "https://chat.deepseek.com/*",
+    "https://www.doubao.com/*",
+    "https://www.qianwen.com/*",
+    "https://claude.ai/*",
+    "https://www.kimi.com/*",
+    "https://www.perplexity.ai/*",
+    "https://aistudio.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://grok.com/*",
+        "https://chat.deepseek.com/*",
+        "https://www.doubao.com/*",
+        "https://www.qianwen.com/*",
+        "https://claude.ai/*",
+        "https://www.kimi.com/*",
+        "https://www.perplexity.ai/*",
+        "https://aistudio.google.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

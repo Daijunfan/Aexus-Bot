@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { dirname } from 'node:path'
 import { VIEW_MUTATIONS } from '../shared/app-views'
+import type { ChatsStreamEvent } from '../shared/chats'
 import { CONVERSATION_CONTROL_APIS } from '../shared/conversation-control-schema'
 import type { RequestContext } from '../shared/management'
 import { MESSAGE_COLLABORATION_APIS } from '../shared/message-collaboration'
@@ -24,6 +25,7 @@ import { beforeChannelRequest, ensureChannelContent, flushChannelContent, loadCh
 import { grantEphemeralChannelEntryAccess } from './channel-content-policy'
 import { liveChannelPost, projectChannelPost } from './channel-store'
 import { channelOperation } from './channels'
+import { getChatsFollowSnapshot } from './chats'
 import { getChatGroup, readChatMessages } from './chat-groups'
 import { assertQuestionGate, questionRequest } from './chat-questions'
 import { chatRequest } from './commands/chat'
@@ -83,6 +85,7 @@ const clients = new Set<Socket>()
 const following = new Map<Socket, string>()
 const followerContexts = new Map<Socket, RequestContext>()
 const followerActivity = new Map<Socket, () => void>()
+const chatsFollowers = new Map<Socket, { runId?: string; activeRunId?: string; characterId?: string; context: RequestContext }>()
 
 /** Followers that want every engine event, not just the rendered transcript. */
 const rawFollowers = new Set<Socket>()
@@ -90,8 +93,40 @@ let desktopEvent: (channel: string, payload: unknown) => void = () => {}
 export function setDesktopEvent(handler: typeof desktopEvent) { desktopEvent = handler }
 onCoreEvent((event) => { if (!event.clientId || event.clientId === 'desktop') desktopEvent(event.channel, event.payload) })
 
-/** Deliver an event exclusively to CLI `session.follow` socket subscribers. */
+/** Deliver an event exclusively to CLI `session.follow` and `chats.follow` socket subscribers. */
 export function publishFollowerEvent(channel: string, payload: unknown): void {
+  if (channel === 'chats:stream' && chatsFollowers.size > 0) {
+    const p = payload as ChatsStreamEvent
+    for (const [sock, sub] of chatsFollowers) {
+      if (!sock.writable) continue
+      try {
+        authorize('chats.follow', {}, undefined, sub.context)
+      } catch {
+        sock.end(protocolJson({ type: 'done', error: 'Access revoked' }) + '\n')
+        chatsFollowers.delete(sock)
+        continue
+      }
+      const matchRunId = sub.runId ?? sub.activeRunId
+      if (matchRunId && p?.runId !== matchRunId) continue
+      if (sub.characterId && p?.characterId && p.characterId !== sub.characterId && p.event !== 'complete') continue
+      if (sub.characterId && !sub.runId && p?.event === 'complete') {
+        sock.end(protocolJson({ type: 'done' }) + '\n')
+        chatsFollowers.delete(sock)
+        continue
+      }
+      sock.write(protocolJson({ type: 'event', channel, payload }) + '\n')
+      const finishedRun = p?.event === 'complete' && (!sub.runId || p.runId === sub.runId)
+      const finishedChar =
+        Boolean(sub.characterId) &&
+        !sub.runId &&
+        p?.characterId === sub.characterId &&
+        (p.event === 'done' || p.event === 'error')
+      if (finishedRun || finishedChar) {
+        sock.end(protocolJson({ type: 'done' }) + '\n')
+        chatsFollowers.delete(sock)
+      }
+    }
+  }
   if (!following.size) return
   for (const [sock, sessionId] of following) {
     if (!sock.writable) continue
@@ -159,7 +194,7 @@ export async function handleRequest(req: Request, context?: RequestContext & { s
 }
 setRequestDispatcher(handleRequest)
 
-const VALIDATED_PREFIXES = ['worker.', 'question.', 'capture.', 'visual.', 'notion.', 'storage.', 'team.', 'governance.'] as const
+const VALIDATED_PREFIXES = ['worker.', 'question.', 'capture.', 'visual.', 'notion.', 'storage.', 'team.', 'governance.', 'chats.'] as const
 const VALIDATED_EXACT = new Set(['workspace.health', 'channel.archive-media'])
 
 async function handleCurrentRequest(req: Request): Promise<any> {
@@ -180,6 +215,8 @@ async function handleCurrentRequest(req: Request): Promise<any> {
   if (req.cmd.startsWith('card.')) target = employeeId(req.cmd === 'card.rename' ? a.cardId : a.id)
   if (req.cmd.startsWith('config.') || req.cmd.startsWith('commands.') || req.cmd.startsWith('approval.') || ['engine.inspect', 'engine.skill'].includes(req.cmd)) target = employeeId(a.id)
   if (req.cmd.startsWith('worker.')) target = undefined
+  if (req.cmd.startsWith('chats.')) target = undefined
+  if (req.cmd.startsWith('bot.')) target = undefined
   if (req.cmd.startsWith('terminal.') && a.id) {
     const terminal = listTerminals().find((t) => t.id === a.id)
     if (terminal?.worker) throw Error('Native Worker terminals require worker.* ownership checks')
@@ -438,6 +475,7 @@ export function startServer(onListening: () => void = () => {}): void {
       following.delete(sock)
       followerContexts.delete(sock)
       rawFollowers.delete(sock)
+      chatsFollowers.delete(sock)
     }
     sock.on('close', drop)
     sock.on('error', drop)
@@ -498,6 +536,38 @@ export function startServer(onListening: () => void = () => {}): void {
           }) + '\n',
         )
         if (!info.busy) sock.end(protocolJson({ type: 'done' }) + '\n')
+        return
+      }
+      if (req.cmd === 'chats.follow') {
+        const followArgs = { ...(req.args ?? {}) } as Record<string, any>
+        try {
+          authorize('chats.follow', followArgs, undefined, caller)
+          validateApiArguments('chats.follow', followArgs)
+        } catch (error) {
+          sock.end(protocolJson({ ok: false, error: (error as Error).message, ...((error as { code?: string }).code ? { code: (error as { code: string }).code } : {}) }) + '\n')
+          return
+        }
+        try {
+          const snapshot = await getChatsFollowSnapshot({
+            runId: typeof followArgs.runId === 'string' ? followArgs.runId : undefined,
+            characterId: typeof followArgs.characterId === 'string' ? followArgs.characterId : undefined,
+          })
+          if (!sock.writable) return
+          sock.write(protocolJson({ ok: true, data: snapshot }) + '\n')
+          if (!snapshot.active) {
+            sock.end(protocolJson({ type: 'done' }) + '\n')
+            return
+          }
+          const explicitRunId = typeof followArgs.runId === 'string' ? followArgs.runId : undefined
+          chatsFollowers.set(sock, {
+            runId: explicitRunId,
+            activeRunId: snapshot.following.runId,
+            characterId: typeof followArgs.characterId === 'string' ? followArgs.characterId : undefined,
+            context: caller,
+          })
+        } catch (error) {
+          sock.end(protocolJson({ ok: false, error: (error as Error).message, ...((error as { code?: string }).code ? { code: (error as { code: string }).code } : {}) }) + '\n')
+        }
         return
       }
 

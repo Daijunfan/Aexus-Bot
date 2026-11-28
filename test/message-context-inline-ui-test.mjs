@@ -102,7 +102,7 @@ try{
   checks.push('Eight rapid switches keep exactly one highlighted owner and save the intended message; scrolling outside dismisses the menu without sticky selection')
   await page.evaluate(()=>window.contextBenchmarkActive=true)
  }
- await rpc('settings.set',{pageZoom:1});await rpc('bot.sync');for(const bot of await rpc('bot.list')){await rpc('view.open',{kind:'messages',chatId:bot.id});const menu=await context(page.locator('.group-message').first(),'Message options',bot.name.replaceAll(' ','-'));await page.keyboard.press('Escape');await expect(menu).toHaveCount(0)}
+ await rpc('settings.set',{pageZoom:1});await rpc('bot.sync');for(const bot of await rpc('bot.list')){await rpc('view.open',{kind:'messages',chatId:bot.id});const v=await rpc('view.get');assert.equal(v.kind,'chats');assert.equal(v.chatsSubpage,'dot-grok');const menu=await context(page.locator('.chats-dot-grok-subpage .group-message').first(),'Message options',bot.name.replaceAll(' ','-'));await page.keyboard.press('Escape');await expect(menu).toHaveCount(0)}
  checks.push('Dot, Grok private bots and Grok rooms use the same cursor-anchored menu without top-right controls')
  for(const plugin of ['telegram','x','youtube','zhihu','linkedin']){
   const source=await rpc('channel.source-add',{plugin,locator:plugin==='telegram'?'context_news':plugin==='zhihu'?'https://daily.zhihu.com/':plugin==='linkedin'?'https://www.linkedin.com/company/context-research':'@context_news',name:plugin+' original author'}),post=await rpc('channel.publish',{sourceId:source.id,externalId:'context',publishedAt:Date.now()-60000,title:'A complete article',body:body.repeat(4)+'\n\nEND '+plugin,url:'https://example.invalid/original'})

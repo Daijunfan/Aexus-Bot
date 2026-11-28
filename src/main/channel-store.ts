@@ -444,19 +444,3 @@ export function upsertPostSynthesis(input:UpsertPostSynthesisInput):HubPostSynth
 export function listPostSyntheses(postId:string):HubPostSynthesis[]{
  return all('SELECT * FROM post_syntheses WHERE post_id=? ORDER BY updated_at DESC,id DESC',postId).map(projectPostSynthesis)
 }
-
-export function getLatestSynthesesByPostIds(postIds:string[]):Map<string,HubPostSynthesis>{
- const map=new Map<string,HubPostSynthesis>()
- if(!postIds.length)return map
- const unique=[...new Set(postIds)]
- const rows=all(
-  `SELECT * FROM (
-    SELECT ps.*,ROW_NUMBER() OVER (PARTITION BY ps.post_id ORDER BY ps.updated_at DESC,ps.id DESC) AS rn
-    FROM post_syntheses ps
-    WHERE ps.post_id IN (SELECT value FROM json_each(?))
-  ) WHERE rn=1`,
-  JSON.stringify(unique)
- )
- for(const row of rows)map.set(String(row.post_id),projectPostSynthesis(row))
- return map
-}

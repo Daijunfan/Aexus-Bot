@@ -1,4 +1,5 @@
 import { registerDomain } from '../core/dispatch/registry'
+import { chatsDomain } from './chats'
 import { cloudHostsDomain } from './cloud-hosts'
 import { employeesSessionsDomain } from './employees-sessions'
 import { messagingChannelsDomain } from './messaging-channels'
@@ -25,4 +26,5 @@ export function registerAllDomains(): void {
   registerDomain(viewsUiDomain)
   registerDomain(messagingChannelsDomain)
   registerDomain(employeesSessionsDomain)
+  registerDomain(chatsDomain)
 }

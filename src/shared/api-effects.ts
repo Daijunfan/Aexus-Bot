@@ -15,10 +15,11 @@ card.profile
 library.overview library.search host.resources
 capture.read storage.my-usage storage.scan storage.approvals workspace.health team.radar notion.fetch
 chat.invites chat.join-requests chat.trash chat.export chat.list chat.get chat.history chat.context chat.file chat.details chat.thread chat.topic-list chat.poll-get chat.checklist-get
-channel.source-info channel.fetch-text channel.fetch-images channel.search channel.subscription-status channel.list channel.get channel.sources channel.history channel.context channel.timeline channel.convergedTimeline channel.listSyntheses channel.read-state channel.posts channel.post channel.image channel.avatar-image channel.source-image channel.connection channel.collectors channel.collector-config channel.file-status
+channel.source-info channel.fetch-text channel.fetch-images channel.search channel.subscription-status channel.list channel.get channel.sources channel.history channel.context channel.timeline channel.listSyntheses channel.read-state channel.posts channel.post channel.image channel.avatar-image channel.source-image channel.connection channel.collectors channel.collector-config channel.file-status
 messenger.sticker-list messenger.sticker-image messenger.directory messenger.state messenger.search messenger.gallery messenger.reference messenger.forward-status messenger.social messenger.profile-image
 workspace.list workspace.read workspace.image workspace.suggest conversation.workspace conversation.workspaces
 plugin.resources plugin.list plugin.describe plugin.windows host.list host.get host.fingerprints host.terminal-list host.terminal-read host.directories terminal.list terminal.read transfer.list transfer.get shared.info view.get view.list hub.search
+chats.status chats.providers chats.list chats.get chats.follow chats.history chats.models chats.chrome-sessions
 `.trim().split(/\s+/))
 export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='workspace.pdf')return args.operation!=='render'

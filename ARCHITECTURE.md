@@ -66,7 +66,7 @@ closes the gateway, and a failed connection has no local execution fallback.
 
 ## Presentation
 
-Library, Bots and News are the three primary Core views (`library`, `messages` and `news`), each maintaining independent persisted theme preferences. Library unifies the folder shelf, Saved Clips, workspace file browsing and basic file viewing, visual storage overview (`library.overview` including decoupled Private Chat storage), cross-domain super search (`library.search`), and Cloud Hosts SSH/SFTP management (`host.*`). Bots hosts direct employee conversations, group chats, employee creation and native Agent workbenches. News hosts the converged All Feeds stream and subscribed channels (`channel.*`). The renderer reuses the same conversation state, composer, approvals, transcript blocks and exact-reply read guard; workbench files/terminals are mounted only when explicitly opened, and returning from the embedded native session returns cleanly without changing execution state.
+Chats, Bots and News are the three primary Core views (`chats`, `messages` and `news`), each maintaining independent persisted theme preferences. Chats hosts Web AI 1:1 character sessions (`chats.*`) and Dot & Grok; Bots hosts direct employee conversations, group chats, employee creation and native Agent workbenches; News hosts subscribed channels (`channel.*`). Library lives inside Settings (`kind: 'settings', settings: 'library'`) and unifies the folder shelf, Saved Clips, workspace file browsing and basic file viewing, visual storage overview (`library.overview` including decoupled Private Chat storage), cross-domain super search (`library.search`), and Cloud Hosts SSH/SFTP management (`host.*`). The renderer reuses the same conversation state, composer, approvals, transcript blocks and exact-reply read guard; workbench files/terminals are mounted only when explicitly opened, and returning from the embedded native session returns cleanly without changing execution state.
 
 `session.inbox` authorizes employees before projecting bounded public previews.
 Closed histories use a 256-entry file-version cache; live histories reuse the current
@@ -114,7 +114,7 @@ Ordinary local Managers can call the authenticated Core endpoint (Unix socket or
 
 ## Reply receipts and presentation state
 
-Compact primary navigation stays centered on the whole window, switching cleanly between Library, Bots and News while retaining composer drafts, library section state and native terminals.
+Compact primary navigation stays centered on the whole window, switching cleanly between Chats, Bots and News while retaining composer drafts, library section state in Settings and native terminals.
 
 `reply-receipts.ts` records only the latest completed public assistant reply on the stored employee. Its ID hashes the task/answer identity and complete text; the final-paragraph preview is bounded. Completion and exact-version acknowledgement each write at most once. Full text remains in the transcript. Initialization is intercepted before this publication path; clones do not copy unread state.
 
@@ -150,7 +150,7 @@ Each client maintains its own navigation independently of shared company data. R
 
 ## Shared presentation modes and group conversations
 
-`shared/app-views.ts` defines Library, Bots and News (`library`, `messages` and `news`). `view.list` exposes their
+`shared/app-views.ts` defines Chats, Bots and News (`chats`, `messages` and `news`). `view.list` exposes their
 canonical data contracts and `view.select` routes through Core with editor flushing.
 Independent composers
 use the existing atomic session queue and request receipts, retaining drafts during
@@ -190,7 +190,7 @@ Small identity portraits use generated static crops; the original sprite players
 
 ## Independent presentation appearance
 
-`Preferences.viewAppearance` owns separate Library, Bots and News color selections.
+`Preferences.viewAppearance` owns separate Chats, Bots and News color selections.
 The shared preferences helper normalizes legacy data and merges sparse patches; legacy
 color fields mirror Messages only. Core validates and persists the same patch shape exposed
 by CLI and GUI. App derives the active presentation from navigation (including dialog

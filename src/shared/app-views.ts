@@ -1,6 +1,6 @@
 /** Presentation modes share the same employees, histories, receipts and Core APIs. */
 export const APP_VIEWS = [
-  {id:'library', label:'Library', icon:'library', kind:'library'},
+  {id:'chats', label:'Chats', icon:'comment', kind:'chats'},
   {id:'messages', label:'Bots', icon:'comment-discussion', kind:'messages'},
   {id:'news', label:'News', icon:'radio-tower', kind:'news'}
 ] as const

@@ -17,11 +17,12 @@ import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../c
 import { useSelectionMotion } from '../chat/useSelectionMotion';
 import { sliceUtf16Safe } from '../chat/utf16Safe';
 import { interfaceLanguage, interfaceLocale, translate as uiText, useI18n } from '../i18n';
-import { useHubContextActions } from '../navigation/hubActivityStore';
+import { useHubContextActions, dispatchChatsSubpageIntent } from '../navigation/hubActivityStore';
 import { openHubEntity } from '../navigation/hubRouter';
 import { CanvasMotion } from '../office/motion';
 import { useSessionSummaries } from '../state/sessionStore';
 import { clientModSymbol, isClientMac, isImeComposing } from '../utils/clientPlatform';
+import { botProviderLabel } from './BotAvatar';
 import { ChannelAvatar } from './ChannelNewsCard';
 import { Icon } from './Icon';
 import { MessageListAvatar, useMessageAvatarMotion } from './MessageListAvatar';
@@ -824,8 +825,33 @@ function GlobalCommandPaletteContent({
       });
     }
 
-    // 2. Groups
+    // 2. Groups (agent groups -> Bots, g.bot -> Chats -> Dot & Grok)
     for (const group of groups) {
+      if (group.bot) {
+        const providerTitle = botProviderLabel(group.bot.provider);
+        list.push({
+          id: `grp:${group.id}`,
+          section: 'people',
+          title: group.name,
+          subtitle: `${providerTitle} · Dot & Grok`,
+          keywords: `${group.name} ${providerTitle} dot grok chats`,
+          icon: 'robot',
+          badge: group.unread ? uiText('Unread') : 'Dot & Grok',
+          badgeTone: group.unread ? 'accent' : undefined,
+          feedback: {
+            icon: 'robot',
+            tone: 'info',
+            label: uiText('Opened {0}', [group.name]),
+            durationMs: 1600,
+          },
+          run: () => {
+            onClose();
+            dispatchChatsSubpageIntent({ subpage: 'dot-grok', botGroupId: group.id });
+            void act('view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: group.id });
+          },
+        });
+        continue;
+      }
       list.push({
         id: `grp:${group.id}`,
         section: 'people',
@@ -997,22 +1023,40 @@ function GlobalCommandPaletteContent({
     }
     list.push(
       {
-        id: 'nav:library',
+        id: 'nav:chats',
         section: 'navigation',
-        title: uiText('Library'),
-        subtitle: uiText('Files, Saved Clips & Cloud Hosts'),
-        keywords: 'library files saved clips hosts workspaces',
-        icon: 'library',
+        title: uiText('Chats'),
+        subtitle: uiText('Web AI Chats & Dot & Grok'),
+        keywords: 'chats web ai gemini chatgpt grok deepseek claude dot',
+        icon: 'comment',
         shortcut: `${modKey}1`,
         feedback: {
-          icon: 'library',
+          icon: 'comment',
           tone: 'info',
-          label: uiText('Switched to {0}', [uiText('Library')]),
+          label: uiText('Switched to {0}', [uiText('Chats')]),
           durationMs: 1500,
         },
         run: () => {
           onClose();
-          void act('view.select', { id: 'library' });
+          void act('view.select', { id: 'chats' });
+        },
+      },
+      {
+        id: 'nav:library',
+        section: 'navigation',
+        title: uiText('Library (Settings)'),
+        subtitle: uiText('Files, Saved Clips & Cloud Hosts'),
+        keywords: 'library files saved clips hosts workspaces settings',
+        icon: 'library',
+        feedback: {
+          icon: 'library',
+          tone: 'info',
+          label: uiText('Opened {0}', [uiText('Library')]),
+          durationMs: 1500,
+        },
+        run: () => {
+          onClose();
+          void act('view.open', { kind: 'settings', settings: 'library', librarySection: 'files' });
         },
       },
       {
@@ -1056,7 +1100,7 @@ function GlobalCommandPaletteContent({
         id: 'nav:news',
         section: 'navigation',
         title: 'News',
-        subtitle: isZh ? '汇合流与订阅频道' : 'All Feeds & Subscribed Channels',
+        subtitle: isZh ? '订阅频道与资讯阅读' : 'Subscribed Channels & Feeds',
         keywords: 'news channels feeds rss telegram youtube x reddit zhihu 资讯 频道',
         icon: 'radio-tower',
         shortcut: `${modKey}3`,

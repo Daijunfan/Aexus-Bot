@@ -12,7 +12,15 @@ export async function chatRequest(command:string,a:Record<string,any>){
     case 'chat.list': return listChatGroups()
     case 'chat.create': return createChatGroup(a)
     case 'chat.update': return updateChatGroup(a)
-    case 'chat.delete': {const result=deleteChatGroup(a.id);if(getView().chatId===a.id)setView({kind:'messages'});return result}
+    case 'chat.delete': {
+      const wasBot = !!botGroup(a.id)
+      const result = deleteChatGroup(a.id)
+      const cur = getView()
+      if (cur.chatId === a.id) {
+        setView(cur.kind === 'chats' || wasBot ? { kind: 'chats', chatsSubpage: 'dot-grok' } : { kind: 'messages' })
+      }
+      return result
+    }
     case 'chat.get': return getChatGroup(a.id,a.topicId)
     case 'chat.history': return chatHistory(a)
     case 'chat.context': return chatContext(a)
