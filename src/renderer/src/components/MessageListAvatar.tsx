@@ -1,5 +1,6 @@
 import {memo,useContext,useEffect,useRef,useState,type CSSProperties} from 'react'
 import {DEFAULT_AVATAR,isFateAvatar,type AvatarKind} from '../../../shared/office'
+import {isEngineerAvatar} from '../../../shared/engineer-avatars'
 import {PortraitImage} from './PortraitImage'
 import {Mascot} from '../office/Mascot'
 import {CanvasMotion} from '../office/motion'
@@ -7,16 +8,11 @@ import {useMessageMotion} from '../chat/surfaceMotion'
 import portraits from '../assets/pets/portraits/manifest.json'
 import {avatarFraming} from '../../../shared/avatar-framing'
 import {useDisplayedAvatar} from './AvatarCatalog'
+import {watchMessageAvatar} from './avatarVisibility'
+export {watchMessageAvatar} from './avatarVisibility'
 
 export type MessageAvatarState='idle'|'working'|'responding'|'attention'
 const crops=new Map(portraits.map(portrait=>[portrait.id,portrait]))
-const visibleAvatars=new Map<Element,(visible:boolean)=>void>()
-let observer:IntersectionObserver|undefined
-export function watchMessageAvatar(element:Element,update:(visible:boolean)=>void){
-  observer??=new IntersectionObserver(entries=>{for(const entry of entries)visibleAvatars.get(entry.target)?.(entry.isIntersecting)})
-  visibleAvatars.set(element,update);observer.observe(element)
-  return()=>{observer?.unobserve(element);visibleAvatars.delete(element);if(!visibleAvatars.size){observer?.disconnect();observer=undefined}}
-}
 
 export const useMessageAvatarMotion=(active=true)=>useMessageMotion(active)
 
@@ -92,9 +88,11 @@ export const MessageListAvatar=memo(function MessageListAvatar({avatar=DEFAULT_A
     // A quiet idle greeting; no timers or sprite players run off screen.
     setPlaying(false)
     let timer:ReturnType<typeof setTimeout>,stopped=false
-    const pause=7600+Array.from(kind).reduce((sum,char)=>sum+char.charCodeAt(0),0)%2600
-    const tick=()=>{if(stopped)return;setPlaying(true);timer=setTimeout(()=>{setPlaying(false);timer=setTimeout(tick,pause)},1000)}
-    timer=setTimeout(tick,pause)
+    const seed=Array.from(kind).reduce((sum,char,index)=>sum+char.charCodeAt(0)*(index+1),0)
+    const pause=7600+seed%2600
+    const fullLoop=isEngineerAvatar(kind)
+    const tick=()=>{if(stopped)return;setPlaying(true);timer=setTimeout(()=>{setPlaying(false);timer=setTimeout(tick,pause)},fullLoop?3250:1000)}
+    timer=setTimeout(tick,fullLoop?900+seed%2100:pause)
     return()=>{stopped=true;clearTimeout(timer)}
   },[allowed,motion,visible,state,active,engaged,kind])
   const animated=playing&&allowed&&motion&&visible

@@ -3,6 +3,7 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createCanvas, loadImage} from '@napi-rs/canvas'
 import sharp from 'sharp'
+import {motionDelay,motionFrames,paintEngineerMotion} from './rig-engineer-avatar.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const assets = path.join(root, 'src/renderer/src/assets/engineers')
@@ -43,24 +44,27 @@ for (const {atlas, ids, patches} of series) {
     painter.drawImage(mark,markLeft,markTop,markWidth,Math.round(markWidth*mark.height/mark.width))
 
     const frame = createCanvas(diameter, diameter), context = frame.getContext('2d')
-    function paint(phase = 0) {
+    const pose = createCanvas(diameter, diameter), poseContext = pose.getContext('2d')
+    const sourcePixels = painter.getImageData(0,0,diameter,diameter).data
+    function paint(frameIndex) {
       context.clearRect(0,0,diameter,diameter)
       context.save()
       context.beginPath()
       context.arc(128,128,127,0,Math.PI*2)
       context.clip()
-      context.translate(128,128-1.1*(1-Math.cos(phase)))
-      context.scale(1+0.009*(1-Math.cos(phase)),1+0.009*(1-Math.cos(phase)))
-      context.drawImage(layer,-128,-128)
+      if (frameIndex === undefined) context.drawImage(layer,0,0)
+      else {
+        paintEngineerMotion(id,sourcePixels,poseContext,frameIndex)
+        context.drawImage(pose,0,0)
+      }
       context.restore()
       return frame.toBuffer('image/png')
     }
     await sharp(paint()).webp({quality:91}).toFile(path.join(portraitDir,id+'.webp'))
-    const frameCount = 24
     const frames = []
-    for (let index = 0; index < frameCount; index++) {
-      frames.push(await sharp(paint(index*2*Math.PI/frameCount)).resize(144,144).png().toBuffer())
+    for (let index = 0; index < motionFrames; index++) {
+      frames.push(await sharp(paint(index)).resize(144,144).png().toBuffer())
     }
-    await sharp(frames,{join:{animated:true}}).webp({quality:78,loop:0,delay:83}).toFile(path.join(motionDir,id+'.webp'))
+    await sharp(frames,{join:{animated:true}}).webp({quality:79,loop:0,delay:frames.map(()=>motionDelay)}).toFile(path.join(motionDir,id+'.webp'))
   }
 }

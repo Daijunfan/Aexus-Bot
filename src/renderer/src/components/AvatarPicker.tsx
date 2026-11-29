@@ -17,9 +17,9 @@ export function AvatarPicker({value,onApply,onClose,loading=false,loadError=''}:
  const available=useEnabledAvatars(),[selected,setSelected]=useState(()=>displayAvatar(value,available)),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),search=useRef<HTMLInputElement>(null)
  const choices=listAvatars({query,enabled:available}),character=avatarDescription(selected)
  const groups=[
-  {family:'grok',title:'Grok Bot'},
   {family:'engineer',title:language==='zh-CN'?'Aexus 工程师':'Aexus Engineers'},
   {family:'research',title:language==='zh-CN'?'Aexus 科研人员':'Aexus Research'},
+  {family:'grok',title:'Grok Bot'},
   {family:'archive',title:language==='zh-CN'?'其他形象':'Other avatars'},
  ]
  useEffect(()=>{if(!available.includes(currentAvatar(selected)))setSelected(displayAvatar(selected,available))},[available,selected])

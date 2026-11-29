@@ -5,7 +5,9 @@ export type AvatarCatalogState={revision:number;enabled:AvatarKind[]}
 export const enabledAvatarIds=(catalog?:AvatarCatalogState):readonly AvatarKind[]=>catalog?.enabled??SELECTABLE_AVATARS
 export function randomAvatar(available:readonly AvatarKind[]=SELECTABLE_AVATARS){
   if(!available.length)throw Error('No enabled character; ask the user or Secretary to enable one with avatar.update')
-  return available[Math.floor(Math.random()*available.length)]
+  const original=available.filter(isEngineerAvatar)
+  const choices=original.length?original:available
+  return choices[Math.floor(Math.random()*choices.length)]
 }
 /** Saved appearances remain intact. An unavailable skin uses a stable enabled counterpart. */
 export function displayAvatar(avatar:AvatarKind=DEFAULT_AVATAR,available:readonly AvatarKind[]=SELECTABLE_AVATARS):AvatarKind{

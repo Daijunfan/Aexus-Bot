@@ -66,8 +66,8 @@ export type ClaudeAvatar = typeof CLAUDE_AVATARS[number]
 export type CommunityAvatar = typeof COMMUNITY_AVATARS[number]
 export type AtlasAvatar = OfficialAvatar|CommunityAvatar
 export const isAtlasAvatar=(value?:string):value is AtlasAvatar=>[...OFFICIAL_AVATARS,...COMMUNITY_AVATARS].some(id=>id===value)
-export const SELECTABLE_AVATARS:SpriteAvatar[] = [GROK_BOT_AVATAR,...ENGINEER_AVATAR_IDS]
-export const DEFAULT_AVATAR = GROK_BOT_AVATAR
+export const SELECTABLE_AVATARS:SpriteAvatar[] = [...ENGINEER_AVATAR_IDS,GROK_BOT_AVATAR]
+export const DEFAULT_AVATAR = 'aexus-vector' as const
 // Retired Claude avatar IDs remain valid for saved employees; omit them only from the picker.
 export type SpriteAvatar = AtlasAvatar|ClaudeAvatar|FateAvatar|TitanAvatar|EngineerAvatar|typeof GROK_BOT_AVATAR
 export const isSpriteAvatar=(value?:string):value is SpriteAvatar=>value===GROK_BOT_AVATAR||isEngineerAvatar(value)||isAtlasAvatar(value)||CLAUDE_AVATARS.some(id=>id===value)||isFateAvatar(value)||isTitanAvatar(value)
