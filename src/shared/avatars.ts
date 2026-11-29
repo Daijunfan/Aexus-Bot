@@ -1,4 +1,5 @@
 import {AVATARS,AVATAR_LABELS,SELECTABLE_AVATARS,DEFAULT_AVATAR,LEGACY_AVATARS,FATE_CHARACTERS,TITAN_CHARACTERS,SPRITE_COLORS,currentAvatar,type AvatarKind} from './office'
+import {ENGINEER_AVATARS,GROK_BOT_AVATAR,isEngineerAvatar} from './engineer-avatars'
 
 export type AvatarCatalogState={revision:number;enabled:AvatarKind[]}
 export const enabledAvatarIds=(catalog?:AvatarCatalogState):readonly AvatarKind[]=>catalog?.enabled??SELECTABLE_AVATARS
@@ -32,7 +33,8 @@ export const AVATAR_CATALOG=[...new Set(AVATARS.map(currentAvatar))].map(id=>{
   const titan=TITAN_CHARACTERS.find(character=>id===`titan-${character.id}-chibi`)
   const style:AvatarStyle=titan?'chibi':character?(id.endsWith('-chibi')?'chibi':'anime'):'default'
   const aliases=titan?[...titan.aliases,'进击的巨人','Attack on Titan']:character?.id==='gilgamesh'?['英雄王','金闪闪','Gilgamesh']:id==='marmalade'?['老虎','tiger']:[]
-  return {id,name:AVATAR_LABELS[id],characterId:character?.id??titan?.id??id,character:character?.name??titan?.name??AVATAR_LABELS[id],style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
+  const family: 'engineer' | 'research' | 'grok' | 'archive' = isEngineerAvatar(id) ? ENGINEER_AVATARS[id].family : id === GROK_BOT_AVATAR ? 'grok' : 'archive'
+  return {id,name:AVATAR_LABELS[id],characterId:character?.id??titan?.id??id,character:character?.name??titan?.name??AVATAR_LABELS[id],family,style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
 })
 export type AvatarDescription=typeof AVATAR_CATALOG[number]
 export type AvatarCatalogEntry=AvatarDescription&{enabled:boolean;status:'active'|'archived';displayId:AvatarKind;assignedCount:number;usageCount:number;inUse:boolean;revision:number}
@@ -41,7 +43,8 @@ export function listAvatars(options:{query?:string;style?:string;all?:boolean;en
   if(options.query!==undefined&&typeof options.query!=='string')throw Error('query must be text')
   const query=normalize(options.query??''),style=styleValue(options.style)
   const enabled=options.enabled??SELECTABLE_AVATARS
-  return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
+  const familyTerms = {engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],grok:[],archive:[]}
+  return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query))||familyTerms[item.family].some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
 }
 /** Exact known names/aliases only. Ambiguity and unknown characters never become a cat. */
 export function resolveAvatar(input:AvatarSelection,enabled:readonly AvatarKind[]=SELECTABLE_AVATARS):AvatarKind|undefined{

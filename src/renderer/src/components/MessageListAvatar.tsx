@@ -97,5 +97,7 @@ export const MessageListAvatar=memo(function MessageListAvatar({avatar=DEFAULT_A
     timer=setTimeout(tick,pause)
     return()=>{stopped=true;clearTimeout(timer)}
   },[allowed,motion,visible,state,active,engaged,kind])
-  return <span ref={root} className={`message-list-avatar ${className}`} data-avatar-state={state} data-avatar-playing={playing&&allowed&&motion&&visible||undefined} aria-hidden="true"><PortraitImage avatar={kind} color={display.color}/>{playing&&allowed&&motion&&visible&&<span className="message-avatar message-avatar-live" style={framing}><Mascot kind={kind} color={display.color} working={active} pose={state==='attention'?'think':active?(state==='responding'?'wave':'type'):'pickup'} compact={!isFateAvatar(kind)}/></span>}</span>
+  const animated=playing&&allowed&&motion&&visible
+  const portraitState=state==='responding'?'streaming':state==='attention'?'thinking':state
+  return <span ref={root} className={`message-list-avatar ${className}`} data-avatar-state={state} data-avatar-playing={animated||undefined} aria-hidden="true"><PortraitImage avatar={kind} color={display.color} animated={animated} state={portraitState}/></span>
 })

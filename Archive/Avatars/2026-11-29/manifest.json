@@ -1,0 +1,1339 @@
+{
+  "format": 1,
+  "sourceRevision": "fdafd304a7148a681fad3c97f861c578bd4945b8",
+  "scope": "All pre-redesign avatar source, previews, portraits and notices",
+  "files": [
+    {
+      "file": "src/renderer/src/assets/pets/README.md",
+      "bytes": 2007,
+      "sha256": "a3b02020709af7d260559291aa339a0abee22323d77b9784cc367bac3f895928",
+      "gitBlob": "2843448d9d9c15267b003c0db9f86549d0a0280c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/bsod.webp",
+      "bytes": 863490,
+      "sha256": "078bde92bca1a9f48710e29b78bd4894d1e51269fb3a48c53e9f6dad970aa26f",
+      "gitBlob": "03e950ef8b193f886cee462dfe3e2d63fd0637d8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/byte.webp",
+      "bytes": 2419380,
+      "sha256": "f7b4c8b7c80aa9bc46d70d5b7174c5a5e724511aa078217d8eee6f19fb14fe78",
+      "gitBlob": "b7267e3824b33ef019e67aeaad25c5f53f31cccc"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/claude-buddies.json",
+      "bytes": 161684,
+      "sha256": "d577b264165009e6dc59bbc0a046f37c9bdb54d117a5ac71ba78cf74390ac0c8",
+      "gitBlob": "22ed1962b64e1d939922607352ebdd67b74b22d8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/clawd.svg",
+      "bytes": 1751,
+      "sha256": "9ca6ebb33e268ff95ded9b927ceb53f22deecf4f1de9988f088437621c85154c",
+      "gitBlob": "3e13b1dd5f244208e8e6184a8baf0bbaf20aa53d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/codex.webp",
+      "bytes": 1309110,
+      "sha256": "ac2990f24d55372411cebdc66a726e1fcbf5e80ec95378e2d25a6241abbedf88",
+      "gitBlob": "5b41aed3887fd9130d7ddd3d41c1e6e39b596342"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/dewey.webp",
+      "bytes": 695582,
+      "sha256": "c8350fcc0db3d33a5b4dfd0b5d8bfdb21e3c5aaf20e4f9278d48bd54a5c98d0c",
+      "gitBlob": "35ec21e8d20d729d7d8c37eeab26afad8070d974"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/README.md",
+      "bytes": 2169,
+      "sha256": "6d692eb771e322135dc93635b78ac8d1a0f32710849ea280cb5d5b7a269043fe",
+      "gitBlob": "7d9c74cd013ba96fa0eeb9bae12a38518fde8411"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-archer-anime.webp",
+      "bytes": 630496,
+      "sha256": "0d7e593827b7e3a97b30bdd6b576ae3f233f78b38ceea93e9ab7baef24c1a123",
+      "gitBlob": "b4f31213f5b6e328d4e123a55cfde8b5a00f7470"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-archer-chibi.webp",
+      "bytes": 842740,
+      "sha256": "dc0bad2deda46d88a6ae789b8703ca5d88acb5eaad7a65b42b8fa893934c2dd4",
+      "gitBlob": "467773ac178b74ccf656c7721039178356908b8d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-cu-chulainn-anime.webp",
+      "bytes": 596500,
+      "sha256": "c898adb27a70a0aca0faf472ead483e94d76cccb61d52cd3923895ab7240d201",
+      "gitBlob": "d5cc621eb89005cffe7606831fb34ba23f026e59"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-cu-chulainn-chibi.webp",
+      "bytes": 950094,
+      "sha256": "28b9b05aa1235d1cde9570ad97dd5c601837358a1d7007a6bf754e64456ef7a7",
+      "gitBlob": "be07a36fb5fabe23f3d97e7e7ad09bffac266d61"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-cursed-arm-anime.webp",
+      "bytes": 701422,
+      "sha256": "c444bd642339703bca204ef9e061921854ec9d183aca983616f5633d53e33cec",
+      "gitBlob": "cb542abd392695997a47023fb303f3451d2343e4"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-cursed-arm-chibi.webp",
+      "bytes": 850616,
+      "sha256": "adc90f30816d1d388d768faf426684eb5cda843f0e42cd29f5f470c47c439473",
+      "gitBlob": "288be829fcae123f7dfd3389b003254fd71287bc"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-diarmuid-anime.webp",
+      "bytes": 438566,
+      "sha256": "6062057bbf75afc9fc40966f11dfa8e2210345e82c6b83d325d46d42d9178ca8",
+      "gitBlob": "339ac4d1e91c980758523eaf50c5770859e2bdd1"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-diarmuid-chibi.webp",
+      "bytes": 758694,
+      "sha256": "a3ea24d8cc9bffe49fa8a2dcf29ebeeabfdf5362133a9baab95372638c4250a6",
+      "gitBlob": "41c3404f073c9c4ac09b68710ff1be6647a670ea"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-gilgamesh-anime.webp",
+      "bytes": 840982,
+      "sha256": "4e84d36c688205f93b16229db09c63dfc2386aef5e94388c5a1a9d0d5b59ffcb",
+      "gitBlob": "d0895dc1c0e75def5641e10b52984810062c559d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-gilgamesh-chibi.webp",
+      "bytes": 1036880,
+      "sha256": "33e1aabf7755d5757e21947b725c2a9d26583db23a95b71e0c9d57c5cc03a35f",
+      "gitBlob": "68b6bb45b6f980cbdc0d911d60f470db790e6de6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-gilles-anime.webp",
+      "bytes": 758166,
+      "sha256": "a021c39006722d16c350091a4e113be3b8fb93e94604da9d1ebb78bbd0444c97",
+      "gitBlob": "ac540f4c12a18f4daff050215e5c746d68b5f5fb"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-gilles-chibi.webp",
+      "bytes": 1002760,
+      "sha256": "c2f5ad9462678dbe28c43631b3db1967aeca354820a5266330d8665e3672b43f",
+      "gitBlob": "e1a86ac25ba1735403a3267b4464d3bcb642ad2c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-heracles-anime.webp",
+      "bytes": 797026,
+      "sha256": "a6de01ea744d4774f3cb48f80d70f1f048226a2e601c0976da2a10e8aced87b7",
+      "gitBlob": "e011a3b0acd0b1c97631fb5133fdb041c7a61625"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-heracles-chibi.webp",
+      "bytes": 986264,
+      "sha256": "384d3b9858e8cfef0489556950c4d092875a98bb84ac56be6663693077aa1919",
+      "gitBlob": "a5b1be153bddb8ac95b9ad3aed50e7da69a194a6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-hundred-faces-anime.webp",
+      "bytes": 500706,
+      "sha256": "8ec253d5dc8679796123e4cd1a9df82b8cc5dcd75cadef7012c1e34ca9b04af8",
+      "gitBlob": "25479c1cc04e15b1cedc75cf8b2c6d7fb3ad82c7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-hundred-faces-chibi.webp",
+      "bytes": 727804,
+      "sha256": "455e8fcdab65ed400a0c79e1a75b0529435e83e287f4e2f56b05c2e96b50ddb1",
+      "gitBlob": "4bb65567b68abcc35eb01d40019be5e58063e02b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-illya-anime.webp",
+      "bytes": 512458,
+      "sha256": "83ddf32b24cedc9989c0d9eb3781f99c6815bb9d1e5e2e79b756a87598f148c0",
+      "gitBlob": "12f4f2c714128cfb7e64af95667369382c60e62b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-illya-chibi.webp",
+      "bytes": 881084,
+      "sha256": "cffbf184fdc6037600b2825c48a6fa43162a1d11b8a594cee34690c671510749",
+      "gitBlob": "be71eb2bb21025a54df363a6d7c294aa120b2f49"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-iskandar-anime.webp",
+      "bytes": 981392,
+      "sha256": "f6d76df65dcd085781dcca4674256900013d98a58a58ff29503eeb8e575665aa",
+      "gitBlob": "e8b9c10feb3034f6559829485937dbc57fcae4d4"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-iskandar-chibi.webp",
+      "bytes": 1220182,
+      "sha256": "5f74e9fbbf7a276476b4230fd0c597acf1981edc4e8e47163a9b93f3b8e5d9ab",
+      "gitBlob": "9b82ef995723496a43c6a1abb673dc96c39852ad"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-kirei-anime.webp",
+      "bytes": 437130,
+      "sha256": "d0ea3d658c182390f0d127d415f5243955ff27b5d45f31e7191ceca7c56e7c4f",
+      "gitBlob": "35ba09f1a9ecb901df639773c91ad0a8ff483b5f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-kirei-chibi.webp",
+      "bytes": 684906,
+      "sha256": "2bb2d7864e6c8c31921be8e5bf3a1ac910104ef0e94ed843397adbcffd616325",
+      "gitBlob": "9bdcd0cd9f7d806d477bad9dacad6cdef6002702"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-kiritsugu-anime.webp",
+      "bytes": 414526,
+      "sha256": "183d6395bb3b419b77fadb54a9ea827fffa500d776f06756f5defc372e0c7136",
+      "gitBlob": "e373e87c069ff713852809a29cbe684572d8224b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-kiritsugu-chibi.webp",
+      "bytes": 704582,
+      "sha256": "d5d958634a3bdf3d9ece01edbf8d3f0dfa0e1090a22b2c3e1881ff098f919136",
+      "gitBlob": "db813cb357e57e7a8e02d074052c0033ef6cb1be"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-lancelot-anime.webp",
+      "bytes": 671756,
+      "sha256": "b7b8151951c76bc8bab0ee0762409ad3f31a5abe8a924fbfac72faa1c28688e1",
+      "gitBlob": "f2b591db612d9583e416bbbe6746080f9abc53c5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-lancelot-chibi.webp",
+      "bytes": 824754,
+      "sha256": "2ca52b6e18ee622f06f1cd959c0e7921604475a00dc565b9eb7bc406ea8592d0",
+      "gitBlob": "43865f161ee543e32b89d530b8015eed64f1261d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-medea-anime.webp",
+      "bytes": 678726,
+      "sha256": "0dd2a58001f8a112608b20b00996198403866fd2861f0ff02ad71a1f3aa7cb73",
+      "gitBlob": "2dc6c57475b83e7b477dfe1eff51053350be4eb5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-medea-chibi.webp",
+      "bytes": 1140028,
+      "sha256": "950e2c515ab560e962ffa21cd5c5f95ef2c356737db2f502ab7a7a343985259d",
+      "gitBlob": "3a7f3b576e3c90af6760dc04e62fe9f7b60d0387"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-medusa-anime.webp",
+      "bytes": 819188,
+      "sha256": "68110ab8e678356f056d0e8a799c88c00d283651159b819d19d4830b26c765d9",
+      "gitBlob": "6b931c0ac341a3a8e24ae8fbc5d060d2ae7e3293"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-medusa-chibi.webp",
+      "bytes": 1094306,
+      "sha256": "1a99260897b25fed11d15d2ebb2f4ecf9e13bdc436b659c7b34d8b6da2eb1364",
+      "gitBlob": "a3f893f130a4912ce8c73151148153299bbc1623"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-rin-anime.webp",
+      "bytes": 440074,
+      "sha256": "5eb9e93e9f7f8a086c8e1d3e961ee86b6d0ce337f3cc3e66e5f3a8d9fff9b32d",
+      "gitBlob": "618b6b25184aa01a00a85f3112a8485a52325499"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-rin-chibi.webp",
+      "bytes": 971486,
+      "sha256": "a3bf492becbbbafb0876ca18153391edbd0a90f9c3adf96b549ccf4d90f4e6c5",
+      "gitBlob": "b06bad17fa9b8bc95096354e07885f6619b5ed75"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-saber-anime.webp",
+      "bytes": 729340,
+      "sha256": "f3bb8955ecb03b03d5543429d5eae7fc927f53dbc1ac8af40910fd4079558435",
+      "gitBlob": "d16d54ad3ccaca79a8721eabf522d9dd8ff02a33"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-saber-chibi.webp",
+      "bytes": 973622,
+      "sha256": "6e8d5217bce381eb8b3e29adc78ead00003061b5f95aef408905ad8a49ed02cf",
+      "gitBlob": "bf919bffb50f41c13073e46843e6d0c3b23f0bea"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-sakura-anime.webp",
+      "bytes": 432556,
+      "sha256": "631493866b66f786235996a74824ed4f7264616ce9ead96fb81a8acdc2bc02e7",
+      "gitBlob": "7d0f577aafe7aba55cf530148ea57fda42b6b0d2"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-sakura-chibi.webp",
+      "bytes": 798642,
+      "sha256": "50bfe91dbb071a1e859423f56c4df2c25cbefb7663777fd13837d98c3ea273fc",
+      "gitBlob": "9a883fe059b92e6bc19fde370add7b7ecece3cbb"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-sasaki-anime.webp",
+      "bytes": 532342,
+      "sha256": "dc04a32aedc8e301a310b9c92078e0ff1886bbae5be5ba925d1b50b7c9f78d71",
+      "gitBlob": "a95fa9fceb15723844630a868130f4b0ccfce3b6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-sasaki-chibi.webp",
+      "bytes": 959640,
+      "sha256": "a95898689344595424b809b67cd2ef1c21997248b24f6cde7b3859ea662f82ef",
+      "gitBlob": "e4e60ef9b326fd3ca6210280f8a3fd4ab3811cf6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-shirou-anime.webp",
+      "bytes": 451912,
+      "sha256": "a2daeead1a4691f555b126c059b31eded422ad10b2e24d52d96e08647ff9d1e4",
+      "gitBlob": "46b728e38ea58d010922afad5329646029fd987d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-shirou-chibi.webp",
+      "bytes": 740164,
+      "sha256": "0ebab8d8b3993271bae8a7539daa28628744482a7f7c4422e1c96826a6273e83",
+      "gitBlob": "a044f532934914050a4056584ef3cbbf6dcce506"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-waver-anime.webp",
+      "bytes": 378126,
+      "sha256": "02c033573acc339435839ae0f970ea82b46acc5327e03e6f809c3f8298bad67f",
+      "gitBlob": "6d5febe9397f87948dbd83032449ce803d59ffae"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/fate-waver-chibi.webp",
+      "bytes": 707432,
+      "sha256": "4034435f95dd9c6abfe3fa549d37a84ed4fd476955b9e8ec23113b69556c2fa5",
+      "gitBlob": "fa13d82494cf163c44fbe4d4e711d8027e9e0594"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-archer-anime.webp",
+      "bytes": 179354,
+      "sha256": "04651281f008ab929a16d9265cad8e351bc3cf605e7bd36dc945c927d02af0a7",
+      "gitBlob": "61afc2e397d48bb661b7b9f527eb7da671cc87f6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-archer-chibi.webp",
+      "bytes": 237230,
+      "sha256": "ac885412b81a21f3432080049370e8c7590cd8213780b8a0889fd9f547235996",
+      "gitBlob": "73ff488e987d667815e576112febae76c59cbfdf"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-cu-chulainn-anime.webp",
+      "bytes": 165282,
+      "sha256": "9b0459a3c271a8274b7fcf214650eb71d612c39279764c37f958189bda74ee5b",
+      "gitBlob": "2baec2a25d237d1c11075a172e489657c938d2d7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-cu-chulainn-chibi.webp",
+      "bytes": 265984,
+      "sha256": "36f752d3d57069e539618ee33b4d5a200f723e7921e060998398d67492039e22",
+      "gitBlob": "9b64661c4ffbcdccdf49894e0ba232f53ffd4d12"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-cursed-arm-anime.webp",
+      "bytes": 189400,
+      "sha256": "bebee4600577d81fa452f6aa4eb67100281609fcd24208cae85a44f035d76d91",
+      "gitBlob": "177b2bac6f2ff2f64390e7dffc42ecf2c05aada4"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-cursed-arm-chibi.webp",
+      "bytes": 231102,
+      "sha256": "7961c5f6e971aab6adb81e5db7358af113395223ec799df9f8bdee1a0e8ac025",
+      "gitBlob": "b348c278d42dd92fc695c93545881cc0a2df1bb7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-diarmuid-anime.webp",
+      "bytes": 122812,
+      "sha256": "981d10ed921aa818526482649c74eddb5f3dcc770dfd10172f0f179adb646755",
+      "gitBlob": "66a7c8249ef1c17b4d17f7e10a9031e632bdfe9d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-diarmuid-chibi.webp",
+      "bytes": 210788,
+      "sha256": "979c3669ad8b74b34c26cfe2d507c6b6c082fa23f397e87c4a1d9753ed60a321",
+      "gitBlob": "71111ce07bdbc75700b3d73f14e14b8633834d91"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-gilgamesh-anime.webp",
+      "bytes": 234898,
+      "sha256": "56da03b3b933307814b18bdaa664fa4f9f695afb79433e1c6cff1ff3952d0191",
+      "gitBlob": "cb09fc797d67bda97a84980ec21953377eebb4ce"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-gilgamesh-chibi.webp",
+      "bytes": 289988,
+      "sha256": "7810b0d0c18dc513c37eab0d2414c016077711f1963e0edc2ca745c31ccc82c0",
+      "gitBlob": "425848a6b1feeb3a2d8b05bc7c50b4973c290d4f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-gilles-anime.webp",
+      "bytes": 219690,
+      "sha256": "91cdd39a769e99a564fa43e941838c63f5ed2e4f0767271bc37e989ae2031f0e",
+      "gitBlob": "13247bc2baffcb7a1a9ac01406fbb2df2d4a7177"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-gilles-chibi.webp",
+      "bytes": 283700,
+      "sha256": "2aa095f2a5034f10a32937dde7ecec9d864bb2ca2b9e90d17b2f8ec3ec273478",
+      "gitBlob": "e227a0d94bf804bd69e9012a40ea94db8bc50d15"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-heracles-anime.webp",
+      "bytes": 216136,
+      "sha256": "17f08315d071bcf19ee8583af8fa94d7ec2bc844861b3ceac7b8f145d89ba9f7",
+      "gitBlob": "66a444721d7b30053c65e0e104564f34bebbed0a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-heracles-chibi.webp",
+      "bytes": 269678,
+      "sha256": "83834ecac207aff3fe8a0f14b0140a94f6763a94f79390b4636df0cf7d9f8b43",
+      "gitBlob": "8725cd41a22e805c38f111af816e90ed3986707c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-hundred-faces-anime.webp",
+      "bytes": 139222,
+      "sha256": "42415b5b6c95bd6ff54f285d998aff38088ac1c7a538f21685e45722689e8c83",
+      "gitBlob": "bfa51b06031fab0e1c681c6d8130f26fc57d9033"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-hundred-faces-chibi.webp",
+      "bytes": 202842,
+      "sha256": "75deaeb78b9c35e13ed8b1fa5ec51a6c7f97503ad8780c5a8177ae6ed3113444",
+      "gitBlob": "d83d522057308487ac7c70fef10c72352b571ff9"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-illya-anime.webp",
+      "bytes": 145618,
+      "sha256": "cefce21f29196dae2fbff7af540f2d6c957a2872616162815a74ba7d8f8da3e8",
+      "gitBlob": "c6d0b9fbe42cfb6fb0edfb77b029a82f15d591b6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-illya-chibi.webp",
+      "bytes": 248352,
+      "sha256": "95051dd07b3a2060c5c1f0b3df033e09c879595efe0c831cf63b971cbe036b88",
+      "gitBlob": "7267e1cdaf32047c5175010fd0d4d4d77c1e2647"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-iskandar-anime.webp",
+      "bytes": 268550,
+      "sha256": "26d03554ef37b3b655dc8c55aded7f2916318f22ec91aa8cab5f349642fba619",
+      "gitBlob": "a127065b370a1ef53fdaacdbe03f4b0742fb99aa"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-iskandar-chibi.webp",
+      "bytes": 340940,
+      "sha256": "707f6c94e8c68e3ac4acf89fc7eb40eb454ea1f422bae3d69fcbebc0a28015ba",
+      "gitBlob": "23dcf57cff2672d3d8feef530e004ea5a0acd200"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-kirei-anime.webp",
+      "bytes": 123066,
+      "sha256": "50710977ead6ab9ca1ba92fb136024c16115c4c5f8c773800601a8593898a7ae",
+      "gitBlob": "2cd6e5fb9cf465db21d4c84207e1d09f695a4533"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-kirei-chibi.webp",
+      "bytes": 196808,
+      "sha256": "831dcd8a2bddcf7bc4fe31ab7f4ba1ed34b6eaa2360189de584e145507d4ea23",
+      "gitBlob": "8a704a720fe914a2036ad21645a86f949272ea58"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-kiritsugu-anime.webp",
+      "bytes": 116642,
+      "sha256": "41d982b1a5562aee7a714b912dc2afed2c3fa221bb3c17b5dd1ddbbffee4b44c",
+      "gitBlob": "3c5b285eacd170d6ea900a02bf567a1f787eed11"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-kiritsugu-chibi.webp",
+      "bytes": 196038,
+      "sha256": "e028316742cf68251238da4de3eb414d32ab92e0f44c01fa5bf456c2b53331b0",
+      "gitBlob": "f31d8f58c30742d39075d9202b1739382f293694"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-lancelot-anime.webp",
+      "bytes": 179828,
+      "sha256": "aa42a9da1c90ae3707ecad722c5f1a1a78318885fff2f62bf8929e8b3ed9cfd2",
+      "gitBlob": "b42bf93373d40af89a5e73627cb3c1621c17a8b9"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-lancelot-chibi.webp",
+      "bytes": 225720,
+      "sha256": "cd99cf51bda70e20118bc26a7cd494b667ca7fb7179563730bf13dd9a854a263",
+      "gitBlob": "dddb01b90a84a31cb3b67aa5361f0c359d4c4c21"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-medea-anime.webp",
+      "bytes": 190164,
+      "sha256": "41ac0c30ffb0e15dfd18f743aad663d19fcb2957baa277541362b7f913daf876",
+      "gitBlob": "171942bf1d7c2c83cb41f3ccae8430d7b20d63de"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-medea-chibi.webp",
+      "bytes": 317424,
+      "sha256": "cb4175ca23d6c0445c2f5c5b97ea3e30c859d81c07a4c8c605552716dc20fdbe",
+      "gitBlob": "847a7c0dd6ec836490eb9a5bdcd1bb8ec13b890f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-medusa-anime.webp",
+      "bytes": 228092,
+      "sha256": "549ad97c5d618b9eb88642f505618e3da3bc4399ce40216818cf754a880ceb27",
+      "gitBlob": "3f6bb13fb49f588f7713c4544d9e87f41a657846"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-medusa-chibi.webp",
+      "bytes": 307774,
+      "sha256": "442f7b8d76716b1f60552cd09bc0e2d9541f4f8169ea6143b4fd220fd84dc18a",
+      "gitBlob": "85d43327f454d1f15b7668bba5195c24cd14b244"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-rin-anime.webp",
+      "bytes": 124104,
+      "sha256": "2a7cd810c14fc3c7d946859abf2eb24bb7523a45d69757769f4effefe13023d8",
+      "gitBlob": "2ef6bcb54316135f75f834ebb66ad0fea5c14db4"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-rin-chibi.webp",
+      "bytes": 267426,
+      "sha256": "4517ca495ef38e1997200ca2d345e3a9f1fe9aa4606898d467636d62cc69e801",
+      "gitBlob": "ac5fbd7ae30218032b86dc6ad6198cebdf073670"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-saber-anime.webp",
+      "bytes": 202654,
+      "sha256": "9ad8e366f1f9e6205c776c7d3fa1530e67926e2ac89e3c09ad9f7dcdc3205048",
+      "gitBlob": "b3ae5ac426f521637540220814e8f8932007b210"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-saber-chibi.webp",
+      "bytes": 274680,
+      "sha256": "a9f13efac04503d1823ec18f25ca11897b4d90534d30f981aa532b3ce83353c1",
+      "gitBlob": "ac626aa77466c4e14d9ba16c504a8f15df7b9802"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-sakura-anime.webp",
+      "bytes": 122780,
+      "sha256": "704d7a0763789b71483acd09a3a9667bc684606f33f1a40b9241d89893cfe2e4",
+      "gitBlob": "3eedc4b82d330b61609e0ffa0a40ed5dce500791"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-sakura-chibi.webp",
+      "bytes": 224922,
+      "sha256": "5c266a7e832897e0585e11256bba97e7da6e4bab5373d8649659e2a066cf4fde",
+      "gitBlob": "dd0e3dbffdcc11b38e4cfed8742e582f17f0a018"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-sasaki-anime.webp",
+      "bytes": 148672,
+      "sha256": "5f1e030e939ed15be902beebd0f5686694e64665976b6d454e7d4eccaea80de2",
+      "gitBlob": "b7353bf546767924062420880aac6299e9cfdc36"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-sasaki-chibi.webp",
+      "bytes": 262272,
+      "sha256": "bd25b8d8b7b8caf48e88bb4d7e163cc745f98236decd96ff1a2c2f31716fb8f2",
+      "gitBlob": "0b1a640b96dfa35a884aca14330979ffb6d95e67"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-shirou-anime.webp",
+      "bytes": 125826,
+      "sha256": "a4fdd751c04eb39949b0fd2b287ff2d30261ed968299d4b4461208c58871eee8",
+      "gitBlob": "882bb4bd1a2678240b9b5f3e1438f32e355e7e4f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-shirou-chibi.webp",
+      "bytes": 208686,
+      "sha256": "a023cd05e0f317b53a2a1576e4714ba94604e285b3b4ea9916aa6bb481b5bb11",
+      "gitBlob": "f31cada66ff2d1f54105b5f7c1fa774907e9e834"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-waver-anime.webp",
+      "bytes": 106972,
+      "sha256": "6abe23ce48b4594cd4bd83b8e17c8e864fa01ca1189d4e7e2a8e211987f517e7",
+      "gitBlob": "9e34c963ad84bcf64d11a0b9a8142454b60063d9"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/previews/fate-waver-chibi.webp",
+      "bytes": 197820,
+      "sha256": "ee7e04dbfc7e9d0b876e96912ed500ac6acc007f7a6cb83b49754a5f23c9130b",
+      "gitBlob": "40fa7acecd498fabacc52a544b6cbee118a75dbf"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fate/sources.json",
+      "bytes": 93719,
+      "sha256": "2741d1b5308594ba47c75994068326c2daeafcaa871a4e25dbb1a25637952851",
+      "gitBlob": "e01edd05d680b51da51438f9b1e12c1901ed4566"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/fireball.webp",
+      "bytes": 932346,
+      "sha256": "3a31e6355d838acd6dfda04163013930697c77fa797ba6eb0fd4945885a01c39",
+      "gitBlob": "24ce84d19b8480006bb4647644334484bebee1d1"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/hoots.webp",
+      "bytes": 2447958,
+      "sha256": "62539958eb6ab2b23c6cb640c6ca9516a42a75e785203eee3eeff4d9c4581456",
+      "gitBlob": "30537ff92d5ca6565b4c9caaea2a60ca11cbad45"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/inky.webp",
+      "bytes": 3396148,
+      "sha256": "16fbefdafd0a8323098affb7180206c52ff958c991ac562fd842074a57536394",
+      "gitBlob": "3a88ad364401627f1a8a3455b7a7059ac356cc67"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/licenses/Anthropic-Buddy-MIT.txt",
+      "bytes": 1341,
+      "sha256": "5e32888dd0648037f6763a4d533b5b0df94eb3c227247fe23de7f52c4408f21e",
+      "gitBlob": "27b06ce8e7eb1a0e74be6f0b237d1d081c0edf27"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/licenses/Schrotty74-MIT.txt",
+      "bytes": 1067,
+      "sha256": "3e0aab9be016e0b2cdce21a25dcd1a0e24c5d084dc2198ffef79ca0ada3e7f91",
+      "gitBlob": "2a53cd7bb82ed6317e95579e27c66611af35e967"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/licenses/aprocom-MIT.txt",
+      "bytes": 1072,
+      "sha256": "6b73e9b034a3614e18fa9adc8b01e90ba85300279fec9f71c52a8f9969a6c696",
+      "gitBlob": "161d58f6c6c62e5c6ab123d517fd70c4618587c8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/marmalade.webp",
+      "bytes": 2505008,
+      "sha256": "069d141482a8033ecb460b53eb2778d4542e8fb4a337a5e87161466205512cb7",
+      "gitBlob": "e029782bc0573a5b1caeccff0bb4a9ce9b4c097d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/null-signal.webp",
+      "bytes": 435256,
+      "sha256": "326278fe5e42297f31672d5a70e7a726091ca787cd3eb6c49b9da28d910c0ae6",
+      "gitBlob": "e8f17b88d2dedf2cad1710a7c749e9b838f39fc2"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/bsod.webp",
+      "bytes": 31374,
+      "sha256": "6021cdf2538c15c97a8c6a957e55656ce9cb00032d305fec8e4735ae77c542d6",
+      "gitBlob": "6c68f98934c4203073460ee028e233be7dbd2b8f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/byte.webp",
+      "bytes": 56078,
+      "sha256": "9862f725b73aad63f27c9dc57fae77cddeba49210f81dfdf47f85bd032e6fd91",
+      "gitBlob": "4d3c55cae78a59a576304bdc3c5a7b5ae5044c13"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/clawd.webp",
+      "bytes": 326,
+      "sha256": "80bdca3ae7b8f0273c2faddb9227ce014de09d46fef242110297a73e9f5897ea",
+      "gitBlob": "e26b86b073131299ddda21ea8f96e8407da1f21f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/codex.webp",
+      "bytes": 42182,
+      "sha256": "68a394defb977a5a260b7aa7b372b485c1a6b0c65f36cbfe071d3a1cb3fef45a",
+      "gitBlob": "cf52e7bf6e49b2222e3f8bfa987370a8a11b13fd"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/dewey.webp",
+      "bytes": 33580,
+      "sha256": "abd8a3debc2c4d0a8318bd43cc076da6147f1885bb20b32fd7b8d35b644940b8",
+      "gitBlob": "330969b582c9e99b6a6495349ef2f9cfbd6cdf6b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-archer-anime.webp",
+      "bytes": 48908,
+      "sha256": "448db033498e7d0a9828a0d84f8a463637998df2a1f5cce4bb1cf45c44ceefb3",
+      "gitBlob": "0683e08bd531d8a523298206f2960d84bbad6c5e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-archer-chibi.webp",
+      "bytes": 65470,
+      "sha256": "88378999c4d78b758a619bf14f8be6461102a6aa3970f72ef68d10bf5501bcb3",
+      "gitBlob": "39570312c37113c751964a0a2ef43ae1126ab763"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-cu-chulainn-anime.webp",
+      "bytes": 53966,
+      "sha256": "44a71de318644ff2df1e115acf9230fad68b9e9dc16b9bca047c685156f27fd9",
+      "gitBlob": "3903af11d4ef75dcd54a53f2d0f98c9c4dd97ab8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-cu-chulainn-chibi.webp",
+      "bytes": 78916,
+      "sha256": "7757b84464877cfd250257d192e7f13b1fe468ab4eb09b81d5717d92bd1bd4c0",
+      "gitBlob": "6591b570fe6a7e2e86ae42e4a3ac07b0d556f3d3"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-cursed-arm-anime.webp",
+      "bytes": 40008,
+      "sha256": "10aaa5e36e553e839c8d9692bfc4ec99339e2cc21c452996837f97a3cdc2d5a7",
+      "gitBlob": "194b836a29492531663cfca6671180ef8f27cce0"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-cursed-arm-chibi.webp",
+      "bytes": 60480,
+      "sha256": "f3431b9cb2971876295f6b120c573da5ac7afe30008076114b315b19db7930b2",
+      "gitBlob": "036e0392357d4abd5d60d27a5b61e2c697a9d8cd"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-diarmuid-anime.webp",
+      "bytes": 44130,
+      "sha256": "bf64440c96d6c567a797d132092f973ddcab8f3b6e24da12bda5aadcc62671f7",
+      "gitBlob": "9bbd6fd7de14c3129a1d3660c465564ca73a29eb"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-diarmuid-chibi.webp",
+      "bytes": 65920,
+      "sha256": "938b0b1de246515cfb23b38a0a46d8e59c31d59863072432b5c3f8276ecfc4bd",
+      "gitBlob": "5eeec43c7bdd167187ea68b2e81e9ece991bf3b2"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-gilgamesh-anime.webp",
+      "bytes": 61422,
+      "sha256": "7254397cd7e804b2151264b7595c0561bc4e33759c260082bf8b93d194d2cafa",
+      "gitBlob": "debd1446fe4e25f23714edd5a2881a8dc441b77a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-gilgamesh-chibi.webp",
+      "bytes": 75366,
+      "sha256": "55e7ab40e0f929af3644442807ccc18f2019592001bd01f0a9f78165b3acb375",
+      "gitBlob": "72aa1bf1548eac36c15d715260a2f72d378175c8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-gilles-anime.webp",
+      "bytes": 61120,
+      "sha256": "d8653adbc7d5329c077e046897978fd36211950c32258ac25674ea710e797f36",
+      "gitBlob": "cf0b3ed52f03db57e7a6a07d4e208637a7e0a0dd"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-gilles-chibi.webp",
+      "bytes": 74124,
+      "sha256": "aaa4dd1ec62dc103f6f66a13f94cafb51c594add431b877f99f2793a72f30cf7",
+      "gitBlob": "fca4a192eaa93b21e9aa84167422d8cf512c0fde"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-heracles-anime.webp",
+      "bytes": 57832,
+      "sha256": "9ebc7a08cf773d2f7d11598a5d15820d3653bb5585878a6c13f7c46f28830aff",
+      "gitBlob": "cc9299a465d44b478fa02785201f56b826db2517"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-heracles-chibi.webp",
+      "bytes": 67916,
+      "sha256": "94fa47ee955a101a1f696069c8987b831f27b0c5e01043562bf4a8dfb790076d",
+      "gitBlob": "53f643cd6caf02e3d7aae7021b50f00739d7ae4f"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-hundred-faces-anime.webp",
+      "bytes": 41172,
+      "sha256": "8cf6bd48ac1694a1196a3bf3fb209715dd1ab268b8aeeefd04cdf1e134c25c44",
+      "gitBlob": "d86da4f27aa2d3f9189997bb316a3e4107cc8012"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-hundred-faces-chibi.webp",
+      "bytes": 54522,
+      "sha256": "35b319be82dd8befc9e9e0cd912fd6979c6eaa42b84bcdf90bfab38ad1865fbf",
+      "gitBlob": "960fef201747cabde9367cdd81f11b54536b4f8e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-illya-anime.webp",
+      "bytes": 52288,
+      "sha256": "568edc5930d4ae47b43e0b3ce94e29c602bab98afa6a28b119e8f8b389dafefb",
+      "gitBlob": "63f53c27daac61377c4663b80a79767cbe36f71b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-illya-chibi.webp",
+      "bytes": 71022,
+      "sha256": "efd29c6dabbe2cafc3b10d8687249e26b8065f9ee25e78cfa886812bf3850507",
+      "gitBlob": "505893f358bb27406cc828839fb33fb598392bc7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-iskandar-anime.webp",
+      "bytes": 59160,
+      "sha256": "150f824bd1a71dc428cb2ab9fbd6cf024228b2f7fb09ea571f4ae2ffe98a5e53",
+      "gitBlob": "8b898bb9343fd0273b6b5f4905182c09ca54339b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-iskandar-chibi.webp",
+      "bytes": 80444,
+      "sha256": "5abe6d3524909d868664588723a3d7f1637c6c9386c9b4ad1f76166fabb1f65b",
+      "gitBlob": "f08c279b3be1bd1a1819103d85604c17b15172d8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-kirei-anime.webp",
+      "bytes": 39074,
+      "sha256": "3547e4b095c3faebfa82a20ee6ed1b1e5e553e171dad0d05850ad78bbb32bed8",
+      "gitBlob": "f3344868be687785e3e78d7c656fc3c4dd9579a5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-kirei-chibi.webp",
+      "bytes": 61766,
+      "sha256": "908888e6cecf80e64bb3ea9b7cf6d04dc160a2fbdc4d2cbb600c291ac69c8804",
+      "gitBlob": "dbff038a3433210de368840625be337d6d763ca8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-kiritsugu-anime.webp",
+      "bytes": 43266,
+      "sha256": "fa5a6c6e47625a45543fdeb6874cc48fcb5d62128e687fa3a647845abb30b72f",
+      "gitBlob": "f8de559d9072eaf4dce848d39d65aabbbe685d9d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-kiritsugu-chibi.webp",
+      "bytes": 56976,
+      "sha256": "dd972443959f2648e8c1e79c276bdd7cc7b1367f051c028bbfca8ba5dc7f1af6",
+      "gitBlob": "7648f74e256e47f8771b964da4502fddc579545a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-lancelot-anime.webp",
+      "bytes": 53414,
+      "sha256": "da2a8f5ce8991c71bf504501c78298051a7ed19f99a6884d791222af8551fc89",
+      "gitBlob": "067b25d05895bfd89e12016c2c2e702624bb4e57"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-lancelot-chibi.webp",
+      "bytes": 61184,
+      "sha256": "536c91f44a91f492e9e842f829196c235f89b447ec980479cf4c3b5bae5aeb97",
+      "gitBlob": "664f25b919eabb01f1e1e1b0833d983fa7041239"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-medea-anime.webp",
+      "bytes": 52762,
+      "sha256": "d02be702ec24f36047362cdb124e56337fe73730920e815a2b236d57a4c550af",
+      "gitBlob": "227371b4d4492af905967dc963949bc832152282"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-medea-chibi.webp",
+      "bytes": 77826,
+      "sha256": "c9e6123307423520c26e267c6c53cc2f915c75a2eeeaf01b006c640853d81620",
+      "gitBlob": "acfa1687db26842e2958ca52de9a2ea8c5aa775b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-medusa-anime.webp",
+      "bytes": 52422,
+      "sha256": "3b91a88ecd73bf51e50f267676eab4e57b1f0ee4e7aa82e2212d56f0910294d8",
+      "gitBlob": "9719098f49624881514161cd4576d2521757ed32"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-medusa-chibi.webp",
+      "bytes": 71168,
+      "sha256": "25f6dfd1c6d3bbc36b9abff85f4491b33adc5f9560d35107e87ccf575abd5e4e",
+      "gitBlob": "c6c9657de29cc6a506067d092fd1804c8aa19dd8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-rin-anime.webp",
+      "bytes": 55288,
+      "sha256": "e85096fd4a26f27ec04bcb94cb87ddea5c82873e9bf7339b4ae1ee474c07bc74",
+      "gitBlob": "dce10a5952a04250383f135f978e7b505b83ad79"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-rin-chibi.webp",
+      "bytes": 75704,
+      "sha256": "e6191bd8e7df986f641802755c8b1c92276f54051082f5b08be946872119bfd6",
+      "gitBlob": "04c9735b10cfb5baf89ae50f372713029eed922c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-saber-anime.webp",
+      "bytes": 62728,
+      "sha256": "f79426de81561fdc766639668fe3fc452c59bdb3a632e19500c254b5f0c81420",
+      "gitBlob": "ff0a7a07e42479d98741aa3296c540ba7d082dfb"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-saber-chibi.webp",
+      "bytes": 81596,
+      "sha256": "63212417fdf12643d2f5b8f9986ced4fcca62444313970d6b8dda4c4fd4d60f4",
+      "gitBlob": "a0658ffa873bc3b0df4c17cbf3aed78f704e36ca"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-sakura-anime.webp",
+      "bytes": 55942,
+      "sha256": "ca0c6ddd39afce801e9984b093823edcb2f05e021d3c0e664fe9d8def1d367fc",
+      "gitBlob": "b545d626bc2dac222f908a678a2021c1a5cae6b5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-sakura-chibi.webp",
+      "bytes": 73170,
+      "sha256": "3071543ae60add05a63f38232ce99120ccae2cb018a6d20828a1c62f2c645d96",
+      "gitBlob": "e8608616428a33754c209050c1032170c664c1f9"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-sasaki-anime.webp",
+      "bytes": 50432,
+      "sha256": "06b8ed0c5345420f10c0f505719f3ee6857ac919b4e89b9a6fd0cfd3bfc5aafb",
+      "gitBlob": "84de58f52d6f9215bfbe81e1fda509017ff13c31"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-sasaki-chibi.webp",
+      "bytes": 76068,
+      "sha256": "43e3ffb75acffcd83a38bc5072196d9ef84b8f69b97c78dba1526d12166a2ad3",
+      "gitBlob": "8c1a959c4a9b790c7eafe55bedb60dda7e7e3ebf"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-shirou-anime.webp",
+      "bytes": 50038,
+      "sha256": "7999c4b86377b80200aabc634677cc6c2d95d82452dd5a336566968a415e12e5",
+      "gitBlob": "abadd64f5a50e9902077c6d7cee5c8385e07e035"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-shirou-chibi.webp",
+      "bytes": 68774,
+      "sha256": "f6604667008c9c78d7abc509ea54e207af80381456df8f2411622dfda256b39e",
+      "gitBlob": "1df3a411cde16f1fd6998ff3d4239fe3787828de"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-waver-anime.webp",
+      "bytes": 43534,
+      "sha256": "7b3ef90c4406bb5710656de8423cf97bbcd00ccb60f4ad25df355795cfe781e8",
+      "gitBlob": "e89b547bdbb00832bc7a8555ebea20107e25e6b7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fate-waver-chibi.webp",
+      "bytes": 68992,
+      "sha256": "bc45e118534c0c8ec1556a5e03ac04370b8975337e2ea74e6dccc2fdf66c0b02",
+      "gitBlob": "fd59a2ae48da349bd8bba897f0da6010cdcfb0d3"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/fireball.webp",
+      "bytes": 30068,
+      "sha256": "80e7b22467c71992e681909c4eb611b0f31a3c055fb77243535726acc01c34b1",
+      "gitBlob": "6ab1b3d305530a8f68846963871bbc04f1036ae6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/hoots.webp",
+      "bytes": 54746,
+      "sha256": "e45cb034e5fe749c452f182c3077806bb0ef95e9d324219a62258874e50ffbb0",
+      "gitBlob": "a0225985fc2982b2cbcaec52bcee6743ed662b5c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/inky.webp",
+      "bytes": 79756,
+      "sha256": "7ca523087961c4069554cc5b1e2c1fa0f11b8d7c774b8a81bf15f14713038075",
+      "gitBlob": "ba3bcc0e2b860c525f041939f3097174f31b1b12"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/manifest.json",
+      "bytes": 19193,
+      "sha256": "aac765324ca6f9e873670d13a1e03d83509b717e11e8df47a2e0c14ab1b6dee3",
+      "gitBlob": "87c0c4aaa783dbd0642f3615c88986e88cb8e39e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/marmalade.webp",
+      "bytes": 59680,
+      "sha256": "48690b470f63bf198b04ea03765b1e455cb6eb18e48d775401f335f94268f061",
+      "gitBlob": "6497f62b8e369d11974b5612427b6d211ddcf697"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/null-signal.webp",
+      "bytes": 26260,
+      "sha256": "057960a5748607d69f4844be9c30e3839f819c8ab870be0a3684de3799d00941",
+      "gitBlob": "dc2cff66234154a09d77d1877ce9d4aaff26ee7e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/rocky.webp",
+      "bytes": 39178,
+      "sha256": "841c4dd7635aa87a21e3c498628ab456c85eed9f4049497c92b452f1121415c1",
+      "gitBlob": "6beaa9bb394c8b71fadd945a1111797324ee29bf"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/seedy.webp",
+      "bytes": 31290,
+      "sha256": "82d315e9f8ea152f43fa2bfbde1222fd9560cffab399166d4a2cdb76d4d70273",
+      "gitBlob": "7176cec194bc652998166bb7bbbba914f099728d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/stacky.webp",
+      "bytes": 30354,
+      "sha256": "16ba1e71c9db90a653d044402be417ed2a03b514d6474e7448711e5901c3a34d",
+      "gitBlob": "f3082fc39705cbbf7171dd9e1112581d730cdda5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-annie-chibi.webp",
+      "bytes": 73488,
+      "sha256": "588d1b454cd072ee1a900658597a89d46ea136b4996c41d984c567478c21c15f",
+      "gitBlob": "3aaa5e3976522adfa7bc037ca0c56bb7fd3fdda7"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-armin-chibi.webp",
+      "bytes": 73148,
+      "sha256": "27adddc2cab27709fb4934477fbc2e87475af075c0d8f3995442dfba81cc6a38",
+      "gitBlob": "0a6bece5a1980034a8a4adbfaccd31addee29418"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-bertholdt-chibi.webp",
+      "bytes": 61900,
+      "sha256": "224a8eb60f4ff3a9c2e62899a803e9bf3808e9083c17216b5576b021242ac8a2",
+      "gitBlob": "8e294394d4234c409aa7c0be16637a46afe5920d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-connie-chibi.webp",
+      "bytes": 62352,
+      "sha256": "92e6145532d82969f954e4bcbf1de8f0f32769093dab683dbc8eac9f91fd8b51",
+      "gitBlob": "75ed53d11aef28ecced7012b624f23875562d362"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-eren-chibi.webp",
+      "bytes": 63354,
+      "sha256": "10a6ad88ce62db0441f24ac72ab3824cd6647bd8f5044d90a1a77b6e7af12f9c",
+      "gitBlob": "bddf07f33d35cce55640e7c4eb1eda98a32dd21a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-erwin-chibi.webp",
+      "bytes": 73488,
+      "sha256": "ab240df4aaefd1490d5cbb4969ad30513b396ec18d750bdf22f709daa6f1f4bb",
+      "gitBlob": "ca5edc4ea4c63e681bd36f0f135a5da33698d4bb"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-falco-chibi.webp",
+      "bytes": 68462,
+      "sha256": "5b3678e31859d5d4d548675876ff75f32b4f154ce8cb037f08fd10d2164e06f2",
+      "gitBlob": "07f3737066338efb2e9749867d29364f9686882a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-gabi-chibi.webp",
+      "bytes": 68296,
+      "sha256": "d79ce058e8e3522e500260f438a944f14d087c703ce5a3f7555b4bdb73a57b81",
+      "gitBlob": "4337bb9cfd388ca4edc4b9b826680ed59960e04e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-hange-chibi.webp",
+      "bytes": 70898,
+      "sha256": "b2cdf6bd46cb1047317e7a4b9fae09fd6c79de9c4284b7e415022d55b1a8750c",
+      "gitBlob": "170ce9b1565ec79ba1c7c422d840645d4717fafc"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-historia-chibi.webp",
+      "bytes": 76762,
+      "sha256": "03c31de27080f56e01be10caee380f70e22c3141a010bbdddcbb32ffdf5216ca",
+      "gitBlob": "3243c595024a27b41ce11d867d4c3bdf6af45280"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-jean-chibi.webp",
+      "bytes": 65962,
+      "sha256": "c52cd13f4b602e734c29430685816d486d85fad662f03b0be11c22da6bc327fc",
+      "gitBlob": "3d4c2ed5b62e26fb51192b5193a38be8b86ce358"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-levi-chibi.webp",
+      "bytes": 64294,
+      "sha256": "cee9905d05a3cc96940d1b0a949cd5f6b0bc0c700c2cf9c8a2f755a14f584539",
+      "gitBlob": "1a0f2818296bb3a27349858fe452d9731c45414c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-mikasa-chibi.webp",
+      "bytes": 66146,
+      "sha256": "740acdbc5a5e1404488a8725c97dd02a3571c13f70ba86a1bfcb3b9e11e9d44a",
+      "gitBlob": "87ad5ef336bac2c69ce4b6d45f17287f66243266"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-pieck-chibi.webp",
+      "bytes": 76264,
+      "sha256": "ec5f404c5f5dde96ad3ad6641ab1dbcbd979fe21fb190519c176d7d81073e0fa",
+      "gitBlob": "f98a85850f5f76758654c7a179158c555fd442ef"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-porco-chibi.webp",
+      "bytes": 69052,
+      "sha256": "690ba85863ede9386fa4dc50aa3c7a3e8ea04c83f6d6e824b89f1b078168dd02",
+      "gitBlob": "4fc349347c171280d6c802c369f5927f946ec2dd"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-reiner-chibi.webp",
+      "bytes": 67472,
+      "sha256": "b27de06b699323f4d0e0d6064e88c2e95bffb59d9f5c90c66f164260a84a7f97",
+      "gitBlob": "8e082ede78b9345827eda683d301ce749f2b5b40"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-sasha-chibi.webp",
+      "bytes": 71092,
+      "sha256": "74518e8e9074ac8b249e2d30b151fd0627545e4050528b20ad6f6628c3b72906",
+      "gitBlob": "eb2c4d4b01b1c96424383adbbce0cb41a3b3c61b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-ymir-chibi.webp",
+      "bytes": 65508,
+      "sha256": "d2eca7899476bb57687cb98c82e0dc64adab079dd199859c66166833fbce55db",
+      "gitBlob": "245e9cd0c8117364158ad2b4997ba2cea131821b"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/titan-zeke-chibi.webp",
+      "bytes": 75416,
+      "sha256": "e223112795343e9903c0e6bc6779083711e5672db4125372c54d9c8cd1bc0d95",
+      "gitBlob": "8e18fb3568e6334d5005fdc42710a804257d2ef0"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/voltcoin.webp",
+      "bytes": 60136,
+      "sha256": "a4c869e4523aacb54177a1210b1d27c498d083e6eb3c1d072e52280ebe9f6db0",
+      "gitBlob": "2078e0caad73fe09aee9cbfd604bb8be26f6c097"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/wondercube.webp",
+      "bytes": 57434,
+      "sha256": "79a8d315d5e8e741049486c91056cf88001651640da8f70e8fd837e7e9f6c371",
+      "gitBlob": "a6c3fcd49b864c49890b9f25b03e588b621986f2"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/portraits/woodi.webp",
+      "bytes": 49666,
+      "sha256": "81e755618785554f64a8c68c0f9a2d1e4ed3eed2a6046f1d731dfe95dcf23f8c",
+      "gitBlob": "7d3dc9937395e38ceb99fb4ddc431951c379b5fc"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/bsod.webp",
+      "bytes": 92404,
+      "sha256": "9b49668c609669249c44964a0f0cc23cdccdefcf64ef95a0f542461d86c6c609",
+      "gitBlob": "d10241ae80cfbea1ee8db77034a7d94f502925e4"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/byte.webp",
+      "bytes": 209078,
+      "sha256": "1481edf06adab4b9dd051dce9b8c756e92abcd11f0f57cf02fb574ce6164ce7e",
+      "gitBlob": "5a24e70a9b9a743c835224824c881a235901ec33"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/codex.webp",
+      "bytes": 125466,
+      "sha256": "a285828ecf0709b6ad10697a4760d776b4203dbee8a9cc81dd05e5ffc178c93a",
+      "gitBlob": "05bd32b5a399938864df462bd2f93eec770363f3"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/dewey.webp",
+      "bytes": 103306,
+      "sha256": "24423af2180319f1eade3d4698c1ebb19570778797a69c6feb1720a19551a659",
+      "gitBlob": "d008c9a48d57cbd180e51344ec157644f0316785"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/fireball.webp",
+      "bytes": 118764,
+      "sha256": "2bc9988c03e1e1435914237643fd1ddef439c246da4aa1338aaeb2e2dd47ec55",
+      "gitBlob": "22caaf1dba852467b60874ed2c35f399d45d0d0c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/hoots.webp",
+      "bytes": 198478,
+      "sha256": "a5e2834dddc3b763260f5dda33d88332c753f7db869f3195f3fd85220469ffbd",
+      "gitBlob": "b63fb190f2feefa7924e871a5bcd8613331633ae"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/inky.webp",
+      "bytes": 273970,
+      "sha256": "26be197dd54db46a2687b8cdb9520fbe4d5e94394fa90a161863b26b6b633932",
+      "gitBlob": "461c41d342a492465ec55928cc279d3810a61a3e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/marmalade.webp",
+      "bytes": 233812,
+      "sha256": "40797b19ad56b56b55f4e30f9e5429187a410fe93726ca2a91503d6122e659b0",
+      "gitBlob": "d0b5d74cde8cc60edc23de1943214350117819b3"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/null-signal.webp",
+      "bytes": 61858,
+      "sha256": "0b9f46154d04a56b61893b3cb09b0b441d210fb33b7927db6270092cba935137",
+      "gitBlob": "bc3262cdc03b7faf22a0539f0c2fb423f3258a34"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/rocky.webp",
+      "bytes": 98980,
+      "sha256": "9a68e4ccc8eb161d722e2303b04174c913d438d6508a844740d05af7151b2860",
+      "gitBlob": "4bec140fbc1957ea3d30b323c555a86cf583d3d6"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/seedy.webp",
+      "bytes": 107844,
+      "sha256": "2bafa4aee267705ea54fc9608c2c43bfbedbdb5194c09e6927d8fe8cafff78fd",
+      "gitBlob": "3aff8c1fd40186acd4bc1a63686eac6a67f2d158"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/stacky.webp",
+      "bytes": 110498,
+      "sha256": "1072a1ef76c9e03397508fd9f47ffac51ceeea02d6460bb35b59568839c9e148",
+      "gitBlob": "7d718abdedfe459776b624b42dd8fc7ea3555e6a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/voltcoin.webp",
+      "bytes": 233368,
+      "sha256": "ef3be8ec39496da8a8e856192e7478119c905cbd4d712edc167da3f2d9d8a9fb",
+      "gitBlob": "ea7f1e965f308e5d08f801e9f6b491465f325394"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/wondercube.webp",
+      "bytes": 185530,
+      "sha256": "f03c998e3e1d13761acaac1b765bedeede4005b96fdcc388f162a3e7e2f98e26",
+      "gitBlob": "04f7af6b01dc1037086ee389c068c6237210d9a3"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/previews/woodi.webp",
+      "bytes": 182830,
+      "sha256": "3996c5f7db77ed50f8fa3c8decd7146facae462ac29972a18c63009d6a3a6bb5",
+      "gitBlob": "7e8183346297382d8849241b0dc5c05ff74befa0"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/rocky.webp",
+      "bytes": 592952,
+      "sha256": "cd31c65ba9eb723699ff21e538d7b1f609cd71c8020f1a70c53c36db3a194759",
+      "gitBlob": "4ff3291087329d5acf5c480250604476e5af078d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/seedy.webp",
+      "bytes": 812624,
+      "sha256": "fc6be1e40881dc17d7d583df8cb934ec47423800b578978f5e3cb990567c6de7",
+      "gitBlob": "2c2b3ef92497fe6ed7cea96e9924bed56aeaa404"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/sources.json",
+      "bytes": 5591,
+      "sha256": "9f442c6d195e31948dd93ff30b74feabe1c2b894b3d4b5f6f46fcd472ff67be3",
+      "gitBlob": "bc4bd09f9d29e826daacc4e06406739b636ed85c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/stacky.webp",
+      "bytes": 648914,
+      "sha256": "8b5855148f8ad50cfedcd017b4b90ff622abda092bd9cb4ad56709674d59485c",
+      "gitBlob": "c0c41a049732edb9f70f5917270ead9b8a82355d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/README.md",
+      "bytes": 1229,
+      "sha256": "5bd00e5fbd355905d28be080a015f3aa2b4c2435919a95ac897fc000cfe71cbc",
+      "gitBlob": "42f6fccbf15cbe70785f8c1b2c5fde3c1b229d56"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/sources.json",
+      "bytes": 57676,
+      "sha256": "997c8a4cb3d6077b76213819f2311365e8890aeebd421714a42ef86fbc3597cd",
+      "gitBlob": "13c29abcbb08c84d06694b1d10b3eb2b94c9219a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-annie-chibi.webp",
+      "bytes": 115226,
+      "sha256": "01ed63b82d81c8a9c5ac7d90ea2fe93c6fcccf65098fd6f9e5feda3705f8ae56",
+      "gitBlob": "640ac948b4075e7e6534000e48300d122c942c1e"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-armin-chibi.webp",
+      "bytes": 125080,
+      "sha256": "6dba704b452a0966ddf51443f55c44c40e15bdac1c4ce749e39506eee7a5f1fe",
+      "gitBlob": "99b9d42a217f023ce983b95b0252d123be3df3f8"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-bertholdt-chibi.webp",
+      "bytes": 110274,
+      "sha256": "1a7e87b4c388def23d0dba631e322094df7124c0b09579ffce41b0602790c2ee",
+      "gitBlob": "51e8f952db519c069b823a14ba07070ed0791316"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-connie-chibi.webp",
+      "bytes": 109848,
+      "sha256": "ef530442fa7eecd680c061f3d5e5a80522a00ea83ac053cd17ea02e496742466",
+      "gitBlob": "b370546ffe11988310c190bc36cddc86d8179d3c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-eren-chibi.webp",
+      "bytes": 108502,
+      "sha256": "01b883ae49bfed04d8caff46fc575f7c122d17162ec3382639451cbcceb5a59b",
+      "gitBlob": "3f751143e964e967200963290953c0844ee7945d"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-erwin-chibi.webp",
+      "bytes": 122786,
+      "sha256": "1c44978481fca9e918c6a3e3db76a4e8d2952c88ba9cb8dce15474d2ff177601",
+      "gitBlob": "692d0608219b5886c5a4fb610889ab4cc9e01cbf"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-falco-chibi.webp",
+      "bytes": 108356,
+      "sha256": "c849f62d64dfd4bd9340fe1fc04970fe0dafb128fa79ed8b9fc22425a8a564c8",
+      "gitBlob": "0b2b58bf1e867bc1c51040fddcbdb65ac2ff71f1"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-gabi-chibi.webp",
+      "bytes": 114148,
+      "sha256": "dd4f9fd211fabce5ce1aa231cd541847250f1bebd7de15c6875bf49977271fc5",
+      "gitBlob": "51888f1468787c75c9512a0bed3806ef28cc15ed"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-hange-chibi.webp",
+      "bytes": 130248,
+      "sha256": "893df3e70f7d24994e932870601169317e9eb7a77dddd68554d874a45715f724",
+      "gitBlob": "d9bd7f35e9b9dcfc4c84335627998bd56004a7ea"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-historia-chibi.webp",
+      "bytes": 143042,
+      "sha256": "6ae93531ddb842784e3b8d83c42d50359541be817b55074076af625723244b28",
+      "gitBlob": "45e5c5dc548a75d30f64d9f323ef1ef5c0c1b345"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-jean-chibi.webp",
+      "bytes": 118904,
+      "sha256": "cee6b18e829585e4c061fd093f8bac47bfb7ad7a83ee395dcc6d27965ed1732e",
+      "gitBlob": "0a460a845fa07588563ae2c683348b0aa155b8f5"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-levi-chibi.webp",
+      "bytes": 125268,
+      "sha256": "9b097b049c3871947527a9252fe4179a021ae2265902cfa50644496074f649b6",
+      "gitBlob": "6b099205c8aa1a0e34cf5a0016c33ec3636a1b1c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-mikasa-chibi.webp",
+      "bytes": 115368,
+      "sha256": "1b1b210b3c5219d12788e18f419915aae5503fd21c0f1f8cddef278312a8c1e6",
+      "gitBlob": "e2877dfd89e3b67067489d6c2c043ebb716dc65c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-pieck-chibi.webp",
+      "bytes": 132910,
+      "sha256": "a7d44294465e5e7f4102723d1c1ec3d8a323c32b7440f291242a051d0fadcbd9",
+      "gitBlob": "92e50e9ad353a4edb65e7f5d96ea4e3a3dfeb786"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-porco-chibi.webp",
+      "bytes": 110832,
+      "sha256": "24fb19e8bfa68af8db39e3565961701c8ff8ff56cfa0fa89f1c9268e97f89562",
+      "gitBlob": "1f24aed095f0d109f3f65a87e40fe2e37f1dda59"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-reiner-chibi.webp",
+      "bytes": 121550,
+      "sha256": "0f5f491e1a633c391cd390e93e060c60a135ecf85c2ec0ebcc79b70373904db4",
+      "gitBlob": "7e4824354b784f9b5a3e92ec84f6dec26ba0fe65"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-sasha-chibi.webp",
+      "bytes": 129732,
+      "sha256": "c0649c9f83572fcfa72f01d012e0ee17a64480da1aba41f7e8bce5dcf7a10987",
+      "gitBlob": "c4d71e0a8d9afe9e0bfb14918945d59b9b2e2006"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-ymir-chibi.webp",
+      "bytes": 114680,
+      "sha256": "14588e3ca1312dc64e5e1819f030bc20d3fac8b143b177506447a0e49482f763",
+      "gitBlob": "79ed00f5aca752fcbc1ab8349c0bbf1229cc127c"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/titan/titan-zeke-chibi.webp",
+      "bytes": 120138,
+      "sha256": "6069b36b1d26789c2f25019665b1ef9f71e5218a6d32e09b4560e0ead806d342",
+      "gitBlob": "23eadb935f95fcf3ada3209d0f8ce8453221a72a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/voltcoin.webp",
+      "bytes": 2507124,
+      "sha256": "0778bb280713e35b4b247df42a0ff01493865c6e48b74343c916425d6ed24e90",
+      "gitBlob": "daa0fa151cf5357ffade5a8491872f4a3294ba6a"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/wondercube.webp",
+      "bytes": 2476278,
+      "sha256": "6337491a44d9ecba65c3b01153b11d0aac01a43d9cf8df51d744dbb6d7af09b0",
+      "gitBlob": "9bac05563b7fdd8bbbf31e8220928cd6db53a633"
+    },
+    {
+      "file": "src/renderer/src/assets/pets/woodi.webp",
+      "bytes": 2150868,
+      "sha256": "b34faf9a1d082d5fe0b5c5c0c32972dce63273c0e5c925829911253c3924a72e",
+      "gitBlob": "cf1d443255e594a0bc14e3897a40684cc35dd650"
+    }
+  ]
+}
