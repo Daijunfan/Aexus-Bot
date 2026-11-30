@@ -115,12 +115,13 @@ export function clearEphemeralChannelEntryAccess(){
 }
 
 /** Immediately prune RAM-only ephemeral grants for employees removed from a channel's read access. */
-export function revokeEphemeralChannelAccess(channelId:string,retainedEmployeeIds:string[]){
- const canonical=canonicalChannelId(channelId),retained=new Set(retainedEmployeeIds)
+export function revokeEphemeralChannelAccess(channelId:string,retained:(employeeId:string,sourceId?:string)=>boolean){
+ const canonical=canonicalChannelId(channelId)
  for(const [key,grant] of ephemeralGrants){
   if(grant.channelId!==canonical)continue
+  const sourceId=grant.snapshot?.sourceId??one('SELECT source_id FROM posts WHERE id=?',grant.entryId)?.source_id
   for(const empId of [...grant.grantees]){
-   if(!retained.has(empId))grant.grantees.delete(empId)
+   if(!retained(empId,sourceId))grant.grantees.delete(empId)
   }
   if(!grant.grantees.size)ephemeralGrants.delete(key)
  }

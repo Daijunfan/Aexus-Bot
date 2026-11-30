@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
 import './build-avatar-portraits.mjs'
-import {SPRITE_REST_FRAMES,FATE_AVATARS} from '../src/shared/office.ts'
+import {SPRITE_REST_FRAMES,ANIME_AVATARS} from '../src/shared/office.ts'
 const root=path.resolve(import.meta.dirname,'../src/renderer/src/assets/pets')
 fs.mkdirSync(path.join(root,'previews'),{recursive:true})
 let before=0,after=0,pixelsBefore=0
@@ -21,6 +21,9 @@ for(const [name,[row,column]] of Object.entries(SPRITE_REST_FRAMES)){
 }
 console.log(JSON.stringify({characters:Object.keys(SPRITE_REST_FRAMES).length,sourceBytes:before,previewBytes:after,sourceDecodedBytes:pixelsBefore*4,previewDecodedBytes:Object.keys(SPRITE_REST_FRAMES).length*1152*208*4}))
 
-// Fate uses eight authored frames in a single normalized strip.
-fs.mkdirSync(path.join(root,'fate','previews'),{recursive:true})
-for(const id of FATE_AVATARS)await sharp(path.join(root,'fate',id+'.webp')).resize(1536,208).webp({lossless:true}).toFile(path.join(root,'fate','previews',id+'.webp'))
+// All three anime collections use the same normalized eight-frame strip.
+for(const id of ANIME_AVATARS.filter(id=>!id.startsWith('demon-'))){
+  const family=id.split('-')[0],dir=path.join(root,family)
+  fs.mkdirSync(path.join(dir,'previews'),{recursive:true})
+  await sharp(path.join(dir,id+'.webp')).resize(1536,208).webp({lossless:true}).toFile(path.join(dir,'previews',id+'.webp'))
+}

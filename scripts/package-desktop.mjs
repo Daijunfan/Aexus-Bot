@@ -13,6 +13,10 @@ fs.mkdirSync(path.join(root,'build'),{recursive:true})
 fs.writeFileSync(path.join(root,'build/DISTRIBUTION.json'),JSON.stringify({version:pkg.version,platform:process.platform,arch:process.arch,candidate:development,plugins:JSON.parse(fs.readFileSync(path.join(root,'plugins.lock.json'),'utf8')).plugins,pendingReviews:review.reviews.filter(item=>item.status!=='approved').map(item=>item.id)},null,2)+'\n')
 run(process.execPath,['scripts/build-icon.mjs'])
 run(process.execPath,['scripts/build-pet-previews.mjs'])
+if(platform==='mac'){
+  fs.mkdirSync(path.join(root,'build/chats-ax'),{recursive:true})
+  run('/usr/bin/swiftc',['-O','resources/chats-ax/main.swift','-o','build/chats-ax/aexus-chats-ax'])
+}
 // A private candidate bypasses only pending redistribution reviews, not portability.
 run(process.execPath,['scripts/build-plugins.mjs','--release'])
 run('npx',['--no-install','electron-vite','build'],{AEXUS_BOT_RELEASE:'1'})

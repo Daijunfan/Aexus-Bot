@@ -23,7 +23,7 @@
 @media(max-width:520px){.message-profile-characters{grid-template-columns:repeat(6,minmax(0,1fr))}}
 .private-message-row{--private-avatar-size:34px;--private-avatar-gap:9px;display:flex;align-items:flex-end;gap:var(--private-avatar-gap);min-width:0;width:100%;margin-bottom:13px}
 .private-message-row.is-outgoing{flex-direction:row-reverse}
-.private-message-row>.message-author-avatar{position:sticky;bottom:6px;width:var(--private-avatar-size);height:var(--private-avatar-size);border-radius:50%;flex:none;background:transparent;box-shadow:none}
+.private-message-row>.message-author-avatar{position:static;width:var(--private-avatar-size);height:var(--private-avatar-size);border-radius:50%;flex:none;background:transparent;box-shadow:none}
 .message-conversation .private-message-row>.turn{flex:0 1 auto;width:fit-content;min-width:0;max-width:calc(100% - var(--private-avatar-size) - var(--private-avatar-gap,9px));margin:0}
 .message-conversation .private-message-row>.turn.assistant{max-width:min(700px,calc(100% - var(--private-avatar-size) - var(--private-avatar-gap,9px)))}
 .message-conversation .private-message-row>.turn.user>.bubble{max-width:100%;margin:0}

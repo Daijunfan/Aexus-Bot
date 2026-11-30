@@ -1,5 +1,13 @@
 [
   {
+    "id": "antigravity",
+    "source": "https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg",
+    "reference": "https://antigravity.google/press",
+    "license": "Google brand asset",
+    "redistribution": "Pending review for public distributions",
+    "sha256": "d775965ea1f8060538c15f758a3e22487317211fcb6051333b5e023f35aa726f"
+  },
+  {
     "id": "cline",
     "source": "@cline/cli-darwin-arm64@3.0.65/cline-hub/webview/cline-logo-filled.svg",
     "repository": "https://github.com/cline/cline",

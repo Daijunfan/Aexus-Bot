@@ -4,6 +4,7 @@ import {closeMediaClient,mediaAvailable} from './media'
 import {operatorContext} from './authorization'
 import {openExternalUrl,setExternalOpener} from './external'
 import {attachPluginDesktop} from './plugins/desktop'
+import {closePluginWindows} from './plugins/windows'
 import { session, app, BrowserWindow, Menu, ipcMain, shell, dialog, protocol, powerMonitor, powerSaveBlocker } from 'electron'
 import { basename, dirname, join } from 'node:path'
 import { createReadStream, promises as fsPromises } from 'node:fs'
@@ -36,7 +37,8 @@ app.setPath('userData', process.env.AEXUS_BOT_HOME ? join(process.env.AEXUS_BOT_
 
 let mainWindow:BrowserWindow|undefined
 let pluginDesktop:ReturnType<typeof attachPluginDesktop>|undefined
-let quitting=false,preparingQuit=false
+let quitting=false,preparingQuit=false,backgrounded=false,stoppingHost=false
+let backgroundWindowBounds:Electron.Rectangle|undefined
 
 function resolveWindowBackgroundColor(): string {
   try {
@@ -278,6 +280,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: Number(process.env.AEXUS_BOT_WIDTH) || 1168,
     height: Number(process.env.AEXUS_BOT_HEIGHT) || 1096,
+    ...backgroundWindowBounds,
     minWidth: 720, minHeight: 600,
     show: false,
     titleBarStyle: process.platform==='darwin'?'hiddenInset':'default',
@@ -290,6 +293,7 @@ function createWindow() {
     }
   })
   mainWindow=win
+  backgroundWindowBounds=undefined
   let revealed = false
   const revealWhenReady = () => {
     if (revealed || HIDDEN || BACKGROUND_START || preparingQuit || quitting || win.isDestroyed()) return
@@ -383,12 +387,19 @@ app.whenReady().then(() => {
   }
   powerMonitor.on('resume', onSystemWake)
   powerMonitor.on('unlock-screen', onSystemWake)
-  if (!HEADLESS){pluginDesktop=attachPluginDesktop(()=>mainWindow,HIDDEN,join(__dirname,'../preload/plugin.js'));createWindow()}
+  powerMonitor.on('shutdown', () => { stoppingHost=true })
+  if (!HEADLESS) {
+    pluginDesktop=attachPluginDesktop(()=>mainWindow,()=>HIDDEN||backgrounded||preparingQuit,join(__dirname,'../preload/plugin.js'))
+    createWindow()
+  }
   app.on('activate', () => {
-    if (!HEADLESS && !HIDDEN) {
-      if (!mainWindow) createWindow()
-      mainWindow?.show()
+    if (HEADLESS || quitting || preparingQuit || (HIDDEN && !backgrounded)) return
+    if (backgrounded) {
+      backgrounded=false
+      if (!HIDDEN) app.setActivationPolicy('regular')
     }
+    if (!mainWindow) createWindow()
+    if (!HIDDEN) mainWindow?.show()
   })
 })
 app.on('window-all-closed', () => { if (!HEADLESS && !preparingQuit && process.platform !== 'darwin') app.quit() })
@@ -417,10 +428,25 @@ app.on('before-quit', event => {
     for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.hide()
     if(process.platform==='darwin')app.dock?.hide()
   }
-  const feedback=(phase:'saving'|'stopping'|'blocked',message?:string)=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('desktop:quit-state',{phase,message})}
+  const feedback=(phase:'saving'|'backgrounding'|'stopping'|'blocked',message?:string)=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('desktop:quit-state',{phase,message})}
   void (async()=>{
     feedback('saving')
     if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed()&&!mainWindow.webContents.isCrashed()&&rendererReady(mainWindow.webContents))await askRenderer('flush',{},12000)
+    if (process.platform==='darwin' && stop && !HEADLESS && !stoppingHost && getPreferences().keepBackgroundTasksRunning) {
+      feedback('backgrounding')
+      await closePluginWindows()
+      if (!stoppingHost) {
+        // Close the interactive shell while keeping its existing Core and running turns.
+        backgrounded=true
+        if(mainWindow&&!mainWindow.isDestroyed()){
+          backgroundWindowBounds=mainWindow.getNormalBounds()
+          mainWindow.destroy()
+        }
+        if(!HIDDEN)app.setActivationPolicy('accessory')
+        preparingQuit=false
+        return
+      }
+    }
     feedback('stopping')
     if(stop)await stop(saved);else saved()
     offscreenRenderPool.dispose()
@@ -438,4 +464,7 @@ app.on('before-quit', event => {
     console.error('Could not quit:',error.message)
   })
 })
-process.on('SIGTERM', () => app.quit())
+process.on('SIGTERM', () => {
+  stoppingHost=true
+  app.quit()
+})

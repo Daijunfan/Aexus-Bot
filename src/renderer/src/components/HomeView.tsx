@@ -9,7 +9,7 @@ import { hubEntityKey, hubEntitySummaryLabel, type HubEntityRef } from '../../..
 import { employeeReady, type Session, type Store, type StoredSession } from '../../../shared/types'
 import type { PluginDescriptor } from '../../../shared/plugins'
 import { api } from '../api'
-import type { ViewState } from '../../../shared/view'
+import type { ChatsSubpage, ViewState } from '../../../shared/view'
 import { mergePreferences, presentationForView } from '../../../shared/preferences'
 import { ApplicationLauncher } from './ApplicationLauncher'
 import { useDialogFocus } from '../office/useDialogFocus'
@@ -41,7 +41,7 @@ const EmployeeForm = lazy(() => import('../office/OfficeForms').then((m) => ({ d
 type Action = (cmd: string, args?: Record<string, unknown>, propagateError?: boolean) => Promise<any>
 
 type NavTarget =
-  | { kind: 'chats' }
+  | { kind: 'chats'; chatsSubpage?: ChatsSubpage; chatId?: string }
   | { kind: 'messages'; employee?: string; chatId?: string }
   | { kind: 'news'; channelId?: string; sourceId?: string }
   | { kind: 'hub'; ref: HubEntityRef }
@@ -51,7 +51,13 @@ const MODAL_EXIT_MS = 135
 
 function extractNavTarget(view: ViewState): NavTarget | null {
   if (view.kind === 'chats') {
-    return { kind: 'chats' }
+    const chatsSubpage: ChatsSubpage =
+      view.chatsSubpage === 'dot-grok' || view.chatsSubpage === 'board' ? view.chatsSubpage : 'web'
+    return {
+      kind: 'chats',
+      chatsSubpage,
+      ...(chatsSubpage === 'dot-grok' && view.chatId ? { chatId: view.chatId } : {}),
+    }
   }
   if (view.kind === 'messages') {
     return {
@@ -72,7 +78,11 @@ function extractNavTarget(view: ViewState): NavTarget | null {
 
 function navTargetKey(target: NavTarget): string {
   if (target.kind === 'hub') return `hub:${hubEntityKey(target.ref)}`
-  if (target.kind === 'chats') return 'chats:root'
+  if (target.kind === 'chats') {
+    const subpage: ChatsSubpage =
+      target.chatsSubpage === 'dot-grok' || target.chatsSubpage === 'board' ? target.chatsSubpage : 'web'
+    return subpage === 'dot-grok' && target.chatId ? `chats:${subpage}:${target.chatId}` : `chats:${subpage}`
+  }
   if (target.kind === 'news') return target.channelId ? `news:chn:${target.channelId}:${target.sourceId ?? ''}` : 'news:root'
   if (target.employee) return `messages:emp:${target.employee}`
   if (target.chatId) return `messages:grp:${target.chatId}`
@@ -403,6 +413,7 @@ export const HomeView = memo(function HomeView({
     syncNavState()
   }, [
     view.kind,
+    view.chatsSubpage,
     view.employee,
     view.chatId,
     view.channelId,
@@ -416,6 +427,12 @@ export const HomeView = memo(function HomeView({
         return hubEntitySummaryLabel(target.ref, interfaceLanguage() === 'zh-CN')
       }
       if (target.kind === 'chats') {
+        if (target.chatsSubpage === 'dot-grok') {
+          return target.chatId ? (groups.find((g) => g.id === target.chatId)?.name ?? 'Dot & Grok') : 'Dot & Grok'
+        }
+        if (target.chatsSubpage === 'board') {
+          return 'Board'
+        }
         return 'Chats'
       }
       if (target.kind === 'news') {
@@ -468,7 +485,17 @@ export const HomeView = memo(function HomeView({
       if (target.kind === 'hub') {
         void openHubEntity(target.ref, { mode: 'jump', recordHistory: false })
       } else if (target.kind === 'chats') {
-        void act('view.select', { id: 'chats' })
+        if (target.chatsSubpage === 'dot-grok') {
+          void act('view.open', {
+            kind: 'chats',
+            chatsSubpage: 'dot-grok',
+            ...(target.chatId ? { chatId: target.chatId } : {}),
+          })
+        } else if (target.chatsSubpage === 'board') {
+          void act('view.select', { id: 'chats', chatsSubpage: 'board' })
+        } else {
+          void act('view.select', { id: 'chats', chatsSubpage: 'web' })
+        }
       } else if (target.kind === 'news') {
         if (target.channelId) {
           void act('view.open', {

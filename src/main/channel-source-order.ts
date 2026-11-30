@@ -1,5 +1,5 @@
 import {all,one,run,changed,transaction,canonicalChannelId} from './channel-store'
-import {requireChannelReader} from './channel-access'
+import {readableChannelSources} from './channel-access'
 import {requireAppAdministrator} from './application-authority'
 import type {ChannelSourceOrder} from '../shared/channels'
 
@@ -10,8 +10,11 @@ export function orderedChannelSources(id:string):ChannelSourceOrder{
 }
 export function channelSourceOrder(args:{id:string;sourceIds?:string[];expectedRevision?:number}){
  const id=canonicalChannelId(args.id);if(!one('SELECT 1 FROM channels WHERE id=?',id))throw Error('Unknown news channel')
- requireChannelReader(id);const current=orderedChannelSources(id)
- if(args.sourceIds===undefined)return current
+ const current=orderedChannelSources(id)
+ if(args.sourceIds===undefined){
+  const allowed=new Set(readableChannelSources(id))
+  return {...current,sourceIds:current.sourceIds.filter(source=>allowed.has(source))}
+ }
  requireAppAdministrator()
  if(args.expectedRevision!==current.revision)throw Error('Source order changed; reload before saving')
  if(!Array.isArray(args.sourceIds)||new Set(args.sourceIds).size!==args.sourceIds.length||args.sourceIds.some(source=>!current.sourceIds.includes(source)))throw Error('Choose unique sources belonging to this channel')

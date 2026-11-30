@@ -426,7 +426,7 @@ const NewsViewInner=memo(function NewsViewInner({
         <header className="message-list-heading">
           <div className="message-heading-copy" style={{paddingLeft:4}}>
             <h1 title={isZh?`资讯频道 · ${channels.length}`:`News · ${channels.length}`}>
-              <span className="message-heading-title">News</span>
+              <span className="message-heading-title">{isZh?'资讯':'News'}</span>
               <span className="message-heading-count">{channels.length}</span>
             </h1>
           </div>
@@ -496,6 +496,7 @@ const NewsViewInner=memo(function NewsViewInner({
 
       {listMenu&&<MessageMenu className="message-list-menu" anchor={listMenu} label={isZh?'资讯频道选项':'News options'} onClose={()=>setListMenu(null)}>
         <button role="menuitem" onClick={()=>{setListMenu(null);setChannelManager(true)}}><Icon name="radio-tower"/>{uiText('Manage channels and authors')}</button>
+        <button role="menuitemcheckbox" aria-checked={(wp?.pattern??'none')==='none'} onClick={()=>{setListMenu(null);void api.call('settings.set',{messageWallpaper:{pattern:(wp?.pattern??'none')==='none'?'telegram':'none'}}).catch(()=>{})}}><Icon name="color-mode"/>{uiText('Pure gradient wallpaper')}</button>
         <button role="menuitem" onClick={()=>{setListMenu(null);toggleSidebar()}}><Icon name={sidebarCollapsed?'layout-sidebar-left':'layout-sidebar-left-off'}/>{sidebarCollapsed?(isZh?'展开侧边栏':'Expand sidebar'):(isZh?`收起侧边栏 (${clientModSymbol()}\\)`:`Collapse sidebar (${clientModSymbol()}\\)`)}</button>
         {scope!=='archive'&&<button role="menuitemcheckbox" aria-checked={unreadOnly} onClick={()=>{setListMenu(null);setUnreadOnly(v=>!v)}}><Icon name="mail"/>{isZh?'仅看未读频道':'Unread channels only'}</button>}
         <hr/>

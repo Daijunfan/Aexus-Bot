@@ -46,6 +46,7 @@ export function db(){
  CREATE INDEX IF NOT EXISTS conversation_audit_scope ON conversation_audit(conversation,id);
  CREATE TABLE IF NOT EXISTS channel_conversation_controls(channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,mutes TEXT NOT NULL DEFAULT '{}',silent INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,plugin TEXT NOT NULL,target_id TEXT NOT NULL,locator TEXT NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,poll_seconds INTEGER NOT NULL,channel_id TEXT NOT NULL REFERENCES channels(id),created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(plugin,target_id));
+ CREATE TABLE IF NOT EXISTS channel_access_rules(channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,source_id TEXT NOT NULL,employee_id TEXT NOT NULL,level TEXT NOT NULL,PRIMARY KEY(channel_id,employee_id,source_id));
  CREATE INDEX IF NOT EXISTS sources_channel ON sources(channel_id);
  CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES sources(id),external_id TEXT NOT NULL,state TEXT NOT NULL,title TEXT,body TEXT,url TEXT,author_name TEXT,author_url TEXT,avatar_media_id TEXT,published_at INTEGER NOT NULL,received_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,saved_at INTEGER,content_hash TEXT NOT NULL,payload_hash TEXT NOT NULL,media_ids TEXT NOT NULL DEFAULT '[]',forget_at INTEGER,UNIQUE(source_id,external_id));
  CREATE INDEX IF NOT EXISTS posts_source_time ON posts(source_id,published_at DESC,id DESC);

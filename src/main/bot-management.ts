@@ -8,14 +8,13 @@ import {requireAppAdministrator,requestContext} from './authorization'
 import {atomicJson,readJson} from './atomic-file'
 import {SingleFlight} from './single-flight'
 import {nativeAccountKeyAsync,readNativeCatalog,readNativeProfile,configureNative,setNativeMembers,createNativeProfile,connectNativeProfile,controlNative,deleteNative} from './bot-bridge/catalog'
-import {clearCredentialCache} from './bot-bridge/credentials'
 
 type Connection=ChatGroup&{removed?:boolean}
 type NativeIdentity=Pick<NativeBotProfile,'provider'|'nativeId'|'messagingId'>
 type Dependencies={connections:()=>Connection[];connect:(profile:NativeBotProfile)=>Promise<ChatGroup>;archive:(profile:NativeIdentity)=>Promise<void>;updated:(profile:NativeBotProfile)=>void}
 type SavedCatalog={account:string;checkedAt:number;complete:boolean;items:NativeBotProfile[]}
 type Mutation={fingerprint:string;state:'dispatching'|'uncertain'|'rejected'|'complete';result?:unknown;target?:NativeIdentity}
-const cacheFile=path.join(APP_HOME,'native-bot-catalog.json'),mutationFile=path.join(APP_HOME,'native-bot-mutations.json'),reads=new SingleFlight<SavedCatalog>(),queues=new Map<string,Promise<unknown>>()
+const mutationFile=path.join(APP_HOME,'native-bot-mutations.json'),reads=new SingleFlight<SavedCatalog>(),queues=new Map<string,Promise<unknown>>()
 const canonical=(value:any):any=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
 const same=(a:string[],b:string[])=>JSON.stringify(a.slice().sort())===JSON.stringify(b.slice().sort())
@@ -25,7 +24,7 @@ function serial<T>(key:string,work:()=>Promise<T>):Promise<T>{const previous=que
 async function directory(provider:BotProvider,fresh=false){
  const account=await nativeAccountKeyAsync(provider)
  if(fresh)await reads.get(provider+':'+account)?.catch(()=>{})
- return reads.run(provider+':'+account,async()=>{const value=await readNativeCatalog(provider);await guard(provider,account);const snapshot={...value,account,checkedAt:Date.now()},saved=readJson<Partial<Record<BotProvider,SavedCatalog>>>(cacheFile,()=>({}));saved[provider]=snapshot;atomicJson(cacheFile,saved,true);return snapshot})
+ return reads.run(provider+':'+account,async()=>{const value=await readNativeCatalog(provider);await guard(provider,account);const snapshot={...value,account,checkedAt:Date.now()};return snapshot})
 }
 async function profile(provider:BotProvider,id:string){const account=await nativeAccountKeyAsync(provider),value=await readNativeProfile(provider,id);await guard(provider,account);return {value,account}}
 function editable(item:NativeBotProfile,action:NativeBotAction){if(!item.canManage||!item.actions.includes(action))throw Error('This native account does not support or permit '+action+' for this item')}
@@ -37,10 +36,10 @@ async function waitForProfile(provider:BotProvider,id:string,predicate:(item:Nat
 async function catalog(deps:Dependencies):Promise<BotCatalog>{
  const connections=deps.connections(),providers:BotCatalogProvider[]=[],items:NativeBotSummary[]=[]
  await Promise.all((['dots','grok'] as BotProvider[]).map(async provider=>{
-  let snapshot:SavedCatalog|undefined,error:string|undefined,stale=false,account:string|undefined
-  try{account=await nativeAccountKeyAsync(provider);snapshot=await directory(provider)}catch(cause){error=(cause as Error).message;if(account){try{await guard(provider,account);const saved=readJson<Partial<Record<BotProvider,SavedCatalog>>>(cacheFile,()=>({}))[provider];if(saved?.account===account){snapshot=saved;stale=true}}catch{}}}
+  let snapshot:SavedCatalog|undefined,error:string|undefined
+  try{snapshot=await directory(provider)}catch(cause){error=(cause as Error).message}
   requireAppAdministrator()
-  providers.push({provider,available:!!snapshot&&!stale,stale,complete:snapshot?.complete??false,checkedAt:snapshot?.checkedAt,error,bots:snapshot?.items.filter(item=>item.kind==='private').length,groups:provider==='grok'?snapshot?.items.filter(item=>item.kind==='group').length:undefined,canCreateBot:!!snapshot&&!stale,canCreateGroup:provider==='grok'&&!!snapshot&&!stale})
+  providers.push({provider,available:!!snapshot,stale:false,complete:snapshot?.complete??false,checkedAt:snapshot?.checkedAt,error,bots:snapshot?.items.filter(item=>item.kind==='private').length,groups:provider==='grok'?snapshot?.items.filter(item=>item.kind==='group').length:undefined,canCreateBot:false,canCreateGroup:false})
   for(const item of snapshot?.items??[]){const {description,threadId,...summary}=item,connection=connections.find(connection=>match(connection,item));items.push({...summary,descriptionPreview:description.slice(0,180),...(connection?{connectionId:connection.id,localName:connection.name,removed:connection.removed===true}:{})})}
  }))
  providers.sort((a,b)=>a.provider.localeCompare(b.provider));items.sort((a,b)=>a.provider.localeCompare(b.provider)||a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name))
@@ -134,7 +133,7 @@ export async function manageBotRequest(command:string,args:Record<string,any>,de
   if(command==='bot.native-delete'){
    editable(item,'delete');version(item,args.expectedVersion);if(args.confirmNativeId!==target)throw Error('Confirm the exact native ID before deleting the native bot or group')
    return durable(provider,args.clientRequestId,{command,...args},async()=>{
-    await guard(provider,current.account);await deleteNative(item);clearCredentialCache();const remaining=await directory(provider,true);if(!remaining.complete||remaining.items.some(value=>value.nativeId===target))throw Error('Native deletion has not been confirmed. Refresh before retrying.')
+    await guard(provider,current.account);await deleteNative(item);const remaining=await directory(provider,true);if(!remaining.complete||remaining.items.some(value=>value.nativeId===target))throw Error('Native deletion has not been confirmed. Refresh before retrying.')
     await guard(provider,current.account);await deps.archive(item);return {deleted:true,provider,nativeId:target,historyRetained:true}
    },item)
   }

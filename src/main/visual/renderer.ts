@@ -22,7 +22,8 @@ import type { MessageVisualCard, VisualCardJumpTarget } from '../../shared/visua
 import type { CaptureHighlight, CaptureRecord, CaptureRegion } from '../../shared/visual-capture'
 import { atomicJson, readJson } from '../atomic-file'
 import { authorize, callerEmployee, isAppAdministrator, requestContext } from '../authorization'
-import { canReadChannel } from '../channel-access'
+import { getChannelPost } from '../channels'
+import { loadChannelPosts } from '../channel-content'
 import { publishGroupVisual } from '../chat-groups'
 import { publishDirectVisual } from '../direct-messages'
 
@@ -302,7 +303,7 @@ export async function deliverVisualToConversation(
 }
 
 
-export function readCapture(args: { captureId: string; includeBase64?: boolean }) {
+export async function readCapture(args: { captureId: string; includeBase64?: boolean }) {
   authorize('capture.read', args)
   const principal = requestContext().principal
   const state = readCaptureIndex()
@@ -312,8 +313,12 @@ export function readCapture(args: { captureId: string; includeBase64?: boolean }
     const caller = callerEmployee(principal)
     const isAuthor = caller && record.authorId === caller.id
     const channelId = typeof record.source?.channelId === 'string' ? record.source.channelId : undefined
-    const channelAllowed = channelId ? canReadChannel(channelId, principal) : false
-    if (!isAuthor && !channelAllowed) throw Error('Forbidden: capture belongs to another scope')
+    const postIds = record.source?.postIds
+    if (channelId && Array.isArray(postIds) && postIds.length) {
+      await loadChannelPosts(postIds)
+      authorize('capture.read', args)
+      for (const id of postIds) if (getChannelPost(id).channelId !== channelId) throw Error('Capture source moved to another channel')
+    } else if (!isAuthor) throw Error('Forbidden: capture belongs to another scope')
   }
   const base64 = args.includeBase64 && fs.existsSync(record.filePath) ? fs.readFileSync(record.filePath).toString('base64') : undefined
   return { ...record, ...(base64 ? { base64 } : {}) }

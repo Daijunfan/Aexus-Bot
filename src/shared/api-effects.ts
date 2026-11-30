@@ -1,17 +1,19 @@
 /** Shared read-only classification. Unknown commands require write approval and replay protection; Core authorization is independent. */
 export const READ_ONLY_APIS=new Set(`
 question.get question.list question.wait
+schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 workspace.catalog conversation.files conversation.entry conversation.download-status channel.post-trigger-list channel.post-trigger-history channel.post-trigger-batch
 conversation.upload-status
 direct.history direct.send-status direct.files direct.search direct.storage
 conversation.policy conversation.audit conversation.notice-list conversation.notice-get conversation.notice-preview conversation.notice-history
 assets.browse assets.info assets.preview assets.tree assets.children assets.locate assets.search
-bot.list bot.catalog bot.profile monitor.list monitor.read
+bot.list bot.catalog bot.profile bot.composer-options monitor.list monitor.read
 worker.commands worker.inspect worker.background worker.history worker.list worker.read worker.snapshot
 status auth.whoami api.list api.describe api.docs api.result avatar.list avatar.get management.roles management.topology management.activity
 system.info system.directories settings.get engine.list engine.providers engine.check engine.capabilities engine.models engine.inspect engine.install-plan engine.install-status engine.login-status
 session.list session.status session.info session.snapshot session.activity session.transcript session.inbox session.queue session.background session.search commands.list commands.complete
 card.profile
+schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 library.overview library.search host.resources
 capture.read storage.my-usage storage.scan storage.approvals workspace.health team.radar notion.fetch
 chat.invites chat.join-requests chat.trash chat.export chat.list chat.get chat.history chat.context chat.file chat.details chat.thread chat.topic-list chat.poll-get chat.checklist-get
@@ -19,7 +21,6 @@ channel.source-info channel.fetch-text channel.fetch-images channel.search chann
 messenger.sticker-list messenger.sticker-image messenger.directory messenger.state messenger.search messenger.gallery messenger.reference messenger.forward-status messenger.social messenger.profile-image
 workspace.list workspace.read workspace.image workspace.suggest conversation.workspace conversation.workspaces
 plugin.resources plugin.list plugin.describe plugin.windows host.list host.get host.fingerprints host.terminal-list host.terminal-read host.directories terminal.list terminal.read transfer.list transfer.get shared.info view.get view.list hub.search
-chats.status chats.providers chats.list chats.get chats.follow chats.history chats.models chats.chrome-sessions
 `.trim().split(/\s+/))
 export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='workspace.pdf')return args.operation!=='render'
@@ -42,7 +43,8 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='host.access')return args.employees===undefined&&args.updates===undefined
  if(command==='host.files')return ['list','read','image','info','chunk'].includes(String(args.operation))
  if(command==='channel.source-order')return args.sourceIds===undefined
- if(command==='channel.access')return args.employeeIds===undefined
+ if(command==='channel.access')return args.employeeIds===undefined&&args.grants===undefined
+ if(command==='chats.access')return args.grants===undefined
  if(command==='notion.config')return args.token===undefined&&args.workspaceName===undefined&&args.apiBase===undefined&&!args.clear
  if(command==='governance.matrix')return (args.operation??'read')==='read'
  if(command==='storage.my-clean'||command==='storage.execute-clean'||command==='governance.recycle')return args.dryRun!==false

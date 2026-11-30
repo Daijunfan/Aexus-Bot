@@ -54,8 +54,16 @@ export function ChannelPostFeed({posts,sourceAvatar,onOpen,onAuthor,onChanged}:{
     rafId=requestAnimationFrame(flush)
    }
   })
+  const scroller=grid.current?.closest('.channel-feed')
+  const reflow=()=>{
+   cancelAnimationFrame(rafId)
+   for(const card of observed)pendingSpans.set(card,Math.ceil(card.offsetHeight+16))
+   flush()
+  }
+  scroller?.addEventListener('channel:zoom',reflow)
   observerRef.current=observer
   return()=>{
+   scroller?.removeEventListener('channel:zoom',reflow)
    if(rafId!==0)cancelAnimationFrame(rafId)
    pendingSpans.clear()
    observer.disconnect()
@@ -89,7 +97,7 @@ export function ChannelPostFeed({posts,sourceAvatar,onOpen,onAuthor,onChanged}:{
   for(const card of newCards){
    const row=card.parentElement
    if(!row)continue
-   const span=Math.ceil(card.getBoundingClientRect().height+16)
+   const span=Math.ceil(card.offsetHeight+16)
    updates.push({row,card,span})
   }
   for(const {row,card,span} of updates){

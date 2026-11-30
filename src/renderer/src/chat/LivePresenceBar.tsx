@@ -21,9 +21,10 @@ export type LivePresenceEntry = {
 }
 
 const TOOL_LABELS: Array<[RegExp, string]> = [
+  [/^(?:mcp[_.:/\s-]+)?aexus[_.:/\s-]+bot(?=$|[_.:/\s-])/i, 'Using Aexus Bot'],
   [/^(bash|shell|exec|terminal|run_command|command)$/i, 'Running command'],
   [/^(read|read_file|view_file|cat|open)$/i, 'Reading files'],
-  [/^(write|edit|patch|replace|write_file|edit_file|apply_patch)$/i, 'Editing files'],
+  [/^(write|edit|patch|replace|write_file|edit_file|apply_patch|file_change)$/i, 'Editing files'],
   [/^(search|grep|glob|find|ripgrep|list|ls)$/i, 'Searching workspace'],
   [/^(web|fetch|browse|browser|http|curl)/i, 'Browsing web'],
   [/^(chat|discussion|message|direct|send)/i, 'Coordinating reply'],
@@ -32,12 +33,11 @@ const TOOL_LABELS: Array<[RegExp, string]> = [
 
 function friendlyToolName(raw?: string): string | undefined {
   const name = raw?.trim()
-  if (!name || /^task$/i.test(name)) return undefined
+  if (!name) return undefined
   for (const [pattern, label] of TOOL_LABELS) {
     if (pattern.test(name)) return uiText(label)
   }
-  const clean = name.replace(/^[a-z0-9_-]+\./i, '').replace(/[_-]+/g, ' ').trim()
-  return clean ? clean.slice(0, 24) : undefined
+  return undefined
 }
 
 export function resolveSessionPresence(session?: Session): { phase: PresencePhase; detail?: string } {
@@ -45,18 +45,15 @@ export function resolveSessionPresence(session?: Session): { phase: PresencePhas
   if (session.acknowledging && !session.busy) return { phase: 'reading' }
   const preview = session.activityPreview
   if (preview?.kind === 'speech') return { phase: 'replying' }
-  if (preview?.kind === 'tool') {
-    const toolLabel = friendlyToolName(preview.tool)
-    if (toolLabel) return { phase: 'tool', detail: toolLabel }
+  if (preview?.kind === 'tool' && !/^task$/i.test(preview.tool?.trim() ?? '')) {
+    return { phase: 'tool', detail: friendlyToolName(preview.tool) }
   }
-  const activity = session.activity?.trim()
-  if (activity && !/^(working|thinking|running)\.?\.?\.?$/i.test(activity) && activity.length <= 36) {
-    return { phase: 'thinking', detail: activity }
-  }
+  const detail = friendlyToolName(session.activity)
+  if (detail) return { phase: 'tool', detail }
   return { phase: 'thinking' }
 }
 
-function phaseBadgeLabel(phase: PresencePhase): string {
+export function presencePhaseLabel(phase: PresencePhase): string {
   switch (phase) {
     case 'reading':
       return uiText('Reading message')
@@ -122,7 +119,7 @@ export function GroupLiveSituationBar({
         <div className="situation-capsules">
           {entries.map((entry) => {
             const active = peekEmployeeId === entry.id
-            const phaseText = entry.detail || phaseBadgeLabel(entry.phase)
+            const phaseText = entry.detail || presencePhaseLabel(entry.phase)
             return (
               <button
                 key={entry.id}
@@ -299,7 +296,7 @@ export function LivePresenceBar({
                         <span className="live-presence-popover-title">
                           <strong>{entry.title}</strong>
                           <em className={`live-presence-phase is-${entry.phase}`}>
-                            {phaseBadgeLabel(entry.phase)}
+                            {presencePhaseLabel(entry.phase)}
                           </em>
                         </span>
                         {entry.detail && <small>{entry.detail}</small>}

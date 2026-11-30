@@ -1,377 +1,241 @@
-import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import http from 'node:http'
 import type net from 'node:net'
-import type { Duplex } from 'node:stream'
+import { WebSocket, WebSocketServer } from 'ws'
+import { DEFAULT_EXT_HOST, DEFAULT_EXT_PORT } from './config'
+import { ChromeRelayError, relayProtocol, type RelayBotOperation, type RelayCapability, type RelayMethod, type RelayNotice, type RelayParams, type RelayTabOperation } from './relay-protocol'
 import type { ChatsLogger, ExtensionBridgeLike } from './types'
-
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 type PendingRpc = {
   resolve: (value: any) => void
   reject: (reason: Error) => void
   timer: ReturnType<typeof setTimeout>
-  method: string
 }
+type Peer = RelayNotice & { socket: WebSocket; origin?: string }
+const CHROME_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+const BOOTSTRAP = new Set<RelayMethod>(['ping', 'reloadExtension', 'setConfig', 'cleanupTabs'])
 
-function encodeWsFrame(payload: Buffer | string, opcode = 0x1): Buffer {
-  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), 'utf8')
-  const len = data.length
-  let header: Buffer
-  if (len < 126) {
-    header = Buffer.alloc(2)
-    header[0] = 0x80 | opcode
-    header[1] = len
-  } else if (len < 65536) {
-    header = Buffer.alloc(4)
-    header[0] = 0x80 | opcode
-    header[1] = 126
-    header.writeUInt16BE(len, 2)
-  } else {
-    header = Buffer.alloc(10)
-    header[0] = 0x80 | opcode
-    header[1] = 127
-    header.writeBigUInt64BE(BigInt(len), 2)
-  }
-  return Buffer.concat([header, data])
-}
-
-/**
- * Zero-dependency RFC 6455 localhost WebSocket RPC bridge for the Aexus Bot Chats Chrome Extension.
- */
+/** Chrome is the local transport peer. UI and CLI clients use the authenticated Core. */
 export class ExtensionBridgeServer extends EventEmitter implements ExtensionBridgeLike {
-  private logger: ChatsLogger
-  private socket: Duplex | null = null
-  private buffer: Buffer = Buffer.alloc(0)
+  private peer: Peer | null = null
   private nextId = 1
   private pending = new Map<number, PendingRpc>()
-  private httpServer: http.Server | null = null
-  private _boundPort = 0
-  public connected = false
+  private server: http.Server | null = null
+  private ws = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024, perMessageDeflate: false })
+  private detachUpgrade?: () => void
+  private bound = 0
+  private readonly reloaded = new Set<string>()
   public listenError: string | null = null
 
   constructor({ logger = console }: { logger?: ChatsLogger } = {}) {
     super()
     this.logger = logger
   }
+  private readonly logger: ChatsLogger
 
-  get boundPort(): number {
-    return this._boundPort
+  get boundPort() { return this.bound }
+  get connected() { return this.peer?.version === relayProtocol.version && this.peer.socket.readyState === WebSocket.OPEN }
+  get extension() {
+    if (!this.peer) return null
+    const { version, extensionVersion, capabilities } = this.peer
+    return { version, extensionVersion, capabilities }
   }
+  supports(capability: RelayCapability) { return this.connected && Boolean(this.peer?.capabilities.includes(capability)) }
 
-  attach(httpServer: http.Server, pathName = '/ext-ws'): void {
-    httpServer.on('upgrade', (req, socket) => {
-      const url = new URL(req.url || '/', 'http://127.0.0.1')
-      if (url.pathname !== pathName) {
-        socket.destroy()
+  attach(server: http.Server, pathName = relayProtocol.path): void {
+    const upgrade = (request: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+      const origin = request.headers.origin
+      if (request.url !== pathName) {
+        if (server.listenerCount('upgrade') === 1) socket.destroy()
         return
       }
-
-      const keyHeader = req.headers['sec-websocket-key']
-      const key = Array.isArray(keyHeader) ? keyHeader[0] : keyHeader
-      if (!key) {
-        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
-        socket.destroy()
+      // Native local tools predate the browser Origin header. Websites always
+      // supply an origin and must never become a Chrome peer.
+      if (!LOOPBACK.has(request.socket.remoteAddress ?? '') || origin && !CHROME_ORIGIN.test(origin)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
         return
       }
-
-      const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64')
-      socket.write(
-        [
-          'HTTP/1.1 101 Switching Protocols',
-          'Upgrade: websocket',
-          'Connection: Upgrade',
-          `Sec-WebSocket-Accept: ${accept}`,
-          '\r\n',
-        ].join('\r\n'),
-      )
-
-      this._bindSocket(socket)
-    })
+      this.ws.handleUpgrade(request, socket, head, client => this.accept(client, origin))
+    }
+    server.on('upgrade', upgrade)
+    this.detachUpgrade = () => server.off('upgrade', upgrade)
   }
 
-  async listen(host = '127.0.0.1', port = 19527, pathName = '/ext-ws'): Promise<number> {
-    if (this.httpServer) return this._boundPort
+  async listen(host = DEFAULT_EXT_HOST, port = DEFAULT_EXT_PORT, pathName = relayProtocol.path): Promise<number> {
+    if (this.server) return this.bound
     this.listenError = null
+    if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+      this.listenError = 'Chrome relay must listen on loopback'
+      return 0
+    }
     const server = http.createServer((_req, res) => {
-      res.writeHead(404, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: false, error: 'WebSocket endpoint only' }))
+      res.writeHead(404).end()
     })
     this.attach(server, pathName)
-
     return await new Promise<number>((resolve) => {
-      const onError = (err: NodeJS.ErrnoException) => {
-        this.listenError = err.message || String(err)
-        this.logger.log(`[chats] Extension WS listen skipped on ${host}:${port} (${this.listenError})`)
-        try {
-          server.close()
-        } catch {}
-        this.httpServer = null
-        this._boundPort = 0
+      server.once('error', (error) => {
+        this.listenError = error.message
+        this.logger.log(`[chats] Chrome relay listener: ${error.message}`)
         resolve(0)
-      }
-      server.once('error', onError)
-      server.listen(port, host, () => {
-        server.off('error', onError)
-        server.on('error', (err) => {
-          this.listenError = err.message
-        })
-        this.httpServer = server
-        const addr = server.address() as net.AddressInfo | null
-        this._boundPort = addr?.port ?? port
-        resolve(this._boundPort)
+      })
+      server.listen(port, host === 'localhost' ? '127.0.0.1' : host, () => {
+        this.server = server
+        this.bound = (server.address() as net.AddressInfo).port
+        resolve(this.bound)
       })
     })
   }
 
-  private _cleanupSocket(socket: Duplex, reason = 'Chrome Extension disconnected'): void {
-    if (this.socket !== socket) return
-    this.connected = false
-    this.socket = null
-    this.buffer = Buffer.alloc(0)
-    this._rejectAllPending(reason)
-    this.emit('disconnected')
-  }
-
-  private _bindSocket(socket: Duplex): void {
-    if (this.socket && this.socket !== socket) {
-      try {
-        this.socket.destroy()
-      } catch {}
+  private accept(socket: WebSocket, origin?: string) {
+    const handshake = setTimeout(() => socket.close(1008, 'Relay hello required'), 4000)
+    handshake.unref()
+    const heartbeat = setInterval(() => {
+      if (!alive) socket.terminate()
+      else {
+        alive = false
+        socket.ping()
+      }
+    }, 25000)
+    heartbeat.unref()
+    let alive = true
+    const cleanup = () => {
+      clearTimeout(handshake)
+      clearInterval(heartbeat)
+      if (this.peer?.socket === socket) this.disconnect()
     }
-    this.socket = socket
-    this.buffer = Buffer.alloc(0)
-    this.connected = true
-    this.logger.log('[chats] Chrome Extension connected on /ext-ws (zero-Allow mode active)')
-
-    socket.on('data', (chunk: Buffer) => {
-      this.buffer = Buffer.concat([this.buffer, chunk])
-      this._drainFrames()
-    })
-
-    socket.on('end', () => {
-      this._cleanupSocket(socket)
-      try {
-        socket.destroy()
-      } catch {}
-    })
-
-    socket.on('close', () => {
-      this._cleanupSocket(socket)
-    })
-
-    socket.on('error', () => {
-      this._cleanupSocket(socket)
-      try {
-        socket.destroy()
-      } catch {}
-    })
-
-    this.emit('connected')
-  }
-
-  private _drainFrames(): void {
-    while (this.buffer.length >= 2) {
-      const b0 = this.buffer[0]
-      const b1 = this.buffer[1]
-      const opcode = b0 & 0x0f
-      const masked = Boolean(b1 & 0x80)
-      let payloadLen = b1 & 0x7f
-      let offset = 2
-
-      if (payloadLen === 126) {
-        if (this.buffer.length < 4) return
-        payloadLen = this.buffer.readUInt16BE(2)
-        offset = 4
-      } else if (payloadLen === 127) {
-        if (this.buffer.length < 10) return
-        payloadLen = Number(this.buffer.readBigUInt64BE(2))
-        offset = 10
+    socket.on('pong', () => { alive = true })
+    socket.on('error', cleanup)
+    socket.once('close', cleanup)
+    // Keep the native loopback RPC adapter compatible. Browser peers must
+    // identify their extension and version before receiving any operation.
+    if (!origin) {
+      clearTimeout(handshake)
+      this.bind({ socket, version: relayProtocol.version, extensionVersion: '', capabilities: [] })
+    }
+    socket.on('message', (data, binary) => {
+      if (binary) return socket.close(1003, 'Relay expects JSON')
+      let reply
+      try { reply = JSON.parse(data.toString()) } catch { return socket.close(1007, 'Invalid relay JSON') }
+      if (reply?.type === 'hello') {
+        if (!origin || this.peer?.socket === socket) return
+        if (reply.client !== relayProtocol.client || typeof reply.version !== 'string') return socket.close(1008, 'Unknown relay extension')
+        clearTimeout(handshake)
+        const announced = Number.isSafeInteger(reply.protocolVersion) ? reply.protocolVersion : 0
+        // Chrome can update the manifest while an earlier worker is still alive.
+        const version = announced === relayProtocol.version && reply.implementation !== relayProtocol.implementation ? 0 : announced
+        const capabilities = Array.isArray(reply.capabilities)
+          ? relayProtocol.capabilities.filter(value => reply.capabilities.includes(value)) as RelayCapability[]
+          : []
+        this.bind({ socket, origin, version, extensionVersion: reply.version, capabilities })
+        return
       }
-
-      const maskLen = masked ? 4 : 0
-      if (this.buffer.length < offset + maskLen + payloadLen) return
-
-      const maskKey = masked ? this.buffer.subarray(offset, offset + 4) : null
-      const payload = Buffer.from(
-        this.buffer.subarray(offset + maskLen, offset + maskLen + payloadLen),
-      )
-      this.buffer = this.buffer.subarray(offset + maskLen + payloadLen)
-
-      if (masked && maskKey) {
-        for (let i = 0; i < payload.length; i++) {
-          payload[i] ^= maskKey[i & 3]
-        }
+      const peer = this.peer
+      if (peer?.socket !== socket || reply?.type === 'heartbeat') return
+      if (reply?.type === 'tabClosed' && this.connected && Number.isSafeInteger(reply.tabId)) {
+        this.emit('tab-closed', reply.tabId)
+        return
       }
-
-      if (opcode === 0x8) {
-        const sock = this.socket
-        if (sock) {
-          this._cleanupSocket(sock)
-          if (!sock.destroyed) {
-            let timer: ReturnType<typeof setTimeout> | null = null
-            const destroyNow = () => {
-              if (timer) {
-                clearTimeout(timer)
-                timer = null
-              }
-              try {
-                if (!sock.destroyed) sock.destroy()
-              } catch {}
-            }
-            timer = setTimeout(destroyNow, 50)
-            timer.unref?.()
-            try {
-              if (sock.writable) {
-                sock.once('finish', destroyNow)
-                sock.end(encodeWsFrame(Buffer.alloc(0), 0x8))
-              } else {
-                destroyNow()
-              }
-            } catch {
-              destroyNow()
-            }
-          }
+      if (origin && peer.version !== 0 && reply?.protocolVersion !== peer.version) return socket.close(1008, 'Relay version changed')
+      if (reply?.type === 'responseUpdate' && this.supports('responsePush')) {
+        if (Number.isSafeInteger(reply.tabId) && typeof reply.watchId === 'string' && Number.isSafeInteger(reply.sequence)) {
+          this.emit('response-update', reply)
         }
         return
       }
-      if (opcode === 0x9) {
-        try {
-          this.socket?.write(encodeWsFrame(payload, 0xa))
-        } catch {}
-        continue
-      }
-      if (opcode === 0xa) {
-        continue
-      }
-      if (opcode === 0x1) {
-        this._handleTextMessage(payload.toString('utf8'))
-      }
-    }
-  }
-
-  private _handleTextMessage(raw: string): void {
-    let msg: any
-    try {
-      msg = JSON.parse(raw)
-    } catch {
-      return
-    }
-
-    if (msg?.type === 'hello') {
-      this.emit('hello', msg)
-      return
-    }
-    if (msg?.type === 'heartbeat') {
-      return
-    }
-
-    if (msg?.id !== undefined) {
-      const entry = this.pending.get(msg.id)
+      if (!Number.isSafeInteger(reply?.id) || typeof reply.ok !== 'boolean') return
+      const entry = this.pending.get(reply.id)
       if (!entry) return
-      this.pending.delete(msg.id)
+      this.pending.delete(reply.id)
       clearTimeout(entry.timer)
-      if (msg.ok === false) {
-        entry.reject(new Error(msg.error || 'Extension RPC error'))
-      } else {
-        entry.resolve(msg.result)
-      }
-    }
+      if (reply.ok) entry.resolve(reply.result)
+      else entry.reject(new ChromeRelayError(reply.error?.code || 'CHROME_RELAY_OPERATION_FAILED',
+        reply.error?.message || (typeof reply.error === 'string' ? reply.error : 'Chrome relay operation failed'), 409))
+    })
   }
 
-  private _rejectAllPending(reason: string): void {
-    for (const [id, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer)
-      entry.reject(new Error(reason))
-      this.pending.delete(id)
+  private bind(peer: Peer) {
+    const previous = this.peer
+    if (previous && previous.socket !== peer.socket) {
+      if (previous.origin && previous.origin !== peer.origin) return peer.socket.close(1013, 'A Chrome relay is already connected')
+      this.disconnect()
+      previous.socket.terminate()
     }
+    this.peer = peer
+    if (this.connected) {
+      this.emit('connected')
+    } else this.emit('extension-update')
+    const outdated = peer.version === 0 || this.connected && relayProtocol.capabilities.some(capability =>
+      !peer.capabilities.includes(capability as RelayCapability))
+    if (!outdated || !peer.origin || this.reloaded.has(peer.origin)) return
+    this.reloaded.add(peer.origin)
+    void this.reloadExtension()
   }
 
-  rpc<T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs = 25000): Promise<T> {
-    if (!this.connected || !this.socket || this.socket.destroyed) {
-      return Promise.reject(new Error('Aexus Bot Chrome Extension 未连接'))
+  private disconnect() {
+    const wasConnected = this.peer?.version === relayProtocol.version
+    this.peer = null
+    for (const item of this.pending.values()) {
+      clearTimeout(item.timer)
+      item.reject(new ChromeRelayError('CHROME_RELAY_DISCONNECTED', 'Chrome extension disconnected'))
+    }
+    this.pending.clear()
+    if (wasConnected) this.emit('disconnected')
+    else this.emit('extension-update')
+  }
+
+  rpc<T = any, Method extends RelayMethod = RelayMethod>(
+    method: Method, params: RelayParams[Method] = {} as RelayParams[Method], timeoutMs = relayProtocol.methods[method],
+  ): Promise<T> {
+    const peer = this.peer
+    if (peer?.socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new ChromeRelayError('CHATS_RELAY_OFFLINE', 'Aexus Bot Chrome extension is disconnected'))
+    }
+    if (!this.connected && !BOOTSTRAP.has(method)) {
+      return Promise.reject(new ChromeRelayError('CHROME_RELAY_UPDATE_REQUIRED', 'Reload Aexus Bot Chats Relay in chrome://extensions'))
     }
     const id = this.nextId++
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`Extension RPC timed out: ${method}`))
-      }, timeoutMs)
-      timer.unref?.()
-      this.pending.set(id, { resolve, reject, timer, method })
-      try {
-        this.socket!.write(encodeWsFrame(JSON.stringify({ id, method, params }), 0x1))
-      } catch (err) {
+        reject(new ChromeRelayError('CHROME_RELAY_TIMEOUT', `Chrome relay timed out: ${method}`, 504))
+      }, timeoutMs ?? 25000)
+      timer.unref()
+      this.pending.set(id, { resolve, reject, timer })
+      peer.socket.send(JSON.stringify({ id, method, params, ...(peer.version === relayProtocol.version ? { protocolVersion: peer.version } : {}) }), error => {
+        if (!error) return
         clearTimeout(timer)
         this.pending.delete(id)
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
+        reject(new ChromeRelayError('CHROME_RELAY_DISCONNECTED', 'Chrome extension disconnected while sending an operation'))
+      })
     })
   }
 
-  async createTab(url = 'about:blank'): Promise<{ tabId: number; windowId?: number }> {
-    return await this.rpc('createTab', { url }, 15000)
+  createTab(url = 'about:blank'): Promise<{ tabId: number; windowId?: number }> { return this.rpc('createTab', { url }) }
+  navigateTab(tabId: number, url: string, opts = {}): Promise<{ ok: boolean; url?: string }> {
+    return this.rpc('navigateTab', { tabId, url, ...opts })
   }
-
-  async navigateTab(
-    tabId: number,
-    url: string,
-    opts: Record<string, unknown> = {},
-  ): Promise<{ ok: boolean; url?: string }> {
-    return await this.rpc('navigateTab', { tabId, url, ...opts }, 15000)
+  closeTab(tabId: number) { return this.rpc('closeTab', { tabId }).catch(() => undefined) }
+  cleanupTabs() { return this.rpc('cleanupTabs').catch(() => undefined) }
+  reloadExtension() { return this.rpc('reloadExtension').catch(() => ({ ok: false })) }
+  setConfig(config: RelayParams['setConfig']) { return this.rpc<{ ok: boolean }>('setConfig', config) }
+  openBotPage(provider: 'dots' | 'grok', url: string): Promise<{ opened: true }> { return this.rpc('openBotPage', { provider, url }) }
+  botPage<T>(provider: 'dots' | 'grok', url: string, operation: RelayBotOperation, args: Record<string, unknown> = {}): Promise<T> {
+    return this.rpc('botPage', { provider, url, operation, args }, operation === 'send' ? 45000 : undefined)
   }
-
-  async closeTab(tabId: number): Promise<unknown> {
-    return await this.rpc('closeTab', { tabId }, 8000).catch(() => {})
-  }
-
-  async cleanupTabs(): Promise<unknown> {
-    if (!this.connected) return
-    return await this.rpc('cleanupTabs', {}, 8000).catch(() => {})
-  }
-
-  async reloadExtension(): Promise<unknown> {
-    if (!this.connected) return { ok: false, error: 'Extension not connected' }
-    return await this.rpc('reloadExtension', {}, 5000).catch(() => ({ ok: true }))
-  }
-
-  async setConfig(config: { wsPort?: number | null; wsUrl?: string | null }): Promise<{ ok: boolean }> {
-    return await this.rpc('setConfig', config, 5000)
-  }
-
-  async tabOp<T = any>(
-    tabId: number,
-    op: string,
-    params: Record<string, unknown> = {},
-    timeoutMs = 25000,
-  ): Promise<T> {
-    const res = await this.rpc<{ ok?: boolean; error?: string; data?: T }>(
-      'tabOp',
-      { tabId, op, params },
-      timeoutMs,
-    )
-    if (res && res.ok === false) {
-      throw new Error(res.error || `tabOp failed: ${op}`)
-    }
+  async tabOp<T = any>(tabId: number, op: RelayTabOperation, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    const res = await this.rpc<{ ok?: boolean; error?: string; data?: T }>('tabOp', { tabId, op, params }, timeoutMs)
+    if (res?.ok === false) throw new ChromeRelayError('CHROME_RELAY_OPERATION_FAILED', res.error || `Chrome tab operation failed: ${op}`, 409)
     return res?.data as T
   }
 
-  close(): void {
-    this._rejectAllPending('Server shutting down')
-    if (this.socket) {
-      try {
-        this.socket.destroy()
-      } catch {}
-      this.socket = null
-    }
-    this.connected = false
-    if (this.httpServer) {
-      const srv = this.httpServer
-      this.httpServer = null
-      this._boundPort = 0
-      try {
-        srv.close()
-      } catch {}
-    }
+  close() {
+    if (this.peer) this.disconnect()
+    this.detachUpgrade?.()
+    for (const client of this.ws.clients) client.terminate()
+    this.ws.close()
+    this.server?.close()
+    this.server = null
+    this.bound = 0
   }
 }

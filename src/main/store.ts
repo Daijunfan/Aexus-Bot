@@ -799,7 +799,7 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
     throw new Error('Files drawer width must be between 260 and 600')
   if (!Number.isFinite(value.terminalHeight) || value.terminalHeight < 120 || value.terminalHeight > 600)
     throw new Error('Terminal height must be between 120 and 600')
-  for (const key of ['explorerCollapsed', 'explorerTreeCollapsed'] as const) {
+  for (const key of ['explorerCollapsed', 'explorerTreeCollapsed', 'keepBackgroundTasksRunning'] as const) {
     if (typeof value[key] !== 'boolean') throw new Error(key + ' must be boolean')
   }
   for (const key of ['defaultCodexModel', 'defaultClaudeModel', 'defaultClineModel', 'defaultPiModel'] as const) {

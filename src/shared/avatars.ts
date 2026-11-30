@@ -1,13 +1,23 @@
-import {AVATARS,AVATAR_LABELS,SELECTABLE_AVATARS,DEFAULT_AVATAR,LEGACY_AVATARS,FATE_CHARACTERS,TITAN_CHARACTERS,SPRITE_COLORS,currentAvatar,type AvatarKind} from './office'
-import {ENGINEER_AVATARS,GROK_BOT_AVATAR,isEngineerAvatar} from './engineer-avatars'
+import {DEMON_CHARACTERS} from './demon-slayer-avatars'
+import {AVATARS,AVATAR_LABELS,SELECTABLE_AVATARS,DEFAULT_AVATAR,LEGACY_AVATARS,FATE_CHARACTERS,TITAN_CHARACTERS,HUNTER_CHARACTERS,SPRITE_COLORS,currentAvatar,type AvatarKind} from './office'
+import {ENGINEER_AVATARS,isEngineerAvatar} from './engineer-avatars'
 
-export type AvatarCatalogState={revision:number;enabled:AvatarKind[]}
-export const enabledAvatarIds=(catalog?:AvatarCatalogState):readonly AvatarKind[]=>catalog?.enabled??SELECTABLE_AVATARS
+export const ANIME_COLLECTION = 'anime-companions' as const
+export type AvatarCatalogState={revision:number;enabled:AvatarKind[];collection?:typeof ANIME_COLLECTION;edition?:2}
+export const enabledAvatarIds=(catalog?:AvatarCatalogState):readonly AvatarKind[]=>catalog?.enabled?.length?catalog.enabled:SELECTABLE_AVATARS
+
+export function distributePortraits(available:readonly AvatarKind[],assigned:readonly (AvatarKind|undefined)[]) {
+  const counts=new Map<AvatarKind,number>()
+  for(const id of assigned)if(id)counts.set(id,(counts.get(id)??0)+1)
+  return ()=>{
+    const next=available.reduce((best,id)=>(counts.get(id)??0)<(counts.get(best)??0)?id:best,available[0]??DEFAULT_AVATAR)
+    counts.set(next,(counts.get(next)??0)+1)
+    return next
+  }
+}
 export function randomAvatar(available:readonly AvatarKind[]=SELECTABLE_AVATARS){
   if(!available.length)throw Error('No enabled character; ask the user or Secretary to enable one with avatar.update')
-  const original=available.filter(isEngineerAvatar)
-  const choices=original.length?original:available
-  return choices[Math.floor(Math.random()*choices.length)]
+  return available[Math.floor(Math.random()*available.length)]
 }
 /** Saved appearances remain intact. An unavailable skin uses a stable enabled counterpart. */
 export function displayAvatar(avatar:AvatarKind=DEFAULT_AVATAR,available:readonly AvatarKind[]=SELECTABLE_AVATARS):AvatarKind{
@@ -33,10 +43,16 @@ function styleValue(value?:string):AvatarStyle|undefined{
 export const AVATAR_CATALOG=[...new Set(AVATARS.map(currentAvatar))].map(id=>{
   const character=FATE_CHARACTERS.find(c=>id===`fate-${c.id}-anime`||id===`fate-${c.id}-chibi`)
   const titan=TITAN_CHARACTERS.find(character=>id===`titan-${character.id}-chibi`)
-  const style:AvatarStyle=titan?'chibi':character?(id.endsWith('-chibi')?'chibi':'anime'):'default'
-  const aliases=titan?[...titan.aliases,'进击的巨人','Attack on Titan']:character?.id==='gilgamesh'?['英雄王','金闪闪','Gilgamesh']:id==='marmalade'?['老虎','tiger']:[]
-  const family: 'engineer' | 'research' | 'grok' | 'archive' = isEngineerAvatar(id) ? ENGINEER_AVATARS[id].family : id === GROK_BOT_AVATAR ? 'grok' : 'archive'
-  return {id,name:AVATAR_LABELS[id],characterId:character?.id??titan?.id??id,character:character?.name??titan?.name??AVATAR_LABELS[id],family,style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
+  const hunter=HUNTER_CHARACTERS.find(character=>id===`hunter-${character.id}-chibi`)
+  const demon=DEMON_CHARACTERS.find(character=>id===`demon-${character.id}-chibi`)
+  const style:AvatarStyle=titan||hunter||demon?'chibi':character?(id.endsWith('-chibi')?'chibi':'anime'):'default'
+  const aliases=demon?[...demon.aliases,'鬼灭之刃','Demon Slayer','Kimetsu no Yaiba']:hunter?[...hunter.aliases,'全职猎人','Hunter x Hunter','Hunter × Hunter']:
+    titan?[...titan.aliases,'进击的巨人','Attack on Titan']:
+    character?[character.identity,'圣杯战争','Fate',...(character.id==='gilgamesh'?['英雄王','金闪闪','Gilgamesh']:[])]:id==='marmalade'?['老虎','tiger']:[]
+  const family: 'fate' | 'titan' | 'hunter' | 'demon' | 'engineer' | 'research' | 'archive' =
+    character?'fate':titan?'titan':hunter?'hunter':demon?'demon':isEngineerAvatar(id)?ENGINEER_AVATARS[id].family:'archive'
+  const role=demon??hunter??titan??character
+  return {id,name:AVATAR_LABELS[id],characterId:role?.id??id,character:role?.name??AVATAR_LABELS[id],family,style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
 })
 export type AvatarDescription=typeof AVATAR_CATALOG[number]
 export type AvatarCatalogEntry=AvatarDescription&{enabled:boolean;status:'active'|'archived';displayId:AvatarKind;assignedCount:number;usageCount:number;inUse:boolean;revision:number}
@@ -45,7 +61,7 @@ export function listAvatars(options:{query?:string;style?:string;all?:boolean;en
   if(options.query!==undefined&&typeof options.query!=='string')throw Error('query must be text')
   const query=normalize(options.query??''),style=styleValue(options.style)
   const enabled=options.enabled??SELECTABLE_AVATARS
-  const familyTerms = {engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],grok:[],archive:[]}
+  const familyTerms = {fate:[],titan:[],hunter:[],demon:[],engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],archive:[]}
   return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query))||familyTerms[item.family].some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
 }
 /** Exact known names/aliases only. Ambiguity and unknown characters never become a cat. */

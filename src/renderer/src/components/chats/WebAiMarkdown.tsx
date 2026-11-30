@@ -1,7 +1,8 @@
-import { memo, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 
 type Props = {
   text: string
+  streaming?: boolean
   onImageClick?: (src: string, alt: string) => void
 }
 
@@ -82,28 +83,29 @@ function renderInline(
   return nodes
 }
 
-export const WebAiMarkdown = memo(function WebAiMarkdown({ text, onImageClick }: Props) {
-  if (!text) return null
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
+function renderTail(text: string, blockStart: number, onImageClick?: Props['onImageClick']) {
+  const lines = text.split('\n')
   const blocks: React.ReactNode[] = []
   let i = 0
-  let blockIdx = 0
+  let blockIdx = blockStart
+  let stableLine = 0
+  let stableBlocks = 0
 
   while (i < lines.length) {
     const line = lines[i]
 
     // Fenced code block
-    const fence = /^```([^\s`]*)\s*$/.exec(line)
+    const fence = /^(`{3,})[^\S\n]*([^\s`]*)[^\n]*$/.exec(line)
     if (fence) {
-      const lang = fence[1] || ''
+      const closingFence = new RegExp('^`{' + fence[1].length + ',}\\s*$')
       const codeLines: string[] = []
       i++
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+      while (i < lines.length && !closingFence.test(lines[i])) {
         codeLines.push(lines[i])
         i++
       }
       if (i < lines.length) i++
-      blocks.push(<CodeBlock key={`b-${blockIdx++}`} lang={lang} code={codeLines.join('\n')} />)
+      blocks.push(<CodeBlock key={`b-${blockIdx++}`} lang={fence[2]} code={codeLines.join('\n')} />)
       continue
     }
 
@@ -213,6 +215,12 @@ export const WebAiMarkdown = memo(function WebAiMarkdown({ text, onImageClick }:
     }
 
     if (line.trim() === '') {
+      // A completed blank line separates Markdown blocks. A trailing newline
+      // alone may become the next line of the current block on the next chunk.
+      if (i + 1 < lines.length) {
+        stableLine = i + 1
+        stableBlocks = blocks.length
+      }
       i++
       continue
     }
@@ -223,7 +231,7 @@ export const WebAiMarkdown = memo(function WebAiMarkdown({ text, onImageClick }:
       i < lines.length &&
       lines[i].trim() !== '' &&
       !/^```/.test(lines[i]) &&
-      !/^#{1,6}\s+/.test(lines[i]) &&
+      !/^#{1,6}\s+(.+)$/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i])
@@ -238,5 +246,24 @@ export const WebAiMarkdown = memo(function WebAiMarkdown({ text, onImageClick }:
     )
   }
 
-  return <div className="chats-markdown">{blocks}</div>
+  return { blocks, stableBlocks, stableLength: lines.slice(0, stableLine).reduce((length, line) => length + line.length + 1, 0) }
+}
+
+export const WebAiMarkdown = memo(function WebAiMarkdown({ text, streaming, onImageClick }: Props) {
+  const committed = useRef<{ prefix: string; blocks: React.ReactNode[]; onImageClick: Props['onImageClick'] }>(null)
+  const source = text.replace(/\r\n/g, '\n')
+  const cached = committed.current
+  const prefix = cached?.onImageClick === onImageClick && source.startsWith(cached?.prefix ?? '') ? cached : null
+  const offset = prefix?.prefix.length ?? 0
+  const tail = renderTail(source.slice(offset), prefix?.blocks.length ?? 0, onImageClick)
+  useLayoutEffect(() => {
+    if (!streaming) committed.current = null
+    else if (tail.stableLength || !prefix) committed.current = {
+      prefix: source.slice(0, offset + tail.stableLength),
+      blocks: [...(prefix?.blocks ?? []), ...tail.blocks.slice(0, tail.stableBlocks)],
+      onImageClick,
+    }
+  })
+  if (!source) return null
+  return <div className="chats-markdown">{prefix?.blocks}{tail.blocks}</div>
 })

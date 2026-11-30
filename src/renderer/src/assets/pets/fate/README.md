@@ -8,6 +8,12 @@ The PNG source sheets were generated with the built-in image_gen tool, then mech
 
 Each full strip contains eight 384 × 416 transparent cells. Frame pairs: 0–1 attentive/blink; 2–3 laptop work; 4–5 greeting; 6–7 rest. Each preview strip contains the same eight cells at 192 × 208. `scripts/build-pet-previews.mjs` regenerates previews from the shipped full strips.
 
-`FatePet` selects the pair using the employee's actual work/communication state and hover. The picker uses compact portraits and one full-size animated selection preview. Static Message portraits and live animation share a square cover frame, with no extra transparent padding. Playback respects canvas pause and reduced motion. Existing avatars and employee records are not replaced.
+The picker and conversation avatars use a head-only neutral and blink pair. The
+portrait build anchors the chin and head size to the original Fate style and uses
+the same front-facing neutral frame for every active state. This leaves the
+authored full-body source sheets available for larger companion scenes. Playback
+respects hidden windows and reduced motion.
 
 Selected Masters: Shirou Emiya, Rin Tohsaka, Sakura Matou, Illyasviel von Einzbern, Kiritsugu Emiya, Kirei Kotomine and Waver Velvet. They use the same flat picker and animation player as the Servants. Character reference: [official Heaven's Feel character page](https://www.fatestaynightusa.com/story-chara/?page=chara).
+
+The current chibi avatar is the separately authored head pair in `../portraits/head-motion/`. See `../portraits/companion-sources.json` for the head portrait artwork and prompts.

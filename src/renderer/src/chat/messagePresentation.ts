@@ -1,4 +1,5 @@
-import {useEffect,useLayoutEffect,useRef,type RefObject} from 'react'
+import {useLayoutEffect,useRef,type RefObject} from 'react'
+import {motionAllowed} from './surfaceMotion'
 
 const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'})
 /** Only 1–3 complete emoji graphemes get the expressive bubble treatment. */
@@ -30,15 +31,11 @@ type SendOrigin={box:DOMRect;text:string;time:number}
 /** Only new, visible appends enter. Streaming, history loads and restores never replay. */
 export function useMessageMotion({conversation,ready,items,transcript,composer,following}:{conversation?:string;ready:boolean;items:MotionMessage[];transcript:RefObject<HTMLDivElement|null>;composer:RefObject<HTMLTextAreaElement|null>;following:()=>boolean}){
  const previous=useRef<{conversation?:string;ids:string[]}|null>(null),origin=useRef<SendOrigin|null>(null)
- const running=useRef(new Set<Animation>()),pending=useRef(new Map<string,MotionMessage>()),frame=useRef(0),reduced=useRef(false)
+ const running=useRef(new Set<Animation>()),pending=useRef(new Map<string,MotionMessage>()),frame=useRef(0)
  const current=useRef({following,transcript});current.current={following,transcript}
  const cancel=()=>{cancelAnimationFrame(frame.current);frame.current=0;pending.current.clear();for(const animation of running.current)animation.cancel();running.current.clear()}
- useEffect(()=>{
-  const media=matchMedia('(prefers-reduced-motion: reduce)'),update=()=>{reduced.current=media.matches;if(reduced.current||document.hidden){origin.current=null;cancel()}}
-  update();media.addEventListener('change',update);document.addEventListener('visibilitychange',update)
-  return()=>{cancel();media.removeEventListener('change',update);document.removeEventListener('visibilitychange',update)}
- },[])
  useLayoutEffect(()=>{
+  if(!motionAllowed())return
   const last=previous.current
   if(ready&&last&&last.conversation===conversation&&last.ids.length===items.length&&last.ids.at(-1)===items.at(-1)?.id)return
   const ids=items.map(item=>item.id);previous.current=ready?{conversation,ids}:null
@@ -47,14 +44,14 @@ export function useMessageMotion({conversation,ready,items,transcript,composer,f
   if(oldEnd&&position<0)return
   const seen=new Set(last.ids),added=items.slice(position+1).filter(item=>!seen.has(item.id))
   if(!added.length)return
-  if(document.hidden||reduced.current||!following()){origin.current=null;return}
+  if(!motionAllowed()||!following()){origin.current=null;return}
   for(const item of added.slice(-6))pending.current.set(item.id,item)
   if(frame.current)return
   let attempts=0
   const enter=()=>{
    frame.current=0
    const el=current.current.transcript.current
-   if(!el||document.hidden||reduced.current||!current.current.following()){cancel();return}
+   if(!el||!motionAllowed()||!current.current.following()){cancel();return}
    const bounds=el.getBoundingClientRect(),nodes=new Map([...el.querySelectorAll<HTMLElement>('[data-chat-item]')].map(node=>[node.dataset.chatItem,node]))
    for(const [id,item] of pending.current){
     const row=nodes.get(id),bubble=row?.querySelector<HTMLElement>(':scope > .bubble')??row
@@ -76,6 +73,7 @@ export function useMessageMotion({conversation,ready,items,transcript,composer,f
   frame.current=requestAnimationFrame(enter)
  },[conversation,ready,items])
  return (text:string)=>{
+  if(!motionAllowed())return()=>{}
   const box=composer.current?.closest('.composer-box,.group-compose-box')?.getBoundingClientRect(),ticket=box?{box,text:text.trim(),time:Date.now()}:null
   origin.current=ticket;return()=>{if(origin.current===ticket)origin.current=null}
  }

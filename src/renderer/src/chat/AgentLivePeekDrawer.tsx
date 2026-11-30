@@ -42,7 +42,6 @@ export function AgentLivePeekDrawer({
   const [steerText, setSteerText] = useState('')
   const [steering, setSteering] = useState(false)
   const [interrupting, setInterrupting] = useState(false)
-  const [closing, setClosing] = useState(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const drawerRef = useRef<HTMLElement>(null)
@@ -78,38 +77,7 @@ export function AgentLivePeekDrawer({
   const requestClose = useCallback(() => {
     if (closingRef.current) return
     closingRef.current = true
-    const panelEl = drawerRef.current
-    const overlayEl = rootRef.current
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (!panelEl || prefersReduced || typeof panelEl.animate !== 'function') {
-      closeCb.current()
-      return
-    }
-    setClosing(true)
-    const anim = playMessageMotion(
-      panelEl,
-      [
-        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-        { opacity: 0, transform: 'translate3d(20px, 0, 0)' },
-      ],
-      115,
-    )
-    overlayEl?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 115, easing: 'ease-out', fill: 'forwards' })
-    if (!anim) {
-      closeCb.current()
-      return
-    }
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      closeCb.current()
-    }
-    const safety = setTimeout(finish, 145)
-    void anim.finished.then(finish, finish).finally(() => clearTimeout(safety))
+    closeCb.current()
   }, [])
 
   const employee = useMemo(
@@ -162,7 +130,7 @@ export function AgentLivePeekDrawer({
   }, [refreshTranscript])
 
   useEffect(() => {
-    if (!surfaceVisible || closing) return
+    if (!surfaceVisible) return
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingWhileHidden = false
     const schedule = () => {
@@ -211,10 +179,10 @@ export function AgentLivePeekDrawer({
       document.removeEventListener('visibilitychange', onVisibilityChange)
       off()
     }
-  }, [surfaceVisible, closing, employeeId, liveSession?.id, refreshTranscript])
+  }, [surfaceVisible, employeeId, liveSession?.id, refreshTranscript])
 
   useEffect(() => {
-    if (!surfaceVisible || closing) return
+    if (!surfaceVisible) return
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
@@ -231,7 +199,7 @@ export function AgentLivePeekDrawer({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [surfaceVisible, closing, requestClose])
+  }, [surfaceVisible, requestClose])
 
   useEffect(() => {
     stickToBottomRef.current = true
@@ -314,8 +282,6 @@ export function AgentLivePeekDrawer({
       ref={rootRef}
       className="agent-peek-overlay"
       data-agent-peek-drawer={employeeId}
-      data-phase={closing ? 'exit' : undefined}
-      style={closing ? { pointerEvents: 'none' } : undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) requestClose()
       }}

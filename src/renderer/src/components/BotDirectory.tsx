@@ -29,6 +29,8 @@ let cachedBotLoading=true
 let cachedBotCheckedAt=0
 let moduleListenerBound=false
 const directorySubscribers=new Set<DirectorySubscriber>()
+const directoryVisible=()=>!document.hidden&&document.documentElement.dataset.windowHidden!=='true'&&document.hasFocus()
+const canRefreshDirectory=()=>directoryVisible()&&[...directorySubscribers].some(subscriber=>subscriber.isActive())
 
 function isValidBotCatalog(value:unknown):value is BotCatalog{
  if(!value||typeof value!=='object')return false
@@ -71,10 +73,10 @@ function ensureBotDirectoryListener(){
     cachedBotLoading=false
     cachedBotCheckedAt=Date.now()
     notifyActiveBotSubscribers()
-   }else{
+   }else if(canRefreshDirectory()){
     void runSharedBotRefresh()
    }
-  }else if(event.channel==='client:connected'){
+  }else if(event.channel==='client:connected'&&canRefreshDirectory()){
    void runSharedBotRefresh()
   }
  })
@@ -98,12 +100,12 @@ export function useNativeBotDirectory(surfaceActive=true){
    notify:()=>setVersion(v=>v+1),
   }
   directorySubscribers.add(subscriber)
-  if(surfaceRef.current&&!cachedBotCheckedAt){
+  if(surfaceRef.current&&!cachedBotCheckedAt&&directoryVisible()){
    void runSharedBotRefresh()
   }
   const focus=()=>{
    if(!surfaceRef.current)return
-   if(!document.hidden&&document.documentElement.dataset.windowHidden!=='true'&&Date.now()-cachedBotCheckedAt>30_000){
+   if(directoryVisible()&&Date.now()-cachedBotCheckedAt>30_000){
     void runSharedBotRefresh()
    }
   }
@@ -118,7 +120,7 @@ export function useNativeBotDirectory(surfaceActive=true){
  useEffect(()=>{
   const becameActive=!wasActiveRef.current&&surfaceActive
   wasActiveRef.current=surfaceActive
-  if(surfaceActive&&(becameActive||!cachedBotCheckedAt)){
+  if(surfaceActive&&(becameActive||!cachedBotCheckedAt)&&directoryVisible()){
    void runSharedBotRefresh()
   }
  },[surfaceActive])

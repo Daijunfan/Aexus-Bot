@@ -92,7 +92,7 @@ export async function saveChannelContent(id:string){
 export async function saveChannelMessageContent(id:string,saved:boolean){persistSavedChannelMessage(db(),id,saved);if(channelStorageSettings())await channelStorageRpc('pin',{table:'channel_messages',key:id,saved});await flushChannelContent()}
 export async function beforeChannelRequest(command:string,args:Record<string,any>){
  if(typeof args.channelId==='string')args.channelId=canonicalChannelId(args.channelId)
- if(!command.startsWith('channel.')||['channel.settings','channel.storage','channel.sources','channel.source-add','channel.source-update','channel.source-remove','channel.collectors','channel.collector-add','channel.collector-revoke','channel.collector-config','channel.subscription-status','channel.list','channel.get','channel.update','channel.create','channel.connection'].includes(command))return
+ if(!command.startsWith('channel.')||['channel.access','channel.settings','channel.storage','channel.sources','channel.source-add','channel.source-update','channel.source-remove','channel.collectors','channel.collector-add','channel.collector-revoke','channel.collector-config','channel.subscription-status','channel.list','channel.get','channel.update','channel.create','channel.connection'].includes(command))return
  await ensureChannelContent()
  if(!channelStorageSettings())return
  const id=args.postId??(typeof args.entryId==='string'&&args.entryId.startsWith('np_')?args.entryId:undefined)??(typeof args.id==='string'&&args.id.startsWith('np_')?args.id:undefined)

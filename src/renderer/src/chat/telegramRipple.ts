@@ -1,5 +1,7 @@
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 
+import { motionAllowed } from './surfaceMotion';
+
 const FADE_IN_DURATION_MS = 85;
 const MIN_EXPAND_BEFORE_FADE_MS = 125;
 const FADE_OUT_DURATION_MS = 350;
@@ -9,17 +11,6 @@ const FAILSAFE_CLEANUP_MS = 10000;
 const MAX_ACTIVE_WAVES = 3;
 const EXPAND_EASING = 'cubic-bezier(0.16, 0.84, 0.44, 1)';
 const FADE_EASING = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
-
-const reducedMotionMedia =
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)')
-    : null;
-
-function rippleMotionAllowed(): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  if (document.hidden) return false;
-  return !(reducedMotionMedia?.matches ?? false);
-}
 
 /** Analytical evaluation of CSS `ease-out` (cubic-bezier(0, 0, 0.58, 1)) to avoid forced style recalc. */
 function easeOutProgress(t: number): number {
@@ -63,7 +54,7 @@ export function spawnTelegramRipple(
   target: HTMLElement | null,
   origin?: { clientX: number; clientY: number; pointerId?: number },
 ): void {
-  if (!target || !target.isConnected || !rippleMotionAllowed()) return;
+  if (!target || !target.isConnected || !motionAllowed()) return;
   if (target.matches(':disabled') || target.getAttribute('aria-disabled') === 'true') return;
 
   const rect = target.getBoundingClientRect();

@@ -22,7 +22,7 @@
 
 ## Native bot and group CRUD
 
-`bot.native-create`, `bot.configure`, `bot.members` and `bot.native-delete` operate on native platform objects through the same authenticated Core for UI and CLI. Confirmed writes may return `directorySyncPending:true` if only the subsequent catalog refresh is unavailable. Stable request retries reconcile known Grok creation/duplicate IDs and confirmed native deletion without replaying the native mutation; unknown Dot creation is never inferred from a name. See [native Bot management](docs/BOT_WORKERS.md).
+Dot and Grok Bot actions use the authenticated Core and the signed-in Chrome webpage. The Bot profile exposes verified browser controls, and unavailable controls return explicit errors. See [Dot & Grok Chrome relay](docs/BOT_WORKERS.md).
 
 ## Published group files
 
@@ -106,18 +106,15 @@ Native reasoning, tools and all exact application wrappers remain in the native 
 
 ## Live character catalog
 
-The catalog also includes 19 Attack on Titan chibi portraits, using stable
-`titan-CHARACTER-chibi` IDs. For example, `agents avatar list --query Eren --style chibi --json`
-discovers `titan-eren-chibi`; Chinese names and common English names work through
-the same `character` / `avatarStyle` selection contract. Existing saved identities
-and enabled/archive choices remain unchanged. The user may select Eren through
-`agents messenger profile --avatar titan-eren-chibi`; the personal profile upload
-and exact-hash image APIs are shared by private, group and channel messages.
+The default catalog includes Fate, Attack on Titan, Hunter × Hunter and Demon Slayer chibi companions.
+Earlier portraits retain their catalog IDs in the archive. For example,
+`agents avatar list --query Eren --json` finds `titan-eren-chibi`. The personal profile can use an active avatar or a
+profile photo shared across private, group and channel messages.
 
 Use `avatar.list` for currently enabled characters, `avatar.list --status archived`
 for archived entries and `avatar.get ID` for availability, usage and revision.
-User/Secretary `avatar.update ID --enabled true|false` changes availability immediately
-across all views. Omit appearance in `card.create`, or call `card.avatar ID` without
+User/Secretary `avatar.update ID --enabled true|false` changes availability for
+portraits in the active series. Omit appearance in `card.create`, or call `card.avatar ID` without
 appearance fields, for a random current enabled character. Query instead of keeping
 a hard-coded list. See `agents api docs core/avatars` for the full contract.
 
@@ -273,6 +270,12 @@ is a separate explicitly authorized `engine.probe` call.
 
 Three primary Core views exist: **Chats** (`chats`), **Bots** (`messages`), and **News** (`news`). Chats hosts Web AI 1:1 character sessions (`chats.*`) and Dot & Grok; Bots hosts employee creation, direct messaging, group chats and embedded native Agent workbenches; News hosts subscribed channels (`channel.*`). **Library** is accessible inside Settings (`view.open { kind: 'settings', settings: 'library' }`, or backward-compatible `view.open { kind: 'library' }`) and hosts the folder shelf, Saved Clips, workspaces, basic file viewing, global search and Cloud Hosts.
 
+Web AI uses the bundled **Aexus Bot Chats Relay** extension in the Chrome profile signed in to the provider. Aexus listens on loopback port `19528` by default. In Chrome, open `chrome://extensions`, turn on Developer mode and load the unpacked folder reported by `chats.status.extensionDir`. Reload an already installed Aexus extension after upgrading; an explicit extension `wsPort` or `wsUrl` override must match the configured Core port. The Chats connection guide shows the folder and reports listener failures. `chats.status.transportConnected` reports transport readiness, and `extensionListenError` is present when the extension listener fails. `chats.send` rejects an offline remote send with `CHATS_RELAY_OFFLINE` before creating a round.
+
+The relay negotiates its protocol before opening provider tabs. Reconnecting performs no provider visits. Browser pages are opened on demand in one Chrome relay window. See [Chrome relay protocol and CLI examples](docs/CHROME_RELAY.md).
+
+macOS 的 ChatGPT 单聊可在「网页交互方式」位置切换 Chrome 扩展和 Mac 无障碍。通过 `chats.update ID --transport mac_ax` 保存会话选择，`chats.ax-status` 返回辅助功能授权状态及最近完成请求的阶段耗时。`--request-access` 由用户显式请求系统授权。AX 文本发送以选中的 Chrome 网页为目标，并核验网页与保存的会话一致。
+
 A Worker is a separate native runtime (`worker.*`) and never passes through employee onboarding, role instructions or Aexus message wrappers. Only explicit Worker input enters its own native conversation; native user configuration and its own history remain. Existing Worker IDs, workspaces and native sessions are not migrated or replaced.
 
 ```sh
@@ -285,6 +288,58 @@ agents worker create --engine codex --cwd /path/to/existing/project --title Work
 ```
 
 Selecting an already active primary view is idempotent and uses the ordinary exit guard. Presentation writes remain ordered per client in both UI transport and Core. Rapid navigation and a following Settings/file-detail action cannot overtake one another; reads, draft saves and other clients remain available during an exit guard.
+
+### Chats 群组
+
+在 Chats 的 Web AI 列表新建群组并选择成员。每个成员使用这个群组专属的网页会话，接收用户发送的正文和附件。成员回复在 Aexus 的同一时间线中独立流式显示。变更成员会保留已产生的历史。恢复发送已排队的消息时，Core 核验保存该消息时的群组版本。
+
+用户或 Secretary 可通过 `chats.list` 查看 `groups`，通过 `chats.group-save` 创建或按版本修改成员，通过 `chats.group-send` 发送。发送返回的 `runId` 可以使用现有 `chats.follow` 订阅。每轮的 `groupTurnId` 将同一条用户消息对应的成员回复归在一起。
+
+```sh
+agents chats group-save --name '方案讨论' --members '["CHARACTER_A","CHARACTER_B"]' --json
+agents chats group-send "$GROUP_ID" --prompt '分别提出一个方案' --async --json
+agents chats follow "$RUN_ID" --json
+```
+
+### 从 Bots 员工访问 Chats
+
+`chats.list` 返回 `characters`（Web AI 会话）和 `bots`（已授权的 Dot 与 Grok 房间）。员工使用自己的 CLI 凭据，只能发现已获授权的会话。通过 `--provider-id` 筛选时只返回对应的 Web AI 会话。
+
+用户或 Secretary 可查看并替换单个 Web AI 会话的授权。`read` 允许读取会话、历史和轮次附件，`send` 额外允许提交消息。省略 `--grants` 查看当前 `revision`，修改时回传该版本。传 `[]` 撤销全部普通员工授权。
+
+```sh
+agents chats access "$CHAT_ID" --json
+agents chats access "$CHAT_ID" --grants "[{\"employeeId\":\"$EMPLOYEE_ID\",\"level\":\"send\"}]" --expected-revision 0 --json
+```
+
+员工可按轮次分页读取、搜索并取回附件。历史页内部按原对话顺序排列，搜索结果按最近轮次优先。用返回的 `nextBeforeRoundId` 读取下一页，直到其为空。附件数据为 Base64，按 `nextOffset` 续读，每次最多 256 KiB。
+
+```sh
+agents chats list --json
+agents chats get "$CHAT_ID" --json
+agents chats history "$CHAT_ID" --limit 30 --json
+agents chats search "$CHAT_ID" --query '关键词' --json
+agents chats round "$CHAT_ID" --round-id "$ROUND_ID" --json
+agents chats attachment-read "$CHAT_ID" --round-id "$ROUND_ID" --attachment-id "$ATTACHMENT_ID" --json
+```
+
+已获 `send` 的员工可以向一个会话提交一条文本消息，再读取本人请求的部分或最终回复。每个会话按调用身份和 `clientRequestId` 去重。同一请求重试沿用原键与原正文，新一轮使用新键。`streaming` 表示已接受、排队或生成中，随后进入 `done`、`error` 或 `interrupted`。清空历史后旧键仍不可重发。取消只作用于本人对应的请求。
+
+```sh
+agents chats request "$CHAT_ID" --prompt '整理当前会话里的待办' --client-request-id "$KEY" --json
+agents chats request-status "$CHAT_ID" --client-request-id "$KEY" --wait-seconds 20 --json
+agents chats request-cancel "$CHAT_ID" --client-request-id "$KEY" --json
+```
+
+Dot 与 Grok 继续由 `bot.access` 管理成员授权。`bots[].directEmployeeId` 存在时使用 `direct.history` / `direct.send`，群组使用 `bots[].conversation` 对应的 `chat.history` / `chat.send`。`schedule.create` 的员工任务可调用这些 CLI，调度执行见 [定时与重复读取 Chats](docs/SCHEDULER.md#定时与重复读取-chats)。
+
+### 会话原生应用与技能
+
+`chats.composer-options` 和 `bot.composer-options` 用 `--trigger @` 或 `--trigger /` 读取当前会话的本地工具目录，可传 `--query TEXT` 搜索。目录按会话和触发符保存，重启后仍可使用。菜单里的「从 Chrome 刷新」或 CLI 的 `--refresh` 才会打开该会话的提供方菜单并更新目录。带查询的刷新只更新对应匹配项，空查询刷新整个可见列表。Aexus 自带的斜杠命令仍可在 Web AI 输入框执行。
+
+用户或 Secretary 可将所选结果作为 `--composer-selections` JSON 数组交给 `chats.send`、外部 Bot 的 `chat.send` 或 `direct.send`。请求绑定一个会话，Chrome 在发送前重新选择并核验原生控件。普通文本里的 `@名称` 不会转成应用授权或工具调用。
+
+Web AI 聊天记录的 `composerSelections` 保存请求的选项，`nativeSelections` 保存 Chrome 中继在发送前观察到的原生选择。历史中没有回执的轮次只能显示曾请求的选项。浏览器回执证明原生选择，工具执行仍须以该工具的实际结果验收。Dot 和 Grok 沿用各自绑定的网页会话。
 
 `card.create --client-request-id ID` recovers the same accepted employee after a lost
 response. It keeps the workspace, engine, appearance and initialization identity;
@@ -2027,6 +2082,33 @@ Mac unsaved text/images/avatars stay in bounded memory. Explicitly requested
 magazines/documents download on Linux only after user action and are then verified
 and transferred to the Mac. Reading document metadata never starts a download.
 
+### News access by channel and subscription
+
+`channel.access {id}` returns the current revision, platform read IDs
+(`employeeIds`), explicit `grants`, and `automaticRoles:["secretary"]`.
+User and Secretary use `{id,grants,expectedRevision}` to replace these rules atomically.
+Each grant is `{employeeId,level,sourceId?}`. Without a source ID, use `read` or
+`write` for the platform default; omit the employee to remove their default.
+With a source ID, use `read`, `write`, or `none` for the specific subscription.
+Removing a source rule restores inheritance. A source belongs to exactly one
+platform channel. The old `{id,employeeIds,expectedRevision}` replaces the platform
+read list and preserves retained employees' existing write levels and source rules.
+
+```sh
+agents channel access CHANNEL_ID --json
+agents channel access CHANNEL_ID --grants '[{"employeeId":"EMPLOYEE_ID","sourceId":"SOURCE_ID","level":"write"}]' --expected-revision REVISION --json
+```
+
+Employees see only authorized subscriptions and their news through discovery, post
+detail, timeline, search and media. Aggregate reads include the allowed subscriptions.
+Explicit requests for a denied source fail. Write includes reading and lets the
+employee publish attributed text, links and uploaded images to the Aexus feed with
+`channel.publish` and `channel.media-put`. Supply `sourceId`, or use `channelId`
+when exactly one enabled source is writable. Keep the same caller, external item ID
+and publication timestamp for retries. The caller can update their own entries.
+Imported articles and employee publications have independent item identities.
+Connector credentials and the original website are outside this workflow.
+
 ### Human channel reading state
 
 `channel.read-state {id,entryIds}` returns personal unread state without marking
@@ -2096,7 +2178,7 @@ image, checked against the declared type and owned by that exact source/item.
 `channel.source-avatar-put` uses the same image validation but belongs to a source,
 not an article. Its single SQLite image survives article expiry/deletion, replaces
 atomically, and an identical hash is a no-op. `channel.source-image {sourceId}`
-returns `{data,mimeType,name}` to the user. A collector can upload only its allowed,
+returns `{data,mimeType,name}` to callers with access to that source. A collector can upload only its allowed,
 enabled sources and gains no read, message, administrator or management APIs.
 
 `status` is `created|updated|duplicate|deleted|expired`. Identical retry returns
@@ -2188,14 +2270,17 @@ renderer is required. View changes emit `view:changed`; `revision` orders update
 `avatar.list {query?,style?:"default"|"anime"|"chibi",all?:boolean}` / `agents avatar list`
 returns the actual appearance catalog. Each entry has `id`, `name`, `characterId`,
 `character`, `style`, `aliases`, `legacyIds`, `color`, and `selectable`. The default
-list contains all 57 current picker choices; `--all` also includes retired skins.
+list contains the enabled picker choices; `--all` includes archived catalog entries.
+The default catalog includes the Fate, Attack on Titan, Hunter × Hunter and Demon Slayer series. Earlier
+Aexus engineer and researcher portrait entries remain in the archive. New assignments
+use the enabled catalog.
 All employee roles may read it, including during Manager/Governor initialization.
 
 ```sh
-agents avatar list --query "英雄王" --style chibi --json
-agents card create --title "英雄王可爱版" --character "吉尔伽美什" --avatar-style chibi --profession "代码审查" --management-role employee --engine claude --model deepseek-flash --thinking off --kind worker --json
+agents avatar list --query "团长" --json
+agents card create --title "审查员" --avatar titan-erwin-chibi --profession "代码审查" --management-role employee --engine claude --model deepseek-flash --thinking off --kind worker --json
 agents session status --employee EMPLOYEE_ID --json
-agents card avatar EMPLOYEE_ID --avatar fate-gilgamesh-chibi --json
+agents card avatar EMPLOYEE_ID --avatar hunter-killua-chibi --json
 ```
 
 Creation parameters have distinct meanings:
@@ -2262,8 +2347,14 @@ agents settings set --view messages --theme custom --theme-color '#526dc3'
 agents settings set --view-appearance '{"library":{"theme":"white"},"messages":{"theme":"white"},"news":{"theme":"light"}}'
 agents settings set --employee-workspaces-root ~/Aexus-bot-workspaces
 agents settings set --page-zoom 1.1 --sidebar-width 320
+agents settings set --keep-background-tasks-running on
 agents view open settings
 ```
+
+On macOS, `settings.set {keepBackgroundTasksRunning: true}` keeps the current desktop
+Core active after Command+Q. The desktop saves drafts and closes the windows. Reopening
+the app attaches the window to that same Core, including in-flight turns and scheduled
+jobs. The default is `false`. The installer and host shutdown can still stop the Core.
 
 `settings.get` returns independent `viewAppearance.library`, `.messages` and `.news`
 objects, each containing `theme` and `themeColor`. `settings.set {viewAppearance:{...}}`
@@ -3077,19 +3168,17 @@ agents channel source-update SOURCE_ID --patch '{"enabled":false}' --json
 
 ## 外部 Worker 与事件唤醒
 
-macOS Core 会为已接入的 Dot/Grok 自动管理原生 Mac 后台执行组件，无需打开两个官方主应用；浏览器与桌面使用同一 Core 生命周期。`bot.list[].bot.localComputer` 返回 `state:stopped|starting|connected|reconnecting|external|error|unsupported`、可选 `connectedAt/error`。connected 来自真实原生通道确认，external 仅表示已有原生进程管理；消息送达、Mac 连接和模型额度互相独立。沿用既有原生账户、机器标识、插件和执行权限，不向 Bot 提供 Core 身份，不切换执行主机。断线与启动失败在后台恢复，不重放任务。详见 [外部 Worker](docs/BOT_WORKERS.md#自动连接-mac)。
+Dot & Grok 通过已登录的官方 Chrome 网页收发消息。Core 使用同一个 Aexus Chrome 中转扩展进行目录、消息、网页附件和已核实控件的操作。客户端通过原有会话授权调用同一套 Core 接口。旧会话的 ID、工作区、本地历史与归档继续保存。
 
-Grok 外部会话使用原生账户的只读用量查询；额度耗尽会显示原因和本地时区的重置时间，保留历史与输入草稿，不自动更改套餐或开通付费。`bot.list[].bot.issue` 提供 `code/message/detail?/retryAt?/at/turnId?`；`direct.send-status.executionFailure` 提供关联原消息的同类执行错误。`status=accepted` 是送达确认，不是执行成功。执行失败持久保存、重启恢复，原生连接重建不重放已接收消息。正常发送先唤醒原生运行环境。
-
-Message 原生管理器通过 `bot.catalog` 显示完整 Bot/群组数量与目录，`bot.profile` 读取资料，`bot.connect` 按需接入一条会话。目录不批量拉取历史或启动全账户监听；Dot 全分页、Grok 团队对象与原生截断均明确处理，离线快照按账户隔离并标为过期。
-
-`bot.configure` 修改已验证的原生字段，`bot.members` 查询/多选保存 Grok 原生 Bot 成员，`bot.native-create` 创建原生 Bot 或群组，`bot.control` 调用提供方支持的暂停/恢复/主 Dot 或停止/重置/复制。读 `bot.profile.actions` 判断实际能力，不猜参数。设置与成员写入携带 `expectedVersion`；修改冲突保留草稿。创建和控制携带稳定 UUID `clientRequestId`，未知远端结果不重放。`bot.native-delete` 在准确 ID 确认及版本核验后删除原生对象，并保留 Aexus 文字记录与工作区；重置也要求 `confirmNativeId`。
+`bot.browser-link` 保存用户明确选定的官方会话地址。`bot.browser-inspect` 返回网页结构诊断，`bot.browser-reload` 可更新已连接的扩展。`bot.catalog` 反映可见网页条目而不代表账户完整目录。`bot.profile.actions` 只列出网页已核实的管理动作。不可验证的动作返回错误，旧发送回执仍可查询。详见 [外部 Worker](docs/BOT_WORKERS.md)。
 
 以上原生管理操作仅用户与 Secretary 可用，并继续检查原生账户权限。`bot.update/delete/restore` 分别为 Aexus 别名、断开与恢复；`bot.access` 单独授权 Aexus 员工，不改变原生群成员。原有 list/sync/create/group-create 保持兼容。消息和文件继续使用 direct.*、chat.*、conversation.*；不会给外部 Bot 签发 Core 身份。普通员工逐项授权，Secretary 全局可用。云端员工使用同一 API，把附件下载到自己的远程工作区；Secretary 始终本地。详见 [原生账户管理](docs/BOT_WORKERS.md#原生账户管理)。
 
 程序监测用 monitor.* 管理、输出稳定 ID 的 JSON 行，空闲不调用模型。规则、授权、重启和多段回复约定见 [外部 Worker](docs/BOT_WORKERS.md)。
 
 ## 群组协作与共享内容
+
+群高级设置使用 `chat.details-update` 与详情的独立版本。示例 `--patch '{"messagePolicy":{"employeeMessages":"user-and-author","userMessages":"mentioned"}}'`。两个字段默认均为 `everyone`。`user-and-author` 保留用户与原作者查看权限。`mentioned` 使用本条用户消息的显式收件人，`@all` 为全部当前成员，空提及为用户笔记。群内引用仅对有权读取原文的员工提供内容。
 
 群资料、八种群主题色、话题、讨论串、投票/测验、协作清单、共享表情/置顶、可恢复消息移除、邀请审批/封禁、内容保护与导出使用同一套 Core / CLI。完整参数、重试和权限语义见 [群组协作](docs/GROUP_COLLABORATION.md)，原生工具可读取 `api.docs core/group-collaboration`。
 
@@ -3104,7 +3193,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 451 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 484 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3140,25 +3229,38 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents team radar</code> | <code>[--stuck-minutes N --include-screenshots true&#124;false --capture-blocked true&#124;false --send-to JSON]</code> | User/Secretary: panoramic real-time company radar across all Governors, Managers and Employees — live state, stuck/blocked turns, pending approvals, pending questions, queue depths, workspace disk usage, optional offscreen workbench screenshots and morning-briefing card delivery | Secretary · Team operations radar | operator |
 | <code>agents governance matrix</code> | <code>[--operation read&#124;grant&#124;revoke --employee ID --module all&#124;channel&#124;host --resource-id ID --rights JSON]</code> | User/Secretary: read the unified cross-module access matrix (Channels, Cloud Hosts, Storage Grants) or orchestrate explicit per-resource permission grants/revocations | Secretary · Cross-module permission orchestration | operator |
 | <code>agents governance recycle</code> | <code>[--scope all&#124;stale-channel-media&#124;abandoned-uploads&#124;archived-employees --stale-days N --dry-run true&#124;false --approval-id ID]</code> | User/Secretary: audit and controlled-reclaim inactive/orphaned lifecycle resources (stale channel media, abandoned upload staging, archived employee leftovers); dry-run by default and enforces explicit user approval before removing user/employee data | Secretary · Lifecycle housekeeping | operator |
-| <code>agents chats status</code> | <code>—</code> | User or Secretary: read Web AI relay mode, Chrome extension connection, port and provider status | Chats 中继状态 | operator |
+| <code>agents chats status</code> | <code>[--probe]</code> | User or Secretary: read Web AI relay mode, Chrome extension connection, port and provider status | Chats 中继状态 | operator |
 | <code>agents chats sync</code> | <code>[--provider-id ID]</code> | User or Secretary: refresh Chrome login readiness and sidebar conversation metadata across providers | 同步 Chrome 登录态 | operator |
 | <code>agents chats connect-devtools</code> | <code>[--port N]</code> | User or Secretary: explicitly opt in to Chrome DevToolsActivePort hidden-target attachment | 连接 Chrome DevTools | operator |
 | <code>agents chats providers</code> | <code>[--refresh]</code> | User or Secretary: list Web AI providers and readiness status | Web AI 服务列表 | operator |
-| <code>agents chats list</code> | <code>[--provider-id ID]</code> | User or Secretary: list strict 1-character-1-session Web AI characters | Chats 角色列表 | operator |
-| <code>agents chats get</code> | <code>ID</code> | User or Secretary: read one Web AI character and its complete local transcript | Chats 角色详情 | operator |
+| <code>agents chats list</code> | <code>[--provider-id ID]</code> | List Web AI conversations and linked Dot/Grok rooms visible to the caller. Employees see only authorized conversations. | Chats 角色列表 | chat |
+| <code>agents chats get</code> | <code>ID</code> | Read a Web AI conversation. Employees receive metadata for a conversation with a read or send grant. | Chats 角色详情 | chat |
+| <code>agents chats ax-status</code> | <code>[--request-access]</code> | User or Secretary: inspect Mac Accessibility and recent transport timings; request macOS access explicitly | Mac Accessibility mode | operator |
 | <code>agents chats create</code> | <code>--name NAME --provider-id PROVIDER [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON] [--session-url URL]</code> | User or Secretary: create a 1:1 Web AI character bound to one provider session | 创建 Chats 角色 | operator |
-| <code>agents chats update</code> | <code>ID [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON]</code> | User or Secretary: update a Web AI character profile or preferred model/tools | 编辑 Chats 角色 | operator |
+| <code>agents chats update</code> | <code>ID [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON] [--transport chrome_extension&#124;mac_ax]</code> | User or Secretary: update a Web AI character profile, preferred transport, model or tools | 编辑 Chats 角色 | operator |
 | <code>agents chats delete</code> | <code>ID</code> | User or Secretary: delete a Web AI character and close its isolated relay tab | 删除 Chats 角色 | operator |
 | <code>agents chats new-chat</code> | <code>ID [--keep-history]</code> | User or Secretary: start a fresh remote Web AI thread for this character | 新建 Chats 对话 | operator |
 | <code>agents chats fork</code> | <code>ID [--round-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB]</code> | User or Secretary: fork a Web AI character up to a round into a brand-new independent cloned character | Fork 克隆角色 | operator |
-| <code>agents chats send</code> | <code>--characters JSON [--prompt TEXT] [--attachments JSON] [--new-chat] [--model M] [--tools JSON] [--async]</code> | User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs | 多角色并发发送 | operator |
+| <code>agents chats browser-inspect</code> | <code>ID [--match TEXT]</code> | User or Secretary: inspect a managed Web AI tab’s composer and reply state without returning message bodies | Web AI relay diagnostics | operator |
+| <code>agents chats composer-options</code> | <code>ID --trigger @&#124;/ [--query TEXT] [--refresh]</code> | User or Secretary: read cached native @ or slash choices, or refresh from the linked Web AI composer | Native apps and skills | operator |
+| <code>agents chats group-save</code> | <code>--name NAME --members JSON [--id ID --expected-revision N]</code> | User or Secretary: create or edit a Web AI group with separate conversations for its members | Chats groups | operator |
+| <code>agents chats group-send</code> | <code>ID [--prompt TEXT] [--attachments JSON] [--revision N] [--async]</code> | User or Secretary: send a user message to a Web AI group and stream its individual replies | Chats group composer | operator |
+| <code>agents chats send</code> | <code>--characters JSON [--prompt TEXT] [--attachments JSON] [--composer-selections JSON] [--new-chat] [--model M] [--tools JSON] [--async]</code> | User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs | 多角色并发发送 | operator |
 | <code>agents chats follow</code> | <code>[RUN_ID] [--character ID]</code> | User or Secretary: stream live chats:stream events for an active run or character until completion | 跟踪 Chats 流式输出 | operator |
 | <code>agents chats stop</code> | <code>[--run-id ID] [--character-id ID]</code> | User or Secretary: abort active Web AI generation and click remote Stop button when connected | 停止 Chats 生成 | operator |
-| <code>agents chats history</code> | <code>ID [--limit N]</code> | User or Secretary: read saved transcript rounds for a Web AI character | 读取 Chats 历史 | operator |
+| <code>agents chats access</code> | <code>ID [--grants JSON&#124;@file --expected-revision N]</code> | User or Secretary: list or replace the explicit read/send grants for one Web AI conversation | Chats authorization | operator |
+| <code>agents chats history</code> | <code>ID [--limit N] [--before-round-id ROUND_ID]</code> | Read saved Web AI transcript rounds with cursor pagination. Employees require conversation access. | 读取 Chats 历史 | chat |
+| <code>agents chats round</code> | <code>ID --round-id ROUND_ID</code> | Read one saved round in an authorized Web AI conversation | Chats transcript round | chat |
+| <code>agents chats search</code> | <code>ID --query TEXT [--limit N --before-round-id ROUND_ID]</code> | Search saved prompts and replies in one authorized Web AI conversation; returns short excerpts and round IDs | Chats transcript search | chat |
+| <code>agents chats attachment-read</code> | <code>ID --round-id ROUND_ID --attachment-id ID [--offset N --limit N]</code> | Read a bounded base64 chunk from an attachment in an authorized Web AI round | Chats attachment | chat |
+| <code>agents chats request</code> | <code>ID --prompt TEXT --client-request-id KEY</code> | Submit one text prompt in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries. | Delegated Chats request | chat |
+| <code>agents chats request-status</code> | <code>ID --client-request-id KEY [--wait-seconds N]</code> | Read the current state and saved reply of the caller’s own delegated Web AI request | Delegated Chats receipt | chat |
+| <code>agents chats request-cancel</code> | <code>ID --client-request-id KEY</code> | Cancel the caller’s own active delegated Web AI request with a send grant | Cancel delegated Chats request | chat |
 | <code>agents chats models</code> | <code>[--provider-id ID] [--character-id ID] [--refresh]</code> | User or Secretary: discover available models on a Web AI provider or character tab | 读取 Web AI 模型列表 | operator |
 | <code>agents chats model-set</code> | <code>CHARACTER_ID MODEL</code> | User or Secretary: switch active model on a Web AI character tab and persist selection | 切换 Web AI 模型 | operator |
 | <code>agents chats tool-toggle</code> | <code>CHARACTER_ID TOOL [--enabled true&#124;false]</code> | User or Secretary: toggle a web-native AI tool/mode (think, web_search, deep_research, image, canvas, temp_chat) | 切换 Web AI 工具开关 | operator |
-| <code>agents chats chrome-sessions</code> | <code>PROVIDER_ID [--refresh]</code> | User or Secretary: scrape sidebar conversation history from Chrome for a Web AI provider | Chrome 历史会话列表 | operator |
+| <code>agents chats chrome-sessions</code> | <code>PROVIDER_ID [--refresh] [--query TEXT] [--limit N --offset N]</code> | User or Secretary: list searchable conversation entries visible in a signed-in provider sidebar | Chrome 历史会话列表 | operator |
+| <code>agents chats chrome-history</code> | <code>PROVIDER_ID [--url URL &#124; --title TEXT &#124; --character-id ID] [--limit N --before N]</code> | User or Secretary: read messages visible in one Chrome conversation without importing or sending | 读取 Chrome 会话 | operator |
 | <code>agents chats chrome-open</code> | <code>PROVIDER_ID [--url URL] [--title TITLE] [--character-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE]</code> | User or Secretary: open and import a Chrome sidebar conversation into a 1:1 Web AI character | 导入 Chrome 会话 | operator |
 | <code>agents chats attachment-upload</code> | <code>[--name NAME --data-base64 B64 &#124; --path PATH] [--mime-type MIME]</code> | User or Secretary: stage an attachment in APP_HOME/chats-web/attachments for Web AI prompt upload | 上传 Chats 附件 | operator |
 | <code>agents worker commands</code> | <code>ID [--filter TEXT]</code> | List Worker controls and commands actually reported by its native engine. No employee identity or inference. | Worker slash menu | worker |
@@ -3191,7 +3293,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents worker interrupt</code> | <code>ID [--expected-message-id ID]</code> | Interrupt the current native task and cancel queued tasks; keep the connection and history when supported | Interrupt Worker | worker |
 | <code>agents worker stop</code> | <code>ID</code> | Stop the owned native process tree; retain Worker record, work files and native history | Stop Worker | worker |
 | <code>agents worker remove</code> | <code>ID</code> | Stop the owned native process and tool descendants, wait for exit, then remove only your Worker record; preserve work files, engine configuration, authentication and native history | Remove Worker | worker |
-| <code>agents direct send</code> | <code>--employee ID --text TEXT [--images JSON --files JSON --mode send&#124;enqueue&#124;steer --client-message-id KEY --reply-to ID --persistent-mission]</code> | Send a private message using employee ID. Ordinary Secretary private chats run as normal single-turn conversations; pass --persistent-mission (persistentMission: true) only when explicitly creating a durable supervised Mission. For an external Dot/Grok Worker ID from bot.list, any employee with bot.access may explicitly delegate raw text/images/files; no Aexus context is injected. Native session.send/enqueue alone do not publish private messages. | Message private composer | chat |
+| <code>agents direct send</code> | <code>--employee ID --text TEXT [--images JSON --files JSON --mode send&#124;enqueue&#124;steer --client-message-id KEY --reply-to ID --persistent-mission --composer-selections JSON]</code> | Send a private message using employee ID. Ordinary Secretary private chats run as normal single-turn conversations; pass --persistent-mission (persistentMission: true) only when explicitly creating a durable supervised Mission. For an external Dot/Grok Worker ID from bot.list, any employee with bot.access may explicitly delegate raw text/images/files; no Aexus context is injected. Native session.send/enqueue alone do not publish private messages. | Message private composer | chat |
 | <code>agents direct post</code> | <code>--text TEXT [--images JSON --files JSON --reply-to ID] --client-message-id KEY</code> | Employee: reply to a tagged Message private input, or explicitly requested private delivery. Team/CLI/untagged input defaults to native Agent text; do not call this for ordinary Team replies. Supports text/images/files and multiple messages with distinct IDs; identical retries reuse the ID. Publishes only as yourself; never dispatches work or posts to groups. | Employee private publication | identity |
 | <code>agents direct history</code> | <code>--employee ID [--limit N --before N --around ID]</code> | Read only explicitly published private messages, media and delivery evidence; never includes native output, shared inputs, wrappers or silent context reads. Querying does not mark read. | Private message history | employee.read |
 | <code>agents direct send-status</code> | <code>--employee ID --client-message-id KEY</code> | Read an existing private input acceptance without replaying work. Native employee input is user/Secretary-only; external Worker sends are available to their currently authorized sender. | Private send recovery | chat |
@@ -3200,23 +3302,29 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents direct search</code> | <code>[--employee ID --query TEXT --filter all&#124;media&#124;audio&#124;files&#124;links --author all&#124;you&#124;employee --from N --to N --offset N --limit N]</code> | Search published private chat messages, media, files and links stored locally on Mac without marking messages read. Agents may omit --employee for their own private chat. | Search private chat | employee.read |
 | <code>agents direct storage</code> | <code>[--employee ID]</code> | Inspect local Mac disk usage and message/file counts for a private chat (independent of employee workspace). | Private chat storage | employee.read |
 | <code>agents direct clear</code> | <code>--employee ID [--scope all&#124;files]</code> | User/Secretary: clear local Mac private chat messages and attachments (all) or attachment files only (files) to free disk space. Employee workspace files and native Team sessions are untouched. | Clear private chat history | operator |
+| <code>agents bot composer-options</code> | <code>ID --trigger @&#124;/ [--query TEXT] [--refresh]</code> | User/Secretary: read cached @ or slash choices, or refresh from the linked Bot composer | Native Bot tools | operator |
+| <code>agents bot browser-open</code> | <code>[--id ID &#124; --provider dots&#124;grok]</code> | User/Secretary: explicitly open a saved conversation or the official platform entry in Chrome. Only the webpage URL is sent to the local Chrome relay. | Open in Chrome | operator |
+| <code>agents bot browser-link</code> | <code>--url HTTPS_URL [--id ID --expected-revision N &#124; --provider dots&#124;grok --name NAME --kind private&#124;group]</code> | User/Secretary: save the official webpage link that you selected in Chrome. Existing Aexus and native identities, history and access stay attached to their local record. | Link Chrome conversation | operator |
+| <code>agents bot browser-inspect</code> | <code>--provider dots&#124;grok [--url HTTPS_URL] [--match TEXT]</code> | User/Secretary: inspect controls and route shapes; optionally count visible message articles matching locally supplied text. Excludes message bodies. | Chrome relay diagnostics | operator |
+| <code>agents bot browser-reload</code> | <code>—</code> | User/Secretary: explicitly reload the connected Aexus Chrome relay after an application upgrade. | Reload Chrome relay | operator |
 | <code>agents bot appearance</code> | <code>ID [--avatar ID --expected-revision N]</code> | User/Secretary: read Dot’s fixed native OpenAI Codey animation. Other Dot character overrides are unsupported. Grok uses its original native shape, color and animation. Does not modify the external Worker prompt or identity. | Bot appearance | operator |
-| <code>agents bot list</code> | <code>[--include-removed]</code> | List authorized Dot/Grok Worker conversations, native Mac executor state in bot.localComputer, and durable execution/usage issues with reset times. User/Secretary may include removed local connections for explicit restoration. Native bots have no application credentials. | Message bot workers | chat |
+| <code>agents bot list</code> | <code>[--include-removed]</code> | List authorized Dot/Grok conversations and their Chrome relay status. User/Secretary may include archived local connections. Historical delivery receipts are retained. | Message bot workers | chat |
+| <code>agents bot refresh</code> | <code>ID</code> | User/Secretary: refresh one linked Dot/Grok transcript and watch its open Chrome tab | Refresh conversation from Chrome | operator |
 | <code>agents bot update</code> | <code>ID --name NAME --expected-revision N</code> | User/Secretary: edit the local display name of an external Worker without changing its native prompt, identity or configuration. Uses an independent profile revision. | Edit bot | operator |
-| <code>agents bot delete</code> | <code>ID</code> | User/Secretary: remove a Dot/Grok connection from Aexus, revoke local access and stop its watcher. Retain the native bot and recoverable history; ordinary sync never reimports removed connections. | Remove bot | operator |
-| <code>agents bot restore</code> | <code>ID</code> | User/Secretary: explicitly restore a removed local bot connection after verifying the native bot still exists. Restore history and appearance; employee grants must be added again. | Restore bot | operator |
-| <code>agents bot sync</code> | <code>—</code> | User/Secretary: import the primary Dot and the complete Grok account bot/group directory, including team agents and all native room enum forms. Preserve explicitly disconnected entries, native prompts, history and permissions. Refreshes account connectivity. | Connect bots | operator |
-| <code>agents bot create</code> | <code>--name NAME --client-request-id UUID [--description TEXT]</code> | User/Secretary: create a native Grok Worker. A stable UUID is the remote creation identity; unchanged retries never create another bot. No Aexus context is injected. | New Grok bot | operator |
-| <code>agents bot group-create</code> | <code>--name NAME --members JSON --client-request-id UUID</code> | User/Secretary: create a native Grok group from imported Grok Worker conversation IDs. Does not add Aexus employees to the native group; bot.access grants application access separately. | New Grok group | operator |
+| <code>agents bot delete</code> | <code>ID</code> | User/Secretary: remove a Dot/Grok connection from Aexus, revoke local access and stop its watcher. Retain the official Bot, local history and workspace; ordinary directory refresh does not restore removed connections. | Remove bot | operator |
+| <code>agents bot restore</code> | <code>ID</code> | User/Secretary: explicitly restore a removed local Bot record. Reuse its history, appearance and saved Chrome link. Employee grants must be added again. | Restore bot | operator |
+| <code>agents bot sync</code> | <code>—</code> | User/Secretary: import Bot conversations actually identified in the signed-in official Chrome webpage. Keep existing identities and local history; removed connections stay archived. | Connect bots | operator |
+| <code>agents bot create</code> | <code>--name NAME --client-request-id UUID [--description TEXT]</code> | User/Secretary: create a Grok Worker only when the official Chrome webpage exposes a verified creation control. Currently unavailable. | New Grok bot | operator |
+| <code>agents bot group-create</code> | <code>--name NAME --members JSON --client-request-id UUID</code> | User/Secretary: create a Grok group only when the official Chrome webpage exposes a verified creation control. Currently unavailable. | New Grok group | operator |
 | <code>agents bot access</code> | <code>ID [--employee-ids JSON --expected-revision N]</code> | User/Secretary: grant employees access to an external Worker private conversation or Grok group. Secretary always has full access. Ordinary employee grants permit explicit messaging, history and files, never application authority for the bot. | Bot authorized employees | operator |
-| <code>agents bot catalog</code> | <code>—</code> | User/Secretary: read the complete native Dot/Grok account directory and separate bot/group counts, including conversations not connected to Aexus. Fetches metadata only, never all histories. Offline snapshots are marked stale and native truncation is explicit. | Native bot manager | operator |
-| <code>agents bot profile</code> | <code>--provider dots&#124;grok --native-id ID</code> | User/Secretary: read one native bot/group profile and its actual supported management actions. Does not expose account credentials or change the native instructions. | Native bot settings | operator |
-| <code>agents bot connect</code> | <code>--provider dots&#124;grok --native-id ID</code> | User/Secretary: explicitly connect or restore one existing native bot/group to Aexus, preserving native identity and local history. Restoring does not revive employee grants. | Open native conversation | operator |
-| <code>agents bot configure</code> | <code>--provider dots&#124;grok --native-id ID --expected-version HASH --patch JSON</code> | User/Secretary: save supported native profile fields with a fresh version check, targeted updates and read-back verification. This changes the official bot profile, not an Aexus-only alias. | Save native profile | operator |
-| <code>agents bot members</code> | <code>--provider grok --native-id ID [--members JSON --expected-version HASH]</code> | User/Secretary: read or replace native Grok group bot members. Native membership and Aexus employee access are independent. Uses actual native bot IDs and verifies the saved membership. | Native group members | operator |
-| <code>agents bot native-create</code> | <code>--provider dots&#124;grok --name NAME --client-request-id UUID [--kind private&#124;group --description TEXT --members JSON]</code> | User/Secretary: create a native Dot/Grok bot or Grok group. Persisted request identity prevents duplicate native creation after retries or an uncertain response; no Aexus system context is injected. | Create native bot or group | operator |
-| <code>agents bot control</code> | <code>--provider dots&#124;grok --native-id ID --action pause&#124;resume&#124;primary&#124;interrupt&#124;new-conversation&#124;duplicate --expected-version HASH --client-request-id UUID [--confirm-native-id ID]</code> | User/Secretary: use verified native lifecycle controls. Dot supports pause/resume/primary; Grok supports interrupt/new conversation/duplicate. Resetting a conversation requires exact native-ID confirmation. Unsupported actions fail explicitly. | Native bot controls | operator |
-| <code>agents bot native-delete</code> | <code>--provider dots&#124;grok --native-id ID --expected-version HASH --confirm-native-id ID --client-request-id UUID</code> | User/Secretary: delete the native platform bot/group after exact-ID confirmation and fresh-version checks. Verify native absence and archive the Aexus connection/history without deleting workspaces. This is distinct from bot.delete, which only disconnects Aexus. | Delete native bot or group | operator |
+| <code>agents bot catalog</code> | <code>—</code> | User/Secretary: list Dot and Grok Bot entries visible in the official signed-in Chrome webpages. This is not a complete account directory. | Native bot manager | operator |
+| <code>agents bot profile</code> | <code>--provider dots&#124;grok --native-id ID</code> | User/Secretary: read the webpage-visible profile and verified controls for one Bot. | Native bot settings | operator |
+| <code>agents bot connect</code> | <code>--provider dots&#124;grok --native-id ID</code> | User/Secretary: link a verified Chrome directory entry to Aexus. Reuse exact local/native identity and history when matched. Archived records require explicit restoration. | Open native conversation | operator |
+| <code>agents bot configure</code> | <code>--provider dots&#124;grok --native-id ID --expected-version HASH --patch JSON</code> | User/Secretary: use verified Bot settings controls in the official Chrome webpage. Returns an unsupported-operation error while no verified editor is available. | Save native profile | operator |
+| <code>agents bot members</code> | <code>--provider grok --native-id ID [--members JSON --expected-version HASH]</code> | User/Secretary: use verified member controls in the official Grok webpage. Returns an unsupported-operation error while no verified editor is available. | Native group members | operator |
+| <code>agents bot native-create</code> | <code>--provider dots&#124;grok --name NAME --client-request-id UUID [--kind private&#124;group --description TEXT --members JSON]</code> | User/Secretary: create a Bot in Chrome when a verified creation control is available. Currently unavailable. | Create native bot or group | operator |
+| <code>agents bot control</code> | <code>--provider dots&#124;grok --native-id ID --action pause&#124;resume&#124;primary&#124;interrupt&#124;new-conversation&#124;duplicate --expected-version HASH --client-request-id UUID [--confirm-native-id ID]</code> | User/Secretary: act on verified Chrome controls. Stop is available only when the selected Bot page exposes an unambiguous stop button. | Native bot controls | operator |
+| <code>agents bot native-delete</code> | <code>--provider dots&#124;grok --native-id ID --expected-version HASH --confirm-native-id ID --client-request-id UUID</code> | User/Secretary: delete a Bot in Chrome when a verified deletion control is available. Currently unavailable. | Delete native bot or group | operator |
 | <code>agents monitor list</code> | <code>[--employee ID]</code> | List own supervised script/program monitors; user and Secretary manage all. Monitor execution remains on the owning employee’s execution host. | Plan event monitors | schedule |
 | <code>agents monitor create</code> | <code>--name NAME --program JSON [--employee ID --cwd DIR --restart-on-launch]</code> | Register an own-workspace monitor program argv (no shell interpolation). Then create a schedule with rule.event monitor.output/monitor.exited and this monitorId BEFORE monitor.start. Emit JSON lines {id:stableEventId,data:any}; Core namespaces events, deduplicates and queues wakeups. The script receives no application identity. | Plan event monitor | worker |
 | <code>agents monitor start</code> | <code>ID</code> | Start a saved monitor on its pinned employee host/workspace. No local fallback. stdout JSON lines become monitor.output; termination becomes monitor.exited. Use schedule.* to select the employee wake action. | Start monitor | worker |
@@ -3225,7 +3333,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents monitor remove</code> | <code>ID</code> | Stop and forget a monitor; retain user script/files and schedule history. Event schedules lose authorization to the removed source. | Remove monitor | worker |
 | <code>agents channel source-info</code> | <code>SOURCE_ID</code> | Read an authorized author/channel profile, original avatar, platform URL, retained count and latest publication time; never starts collection | Author information | chat |
 | <code>agents channel source-order</code> | <code>CHANNEL_ID [--sources JSON --expected-revision N]</code> | Read source chip order. User/Secretary can reorder existing sources atomically; omitted sources keep their relative order after the supplied sources, new sources append. Does not alter subscriptions | Source order | chat |
-| <code>agents channel access</code> | <code>CHANNEL_ID [--employees JSON --expected-revision N]</code> | User or Secretary: list or replace employees authorized to read/search this news channel. Secretary always has access; grants never start jobs or enable posting. | Channel authorized people | operator |
+| <code>agents channel access</code> | <code>CHANNEL_ID [--grants JSON &#124; --employees JSON] [--expected-revision N]</code> | User or Secretary: read or atomically replace News access. Rules contain employeeId, level (read, write, or none for a source), and optional sourceId to override channel defaults. Secretary has automatic access. | Channel access | operator |
 | <code>agents channel fetch-text</code> | <code>CHANNEL_ID [--limit N] [--source SOURCE_ID &#124; --sources JSON] [--since ISO --until ISO --time-ranges JSON --keywords-all JSON --keywords-any JSON --exclude-keywords JSON] [--cursor CURSOR]</code> | Authorized employees (Secretary always authorized): explicitly fetch recent full news text with a reading grant, without saving; limit 1–100 (default 20), newest first. No images, downloads, receipts or model calls. Follow nextCursor for more. | Read-only channel API | chat |
 | <code>agents channel fetch-images</code> | <code>CHANNEL_ID [--limit N] [--source SOURCE_ID &#124; --sources JSON] [--since ISO --until ISO --time-ranges JSON --keywords-all JSON --keywords-any JSON --exclude-keywords JSON] [--cursor CURSOR]</code> | Authorized employees (Secretary always authorized): explicitly fetch recent full messages with published images; native API tools return actual image blocks, CLI/HTTP return base64. Reading grant required except user/Secretary; no save required. Pages are bounded to 32 images/8 MiB image bytes; follow nextCursor. | Read-only channel API | chat |
 | <code>agents channel search</code> | <code>CHANNEL_ID [--query TEXT &#124; --keywords-all JSON &#124; --keywords-any JSON] [--limit N] [--source SOURCE_ID &#124; --sources JSON] [--since ISO --until ISO --time-ranges JSON --exclude-keywords JSON] [--cursor CURSOR] [--images]</code> | Authorized employees (Secretary always authorized): search retained news text, titles and source names with a reading grant, without saving. Full results newest first; text only by default, --images includes native image blocks. Combine multiple source IDs (OR), absolute [since,until) ranges or timeRanges (OR), keywordsAll (AND), keywordsAny (OR), and excludeKeywords (NOT); groups combine with AND. Same bounded pagination as fetch APIs. | Read-only channel search | chat |
@@ -3243,7 +3351,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel message-send</code> | <code>ID [--text TEXT] [--file PATH] [--images JSON] [--files JSON] [--mentions JSON&#124;all] [--reply-to ID] [--client-message-id ID]</code> | Retired: channels are read-only news feeds; use chat.send for group discussion | Channel composer | operator |
 | <code>agents channel message-post</code> | <code>ID [--text TEXT] [--file PATH] [--images JSON] [--files JSON] [--reply-to ID] [--kind summary&#124;decision&#124;blocker&#124;question&#124;result] [--client-message-id ID]</code> | Retired: channels are read-only news feeds; use chat.post for group replies | Channel replies | chat |
 | <code>agents channel source-avatar-put</code> | <code>--data JSON&#124;@file</code> | Submit a source-scoped identity image using the collector capability; this grants no message or membership permissions | Channel source identity | operator |
-| <code>agents channel source-image</code> | <code>SOURCE_ID</code> | User: read original platform author avatar bytes | Channel avatar | operator |
+| <code>agents channel source-image</code> | <code>SOURCE_ID</code> | Read original platform author avatar bytes for an authorized source | Channel avatar | chat |
 | <code>agents channel settings</code> | <code>[--patch JSON]</code> | User or Secretary: read or configure the local collector listener; disabled by default | News channel connection | operator |
 | <code>agents channel list</code> | <code>—</code> | Discover authorized news channels; user/Secretary see all channels and browsing summaries | News channels | chat |
 | <code>agents channel get</code> | <code>ID</code> | Read an authorized channel identity without scanning history; Secretary has automatic access | News channels | chat |
@@ -3269,8 +3377,8 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents channel subscription-status</code> | <code>[--channel ID]</code> | User or Secretary: read server-confirmed subscription application and connectivity | Subscription synchronization | operator |
 | <code>agents channel collector-ack</code> | <code>--revision N</code> | Collector capability only: acknowledge a delivered configuration after the server scheduler applies it | Server subscription receipt | operator |
 | <code>agents channel collector-config</code> | <code>[--since-revision N]</code> | Read authoritative collector targets; external access requires the dedicated channel capability | Collector protocol | operator |
-| <code>agents channel media-put</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: upload a source-scoped image; employees cannot publish channel content | Channel publishing | chat |
-| <code>agents channel publish</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: publish source-scoped news; employees read channels through fetch/search APIs and cannot post | Channel publishing | chat |
+| <code>agents channel media-put</code> | <code>--data JSON&#124;@file</code> | Upload a source-scoped image as an authorized publisher. Employee images belong to their own publication. | Channel publishing | chat |
+| <code>agents channel publish</code> | <code>--data JSON&#124;@file</code> | Publish to the selected Aexus news source. Employees require write access and publish under their own identity. | Channel publishing | chat |
 | <code>agents channel publish-batch</code> | <code>--data JSON&#124;@file</code> | External collector or user import only: batch-publish up to 100 source-scoped news items in a single transaction | Channel batch publishing | operator |
 | <code>agents channel listSyntheses</code> | <code>POST_ID</code> | List persisted Bot syntheses for a channel post, newest first | Post syntheses | chat |
 | <code>agents channel saveSynthesis</code> | <code>--data JSON&#124;@file</code> | Save or update an inline Bot synthesis for a channel post | Post syntheses | chat |
@@ -3347,7 +3455,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chat pin</code> | <code>ID --message-id ID --pinned true&#124;false</code> | Owner/Admin or members with pin permission pin a published message for the whole group. Several pins are supported; message removal preserves recovery. | Group pins | chat |
 | <code>agents chat thread</code> | <code>ID --message-id ID [--before N --limit N]</code> | Read a real group reply thread and root, including nested replies, without marking other messages read. | Message thread | chat |
 | <code>agents chat details</code> | <code>ID</code> | Read group identity, description, appearance, member rights and collaboration counts. A color or member tag grants no authority. | Group overview | chat |
-| <code>agents chat details-update</code> | <code>ID --patch JSON --expected-revision N</code> | Owner/Admin updates group profile and posting policy atomically; independent profile revision avoids reading-receipt conflicts. | Group settings | chat |
+| <code>agents chat details-update</code> | <code>ID --patch JSON --expected-revision N</code> | Owner/Admin updates group settings. User or Secretary sets advanced visibility of newly published messages. | Group settings | chat |
 | <code>agents chat member-tag</code> | <code>ID --tag TEXT [--employee ID]</code> | Set your own group tag; Owner/Admin may edit another member tag. Labels never change roles. | Member tag | chat |
 | <code>agents chat topic-list</code> | <code>ID [--include-archived]</code> | List topics and message counts; General preserves pre-topic history. | Group topics | chat |
 | <code>agents chat topic-create</code> | <code>ID --name NAME --client-request-id KEY [--icon TEXT --color COLOR]</code> | Create a topic with a stable retry identity under current group permissions; launches no employee work. | New topic | chat |
@@ -3376,7 +3484,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents card profile</code> | <code>ID [--offset N] [--limit N]</code> | Read employee identity, authorized memberships and named workspaces without opening an engine or changing read receipts | Employee profile | employee.read |
 | <code>agents view list</code> | <code>—</code> | List application views and their shared data contracts | Shared views / group conversations | operator |
 | <code>agents hub search</code> | <code>QUERY [--scope all&#124;messages&#124;channels&#124;library] [--limit N]</code> | Cross-domain instant search across Bots messages, News channels, and Library index | Global command palette (⌘K) | operator |
-| <code>agents view select</code> | <code>chats&#124;messages&#124;news [--subpage web&#124;dot-grok]</code> | Switch between Chats, Bots and News directly. | Main views | operator |
+| <code>agents view select</code> | <code>chats&#124;messages&#124;news [--subpage web&#124;dot-grok&#124;board]</code> | Switch between Chats, Bots and News directly. | Main views | operator |
 | <code>agents chat list</code> | <code>—</code> | List groups for the current authenticated member | Shared views / group conversations | chat |
 | <code>agents chat create</code> | <code>--name NAME [--members JSON] [--owner-id ID] [--storage JSON] [--client-request-id ID]</code> | Create a group with an Agent Owner. User/Secretary can choose local or registered-host storage, create a custom named folder or bind an existing folder; employees keep their centralized cwd. Stable clientRequestId retries the same caller-owned creation | Shared views / group conversations | chat |
 | <code>agents chat update</code> | <code>ID --patch JSON</code> | Conversation Owner/Admin: edit group name and membership; Aexus role does not confer access | Shared views / group conversations | chat |
@@ -3388,7 +3496,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chat reassign</code> | <code>ID --message MESSAGE_ID --from EMPLOYEE_ID --to TARGET_EMPLOYEE_ID [--note TEXT]</code> | User/Secretary: hand off a group message task from one recipient to another ready group member as an audited Work delivery without republishing duplicate group messages | Message delivery reassignment | operator |
 | <code>agents chat file</code> | <code>ID --path PATH [--operation info&#124;image&#124;read&#124;chunk] [--offset N]</code> | Read a published group attachment as an authenticated member | Group attachments | chat |
 | <code>agents chat context</code> | <code>ID [--message ID]</code> | Read published group context and concise reporting policy | Shared views / group conversations | chat |
-| <code>agents chat send</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--mentions JSON&#124;all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]</code> | Deliver to current members; mentions and user replies select work, other recipients receive context | Shared views / group conversations | chat |
+| <code>agents chat send</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--mentions JSON&#124;all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON]</code> | Deliver to current members; mentions and user replies select work, other recipients receive context | Shared views / group conversations | chat |
 | <code>agents chat edit</code> | <code>ID --message MESSAGE_ID --text TEXT [--file PATH] --expected-revision N</code> | User or Secretary: correct user-authored published group text or caption without changing accepted tasks or receipts | Group message editing | operator |
 | <code>agents chat post</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--mentions JSON] [--kind summary&#124;decision&#124;blocker&#124;question&#124;result&#124;message] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--client-message-id ID]</code> | Explicitly publish a group message; ordinary native output stays in the Agent conversation; private replies require direct.post | Shared views / group conversations | chat |
 | <code>agents chat acknowledge</code> | <code>ID [--message ID &#124; --message-ids JSON] [--topic-id ID --exact]</code> | User or Secretary: explicitly mark a topic or exact message set read; private and employee work receipts remain separate | Shared views / group conversations | operator |
@@ -3444,9 +3552,9 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents transfer cancel</code> | <code>ID</code> | Cancel a queued or running copy; preserve source files | 取消传输 | operator |
 | <code>agents settings get</code> | <code>—</code> | Read independent Chats, Bots and News appearances, shared controls, workspaces root and default employee models | 应用设置 | operator |
 | <code>agents engine models</code> | <code>--engine codex&#124;claude&#124;cline&#124;pi&#124;opencode&#124;kilo&#124;deepseek&#124;antigravity [--kind worker&#124;cloud-native-worker] [--host-id ID] [--model MODEL]</code> | List available models before employee creation, without inference; Cloud Native reads the selected host | 创建员工和默认模型设置 | operator |
-| <code>agents settings set</code> | <code>[--view chats&#124;messages&#124;news &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
+| <code>agents settings set</code> | <code>[--view chats&#124;messages&#124;news &#124; --view-appearance JSON&#124;@file] [--message-wallpaper JSON&#124;@file] [--library-item-order JSON&#124;@file] [--keep-background-tasks-running on&#124;off] [--employee-workspaces-root PATH] [--language en&#124;zh-CN] [--theme violet&#124;blue&#124;mint&#124;teal&#124;cyan&#124;rose&#124;coral&#124;amber&#124;indigo&#124;graphite&#124;custom&#124;white&#124;light&#124;space&#124;black&#124;midnight&#124;sage] [--theme-color #RRGGBB] [--default-permission default&#124;acceptEdits&#124;bypassPermissions] [--explorer-width N] [--explorer-collapsed on&#124;off] [--explorer-tree-collapsed on&#124;off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]</code> | Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only | 外观、侧栏与工作区目录设置 | operator |
 | <code>agents view get</code> | <code>—</code> | Read service-owned navigation, including without a window | 当前面板 | operator |
-| <code>agents view open</code> | <code>chats&#124;library&#124;messages&#124;news&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--subpage web&#124;dot-grok] [--section overview&#124;files&#124;search&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]</code> | Open Chats (Web AI or Dot & Grok), Library sections in Settings, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
+| <code>agents view open</code> | <code>chats&#124;library&#124;messages&#124;news&#124;employee&#124;conversation&#124;initialization&#124;plugin&#124;settings [--subpage web&#124;dot-grok&#124;board] [--section overview&#124;files&#124;search&#124;hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID &#124; --chat GROUP_ID &#124; --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]</code> | Open Chats (Web AI, Dot & Grok or Board), Library sections in Settings, a form, news channel, group chat or employee conversation | 打开资料或会话 | operator |
 | <code>agents view close</code> | <code>—</code> | Close the current panel after saving workspace edits; keep engines running | × / Escape / 收起面板 | operator |
 | <code>agents view details</code> | <code>on&#124;off</code> | Show or hide employee details inside a conversation | 员工资料 / 返回会话 | operator |
 | <code>agents status</code> | <code>—</code> | Is the app running, and how many sessions are live | The app window being open | operator |
@@ -3517,6 +3625,20 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents card create</code> | <code>--title NAME [--folder-name NAME] [--directory-mode default&#124;bind] [--cwd PATH] [--host-id ID --remote-dir PATH] [--character NAME --avatar-style anime&#124;chibi &#124; --avatar ID] [--profession TEXT] [--management-role employee&#124;manager&#124;governor&#124;secretary] [--kind worker&#124;cloud-native-worker] [--engine E] [--model ID] [--thinking on&#124;off] [--effort LEVEL] [--client-request-id ID]</code> | Create an employee in Message view under the centralized local workspaces root or a selected Cloud Host; discover appearances with avatar.list and verify via session.status | 添加员工 | employee.create |
 | <code>agents card avatar</code> | <code>&lt;employee-id&gt; [--avatar ID &#124; --character NAME --avatar-style anime&#124;chibi]</code> | Set a controlled employee appearance and palette; omit appearance for a random enabled character; discover live choices with avatar.list | 员工人物形象 | employee.configure |
 | <code>agents card update</code> | <code>&lt;cardId&gt; [--title NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--profession TEXT]</code> | Edit employee profile with {id,patch:{...}}; profession is the displayed specialty, not managementRole. Supervisors use card.avatar for appearance; workspace directory and engine stay fixed. | 员工资料 | operator |
+| <code>agents schedule schema</code> | <code>—</code> | Describe the host scheduling contract | CLI 调度基础，供插件复用 | schedule |
+| <code>agents schedule status</code> | <code>—</code> | Read scheduler health and active runs | CLI 调度基础，供插件复用 | schedule |
+| <code>agents schedule list</code> | <code>[--employee ID --source NAMESPACE]</code> | Read raw saved schedules, including orphan records for application administrators | Schedule list | schedule |
+| <code>agents schedule get</code> | <code>ID</code> | Read the exact saved configuration and revision, even when its employee was removed | Schedule details | schedule |
+| <code>agents schedule create</code> | <code>--spec JSON&#124;@file [--client-request-id KEY]</code> | Schedule an existing employee or yourself; supports timed, recurring, and rich real-time event-driven news/signal/monitor rules; enabled by default; retry-safe clientRequestId | Schedule create | schedule |
+| <code>agents schedule update</code> | <code>ID --patch @file.json [--expected-revision N]</code> | Update an idle schedule; full action/rule replacement, optional revision; retains execution count | Schedule update | schedule |
+| <code>agents schedule pause</code> | <code>ID [--expected-revision N]</code> | Pause future triggers without stopping the current run | Schedule pause | schedule |
+| <code>agents schedule resume</code> | <code>ID [--expected-revision N]</code> | Resume future triggers after rechecking the current target and original delegation | Schedule resume | schedule |
+| <code>agents schedule delete</code> | <code>[ID &#124; --ids JSON] [--expected-revision N &#124; --expected-revisions JSON]</code> | Delete selected schedules, including orphaned records for Secretary; preflight all IDs and revisions before any cancellation; retain run history | Schedule delete | schedule |
+| <code>agents schedule preview</code> | <code>[ID [--patch JSON&#124;@file] &#124; --spec @file.json] [--after ISO --count N]</code> | Preview saved or draft occurrences without executing; a saved job retains its consumed quota | Schedule preview | schedule |
+| <code>agents schedule run</code> | <code>ID [--expected-revision N]</code> | Run once now; may use a model, does not consume the next occurrence | Schedule run | schedule |
+| <code>agents schedule history</code> | <code>[ID] [--employee ID --limit N]</code> | Read durable run and job IDs, exact execution times and outcomes; deletion preserves authorized history | Schedule history | schedule |
+| <code>agents schedule trigger</code> | <code>ID --event-id KEY</code> | Submit a deduplicated signal to an event schedule; current caller and original scheduling authority are checked; native channel events cannot be forged | Schedule trigger | schedule |
+| <code>agents schedule cancel</code> | <code>ID</code> | Cancel an active run, preserving its history | Schedule cancel | schedule |
 | <code>agents plugin list</code> | <code>—</code> | List installed software plugins | 软件插件 | plugin |
 | <code>agents plugin describe</code> | <code>&lt;id&gt;</code> | Read a plugin manifest, API schema and Markdown guide | 插件信息 | plugin |
 | <code>agents plugin install</code> | <code>&lt;directory&gt;</code> | Install a compatible local plugin package | CLI 安装插件 | operator |

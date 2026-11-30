@@ -5,12 +5,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {requireConversation} from './conversation-policy'
-import {canReadChannel,channelReaderIds,requireChannelReader} from './channel-access'
-import {ephemeralChannelPostSnapshot,hasEphemeralChannelEntryAccess} from './channel-content-policy'
+import {canDiscoverChannel,channelReaderIds} from './channel-access'
+import {hasEphemeralChannelEntryAccess} from './channel-content-policy'
 import {readChatMessages,groupMediaRoot} from './chat-groups'
 import {getChannelMessage} from './channel-discussion'
-import {channelFileEndpoint,getChannel} from './channels'
-import {canonicalChannelId,one,run,liveChannelPost,projectChannelPost,projectChannelDocuments} from './channel-store'
+import {channelFileEndpoint,getChannel,getChannelPost} from './channels'
+import {canonicalChannelId,one,run,liveChannelPost,projectChannelDocuments} from './channel-store'
 import {cloudDocumentSource,prepareChannelDocument} from './channel-files'
 import {conversationFileEndpoint,sharedFileIO} from './conversation-workspaces'
 import {workspaceCatalog} from './workspace-catalog'
@@ -32,7 +32,7 @@ function publishedScope(conversation:string,entryId?:string){
  if(typeof conversation==='string'&&/^employee:[a-zA-Z0-9_-]+$/.test(conversation)){const id=conversation.slice(9);directHistory({employee:id,limit:1});return {conversation,kind:'employee' as const,id,members:[id]}}
  if(typeof conversation==='string'&&/^channel:[a-zA-Z0-9_-]+$/.test(conversation)){
   const rawId=canonicalChannelId(conversation.slice(8))
-  if(entryId&&!canReadChannel(rawId)&&hasEphemeralChannelEntryAccess(rawId,entryId)){
+  if(entryId&&!canDiscoverChannel(rawId)&&hasEphemeralChannelEntryAccess(rawId,entryId)){
    if(!one('SELECT 1 FROM channels WHERE id=?',rawId))throw Error('Unknown news channel')
    const principal=requestContext().principal
    const readers=channelReaderIds(rawId)
@@ -50,15 +50,8 @@ export async function conversationEntry(args:Record<string,any>){
  const scope=publishedScope(args.conversation,args.id)
  let entry:any,kind:'news'|'message'='message';let attachments:Attachment[]=[]
  if(scope.kind==='channel'&&args.id.startsWith('np_')){
-  let post:import('../shared/channels').ChannelPost
-  try{
-   const row=liveChannelPost(args.id);if(row.channel_id!==scope.id)throw Error('Entry belongs to another conversation')
-   post=projectChannelPost(row)
-  }catch(error){
-   const snapshot=ephemeralChannelPostSnapshot(args.id)
-   if(snapshot&&snapshot.channelId===scope.id&&(canReadChannel(scope.id)||hasEphemeralChannelEntryAccess(scope.id,args.id)))post=snapshot
-   else throw error
-  }
+  const post=getChannelPost(args.id)
+  if(post.channelId!==scope.id)throw Error('Entry belongs to another conversation')
   const {saved:_,savedAt:__,...publicPost}=post;entry=publicPost;kind='news'
   attachments=[...post.media.map(file=>({id:'image:'+file.id,name:file.name,kind:'image' as const,bytes:file.bytes,mimeType:file.mimeType,sha256:file.sha256,mediaId:file.id,read:{command:'channel.image',args:{channelId:scope.id,postId:post.id,mediaId:file.id}}})),...(post.files??[]).map(({savedPath:_,...file})=>({...file,id:'document:'+file.id,fileId:file.id,kind:'document' as const}))]
  }else{
@@ -95,7 +88,7 @@ async function attachmentSource(conversation:string,entryId:string,file:Attachme
  const validate=endpoint.validate
  return {...endpoint,name:file.name,validate:async(operation,args)=>withCaller(context,async()=>{
   authorize('conversation.entry');publishedScope(conversation,entryId)
-  if(scope.kind==='channel'&&entryId.startsWith('np_')){const post=liveChannelPost(entryId);if(post.channel_id!==scope.id)throw Error('Post moved to another channel')}
+  if(scope.kind==='channel'&&entryId.startsWith('np_')){const post=getChannelPost(entryId);if(post.channelId!==scope.id)throw Error('Post moved to another channel')}
   if(operation==='copy-info'){
    const current=(await conversationEntry({conversation,id:entryId})).attachments.find(value=>value.id===file.id)
    if(!current||current.bytes!==file.bytes||current.sha256!==file.sha256||current.version!==file.version)throw Error('Published attachment changed during download')

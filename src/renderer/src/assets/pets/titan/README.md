@@ -1,20 +1,9 @@
-# Attack on Titan chibi portraits
+# Attack on Titan companions
 
-19 principal characters: Eren, Mikasa, Armin, Levi, Erwin, Hange, Jean, Sasha,
-Connie, Historia, Reiner, Annie, Bertholdt, Ymir, Zeke, Pieck, Porco, Gabi and Falco.
+The 19 characters share the Fate chibi proportions, fine ink outlines, transparent full-body artwork, and eight authored frames. Erwin's redesign emphasizes his upright commander bearing, heavy eyebrows, swept blond hair and composed expression.
 
-Each transparent portrait was generated individually with the built-in `image_gen`
-tool, mechanically resized and losslessly encoded as WebP. `sources.json` records
-every full prompt and the shipped file hash. These are generated fan illustrations,
-not official production artwork. Generation does not grant rights in the underlying
-characters; redistribution review remains pending.
+Each WebP has eight 384 × 416 cells. Frames 0–1 are idle and blink, 2–3 working, 4–5 greeting, and 6–7 resting. The picker offers all four, and visible active avatars select the matching pose. The build derives 192 × 208 preview cells and square conversation portraits.
 
-`TitanPet` uses transform-only breathing, attention and greeting motion, selected by
-the existing employee activity and visibility gates. Offscreen and hidden inbox
-portraits do not run animation players. Reduced-motion uses the same static artwork.
-There is no additional avatar frame. Static crops are built by
-`scripts/build-avatar-portraits.mjs` and share their framing with live portraits.
+`sources.json` records the built-in image generation prompts, originals' hashes and shipped hashes. `scripts/build-companion-strips.mjs` fits the 4 × 2 source art into the common playback strip. Earlier static art remains in `Archive/Avatars/2026-11-29/titan-static`. These are original TV anime fan illustrations. Public redistribution review remains pending.
 
-Select through `avatar.list --query Eren --style chibi` / `card.avatar`, or the
-existing character library. The user profile uses `messenger.profile`; selecting a
-portrait changes appearance only and never the message author or employee identity.
+The current chibi avatar is the separately authored head pair in `../portraits/head-motion/`. See `../portraits/companion-sources.json` for the head portrait artwork and prompts.

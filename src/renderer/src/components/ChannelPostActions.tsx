@@ -457,6 +457,7 @@ export const ChannelPostActions = memo(function ChannelPostActions({
           <hr />
           <button
             role="menuitem"
+            data-danger="true"
             disabled={busy}
             onClick={() =>
               void run(async () => {

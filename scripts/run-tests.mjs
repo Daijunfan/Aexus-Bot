@@ -9,6 +9,7 @@ const suites={
   engines:['secretary-api-native:codex:build','secretary-api-native:claude:build','discussion-codex-native','discussion-claude-native','manager-bootstrap-engine:codex:build','manager-bootstrap-engine:codex:work','manager-bootstrap-engine:claude:build','manager-bootstrap-engine:claude:work','employee-initialization-engine:codex:build','employee-initialization-engine:codex:work','employee-initialization-engine:claude:build','employee-initialization-engine:claude:work']
 }
 suites.core.unshift('test-runner-core','cli-socket-response','worker-close-order','codex-startup-shutdown-core','toolchain-compatibility','source-package','subscription-cli-core')
+suites.core.splice(suites.core.indexOf('chats-core') + 1, 0, 'chats-delegation-core')
 if(!suites[suite])throw Error('Choose core, ui or engines')
 if(suite==='ui'&&process.platform==='darwin')suites.ui.unshift('worker-input-performance-ui','employee-input-performance-ui','employee-input-performance-ui:--board','desktop-quit-ui')
 // Release cases: macOS/Windows desktop, or Linux Core with a browser on another computer.

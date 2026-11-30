@@ -1,5 +1,5 @@
 /** Navigation belongs to the CLI service, even when no desktop is attached. */
-export type ChatsSubpage = 'web' | 'dot-grok'
+export type ChatsSubpage = 'web' | 'dot-grok' | 'board'
 
 export type ViewState = {
   kind: 'chats' | 'library' | 'messages' | 'news' | 'employee' | 'conversation' | 'initialization' | 'settings' | 'plugin' | 'clone'

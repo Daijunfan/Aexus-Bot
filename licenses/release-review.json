@@ -83,13 +83,35 @@
     {
       "id": "titan-fan-art",
       "status": "pending",
-      "scope": "19 generated Attack on Titan chibi character portraits and their derived previews",
+      "scope": "19 Attack on Titan chibi companion sprite strips, their earlier archived portraits and derived previews",
       "required": "Record an appropriate redistribution assessment or permission before publicly distributing these character assets. Generation does not establish rights in the underlying characters.",
       "evidence": [
         "src/renderer/src/assets/pets/titan/README.md",
         "src/renderer/src/assets/pets/titan/sources.json"
       ],
       "resolution": "Created for the maintainer-requested local application. No redistribution approval is claimed."
+    },
+    {
+      "id": "hunter-fan-art",
+      "status": "pending",
+      "scope": "Six generated Hunter × Hunter chibi animated companion strips and derived portraits/previews",
+      "required": "Record an appropriate redistribution assessment or permission before public distribution.",
+      "evidence": [
+        "src/renderer/src/assets/pets/hunter/README.md",
+        "src/renderer/src/assets/pets/hunter/sources.json"
+      ],
+      "resolution": "Generated fan illustrations for the maintainer-requested local application."
+    },
+    {
+      "id": "demon-slayer-fan-art",
+      "status": "pending",
+      "scope": "14 Demon Slayer fan-illustrated chibi head portraits and blink frames",
+      "required": "Complete a redistribution assessment or obtain appropriate permission before public release.",
+      "evidence": [
+        "src/renderer/src/assets/pets/portraits/companion-sources.json",
+        "src/shared/demon-slayer-avatars.ts"
+      ],
+      "resolution": "Generated for the maintainer-requested local avatar collection."
     }
   ]
 }

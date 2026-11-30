@@ -19,6 +19,7 @@ import { readSnapshot } from './readSnapshot'
 import { syncAppStore } from './state/appStore'
 import { sessionStore, useSessionByCardId, useSessionSummaries } from './state/sessionStore'
 import { employeeInitializing, employeeReady, type Session, type Store, type StoredSession } from '../../shared/types'
+import type { ChatGroupView } from '../../shared/chat-groups'
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from 'react'
 import { api } from './api'
 import { HomeView } from './components/HomeView'
@@ -53,7 +54,31 @@ const loadGroupConversation = () =>
 const LazyChatsView = lazy(loadChatsView)
 const LazyChannelConversation = lazy(loadChannelConversation)
 const LazyGroupConversation = lazy(loadGroupConversation)
+const LazyForwardMessageDialog = lazy(() =>
+  import('./components/ForwardMessageDialog').then((m) => ({ default: m.ForwardMessageDialog })),
+)
 const LazyHubQuickPeekDrawer = lazy(() => import('./components/HubQuickPeekDrawer'))
+const LazyMessageLibrary = lazy(() => import('./components/MessageLibrary').then(module => ({ default: module.MessageLibrary })))
+
+function ForwardDialogHost({ store, groups }: { store: Store; groups: ChatGroupView[] }) {
+  const ui = useMessengerUI()
+  if (!ui?.forward && !ui?.replyTarget) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyForwardMessageDialog key={ui.replyTarget ? 'reply' : 'forward'} store={store} groups={groups} />
+    </Suspense>
+  )
+}
+
+function GroupContentHost({ store }: { store: Store }) {
+  const library = useMessengerUI()?.library
+  if (!library?.conversation?.startsWith('group:')) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyMessageLibrary key={JSON.stringify(library)} store={store} />
+    </Suspense>
+  )
+}
 
 function DeferredHubQuickPeekHost() {
   const activePeek = useHubQuickPeek()
@@ -445,7 +470,9 @@ function AppContent() {
         if (cmd === 'view.select' && typeof args?.id === 'string' && !args.toggleNavigation) {
           const modeId = args.id
           const requestedSubpage =
-            args.chatsSubpage === 'web' || args.chatsSubpage === 'dot-grok' ? args.chatsSubpage : undefined
+            args.chatsSubpage === 'web' || args.chatsSubpage === 'dot-grok' || args.chatsSubpage === 'board'
+              ? args.chatsSubpage
+              : undefined
           if (modeId === 'chats' && (prevView.kind !== 'chats' || (requestedSubpage && prevView.chatsSubpage !== requestedSubpage))) {
             appliedOptimistic = true
             const nextSubpage = requestedSubpage ?? lastChatsNavRef.current.chatsSubpage ?? 'web'
@@ -485,7 +512,7 @@ function AppContent() {
           }
         } else if (cmd === 'view.open' && args?.kind === 'chats') {
           const nextSubpage =
-            args.chatsSubpage === 'web' || args.chatsSubpage === 'dot-grok'
+            args.chatsSubpage === 'web' || args.chatsSubpage === 'dot-grok' || args.chatsSubpage === 'board'
               ? args.chatsSubpage
               : typeof args.chatId === 'string'
                 ? 'dot-grok'
@@ -907,26 +934,14 @@ function AppContent() {
   )
   const audioDockElement = useMemo(() => <AudioDock />, [])
 
-  // On-demand heavy view mounting + background idle hibernation (15s default).
+  // Mount on first visit so drafts, reading position and pending sends survive view switches.
   const [chatsMounted, setChatsMounted] = useState(chatsActive)
   const [messageMounted, setMessageMounted] = useState(inMessageView)
   const [newsMounted, setNewsMounted] = useState(newsActive)
 
   useEffect(() => {
-    if (chatsActive) {
-      setChatsMounted(true)
-      return
-    }
-    if (!chatsMounted) return
-    const idleMs = Math.max(
-      200,
-      Number((window as unknown as { __AEXUS_VIEW_HIBERNATE_MS?: number }).__AEXUS_VIEW_HIBERNATE_MS) || 15_000,
-    )
-    const timer = window.setTimeout(() => {
-      setChatsMounted(false)
-    }, idleMs)
-    return () => window.clearTimeout(timer)
-  }, [chatsActive, chatsMounted])
+    if (chatsActive) setChatsMounted(true)
+  }, [chatsActive])
 
   useEffect(() => {
     if (inMessageView) setMessageMounted(true)
@@ -1118,8 +1133,8 @@ function AppContent() {
                     active={chatsActive}
                     store={store}
                     act={act}
-                    chatsSubpage={view.kind === 'chats' ? view.chatsSubpage : undefined}
-                    chatId={view.kind === 'chats' ? view.chatId : undefined}
+                    chatsSubpage={lastChatsNavRef.current.chatsSubpage}
+                    chatId={lastChatsNavRef.current.chatId}
                     groups={chatCatalog.groups}
                     sessions={sessions}
                     groupDrafts={groupDrafts.current}
@@ -1163,6 +1178,8 @@ function AppContent() {
               )}
             </HomeView>
             {standaloneAgentConversation && conversationNode}
+            <GroupContentHost store={store} />
+            <ForwardDialogHost store={store} groups={agentGroups} />
             <AmbientFeedbackIsland />
             <DeferredHubQuickPeekHost />
           </div>

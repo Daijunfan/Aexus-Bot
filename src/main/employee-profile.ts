@@ -1,4 +1,4 @@
-import {channelReaderIds,canReadChannel} from './channel-access'
+import {canDiscoverChannel} from './channel-access'
 import {groupRole} from '../shared/conversation-controls'
 import {conversationMuted} from './conversation-policy'
 import {authorize,requestContext,isAppAdministrator} from './authorization'
@@ -20,7 +20,7 @@ export async function employeeProfile(args:Record<string,unknown>):Promise<Emplo
  if(!card)throw Error('Employee no longer exists')
  const principal=requestContext().principal,admin=isAppAdministrator(),settings=employeeSettings(store,card)
  const groups=catalog().groups.filter(g=>g.memberIds.includes(id)&&(isAppAdministrator(principal)||principal.kind==='agent'&&g.memberIds.includes(principal.employeeId))).map(g=>({id:g.id,name:g.name,kind:'group' as const,role:groupRole(g,id)!,muted:effectiveChatMute(g,id)!==undefined,canOpenWorkspace:false}))
- const channels=all('SELECT id,name FROM channels').filter(c=>(card.managementRole==='secretary'||channelReaderIds(c.id).includes(id))&&canReadChannel(c.id,principal)).map(c=>({id:c.id as string,name:c.name as string,kind:'channel' as const,role:'reader' as const,muted:conversationMuted('channel:'+c.id,id)!==undefined,canOpenWorkspace:false}))
+ const channels=all('SELECT id,name FROM channels').filter(c=>canDiscoverChannel(c.id,{kind:'agent',employeeId:id})&&canDiscoverChannel(c.id,principal)).map(c=>({id:c.id as string,name:c.name as string,kind:'channel' as const,role:'reader' as const,muted:conversationMuted('channel:'+c.id,id)!==undefined,canOpenWorkspace:false}))
  const memberships:ProfileMembership[]=[...groups,...channels].map(item=>({...item,conversation:item.kind+':'+item.id,workspace:null}))
  return {employee:{id:card.id,title:card.title,avatar:card.avatar,color:card.color,accessory:card.accessory,role:card.role,engine:card.engine,model:card.model,managementRole:card.managementRole??'employee',kind:card.kind??'worker',createdAt:card.createdAt},workspace:{mode:settings.mode,workspacesRoot:centralizedWorkspacesRoot(store),cwd:card.cwd,location:settings.mode==='cloud'?'remote':'core',host:settings.mode==='cloud'?settings.remote?.host??null:null},memberships,canEditProfile:admin}
 }

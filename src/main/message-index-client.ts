@@ -12,6 +12,7 @@ const DRAIN_TIMEOUT_MS=5000
 const CLOSE_ACK_TIMEOUT_MS=3000
 let worker:Worker|undefined,sequence=0,lifecycleGen=0,closing:Promise<void>|undefined,terminatingWorker:Worker|undefined
 const active=new Set<Promise<unknown>>()
+let queryTail:Promise<unknown>=Promise.resolve()
 const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>()
 function current(){
  if(worker)return worker
@@ -43,11 +44,14 @@ function trackActive<T>(promise:Promise<T>):Promise<T>{
 export function queryMessageIndex<K extends IndexKind>(kind:K,sources:MessageSource[],preferences:Record<string,MessagePreferences>,options:IndexOptions<K>):Promise<IndexResult<K>>{
  if(closing)return Promise.reject(Error('Message index is closing'))
  const gen=lifecycleGen
- const query=(async()=>{
+ // Keep a caller's projection and query together. An operator and an employee
+ // can legitimately have different rows under the same conversation ID.
+ const query=queryTail.then(async()=>{
   const ids=sources.map(source=>source.id),versions=await request<Record<string,string>>('versions',{ids},gen)
   for(const source of sources)if(versions[source.id]!==source.version)await request('sync',{id:source.id,version:source.version,rows:source.read()},gen)
   return request<IndexResult<K>>(kind,{ids,preferences,options},gen)
- })()
+ })
+ queryTail=query.catch(()=>{})
  return trackActive(query)
 }
 export function removeIndexedConversation(id:string):Promise<void>{

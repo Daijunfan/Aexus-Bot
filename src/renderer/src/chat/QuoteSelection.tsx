@@ -7,7 +7,7 @@ import { Icon } from '../components/Icon'
 import { selectedQuote } from './quoteTextRange'
 import { askBotWithContext } from './askBotWithContext'
 import { emitAmbientFeedback } from './ambientFeedback'
-import { hasVisibleModalDialog, isSurfaceNodeActive } from './useMessageSurfaceVisible'
+import { hasVisibleModalDialog, isPresentationMismatch, isSurfaceNodeActive } from './useMessageSurfaceVisible'
 
 export type QuoteSelectionMessage = {
   id: string
@@ -63,14 +63,13 @@ function hasBlockingOverlayForQuote(containerEl: HTMLElement | null): boolean {
   if (document.querySelector('.messenger-menu:not([aria-hidden="true"]), .app-select-menu:not([aria-hidden="true"])')) {
     return true
   }
-  const presentation = document.documentElement.dataset.presentation
   for (const node of document.querySelectorAll<HTMLElement>(
     '.spotlight-backdrop, .cmdk-backdrop, .message-workspace-overlay, .message-image-overlay:not([data-message-image-exit]), .voice-recorder-overlay, [role="dialog"], [role="alertdialog"]',
   )) {
     if (!node.isConnected) continue
     if (containerEl && node.contains(containerEl)) continue
     if (node.closest('[hidden], [inert], [data-view-frozen="true"], [aria-hidden="true"], [data-phase="exit"]')) continue
-    if (presentation && presentation !== 'messages' && node.closest('.message-view')) continue
+    if (isPresentationMismatch(node)) continue
     let hiddenByCss = false
     for (let cur: HTMLElement | null = node; cur; cur = cur.parentElement) {
       const style = getComputedStyle(cur)
@@ -514,9 +513,7 @@ export function QuoteSelection({
               !el.isConnected ||
               el.closest('[hidden]') ||
               el.closest('[inert], [data-view-frozen="true"]') ||
-              (el.closest('.message-view') &&
-                document.documentElement.dataset.presentation &&
-                document.documentElement.dataset.presentation !== 'messages')
+              isPresentationMismatch(el)
             ) {
               cancelAnimationFrame(frame)
               frame = 0

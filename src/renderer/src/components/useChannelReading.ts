@@ -72,7 +72,8 @@ export function useChannelReading(id:string,root:RefObject<HTMLDivElement|null>,
    if(document.visibilityState!=='visible'||!document.hasFocus()){since.clear();return}
    const viewport=area.getBoundingClientRect()
    if(!viewport.height)return
-   const covered=(parseFloat(area.parentElement?.style.getPropertyValue('--channel-header-height')??'')||0)*(viewport.height/area.offsetHeight||1)
+   const headerBox=area.parentElement?.querySelector<HTMLElement>('.channel-reader-header')?.getBoundingClientRect()
+   const covered=headerBox?Math.max(0,headerBox.bottom-viewport.top):0
    const winHeight=innerHeight
    const now=Date.now(),ids:string[]=[];let delay=Infinity
    for(const marker of near){const entry=marker.dataset.channelRead!,state=cache.current.entries.get(entry)

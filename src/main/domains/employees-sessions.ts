@@ -49,6 +49,7 @@ import {
 import { clearManagementInteraction, managementActivity, pruneManagementActivity } from '../management-activity'
 import { ensureEmployeeBootstrap, provisionEmployee } from '../plugins/documents'
 import { acknowledgeReply } from '../reply-receipts'
+import { reconcileSchedules, scheduleRequest } from '../scheduler/service'
 import {
   assertNotRemoving,
   backgroundProcesses,
@@ -131,6 +132,7 @@ export const employeesSessionsDomain: DomainModule = {
       clearManagementInteraction(s(a.id))
       pruneManagementActivity()
       revokeInvalidDelegations()
+      reconcileSchedules()
       reconcileConversationNotices()
       publishEvent('access:changed', {})
       return result
@@ -183,6 +185,20 @@ export const employeesSessionsDomain: DomainModule = {
       if (typeof a.enabled !== 'boolean') throw Error('enabled must be boolean')
       return setGlobalManager(s(a.id), a.enabled)
     },
+    'schedule.schema': ({ args: a }) => scheduleRequest('schema', a),
+    'schedule.status': ({ args: a }) => scheduleRequest('status', a),
+    'schedule.list': ({ args: a }) => scheduleRequest('list', a),
+    'schedule.get': ({ args: a }) => scheduleRequest('get', a),
+    'schedule.create': ({ args: a }) => scheduleRequest('create', a),
+    'schedule.update': ({ args: a }) => scheduleRequest('update', a),
+    'schedule.pause': ({ args: a }) => scheduleRequest('pause', a),
+    'schedule.resume': ({ args: a }) => scheduleRequest('resume', a),
+    'schedule.delete': ({ args: a }) => scheduleRequest('delete', a),
+    'schedule.preview': ({ args: a }) => scheduleRequest('preview', a),
+    'schedule.run': ({ args: a }) => scheduleRequest('run', a),
+    'schedule.history': ({ args: a }) => scheduleRequest('history', a),
+    'schedule.cancel': ({ args: a }) => scheduleRequest('cancel', a),
+    'schedule.trigger': ({ args: a }) => scheduleRequest('trigger', a),
     'session.acknowledge': ({ args: a, s }) => acknowledgeReply(s(a.employee ?? employeeId(a.id)), a.replyId),
     'session.status': ({ args: a }) => {
       const store = readStoreReadOnly()
@@ -338,7 +354,8 @@ export const employeesSessionsDomain: DomainModule = {
     'session.interrupt': async ({ args: a, s }) => {
       const task = sessionInfo(s(a.id))?.currentTask
       if (a.expectedMessageId && task?.messageId !== a.expectedMessageId) throw Error('Current message changed; interruption rejected')
-      await interrupt(s(a.id))
+      if (task?.runId) await scheduleRequest('cancel', { id: task.runId })
+      else await interrupt(s(a.id))
       return { interrupted: true }
     },
     'session.close': async ({ args: a, s }) => ({ closed: await closeSession(s(a.id)) }),

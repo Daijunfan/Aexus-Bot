@@ -1,7 +1,7 @@
 import {validateMessageImages} from '../shared/message-inline-images'
 import {prepareGroupStorage} from './group-storage'
 import {validateApiArguments} from './api-contract'
-import {groupDetails} from '../shared/group-collaboration'
+import {groupDetails,groupMessagePolicy} from '../shared/group-collaboration'
 import {groupCollaborationVersion,groupContentAnnotations,validateGroupDraftScope as validateTopic,requireGroupPosting} from './group-collaboration'
 import {BOT_WORKER_GUIDANCE} from '../shared/bot-workers'
 import {botGroup,botRequest,readBotFile} from './bot-workers'
@@ -29,6 +29,7 @@ import {GROUP_PUBLISH_POLICY,MAX_AGENT_RELAY_DEPTH,groupHasUnread,retryableChatD
 export {effectiveChatMute} from '../shared/chat-groups'
 import {directory,indexFile,catalog,catalogReadOnly,groupId,chatHistoryVersion,messagesReadOnly,saveChatMessages,saveChatMessagesAsync,flushGroupIfNotInFlight,cancelGroupPersist,reviveGroupCache,chatMessageIndex,effectiveAgentRelayDepth,advanceGroupRead,emitChatChange as emit,type Catalog,type StoredChatGroup} from './chat-group-store'
 import {recordGroupReply,acknowledgeGroupReplies} from './reply-receipts'
+import {canReadGroupMessage,groupMessageAudience,groupMessagePreview,projectGroupQuote,visibleGroupMessages} from './group-visibility'
 export {setChatEmitter} from './chat-group-store'
 const idString=(value:unknown,label:string)=>{if(typeof value!=='string'||!value.trim()||value!==value.trim())throw Error('Provide a valid '+label);return value}
 const operator=requireAppAdministrator
@@ -44,6 +45,10 @@ function project(group:ChatGroup,topicId?:string,store:Readonly<Store>=readStore
  const memberSet=new Set(group.memberIds)
  const cards=store.sessions.filter(card=>!card.deleting&&memberSet.has(card.id))
  const {creation,joinReceipts,...value}=group as StoredChatGroup
+ if(value.lastMessage&&!canReadGroupMessage(value.lastMessage)){
+  const last=visibleGroupMessages(group.id).at(-1)
+  value.lastMessage=last?groupMessagePreview(last):undefined
+ }
  return {...value,memberIds:cards.map(card=>card.id),members:cards.map(card=>({conversationRole:groupRole(group,card.id),id:card.id,title:card.title,managementRole:card.managementRole??'employee',avatar:card.avatar,engine:card.engine,mutedUntil:effectiveChatMute(group,card.id)})),...(topicId?{readSequence:Math.max(group.readSequence,group.topicRead?.[topicId]??0)}:{}),unread:topicId?(group.topicIncoming?.[topicId]??(topicId==='general'?group.lastIncomingSequence:0))>Math.max(group.readSequence,group.topicRead?.[topicId]??0):groupHasUnread(group)}
 }
 function mutateGroup(id:string,change:(group:ChatGroup)=>void){
@@ -109,7 +114,10 @@ export async function groupAttachment(args:Record<string,any>){
  authorize('chat.file',args);if(botGroup(args.id)&&typeof args.path==='string'&&args.path.startsWith('@bot/'))return readBotFile(args);const shared=typeof args.path==='string'&&args.path.startsWith(WORKSPACE_FILE_PREFIX)?conversationFileEndpoint('group:'+args.id,args.path):undefined;const root=shared?.root??groupMediaRoot(args.id)
  if(typeof args.path!=='string'||!args.path)throw Error('Choose a group attachment')
  if(args.path.split(/[\\/]/).some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is managed through the plugin')
- if(!isAppAdministrator()&&!messagesReadOnly(String(args.id)).some(message=>message.attachments?.some(file=>file.path===args.path)))throw Error('Only published group attachments are readable')
+ if(requestContext().principal.kind==='agent'){
+  const published=messagesReadOnly(String(args.id)).filter(message=>message.attachments?.some(file=>file.path===args.path))
+  if((published.length||!isAppAdministrator())&&!published.some(message=>canReadGroupMessage(message)))throw Error('Only visible published group attachments are readable')
+ }
  const operation=args.operation??'info'
  if(!['info','image','read','chunk'].includes(operation))throw Error('Unknown attachment operation')
  return shared?sharedFileIO(shared,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:shared.path,offset:Number(args.offset??0),length:262144}):workspaceFiles(root,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:args.path,offset:Number(args.offset??0),length:262144})
@@ -122,8 +130,8 @@ async function groupAttachments(id:string,images:unknown,files:unknown):Promise<
  const file=async(value:string,kind:'image'|'file')=>{if(value.split(/[\\/]/).some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is not a shared attachment');const end=value.startsWith(WORKSPACE_FILE_PREFIX)?conversationFileEndpoint('group:'+id,value):{root,path:value};return attachmentInfo(value,await sharedFileIO(end,'copy-info',{path:end.path}),kind,kind==='image'?(await sharedFileIO(end,'read-image',{path:end.path})).mimeType:undefined)}
  return Promise.all([...photos.map(value=>file(value,'image')),...documents.map(value=>file(value,'file'))])
 }
-export function chatMessagesVersion(id:unknown){authorize('chat.history');const group=requireGroupReadOnly(id,true);return chatHistoryVersion(group.id)+':'+groupCollaborationVersion(group.id)}
-export function readChatMessages(id:unknown){authorize('chat.history');return messagesReadOnly(requireGroupReadOnly(id,true).id)}
+export function chatMessagesVersion(id:unknown){authorize('chat.history');const group=requireGroupReadOnly(id,true),actor=requestContext().principal;return chatHistoryVersion(group.id)+':'+groupCollaborationVersion(group.id)+(actor.kind==='agent'?':'+actor.employeeId:'')}
+export function readChatMessages(id:unknown){authorize('chat.history');const group=requireGroupReadOnly(id,true);return visibleGroupMessages(group.id).map(message=>projectGroupQuote(group.id,message))}
 function upperBoundBefore(list:readonly ChatMessage[],before:number):number{
  let lo=0,hi=list.length
  while(lo<hi){
@@ -139,11 +147,14 @@ export function chatHistory(args:Record<string,any>){
  if(args.around!==undefined&&args.before!==undefined)throw Error('Choose around or before, not both')
  if(args.topicId)validateTopic(group.id,args.topicId)
  const idx=chatMessageIndex(group.id)
- const filtered=args.topicId?(idx.byTopic.get(args.topicId)??[]):idx.messages
+ const source=args.topicId?(idx.byTopic.get(args.topicId)??[]):idx.messages,actor=requestContext().principal
+ const filtered=actor.kind==='operator'?source:source.filter(message=>canReadGroupMessage(message,actor))
  let pageRaw:readonly ChatMessage[],nextBefore:number|null
  if(args.around!==undefined){
   let index=-1
-  if(args.topicId){
+  if(actor.kind==='agent'){
+   index=filtered.findIndex(message=>message.id===args.around)
+  }else if(args.topicId){
    const target=idx.byId.get(args.around)
    if(target&&(target.topicId??'general')===args.topicId)index=idx.topicIndexById.get(args.around)??-1
   }else{
@@ -162,9 +173,11 @@ export function chatHistory(args:Record<string,any>){
   pageRaw=all.slice(-limit);nextBefore=all.length>pageRaw.length?pageRaw[0].sequence:null
  }
  if(!pageRaw.length)return {messages:[],nextBefore}
- const counts=idx.replyCounts
+ const visibleCounts=new Map<string,number>()
+ if(actor.kind==='agent')for(const message of filtered)if(message.replyTo)visibleCounts.set(message.replyTo,(visibleCounts.get(message.replyTo)??0)+1)
+ const counts=actor.kind==='operator'?idx.replyCounts:visibleCounts
  const annotation=groupContentAnnotations(group)
- return {messages:pageRaw.map(message=>({...message,...annotation(message.id),...(counts.has(message.id)?{replyCount:counts.get(message.id)}:{})})),nextBefore}
+ return {messages:pageRaw.map(message=>({...projectGroupQuote(group.id,message,actor),...annotation(message.id),...(counts.has(message.id)?{replyCount:counts.get(message.id)}:{})})),nextBefore}
 }
 function authorEquals(a:PrincipalRef,b:PrincipalRef){return a.kind===b.kind&&(a.kind==='operator'||b.kind==='agent'&&a.employeeId===b.employeeId)}
 function messageKey(value:unknown){
@@ -201,13 +214,14 @@ async function appendMessage(group:ChatGroup,args:Record<string,any>,targets:str
  if(!isAppAdministrator(principal)&&principal.kind==='agent'&&effectiveChatMute(group,principal.employeeId)!==undefined)throw Error('You are muted in this group; reading and private work remain available')
  if(args.crossReply&&!isAppAdministrator(principal))throw Error('Only the user may quote another conversation')
  const original=args.replyTo===undefined||args.crossReply?undefined:idx.byId.get(String(args.replyTo))
- if(args.replyTo!==undefined&&!args.crossReply&&(!original||original.deletedAt))throw Error('Unknown group reply target')
+ if(args.replyTo!==undefined&&!args.crossReply&&(!original||original.deletedAt||!canReadGroupMessage(original,principal)))throw Error('Unknown group reply target')
  if(original&&args.topicId!==undefined&&(original.topicId??'general')!==args.topicId)throw Error('Replies stay in the original topic')
  if(quote&&!args.crossReply){if(!original)throw Error('A selected quote requires a reply message');validateQuote(original.text,quote)}
- const message:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),...(topicId?{topicId}:{}),...card,...(attachments.length?{attachments}:{}),kind,mentions:broadcast?[]:targets,...(broadcast?{broadcast:true as const}:{}),...(acknowledgment?{acknowledgmentOf:args.replyTo}:{}),deliveries:project(group).memberIds.filter(id=>principal.kind!=='agent'||id!==principal.employeeId).map(employeeId=>({employeeId,mode:workTargets.includes(employeeId)?'work':'awareness',status:'pending'})),replyTo:args.replyTo,...(args.crossReply?{reply:args.crossReply}:{}),...(quote?{replyQuote:quote}:{}),clientMessageId,fingerprint}
+ const audience=groupMessageAudience(group,principal,targets)
+ const message:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),...(topicId?{topicId}:{}),...card,...(attachments.length?{attachments}:{}),kind,mentions:broadcast?[]:targets,...(broadcast?{broadcast:true as const}:{}),...(acknowledgment?{acknowledgmentOf:args.replyTo}:{}),deliveries:project(group).memberIds.filter(id=>(principal.kind!=='agent'||id!==principal.employeeId)&&(audience===undefined||audience.includes(id))).map(employeeId=>({employeeId,mode:workTargets.includes(employeeId)?'work':'awareness',status:'pending'})),replyTo:args.replyTo,...(args.crossReply?{reply:args.crossReply}:{}),...(quote?{replyQuote:quote}:{}),clientMessageId,fingerprint}
  await saveChatMessagesAsync(group.id,[...all,message])
  if(principal.kind==='agent')recordGroupReply(principal.employeeId,{groupId:group.id,messageId:message.id,sequence:message.sequence,topicId:message.topicId})
- mutateGroup(group.id,value=>{value.lastMessage={id:message.id,sequence:message.sequence,text:Array.from(text||attachments.map(file=>file.name).join(', ')).slice(0,240).join(''),createdAt:message.createdAt,authorName:message.authorName,author:message.author};if(principal.kind==='agent'){value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming[message.topicId??'general']=message.sequence;value.lastIncomingSequence=message.sequence}})
+ mutateGroup(group.id,value=>{value.lastMessage=groupMessagePreview(message);if(principal.kind==='agent'){value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming[message.topicId??'general']=message.sequence;value.lastIncomingSequence=message.sequence}})
  emit(group.id,undefined,message.id,'published')
  return {message,created:true}
 }
@@ -217,7 +231,7 @@ export function editChatMessage(args:Record<string,any>):ChatMessage{
  if(!Number.isSafeInteger(args.expectedRevision)||args.expectedRevision<0)throw Error('Provide a non-negative expected message revision')
  const group=requireGroupReadOnly(args.id),idx=chatMessageIndex(group.id),all=idx.messages,messageId=idString(args.messageId,'message ID'),at=idx.indexById.get(messageId)
  const message=at!==undefined?all[at]:undefined
- if(!message||at===undefined)throw Error('Unknown group message')
+ if(!message||at===undefined||!canReadGroupMessage(message))throw Error('Unknown group message')
  if(message.deletedAt)throw Error('Restore the message before editing');if(message.pollId||message.checklistId||message.questionId)throw Error('Edit this card through its dedicated settings')
  if(message.author.kind!=='operator')throw Error('Only messages authored by the user can be edited')
  const text=messageText(args.text,!!message.attachments?.length,64000)
@@ -283,7 +297,7 @@ export async function postChatMessage(args:Record<string,any>,acknowledgment=fal
  }
  for(const id of explicitMentions)if(!projected.memberIds.includes(id))throw Error('Mentioned employee is not a group member: '+id)
  let workTargets:string[]=[]
- if(!group.bot&&explicitMentions.length&&kind!=='message'&&!acknowledgment){
+ if(!group.bot&&explicitMentions.length&&kind!=='message'&&!acknowledgment&&groupMessageAudience(group,principal,explicitMentions)?.length!==0){
   const senderCanRelay=principal.kind==='operator'||(!!senderCard&&employeeReady(senderCard)&&(isAppAdministrator(principal)||effectiveChatMute(group,principal.employeeId)===undefined))
   if(senderCanRelay){
    const idx=chatMessageIndex(group.id)
@@ -369,6 +383,7 @@ export async function publishGroupVisual(
   images:c.images?.map((img,idx)=>img.path||!storedAttachments[idx]?img:{...img,path:storedAttachments[idx].path}),
  }))
  const all=messagesReadOnly(group.id)
+ const audience=groupMessageAudience(requireGroupReadOnly(group.id),principal,[])
  const kind:ChatMessage['kind']=options.kind??(principal.kind==='operator'?'message':'summary')
  const fingerprint=createHash('sha256').update(JSON.stringify([text,storedAttachments.map(a=>a.path),resolvedCards.map(c=>c.id),kind])).digest('hex')
  const message:ChatMessage={
@@ -382,15 +397,15 @@ export async function publishGroupVisual(
   ...(resolvedCards.length?{visualCards:resolvedCards}:{}),
   kind,
   mentions:[],
-  deliveries:project(group).memberIds.filter(id=>principal.kind!=='agent'||id!==principal.employeeId).map(employeeId=>({employeeId,mode:'awareness',status:'pending'})),
+  ...(audience!==undefined?{audience}:{}),
+  deliveries:audience===undefined?project(group).memberIds.filter(id=>principal.kind!=='agent'||id!==principal.employeeId).map(employeeId=>({employeeId,mode:'awareness',status:'pending'})):[],
   clientMessageId,
   fingerprint,
  }
  await saveChatMessagesAsync(group.id,[...all,message])
  if(principal.kind==='agent')recordGroupReply(principal.employeeId,{groupId:group.id,messageId:message.id,sequence:message.sequence})
  mutateGroup(group.id,value=>{
-  const summaryText=text||resolvedCards[0]?.title||storedAttachments.map(f=>f.name).join(', ')
-  value.lastMessage={id:message.id,sequence:message.sequence,text:Array.from(summaryText).slice(0,240).join(''),createdAt:message.createdAt,authorName:message.authorName,author:message.author}
+  value.lastMessage=groupMessagePreview(message)
   if(principal.kind==='agent'){
    value.topicIncoming??={general:value.lastIncomingSequence}
    value.topicIncoming.general=message.sequence
@@ -432,8 +447,9 @@ export function acknowledgeChat(args:Record<string,any>){
  return {acknowledged:true,messageId:message.id}
 }
 export function chatContext(args:Record<string,any>){
- authorize('chat.context');fields(args,['id','messageId']);const group=project(requireGroupReadOnly(args.id,true)),idx=chatMessageIndex(group.id),all=idx.messages
- const message=args.messageId===undefined?undefined:idx.byId.get(args.messageId);if(args.messageId!==undefined&&!message)throw Error('Unknown group message')
+ authorize('chat.context');fields(args,['id','messageId']);const group=project(requireGroupReadOnly(args.id,true)),idx=chatMessageIndex(group.id),all=visibleGroupMessages(group.id).slice(-20).map(message=>projectGroupQuote(group.id,message))
+ const selected=args.messageId===undefined?undefined:idx.byId.get(args.messageId);if(args.messageId!==undefined&&(!selected||!canReadGroupMessage(selected)))throw Error('Unknown group message')
+ const message=selected?projectGroupQuote(group.id,selected):undefined
  if(group.bot)return {group,message,policy:{guidance:BOT_WORKER_GUIDANCE},recentMessages:all.slice(-20),privateDetails:'External Worker native history; no Company employee context or credentials are injected.'}
  const caller=callerEmployee(),delivery=caller&&message?.deliveries.find(delivery=>delivery.employeeId===caller.id)
  return {group,message,...(!caller||group.memberIds.includes(caller.id)?{workspace:workspaceForMember('group:'+group.id,caller?.id)}:{}),policy:GROUP_PUBLISH_POLICY,...(message&&delivery?{acknowledgment:acknowledgmentPolicy(group,message,delivery)}:{}),recentMessages:all.slice(-20),privateDetails:'Use the original employee conversation for full work details. Group membership never grants access to other private conversations.'}
@@ -457,8 +473,10 @@ export function updateChatDelivery(employeeId:string,context:ChatTaskContext|und
 /** Group context reaches only a frozen recipient's existing session, with the original sender. */
 export function chatTaskPrompt(context:ChatTaskContext|undefined,employeeId:string,delegation:Delegation|undefined,text:string,reading=false){
  if(!context)return text
- const group=catalogReadOnly().groups.find(group=>group.id===context.groupId),idx=chatMessageIndex(context.groupId),message=idx.byId.get(context.messageId)
- if(!group||!group.memberIds.includes(employeeId)||!message?.deliveries.some(delivery=>delivery.employeeId===employeeId)||!delegation||!authorEquals(message.author,delegation.requestedBy)&&!(delegation.groupRetry?.groupId===context.groupId&&delegation.groupRetry.messageId===context.messageId))throw Error('Group membership or message routing is no longer valid')
+ const group=catalogReadOnly().groups.find(group=>group.id===context.groupId),idx=chatMessageIndex(context.groupId),stored=idx.byId.get(context.messageId)
+ const recipient={kind:'agent' as const,employeeId}
+ if(!group||!group.memberIds.includes(employeeId)||!stored?.deliveries.some(delivery=>delivery.employeeId===employeeId)||!canReadGroupMessage(stored,recipient)||!delegation||!authorEquals(stored.author,delegation.requestedBy)&&!(delegation.groupRetry?.groupId===context.groupId&&delegation.groupRetry.messageId===context.messageId))throw Error('Group membership or message routing is no longer valid')
+ const message=projectGroupQuote(group.id,stored,recipient)
  if(message.author.kind==='agent'&&!isAppAdministrator(message.author)&&!group.memberIds.includes(message.author.employeeId))throw Error('Group sender is no longer a member')
  // append validated this immutable quote; a later source correction must not invalidate accepted work.
  if(message.replyQuote&&!message.reply&&(!message.replyTo||!idx.byId.has(message.replyTo)))throw Error('Unknown group reply target')
@@ -494,8 +512,9 @@ export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGr
  const principal=requestContext().principal,clientId=messageKey(args.clientMessageId),inputBroadcast=isAppAdministrator(principal)&&Array.isArray(mention)&&mention.length===0
  const idx=chatMessageIndex(group.id),history=idx.messages,previous=history.find(message=>message.clientMessageId===clientId&&authorEquals(message.author,principal))
  const original=args.replyTo&&!args.crossReply?idx.byId.get(String(args.replyTo)):undefined
- const replyTarget=isAppAdministrator(principal)&&original?.author.kind==='agent'&&group.memberIds.includes(original.author.employeeId)?original.author.employeeId:undefined
- const broadcast=inputBroadcast&&!replyTarget
+ const mentionedOnly=principal.kind==='operator'&&groupMessagePolicy(group.details?.messagePolicy).userMessages==='mentioned'
+ const replyTarget=!mentionedOnly&&isAppAdministrator(principal)&&original?.author.kind==='agent'&&group.memberIds.includes(original.author.employeeId)?original.author.employeeId:undefined
+ const broadcast=inputBroadcast&&!replyTarget&&!mentionedOnly
  if(previous){
   if(previous.broadcast&&!inputBroadcast)throw Error('Client message ID already used with different content')
   const retried=(await append(group,args,mention==='all'?previous.mentions:[...new Set<string>(mention)],'message',!!previous.broadcast,[],false,card)).message
@@ -503,7 +522,7 @@ export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGr
  }
  const explicit=mention==='all'?group.memberIds:[...new Set<string>(mention)]
  for(const id of explicit)if(!group.memberIds.includes(id))throw Error('Mentioned employee is not a group member: '+id)
- const targets=broadcast?group.memberIds:[...new Set([...explicit,...(replyTarget?[replyTarget]:[])])]
+ const targets=groupMessageAudience(group,principal,explicit)??(broadcast?group.memberIds:[...new Set([...explicit,...(replyTarget?[replyTarget]:[])])])
  const delegations=new Map<string,Delegation>()
  for(const id of targets){
   const card=store.sessions.find(card=>card.id===id&&!card.deleting)
@@ -522,7 +541,7 @@ export async function retryChatMessage(args:Record<string,any>){
  const group=requireGroupReadOnly(args.id),idx=chatMessageIndex(group.id),all=idx.messages,at=idx.indexById.get(String(args.messageId))
  const message=at!==undefined?all[at]:undefined
  if(group.bot)throw Error('External Worker delivery uses its native send receipt')
- if(!message||message.deletedAt||at===undefined)throw Error('Restore the message before retrying deliveries')
+ if(!message||message.deletedAt||at===undefined||!canReadGroupMessage(message))throw Error('Restore the message before retrying deliveries')
  if(args.employeeIds!==undefined&&(!Array.isArray(args.employeeIds)||!args.employeeIds.length||args.employeeIds.some(id=>typeof id!=='string'||!message.deliveries.some(delivery=>delivery.employeeId===id))))throw Error('Choose original message recipients')
  const selected=message.deliveries.filter(delivery=>(!args.employeeIds||args.employeeIds.includes(delivery.employeeId))&&retryableChatDelivery(delivery))
  const retried:string[]=[],skipped:string[]=[],delegations=new Map<string,Delegation>(),caller=requestContext(),context={groupId:group.id,messageId:message.id}
@@ -548,12 +567,13 @@ export async function reassignChatMessage(args:Record<string,any>){
  const group=requireGroupReadOnly(args.id),idx=chatMessageIndex(group.id),all=idx.messages,at=idx.indexById.get(String(args.messageId))
  const message=at!==undefined?all[at]:undefined
  if(group.bot)throw Error('External Worker delivery does not support employee reassignment')
- if(!message||message.deletedAt||at===undefined)throw Error('Restore the message before reassigning deliveries')
+ if(!message||message.deletedAt||at===undefined||!canReadGroupMessage(message))throw Error('Restore the message before reassigning deliveries')
  const fromId=idString(args.fromEmployeeId,'source employee ID'),toId=idString(args.toEmployeeId,'target employee ID')
  if(fromId===toId)throw Error('Choose a different group member to reassign to')
  const fromDelivery=message.deliveries.find(delivery=>delivery.employeeId===fromId)
  if(!fromDelivery)throw Error('Source employee is not a recipient of this message')
  if(!group.memberIds.includes(toId))throw Error('Target employee is not a member of this group: '+toId)
+ if(!canReadGroupMessage(message,{kind:'agent',employeeId:toId}))throw Error('The target is outside this message’s audience. Send a new message mentioning them.')
  const targetCard=readStoreReadOnly().sessions.find(card=>card.id===toId&&!card.deleting)
  if(!targetCard||!employeeReady(targetCard))throw Error('Target employee is not ready: '+toId)
  const note=typeof args.note==='string'&&args.note.trim()?args.note.trim().slice(0,500):undefined
@@ -608,7 +628,7 @@ export function recoverChatDeliveries(){
   let incoming=0
   for(let i=nextAll.length-1;i>=0;i--){if(nextAll[i].author.kind==='agent'){incoming=nextAll[i].sequence;break}}
   if(last&&(group.lastMessage?.sequence!==last.sequence||group.lastIncomingSequence!==incoming)){
-   group.lastMessage={id:last.id,sequence:last.sequence,text:Array.from(last.text).slice(0,240).join(''),createdAt:last.createdAt,authorName:last.authorName,author:last.author};group.lastIncomingSequence=incoming;group.revision++;indexChanged=true
+   group.lastMessage=groupMessagePreview(last);group.lastIncomingSequence=incoming;group.revision++;indexChanged=true
   }
  }catch(error){console.error('[Group history unavailable]',group.id,(error as Error).message)}}
  if(indexChanged)atomicJson(indexFile,store,true,'background')
@@ -618,8 +638,8 @@ export function recoverChatDeliveries(){
 export function publishGroupNotice(id:string,text:string,publisherId:string,notice:NoticeReceipt){
  const group=requireConversation('group:'+id,'admin',{kind:'agent',employeeId:publisherId}).group!,all=messagesReadOnly(id),messageId='gm_'+notice.occurrenceId
  let message=all.find(message=>message.id===messageId)
- if(!message){const card=readStoreReadOnly().sessions.find(card=>card.id===publisherId&&!card.deleting)!;message={id:messageId,sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:{kind:'agent',employeeId:publisherId},authorName:card.title,text,...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),kind:'message',mentions:[],deliveries:[],notice,clientMessageId:notice.occurrenceId,fingerprint:createHash('sha256').update(text).digest('hex')};saveChatMessages(id,[...all,message],'coalesced')}
+ if(!message){const card=readStoreReadOnly().sessions.find(card=>card.id===publisherId&&!card.deleting)!,author={kind:'agent' as const,employeeId:publisherId},audience=groupMessageAudience(group,author,[]);message={id:messageId,sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author,authorName:card.title,text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),kind:'message',mentions:[],deliveries:[],notice,clientMessageId:notice.occurrenceId,fingerprint:createHash('sha256').update(text).digest('hex')};saveChatMessages(id,[...all,message],'coalesced')}
  const published=message
- if(!group.lastMessage||group.lastMessage.sequence<published.sequence)mutateGroup(id,value=>{value.lastMessage={id:published.id,sequence:published.sequence,text:published.text.slice(0,240),createdAt:published.createdAt,authorName:published.authorName,author:published.author};value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming.general=Math.max(value.topicIncoming.general??0,published.sequence);value.lastIncomingSequence=Math.max(value.lastIncomingSequence,published.sequence)})
+ if(!group.lastMessage||group.lastMessage.sequence<published.sequence)mutateGroup(id,value=>{value.lastMessage=groupMessagePreview(published);value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming.general=Math.max(value.topicIncoming.general??0,published.sequence);value.lastIncomingSequence=Math.max(value.lastIncomingSequence,published.sequence)})
  emit(id,undefined,messageId,'published');return published
 }

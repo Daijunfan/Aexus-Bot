@@ -20,6 +20,7 @@ export const messagingChannelsDomain: DomainModule = {
     'channel.image': async ({ args: a, s }) => {
       const file = channelFileEndpoint({ channelId: s(a.channelId), postId: a.postId, mediaId: a.mediaId })
       const asset = await loadChannelAsset(s(a.mediaId), a.maxEdge)
+      channelFileEndpoint({ channelId: s(a.channelId), postId: a.postId, mediaId: a.mediaId })
       return { data: asset.data.toString('base64'), mimeType: asset.mimeType, name: file.name }
     },
     'channel.export': ({ args: a, s }) => exportChannelPost(s(a.id)),

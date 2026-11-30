@@ -1,11 +1,9 @@
-import {useContext, type CSSProperties} from 'react'
-import { avatarTint, type Accessory, type AvatarKind } from '../../../shared/office'
-import {GROK_BOT_AVATAR,isEngineerAvatar} from '../../../shared/engineer-avatars'
+import type {CSSProperties} from 'react'
+import { avatarTint, isAnimeAvatar, type Accessory, type AvatarKind } from '../../../shared/office'
+import {isEngineerAvatar} from '../../../shared/engineer-avatars'
 import { useDisplayedAvatar } from '../components/AvatarCatalog'
 import {EngineerAvatarImage} from '../components/EngineerAvatarImage'
-import {GrokAvatar} from '../components/GrokAvatar'
-import {useMessageMotion} from '../chat/surfaceMotion'
-import {CanvasMotion} from './motion'
+import {AnimeCompanion} from './AnimeCompanion'
 
 const portraits = import.meta.glob<string>('../assets/pets/portraits/*.webp', {
   eager: true,
@@ -36,23 +34,21 @@ type Props = {
 }
 
 /**
- * Minimal compatibility stub for legacy Mascot consumers
- * (PortraitImage, AvatarPicker, MessageListAvatar).
- * Renders the geometric bot-avatar badge directly without importing BotAvatar
- * to keep the renderer module graph cycle-free.
+ * Full-size companion preview, alongside the legacy portrait fallback.
  */
 export function Mascot({ kind = 'fireball', color, working = false, pose, compact = false }: Props) {
   const display = useDisplayedAvatar(kind, color)
-  const allowed = useContext(CanvasMotion)
-  const animated = useMessageMotion(allowed && working)
+  if (isAnimeAvatar(display.avatar)) {
+    return <AnimeCompanion id={display.avatar} pose={pose === 'sleep' ? 'sleep' : pose === 'wave' || pose === 'pickup' ? 'greet' : working || pose === 'type' || pose === 'think' ? 'work' : 'idle'} />
+  }
   const portraitUrl = portraits[`../assets/pets/portraits/${display.avatar}.webp`]
   const status = pose === 'think' ? 'approval' : working ? 'thinking' : 'idle'
   const px = compact ? 28 : 36
   const accent = display.color || '#6366f1'
-  if (isEngineerAvatar(display.avatar) || display.avatar === GROK_BOT_AVATAR) {
+  if (isEngineerAvatar(display.avatar)) {
     return <span className="message-avatar portrait-image mascot" data-portrait={display.avatar} data-status={status}
       aria-hidden="true" style={{width:'100%',height:'100%',display:'grid',placeItems:'center'}}>
-      {isEngineerAvatar(display.avatar) ? <EngineerAvatarImage id={display.avatar} animated={animated}/> : <GrokAvatar state={working?'working':'idle'}/>}
+      <EngineerAvatarImage id={display.avatar}/>
     </span>
   }
   if (portraitUrl) {

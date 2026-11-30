@@ -10,7 +10,7 @@
 .message-view [data-message-layout=reading] .markdown>:last-child{margin-bottom:0}
 
 /* Shared paper, spacing and interaction states across private, group and channel inputs. */
-.message-view .message-conversation .composer{padding:6px max(40px,calc((100% - 780px)/2)) 9px}
+.message-view .message-conversation .composer{container:message-composer / inline-size;padding:6px max(40px,calc((100% - 780px)/2)) 9px}
 .message-view .group-composer{padding:5px max(40px,calc((100% - 780px)/2)) 6px}
 .message-view :is(.message-conversation .composer-box.task-composer,.group-compose-box){box-sizing:border-box;min-height:46px;border:1px solid color-mix(in srgb,var(--message-accent) 16%,var(--bg-elev));border-radius:23px;background:var(--bg-elev);box-shadow:0 4px 18px color-mix(in srgb,var(--message-accent) 8%,transparent);transition:border-color 160ms ease,box-shadow 160ms ease}
 .message-view .message-conversation .composer-box.task-composer.message-inline-composer{display:flex;flex-direction:row;align-items:flex-end;gap:4px;min-height:46px;padding:5px 6px 5px 8px;border-radius:23px}
@@ -26,7 +26,6 @@
 .message-view .composer-box.task-composer.message-inline-composer .composer-utilities .composer-tools .codicon{font-size:16px}
 .message-view .composer-box.task-composer.message-inline-composer .composer-utilities .composer-tools>button:is(:hover:enabled,[aria-expanded=true]){background:color-mix(in srgb,var(--message-accent) 8%,transparent);color:var(--message-accent)}
 .message-view .composer-box.task-composer .composer-bar-status{display:inline-flex;align-items:center;gap:6px;min-width:0;margin-left:auto;color:var(--fg-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.message-view .composer-box.task-composer .composer-bar-status+.composer-actions{margin-left:4px}
 .message-view .message-conversation .composer-box.task-composer.message-inline-composer.is-busy{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;row-gap:4px;column-gap:4px;min-height:0;padding:7px 10px 6px;border-radius:20px}
 .message-view .message-conversation .composer-box.task-composer.message-inline-composer.is-busy>textarea{grid-column:1 / -1;grid-row:1;width:100%;min-height:30px;padding:3px 6px}
 .message-view .message-conversation .composer-box.task-composer.message-inline-composer.is-busy>.composer-leading-tools{grid-column:1;grid-row:2}
@@ -35,10 +34,6 @@
 .message-view :is(.message-attach,.voice-record,.message-record-voice):hover:enabled{background:color-mix(in srgb,var(--message-accent) 8%,transparent)}
 .message-view :is(.message-attach,.voice-record,.message-record-voice):active:enabled{transform:scale(.95)}
 .message-view :is(.message-attach,.voice-record,.message-record-voice)>.codicon{font-size:18px}
-.message-view .composer-actions{--composer-accent:var(--message-accent);--composer-control-size:34px}
-.message-view .message-conversation .composer-actions .send-btn:not(.enqueue):not(.steer):not(.stop){width:34px;min-width:34px;height:34px;min-height:34px;border-radius:50%}
-.message-view .message-conversation .composer-actions .send-btn.stop{width:32px;min-width:32px;height:32px;min-height:32px;border-radius:50%}
-.message-view .message-conversation .composer-actions .send-btn:is(.enqueue,.steer){height:32px;min-height:32px;border-radius:16px}
 .message-view .group-send{flex:none;display:grid;place-items:center;width:34px;min-width:34px;height:34px;min-height:34px;padding:0;border:1px solid transparent;border-radius:50%;background:var(--message-accent);color:var(--button-ink,#fff);box-shadow:0 3px 9px color-mix(in srgb,var(--message-accent) 18%,transparent);cursor:pointer;transition:background-color 140ms ease,box-shadow 140ms ease,transform 140ms cubic-bezier(.22,1,.36,1);align-self:center}
 .message-view .group-send:hover:enabled{background:color-mix(in srgb,var(--message-accent) 90%,var(--fg));box-shadow:0 4px 12px color-mix(in srgb,var(--message-accent) 24%,transparent);transform:translateY(-1px)}
 .message-view .group-send:active:enabled{transform:scale(.95)}
@@ -55,13 +50,22 @@
 @keyframes message-send-icon-in{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media(max-width:1050px){.message-view :is(.message-conversation .composer,.group-composer){padding-inline:max(24px,calc((100% - 760px)/2))}}
 @media(max-width:760px){.message-view :is(.message-conversation .composer,.group-composer){padding-inline:12px}.message-view .message-conversation .composer{padding-top:5px;padding-bottom:8px}.message-view .group-composer{padding-top:4px;padding-bottom:6px}.message-view .group-compose-box{border-radius:22px;padding-inline:8px;gap:4px}}
-@media(max-width:680px){
+@container message-composer (max-width: 540px){
  .message-view .message-conversation .composer-box.task-composer.message-inline-composer{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;row-gap:4px;column-gap:4px;min-height:0;padding:7px 9px 6px;border-radius:20px}
  .message-view .message-conversation .composer-box.task-composer.message-inline-composer>textarea{grid-column:1 / -1;grid-row:1;width:100%;min-height:30px;padding:3px 6px}
  .message-view .message-conversation .composer-box.task-composer.message-inline-composer>.composer-leading-tools{grid-column:1;grid-row:2}
  .message-view .message-conversation .composer-box.task-composer.message-inline-composer>.composer-bar{grid-column:2;grid-row:2;width:100%;min-width:0;justify-content:flex-end}
  .message-view :is(.message-attach,.voice-record,.message-record-voice){width:30px;min-width:30px;height:30px;min-height:30px}
  .message-view .composer-box.task-composer.message-inline-composer .composer-utilities .composer-tools>button{width:26px;height:26px}
+ .message-view .composer-box.task-composer.message-inline-composer .composer-tools > [data-format-shortcut]{display:none}
+}
+@container message-composer (max-width: 410px){
+ .message-view .composer-box.task-composer.message-inline-composer .composer-action-label,.message-view .composer-box.task-composer.message-inline-composer .composer-char-counter{display:none}
+ .message-view .composer-box.task-composer.message-inline-composer .composer-actions > .send-btn{width:34px;padding:0}
+}
+@container message-composer (max-width: 260px){
+ .message-view .message-conversation .composer-box.task-composer.message-inline-composer>.composer-leading-tools{align-self:end}
+ .message-view .message-conversation .composer-box.task-composer.message-inline-composer>.composer-bar{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){.message-view :is(.composer-box,.group-compose-box,.group-send,.send-btn,.message-attach,.voice-record,.message-record-voice){transition:none!important}.message-view :is(.group-send,.send-btn)>.codicon{animation:none!important}}
 
@@ -71,3 +75,45 @@
 .group-thread-panel .group-thread-compose textarea{box-sizing:border-box;min-height:42px;padding:9px 4px;line-height:24px;max-height:180px}
 .group-thread-panel .group-thread-compose .group-thread-send{width:42px;height:42px;border-radius:14px}
 @media(prefers-reduced-motion:reduce){.group-thread-panel .group-thread-compose>div{transition:none!important}}
+
+.group-composer .group-mention-action > :is(.codicon,.group-mention-glyph) { display: none }
+.group-topic-bar > .group-topic-manage { margin-inline-start: auto; min-width: 31px; justify-content: center }
+@media (max-width: 760px) {
+  .message-view .group-composer > footer { flex-wrap: nowrap; gap: 3px; min-height: 30px }
+  .message-view .group-composer > footer > span:last-child,
+  .message-view .group-composer .composer-tools > [data-format-shortcut],
+  .message-view .group-composer .group-mention-action > .group-mention-label,
+  .message-view .group-composer .group-collaboration-tools button > span:not(.codicon) { display: none }
+  .message-view .group-composer .group-mention-action > :is(.codicon,.group-mention-glyph) { display: inline-block }
+  .message-view .group-composer :is(.group-collaboration-tools,.composer-tools) {
+    flex: none;
+    gap: 2px;
+  }
+  .message-view .group-composer > footer :is(.group-mention-action,.group-collaboration-tools > button,.group-playbook-wrap > button,.composer-tools > button) {
+    display: grid;
+    place-items: center;
+    flex: none;
+    min-width: 29px;
+    min-height: 29px;
+    padding: 0;
+  }
+  .message-view .group-composer .group-playbook-wrap { position: static }
+  .message-view .group-composer .group-playbook-menu {
+    inset-inline: 12px;
+    width: auto;
+  }
+  .message-view .group-compose-box textarea::placeholder { white-space: nowrap }
+}
+
+@media (max-width: 760px) {
+  .message-view .group-composer > footer {
+    margin-top: 4px;
+    padding-inline: 8px;
+    border: 1px solid var(--border-soft);
+    border-radius: 14px;
+    background: var(--bg-elev);
+  }
+  .message-view .group-conversation[data-floating-messages] > .group-transcript {
+    clip-path: inset(var(--message-read-inset, 0px) 0 var(--message-read-bottom-inset, 0px) 0);
+  }
+}

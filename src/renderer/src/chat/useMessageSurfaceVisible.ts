@@ -1,5 +1,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
+export function isPresentationMismatch(el: Element): boolean {
+  const pres = document.documentElement.dataset.presentation
+  if (!pres) return false
+  if (el.closest('.news-view')) return pres !== 'news'
+  if (el.closest('.message-view')) return pres !== 'messages'
+  return false
+}
+
 export function computeMessageSurfaceVisible(
   el: HTMLElement | null | undefined,
   explicitActive: boolean,
@@ -22,10 +30,7 @@ export function computeMessageSurfaceVisible(
   for (let cur: Element | null = el; cur; cur = cur.parentElement) {
     if (cur instanceof HTMLElement && cur.style.display === 'none') return false
   }
-  if (el.closest('.message-view')) {
-    const pres = document.documentElement.dataset.presentation
-    if (pres && pres !== 'messages') return false
-  }
+  if (isPresentationMismatch(el)) return false
   return true
 }
 
@@ -132,21 +137,17 @@ export function isSurfaceNodeActive(el: Element | null | undefined): boolean {
   for (let cur: Element | null = el; cur; cur = cur.parentElement) {
     if (cur instanceof HTMLElement && cur.style.display === 'none') return false
   }
-  if (el.closest('.message-view')) {
-    const presentation = document.documentElement.dataset.presentation
-    if (presentation && presentation !== 'messages') return false
-  }
+  if (isPresentationMismatch(el)) return false
   return true
 }
 
 export function hasVisibleModalDialog(exclude?: Element | null): boolean {
   if (typeof document === 'undefined') return false
-  const presentation = document.documentElement.dataset.presentation
   for (const el of document.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
     if (!el.isConnected) continue
     if (exclude && (el === exclude || exclude.contains(el))) continue
     if (el.closest('[hidden], [inert], [data-view-frozen="true"], [aria-hidden="true"]')) continue
-    if (presentation && presentation !== 'messages' && el.closest('.message-view')) continue
+    if (isPresentationMismatch(el)) continue
     let hiddenByCss = false
     for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
       const style = getComputedStyle(cur)

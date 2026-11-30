@@ -12,7 +12,9 @@ import {requireConversation,controlChanged,auditConversation} from './conversati
 import {requestContext} from './request-context'
 import {readStore} from './store'
 import {SingleFlight} from './single-flight'
-import {GROUP_COLORS,groupDetails,type GroupTopic,type GroupPoll,type GroupChecklist,type ChecklistItem} from '../shared/group-collaboration'
+import {GROUP_COLORS,groupDetails,groupMessagePolicy,type GroupTopic,type GroupPoll,type GroupChecklist,type ChecklistItem} from '../shared/group-collaboration'
+import {canReadGroupMessage,projectGroupQuote,visibleGroupMessages} from './group-visibility'
+import {isAppAdministrator,requireAppAdministrator} from './application-authority'
 import {effectiveChatMute,type ChatGroup,type ChatMessage} from '../shared/chat-groups'
 import type {PrincipalRef} from '../shared/management'
 
@@ -23,7 +25,7 @@ type State={reactions?:Record<string,Record<string,{by:PrincipalRef;emojis:strin
 type Publisher=(args:Record<string,any>,card:{pollId?:string;checklistId?:string})=>Promise<ChatMessage>|ChatMessage
 const flights=new SingleFlight<any>(),actor=()=>requestContext().principal,key=(value:unknown)=>JSON.stringify(value),same=(a:PrincipalRef,b:PrincipalRef)=>key(a)===key(b)
 const hash=(value:unknown)=>createHash('sha256').update(key(value)).digest('hex')
-export function validateGroupDraftScope(id:string,topicId?:string,threadId?:string){const value=current(id);if(topicId!==undefined){if(typeof topicId!=='string'||!dataReadOnly(value.group!).topics.some(topic=>topic.id===topicId))throw Error('Unknown group topic')}else if(typeof threadId!=='string'||!messagesReadOnly(id).some(message=>message.id===threadId))throw Error('Unknown message thread')}
+export function validateGroupDraftScope(id:string,topicId?:string,threadId?:string){const value=current(id);if(topicId!==undefined){if(typeof topicId!=='string'||!dataReadOnly(value.group!).topics.some(topic=>topic.id===topicId))throw Error('Unknown group topic')}else if(typeof threadId!=='string'||!visibleGroupMessages(id).some(message=>message.id===threadId))throw Error('Unknown message thread')}
 function current(id:string,admin=false){const value=requireConversation('group:'+id,admin?'admin':'read');if(value.group?.bot)throw Error('Native Bot groups do not support local group administration');return value}
 const file=(id:string)=>join(directory,id+'-collaboration.json')
 const defaultCollabState=(group:ChatGroup):State=>({version:1,topics:[{id:'general',name:'General',icon:'💬',color:'violet',closed:false,pinned:true,archived:false,revision:1,createdAt:group.createdAt}],polls:[],checklists:[]})
@@ -44,7 +46,7 @@ function revision(expected:unknown,actual:number){if(expected!==actual)throw Err
 function instant(value:unknown,future=false){if(typeof value!=='string'||!/(Z|[+-]\d\d:\d\d)$/.test(value))throw Error('Use an ISO time with a timezone');const at=Date.parse(value);if(!Number.isFinite(at)||future&&at<=Date.now())throw Error('Choose a valid future time');return at}
 function text(value:unknown,max:number){if(typeof value!=='string'||!value.trim()||value.trim().length>max)throw Error('Choose text up to '+max+' characters');return value.trim()}
 function writeDetails(group:ChatGroup,patch:Record<string,any>){const store=catalog(),target=store.groups.find(g=>g.id===group.id)!;target.details={...groupDetails(target.details,target.id),...patch,revision:groupDetails(target.details,target.id).revision+1};target.revision++;target.updatedAt=Date.now();atomicJson(indexFile,store,true);emitChatChange(group.id);controlChanged('group:'+group.id);return target}
-export function groupOverview(id:string){const value=current(id),details=groupDetails(value.group!.details,id),state=dataReadOnly(value.group!),all=messagesReadOnly(id).filter(message=>!message.deletedAt);return {id,name:value.name,details,actorRole:requireConversation('group:'+id).role(actor().kind==='agent'?(actor() as {employeeId:string}).employeeId:'')??(actor().kind==='operator'?'operator':null),canManage:(()=>{try{current(id,true);return true}catch{return false}})(),memberCount:value.members.length,messageCount:all.length,topicCount:state.topics.filter(t=>!t.archived).length}}
+export function groupOverview(id:string){const value=current(id),details=groupDetails(value.group!.details,id),state=dataReadOnly(value.group!),all=visibleGroupMessages(id).filter(message=>!message.deletedAt);return {id,name:value.name,details,actorRole:requireConversation('group:'+id).role(actor().kind==='agent'?(actor() as {employeeId:string}).employeeId:'')??(actor().kind==='operator'?'operator':null),canManage:(()=>{try{current(id,true);return true}catch{return false}})(),canManageMessagePolicy:isAppAdministrator(),memberCount:value.members.length,messageCount:all.length,topicCount:state.topics.filter(t=>!t.archived).length}}
 export function requireGroupPosting(group:ChatGroup,args:Record<string,any>){
  const details=groupDetails(group.details,group.id),principal=actor();let admin=true;try{current(group.id,true)}catch{admin=false}
  const topicId=args.topicId??'general',topic=dataReadOnly(group).topics.find(t=>t.id===topicId)
@@ -58,7 +60,7 @@ export function requireGroupPosting(group:ChatGroup,args:Record<string,any>){
  return topicId==='general'?undefined:topicId
 }
 function mayCreate(id:string,kind:'topics'|'polls'){const value=current(id);try{current(id,true);return value}catch{}const principal=actor();if(!groupDetails(value.group!.details,id).permissions[kind])throw Error('Members cannot create '+kind+' in this group');if(principal.kind==='agent'&&effectiveChatMute(value.group!,principal.employeeId)!==undefined)throw Error('You are muted in this group');return value}
-function published(groupId:string,messageId?:string,cardId?:string){const message=messagesReadOnly(groupId).find(m=>messageId?m.id===messageId:m.pollId===cardId||m.checklistId===cardId);if(!message||message.deletedAt)throw Error('The original message is unavailable')}
+function published(groupId:string,messageId?:string,cardId?:string){const message=messagesReadOnly(groupId).find(m=>messageId?m.id===messageId:m.pollId===cardId||m.checklistId===cardId);if(!message||message.deletedAt||!canReadGroupMessage(message))throw Error('The original message is unavailable')}
 function pollView(poll:Poll):GroupPoll{
  const own=poll.votes[key(actor())],closed=!!poll.closedAt||!!poll.closesAt&&poll.closesAt<=Date.now(),visible=closed||!poll.hideResults
  const memberName=createMemberNameResolver()
@@ -111,14 +113,15 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
  }
  if(op==='details')return groupOverview(id)
  if(op==='thread'){
-  const all=messagesReadOnly(id),byId=new Map(all.map(message=>[message.id,message]));let root=byId.get(args.messageId);if(!root)throw Error('Unknown group message')
+  const all=visibleGroupMessages(id),byId=new Map(all.map(message=>[message.id,message]));let root=byId.get(args.messageId);if(!root)throw Error('Unknown group message')
   const parents=new Set<string>();while(root.replyTo&&byId.has(root.replyTo)&&!parents.has(root.id)){parents.add(root.id);root=byId.get(root.replyTo)!}
   const included=new Set([root.id]),replies=all.filter(message=>{if(message.id===root!.id)return false;if(message.replyTo&&included.has(message.replyTo)){included.add(message.id);return true}return false}),selected=replies.filter(message=>args.before===undefined||message.sequence<args.before),limit=args.limit??40,page=selected.slice(-limit)
   const topic=state.topics.find(topic=>topic.id===(root!.topicId??'general'));let admin=true;try{current(id,true)}catch{admin=false}
-  return {root,replies:page,total:replies.length,canReply:!!topic&&!topic.archived&&(!topic.closed||admin),topicArchived:!!topic?.archived,nextBefore:selected.length>page.length?page[0].sequence:null}
+  return {root:projectGroupQuote(id,root),replies:page.map(message=>projectGroupQuote(id,message)),total:replies.length,canReply:!!topic&&!topic.archived&&(!topic.closed||admin),topicArchived:!!topic?.archived,nextBefore:selected.length>page.length?page[0].sequence:null}
  }
  if(op==='details-update'){
   current(id,true);revision(args.expectedRevision,details.revision);const patch={...args.patch};if(patch.permissions)patch.permissions={...details.permissions,...patch.permissions};if(patch.slowModeSeconds>0&&patch.slowModeSeconds<1||patch.autoDeleteSeconds>0&&patch.autoDeleteSeconds<60)throw Error('Auto-delete must be at least one minute')
+  if(patch.messagePolicy){requireAppAdministrator();patch.messagePolicy=groupMessagePolicy({...details.messagePolicy,...patch.messagePolicy})}
   const store=catalog(),target=store.groups.find(g=>g.id===id)!;if(patch.name!==undefined){target.name=text(patch.name,80);delete patch.name}target.details={...details,...patch,revision:details.revision+1};target.revision++;target.updatedAt=Date.now();atomicJson(indexFile,store,true);emitChatChange(id);controlChanged('group:'+id);auditConversation('group:'+id,'profile',{fields:Object.keys(args.patch)});return groupOverview(id)
  }
  if(op==='member-tag'){
@@ -126,7 +129,7 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
   const tags={...details.memberTags};if(args.tag.trim())tags[employee]=args.tag.trim();else delete tags[employee];if(key(tags)===key(details.memberTags))return {employee,tag:tags[employee]??''};writeDetails(group,{memberTags:tags});return {employee,tag:tags[employee]??''}
  }
  if(op==='topic-list'){
-  const all=messagesReadOnly(id),counts=new Map<string,number>()
+  const all=visibleGroupMessages(id),counts=new Map<string,number>()
   for(const m of all){if(m.deletedAt)continue;const t=m.topicId??'general';counts.set(t,(counts.get(t)??0)+1)}
   return state.topics.filter(t=>args.includeArchived||!t.archived).map(({requestKey,fingerprint,...topic})=>({...topic,messageCount:counts.get(topic.id)??0,unread:(group.topicIncoming?.[topic.id]??(topic.id==='general'?group.lastIncomingSequence:0))>Math.max(group.readSequence,group.topicRead?.[topic.id]??0)}))
  }

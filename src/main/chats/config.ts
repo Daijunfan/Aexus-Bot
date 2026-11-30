@@ -6,7 +6,7 @@ import { applicationRoot } from '../resources'
 import type { ChatsConfig } from './types'
 
 export const CHATS_VERSION = '1.0.0'
-export const DEFAULT_EXT_PORT = 19527
+export const DEFAULT_EXT_PORT = 19528
 export const DEFAULT_EXT_HOST = '127.0.0.1'
 
 export function resolveExtensionDir(overrideDir?: string): string {

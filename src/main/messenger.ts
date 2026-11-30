@@ -255,8 +255,12 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    return write(state,ref.key,syncMode)
   }
   case 'messenger.draft':{
-   for(const key of Object.keys(args))if(args[key]!==undefined&&!['conversation','scope','topicId','threadId','formId','text','images','files','mentions','replyTo','replyQuote','replyConversation','replyTextOnly','clientMessageId','viewId','sourceView','expectedClientMessageId'].includes(key))throw Error('Unknown draft field: '+key)
+   for(const key of Object.keys(args))if(args[key]!==undefined&&!['conversation','scope','topicId','threadId','formId','text','images','files','mentions','composerSelections','replyTo','replyQuote','replyConversation','replyTextOnly','clientMessageId','viewId','sourceView','expectedClientMessageId'].includes(key))throw Error('Unknown draft field: '+key)
    const ref=resolve(args.conversation),sourceView=messageSourceView(args.sourceView)
+   if(args.composerSelections!==undefined){
+    if(ref.kind!=='group'||!botGroup(ref.id)||args.scope&&args.scope!=='messages')throw Error('Native apps and skills require an external Worker draft')
+    validateApiArguments('chat.send',{id:ref.id,composerSelections:args.composerSelections})
+   }
    if(args.scope!==undefined&&!['messages','work','topic','thread','form'].includes(args.scope))throw Error('Choose messages or work draft scope')
    for(const [field,scope] of [['topicId','topic'],['threadId','thread'],['formId','form']])if(args[field]!==undefined&&args.scope!==scope)throw Error('Draft scope does not match '+field)
    if(args.scope==='work'&&ref.kind!=='employee')throw Error('Work drafts belong to employee conversations')
@@ -275,7 +279,7 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    if(args.replyConversation!==undefined){if(!args.replyTo||typeof args.replyConversation!=='string'||!/^(employee|group|channel):[a-zA-Z0-9_-]+$/.test(args.replyConversation))throw Error('A source conversation requires a valid reply')}
    if(args.replyTextOnly!==undefined&&typeof args.replyTextOnly!=='boolean')throw Error('replyTextOnly must be boolean')
    for(const key of ['clientMessageId','expectedClientMessageId'])if(args[key]!==undefined&&(typeof args[key]!=='string'||!args[key]||args[key]!==args[key].trim()||args[key].length>160))throw Error('Invalid draft '+key)
-   const draft={text:args.text,images:args.images,files,mentions:args.mentions,replyTo:args.replyTo,replyQuote:args.replyQuote,replyConversation:args.replyConversation,replyTextOnly:args.replyTextOnly,clientMessageId:args.clientMessageId,...(sourceView?{sourceView}:{}),updatedAt:Date.now()}
+   const draft={text:args.text,images:args.images,files,mentions:args.mentions,...(args.composerSelections?.length?{composerSelections:args.composerSelections}:{}),replyTo:args.replyTo,replyQuote:args.replyQuote,replyConversation:args.replyConversation,replyTextOnly:args.replyTextOnly,clientMessageId:args.clientMessageId,...(sourceView?{sourceView}:{}),updatedAt:Date.now()}
    if(args.expectedClientMessageId!==undefined&&state.drafts[key]?.clientMessageId!==args.expectedClientMessageId)return state
    if(!hasDraftContent(draft))delete state.drafts[key]
    else state.drafts[key]=draft

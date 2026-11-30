@@ -30,8 +30,8 @@
 .message-view [data-floating-messages] .group-composer>footer{pointer-events:none}
 .message-view [data-floating-messages] .group-composer>footer>*{pointer-events:auto}
 .message-view [data-floating-messages] :is(.message-thread-header,.message-pin-strip,.message-selection-bar,.conversation-search,.group-topics,.group-topic-bar,.group-context-note,.pending-questions){position:relative;z-index:3}
-.message-view .channel-conversation[data-feed-view]{--message-read-inset:var(--channel-header-height,124px)}
-.message-view .channel-conversation[data-feed-view] .channel-reader-header{background:linear-gradient(to bottom,color-mix(in srgb,var(--theme-wash,var(--bg)) 62%,transparent) 0%,color-mix(in srgb,var(--theme-wash,var(--bg)) 22%,transparent) 68%,transparent 100%)}
+.message-view .channel-conversation[data-feed-view]{--message-read-inset:0px}
+.message-view .channel-conversation[data-feed-view] .channel-reader-header{background:color-mix(in srgb,var(--bg-elev) 96%,var(--bg))}
 .message-view .channel-conversation[data-feed-view] .channel-feed{--message-read-inset:inherit;--message-read-bottom-inset:inherit}
 .message-view .channel-conversation .channel-reader-controls{z-index:3}
 @media(prefers-reduced-motion:reduce){.channel-source-chip,.message-category-chip,.channel-all-sources,.message-category-all{transition:none;transform:none}}

@@ -42,7 +42,7 @@ function sanitizeChatsView(
   saved: Omit<ViewState, 'revision'>,
   overrideSubpage?: ViewState['chatsSubpage'],
 ): Omit<ViewState, 'revision'> {
-  const chatsSubpage = overrideSubpage ?? (saved.chatsSubpage === 'dot-grok' ? 'dot-grok' : 'web')
+  const chatsSubpage = overrideSubpage ?? (saved.chatsSubpage === 'dot-grok' || saved.chatsSubpage === 'board' ? saved.chatsSubpage : 'web')
   let chatId = chatsSubpage === 'dot-grok' ? saved.chatId : undefined
   if (chatId) {
     try {
@@ -171,8 +171,8 @@ export const viewsUiDomain: DomainModule = {
       if (a.librarySection !== undefined && (!isLibraryTarget || !['overview', 'files', 'search', 'hosts'].includes(a.librarySection))) {
         throw Error('Choose overview, files, search or hosts for Library')
       }
-      if (a.chatsSubpage !== undefined && !['web', 'dot-grok'].includes(a.chatsSubpage)) {
-        throw Error('Choose web or dot-grok for Chats')
+      if (a.chatsSubpage !== undefined && !['web', 'dot-grok', 'board'].includes(a.chatsSubpage)) {
+        throw Error('Choose web, dot-grok or board for Chats')
       }
       if ([a.employee, a.chatId, a.channelId].filter((value) => value !== undefined).length > 1) throw Error('Choose one conversation')
       let chatTargetBot = false
@@ -181,7 +181,7 @@ export const viewsUiDomain: DomainModule = {
         chatTargetBot = !!group.bot
         if (chatTargetBot) {
           if (!['chats', 'messages'].includes(kind)) throw Error('Dot & Grok conversations belong to Chats')
-          if (a.chatsSubpage === 'web') throw Error('Dot & Grok conversations belong to the dot-grok subpage')
+          if (a.chatsSubpage === 'web' || a.chatsSubpage === 'board') throw Error('Dot & Grok conversations belong to the dot-grok subpage')
         } else if (kind !== 'messages') {
           throw Error('Group conversations belong to Messages')
         }
@@ -250,7 +250,7 @@ export const viewsUiDomain: DomainModule = {
           ? chatTargetBot
             ? { chatsSubpage: 'dot-grok' as const, chatId: a.chatId as string }
             : {
-                chatsSubpage: (a.chatsSubpage ?? getChatsView().chatsSubpage ?? 'web') as 'web' | 'dot-grok',
+                chatsSubpage: (a.chatsSubpage ?? getChatsView().chatsSubpage ?? 'web') as 'web' | 'dot-grok' | 'board',
                 chatId: undefined as string | undefined,
               }
           : undefined

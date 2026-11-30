@@ -4,7 +4,6 @@ import { APP_HOME } from '../shared/protocol'
 import type { VisualCardBlock, VisualCardMetric } from '../shared/visual-cards'
 import { atomicJson, readJson } from './atomic-file'
 import { requireAppAdministrator } from './authorization'
-import { clearCredentialCache } from './bot-bridge/credentials'
 import { decryptSecret, encryptSecret } from './secret-box'
 
 type NotionConfigRecord = {
@@ -32,7 +31,6 @@ function saveConfig(record: NotionConfigRecord): void {
   try {
     fs.chmodSync(configPath(), 0o600)
   } catch {}
-  clearCredentialCache()
 }
 
 export function notionConfig(args: {

@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import {motionDelay,motionFrames,paintEngineerMotion} from './rig-engineer-avatar.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const assets = path.join(root, 'src/renderer/src/assets/engineers')
+const assets = path.join(root, 'src/renderer/src/assets/engineers/archive/first-series')
 const portraitDir = path.join(assets, 'portraits')
 const motionDir = path.join(assets, 'motion')
 const diameter = 256

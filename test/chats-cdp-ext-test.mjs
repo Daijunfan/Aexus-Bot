@@ -216,7 +216,7 @@ try {
   assert.match(bg, /resolveWsUrl/)
   assert.match(bg, /setConfig/)
   assert.match(bg, /setWsConfig/)
-  assert.match(bg, /19527/)
+  assert.match(bg, /19528/)
   assert.match(bg, /mainWorldInjectAndSubmit/)
   const cs = fs.readFileSync(path.join(extDir, 'content.js'), 'utf8')
   assert.match(cs, /__AEXUS_CHATS_CONTENT_INSTALLED__/)

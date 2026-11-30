@@ -13,6 +13,7 @@ import { QuoteSelection } from '../chat/QuoteSelection'
 import { ChannelNewsCard, formatChannelAuthor } from './ChannelNewsCard'
 import { useChannelReading } from './useChannelReading'
 import { useMessengerActions } from './useMessenger'
+import { usePostsZoom } from './usePostsZoom'
 import { Icon } from './Icon'
 
 /** A reading overlay or right-hand slide-over context drawer, preserving the underlying feed & author filters. */
@@ -58,15 +59,15 @@ export function ChannelPostDetail({
   const [post, setPost] = useState<ChannelPost | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [closing, setClosing] = useState(false)
   const [flowBusy, setFlowBusy] = useState<'bot' | null>(null)
 
   const messengerActions = useMessengerActions()
   const isDrawer = presentation === 'drawer'
+  const detailZoom = usePostsZoom(scroll, true, `detail:${channelId}:${id}`, 1)
 
   useDialogFocus(
     '.channel-post-detail',
-    !closing,
+    true,
     () =>
       host.current?.querySelector<HTMLButtonElement>(`.channel-post-card[data-news-id="${CSS.escape(id)}"] .channel-post-open`) ??
       host.current?.querySelector<HTMLButtonElement>('.channel-view-switch button[aria-pressed=true]') ??
@@ -76,44 +77,8 @@ export function ChannelPostDetail({
   const requestClose = useCallback(() => {
     if (closingRef.current) return
     closingRef.current = true
-    const panelEl = panel.current
-    const overlayEl = overlay.current
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (!panelEl || prefersReduced || typeof panelEl.animate !== 'function') {
-      closeCb.current()
-      return
-    }
-    setClosing(true)
-    const panelAnim = playMessageMotion(
-      panelEl,
-      isDrawer
-        ? [
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-            { opacity: 0, transform: 'translate3d(24px, 0, 0)' },
-          ]
-        : [
-            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
-            { opacity: 0, transform: 'translate3d(0, 6px, 0) scale(.985)' },
-          ],
-      115,
-    )
-    overlayEl?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 115, easing: 'ease-out', fill: 'forwards' })
-    if (!panelAnim) {
-      closeCb.current()
-      return
-    }
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      closeCb.current()
-    }
-    const safety = setTimeout(finish, 145)
-    void panelAnim.finished.then(finish, finish).finally(() => clearTimeout(safety))
-  }, [isDrawer])
+    closeCb.current()
+  }, [])
 
   useLayoutEffect(() => {
     const node = overlay.current
@@ -182,7 +147,7 @@ export function ChannelPostDetail({
     }
   }, [id, channelId, sourceId])
 
-  const reading = useChannelReading(channelId, scroll, post ? [post.id] : [], !!post && !loading && !error && !blocked && !closing)
+  const reading = useChannelReading(channelId, scroll, post ? [post.id] : [], !!post && !loading && !error && !blocked)
 
   useLayoutEffect(() => {
     if (!post || loading) return
@@ -299,10 +264,8 @@ export function ChannelPostDetail({
   return (
     <div
       ref={overlay}
-      className={'channel-post-detail-overlay' + (isDrawer ? ' is-drawer' : '') + (closing ? ' is-closing' : '')}
+      className={'channel-post-detail-overlay' + (isDrawer ? ' is-drawer' : '')}
       data-presentation={presentation}
-      data-phase={closing ? 'exit' : undefined}
-      style={closing ? { pointerEvents: 'none' } : undefined}
       onPointerDown={(event) => {
         outside.current = event.button === 0 && event.target === event.currentTarget
       }}
@@ -325,9 +288,8 @@ export function ChannelPostDetail({
     >
       <section
         ref={panel}
-        className={'channel-post-detail' + (isDrawer ? ' is-drawer' : '') + (closing ? ' is-closing' : '')}
+        className={'channel-post-detail' + (isDrawer ? ' is-drawer' : '')}
         data-presentation={presentation}
-        data-phase={closing ? 'exit' : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={uiText(isDrawer ? 'Original post context' : 'Post details')}
@@ -380,6 +342,7 @@ export function ChannelPostDetail({
           </div>
         </header>
         <div ref={scroll} className="channel-post-detail-scroll" aria-busy={loading}>
+          <div className="channel-post-detail-stage">
           {quote?.text && (
             <blockquote className="channel-post-detail-quote">
               <small>{uiText('Quoted excerpt')}</small>
@@ -396,7 +359,7 @@ export function ChannelPostDetail({
               onChanged={changed}
             />
           )}
-          {post && !closing && (
+          {post && (
             <QuoteSelection
               container={scroll}
               messages={quoteMessages}
@@ -405,7 +368,7 @@ export function ChannelPostDetail({
               defaultAuthorName={formatChannelAuthor(post.plugin, post.authorName || post.sourceName)}
               onAskBot={handleAskBotExcerpt}
               identity={`detail:${channelId}:${post.id}`}
-              enabled={!loading && !error && !closing}
+              enabled={!loading && !error}
             />
           )}
           {!post && !error && (
@@ -427,7 +390,10 @@ export function ChannelPostDetail({
             </p>
           )}
           {post && <span className="channel-post-detail-end" data-channel-read={post.id} aria-hidden="true" />}
+          </div>
         </div>
+        <button ref={detailZoom.indicator} hidden type="button" className="channel-zoom-indicator is-detail"
+          title={uiText('Reset posts size')} onClick={() => detailZoom.change(1)} />
       </section>
     </div>
   )

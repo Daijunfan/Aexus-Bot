@@ -1331,7 +1331,15 @@
     ]
   },
   "chats.status": {
-    "fields": []
+    "fields": [
+      [
+        "probe",
+        "probe",
+        "boolean",
+        false,
+        false
+      ]
+    ]
   },
   "chats.sync": {
     "fields": [
@@ -1384,6 +1392,17 @@
         0,
         "text",
         true,
+        false
+      ]
+    ]
+  },
+  "chats.ax-status": {
+    "fields": [
+      [
+        "requestAccess",
+        "request-access",
+        "boolean",
+        false,
         false
       ]
     ]
@@ -1512,6 +1531,13 @@
         "json",
         false,
         false
+      ],
+      [
+        "transport",
+        "transport",
+        "text",
+        false,
+        false
       ]
     ]
   },
@@ -1597,6 +1623,127 @@
       ]
     ]
   },
+  "chats.browser-inspect": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "match",
+        "match",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.composer-options": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "trigger",
+        "trigger",
+        "text",
+        false,
+        false
+      ],
+      [
+        "query",
+        "query",
+        "text",
+        false,
+        false
+      ],
+      [
+        "refresh",
+        "refresh",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.group-save": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "memberIds",
+        "members",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.group-send": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "attachments",
+        "attachments",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "revision",
+        "number",
+        false,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
   "chats.send": {
     "fields": [
       [
@@ -1637,6 +1784,13 @@
       [
         "tools",
         "tools",
+        "json",
+        false,
+        false
+      ],
+      [
+        "composerSelections",
+        "composer-selections",
         "json",
         false,
         false
@@ -1686,6 +1840,31 @@
       ]
     ]
   },
+  "chats.access": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "grants",
+        "grants",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
   "chats.history": {
     "fields": [
       [
@@ -1700,6 +1879,170 @@
         "limit",
         "number",
         false,
+        false
+      ],
+      [
+        "beforeRoundId",
+        "before-round-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.round": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.search": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "query",
+        "query",
+        "text",
+        true,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "beforeRoundId",
+        "before-round-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.attachment-read": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "attachmentId",
+        "attachment-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "offset",
+        "offset",
+        "number",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.request": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.request-status": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "waitSeconds",
+        "wait-seconds",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.request-cancel": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
         false
       ]
     ]
@@ -1785,6 +2128,73 @@
         "refresh",
         "refresh",
         "boolean",
+        false,
+        false
+      ],
+      [
+        "query",
+        "query",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "offset",
+        "offset",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.chrome-history": {
+    "fields": [
+      [
+        "providerId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "title",
+        "title",
+        "text",
+        false,
+        false
+      ],
+      [
+        "characterId",
+        "character-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "before",
+        "before",
+        "number",
         false,
         false
       ]
@@ -2693,6 +3103,13 @@
         "boolean",
         false,
         false
+      ],
+      [
+        "composerSelections",
+        "composer-selections",
+        "json",
+        false,
+        false
       ]
     ]
   },
@@ -2952,6 +3369,130 @@
       ]
     ]
   },
+  "bot.composer-options": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "trigger",
+        "trigger",
+        "text",
+        false,
+        false
+      ],
+      [
+        "query",
+        "query",
+        "text",
+        false,
+        false
+      ],
+      [
+        "refresh",
+        "refresh",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "bot.browser-open": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "provider",
+        "provider",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "bot.browser-link": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "provider",
+        "provider",
+        "text",
+        false,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "kind",
+        "kind",
+        "text",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "bot.browser-inspect": {
+    "fields": [
+      [
+        "provider",
+        "provider",
+        "text",
+        false,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "match",
+        "match",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "bot.browser-reload": {
+    "fields": []
+  },
   "bot.appearance": {
     "fields": [
       [
@@ -2983,6 +3524,17 @@
         "includeRemoved",
         "include-removed",
         "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "bot.refresh": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
         false,
         false
       ]
@@ -3496,6 +4048,13 @@
       [
         "employeeIds",
         "employees",
+        "json",
+        false,
+        false
+      ],
+      [
+        "grants",
+        "grants",
         "json",
         false,
         false
@@ -8383,6 +8942,271 @@
       [
         "messageId",
         1,
+        "text",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.schema": {
+    "fields": [],
+    "rawPositionals": true
+  },
+  "schedule.status": {
+    "fields": [],
+    "rawPositionals": true
+  },
+  "schedule.list": {
+    "fields": [
+      [
+        "employee",
+        "employee",
+        "text",
+        false,
+        false
+      ],
+      [
+        "source",
+        "source",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "schedule.get": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.create": {
+    "fields": [
+      [
+        "spec",
+        "spec",
+        "json",
+        false,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "schedule.update": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ],
+      [
+        "patch",
+        "patch",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "schedule.pause": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.resume": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.delete": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "ids",
+        "ids",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ],
+      [
+        "expectedRevisions",
+        "expected-revisions",
+        "json",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.preview": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "spec",
+        "spec",
+        "json",
+        false,
+        false
+      ],
+      [
+        "patch",
+        "patch",
+        "json",
+        false,
+        false
+      ],
+      [
+        "after",
+        "after",
+        "text",
+        false,
+        false
+      ],
+      [
+        "count",
+        "count",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "schedule.run": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
+  },
+  "schedule.history": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "employee",
+        "employee",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "schedule.trigger": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "eventId",
+        "event-id",
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "schedule.cancel": {
+    "fields": [
+      [
+        "id",
+        0,
         "text",
         false,
         false

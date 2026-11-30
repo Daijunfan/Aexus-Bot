@@ -14,11 +14,11 @@
 .application-plugins .plugin-generic .codicon,.application-menu .plugin-generic .codicon{font-size:14px}
 .application-plugins .plugin-generic svg,.application-menu .plugin-generic svg{width:14px;height:14px}
 .company-launcher .application-plugins-trigger{display:none}.company-launcher .application-plugins-trigger[data-overflow=true]{display:grid}.application-plugins-trigger>.codicon{font-size:20px}
-.application-menu.messenger-menu{width:248px;padding:6px;border-radius:14px;border:1px solid var(--border);background:var(--bg-elev);color:var(--fg);backdrop-filter:none;box-shadow:0 12px 40px #101b3424,0 2px 6px #101b340a}
-.application-menu-heading{display:block;padding:8px 10px 9px;font-size:11px;font-weight:650;color:var(--fg-dim)}
-.application-menu.messenger-menu>button{min-height:36px;padding:7px 10px;gap:10px;border-radius:8px;font:inherit;font-size:12px;cursor:pointer}
+.application-menu.messenger-menu{width:224px;padding:4px;border-radius:13px;max-height:min(460px,calc(100vh - 20px));border:1px solid var(--menu-glass-border,color-mix(in srgb,#fff 68%,var(--border)));background:var(--menu-glass-bg,color-mix(in srgb,var(--bg-elev) 78%,transparent));backdrop-filter:var(--menu-glass-blur,blur(26px) saturate(1.45));-webkit-backdrop-filter:var(--menu-glass-blur,blur(26px) saturate(1.45));color:var(--fg);box-shadow:var(--menu-glass-shadow,0 12px 32px rgba(15,23,42,.14),0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.72))}
+.application-menu-heading{display:block;padding:4px 9px 3px;font-size:10px;font-weight:600;letter-spacing:.06em;color:var(--fg-faint)}
+.application-menu.messenger-menu>button{min-height:28px;padding:5px 9px;gap:8px;border-radius:7px;font:inherit;font-size:12.5px;line-height:1.3;font-weight:480;cursor:pointer}
 .application-menu>button>span:not(.codicon,.plugin-monogram,.plugin-generic){flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-.application-menu.messenger-menu>button>.codicon{font-size:17px;color:var(--fg-dim)}.application-menu.messenger-menu>button>.application-menu-trailing{margin-left:auto;font-size:13px;color:var(--accent)}
+.application-menu.messenger-menu>button>.codicon{font-size:14.5px;width:15px;color:var(--fg-dim);opacity:.84}.application-menu.messenger-menu>button>.application-menu-trailing{margin-left:auto;font-size:12.5px;color:var(--accent)}
 .application-menu>button:disabled{opacity:.5;cursor:wait}.application-menu>button[aria-checked=true]{color:var(--accent)}.application-menu>button .is-checking{animation:spin 1s linear infinite}
 .application-menu>p[role=alert]{margin:6px 5px;padding:9px;border-radius:8px;background:color-mix(in srgb,var(--red) 8%,var(--bg-elev));color:var(--red);font-size:11px;overflow-wrap:anywhere}
 .app .canvas-edit-toolbar{left:14px}

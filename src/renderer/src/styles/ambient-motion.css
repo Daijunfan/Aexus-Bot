@@ -44,14 +44,16 @@ html[data-presentation="messages"] .ambient-feedback-host{
  overflow:hidden;
  display:inline-flex;
  align-items:center;
- gap:9px;
- min-height:38px;
+ gap:8px;
+ min-height:34px;
  max-width:100%;
- padding:6px 10px 7px 9px;
+ padding:5px 10px 6px 8px;
  border-radius:999px;
- background:var(--surface-glass,color-mix(in srgb,var(--bg-elev) 90%,transparent));
- border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 8%,var(--border-soft)));
- box-shadow:0 12px 32px -6px rgba(15,23,42,.18),0 2px 8px rgba(15,23,42,.06),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.68));
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ border:1px solid rgba(255,255,255,.62);
+ box-shadow:0 12px 36px -8px rgba(15,23,42,.18),0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.82);
  color:var(--fg);
  font-size:12.5px;
  line-height:1.25;
@@ -421,6 +423,13 @@ html[data-presentation]:is([data-theme=default],[data-theme=black],[data-theme=s
 .global-activity-avatar+.global-activity-avatar{
  margin-left:-5px;
 }
+.global-activity-avatar img,
+.global-activity-row-avatar img{
+ display:block;
+ width:100%;
+ height:100%;
+ object-fit:contain;
+}
 .app .global-activity-pill .global-activity-avatar .message-list-avatar,
 .app .global-activity-pill .global-activity-avatar .message-avatar,
 .global-activity-avatar .message-list-avatar,
@@ -463,13 +472,15 @@ html[data-presentation]:is([data-theme=default],[data-theme=black],[data-theme=s
  position:absolute;
  top:calc(100% + 8px);
  right:0;
- width:276px;
+ width:272px;
  max-width:calc(100vw - 24px);
- padding:8px;
- border-radius:16px;
- border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 9%,var(--border-soft)));
- background:var(--surface-glass-strong,color-mix(in srgb,var(--bg-elev) 94%,transparent));
- box-shadow:var(--shadow-popover,0 18px 46px -10px rgba(15,23,42,.22)),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.68));
+ padding:6px;
+ border-radius:14px;
+ border:1px solid rgba(255,255,255,.62);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ box-shadow:0 14px 40px -10px rgba(15,23,42,.20),0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.82);
  animation:ambient-popover-in 195ms cubic-bezier(.22,1.08,.36,1) both;
  transform-origin:top right;
 }
@@ -605,6 +616,9 @@ html[data-presentation]:is([data-theme=default],[data-theme=black],[data-theme=s
 }
 /* 3. Top Navigation Bar: Elevated Segmented Pill + Gliding Active Physics + Tactile Water Ripple */
 html[data-presentation] .app.in-office .company-navigation{
+ display:grid;
+ grid-template-columns:repeat(3,minmax(116px,1fr));
+ align-items:center;
  align-self:center;
  height:36px;
  padding:3px;
@@ -645,11 +659,12 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button{
  overflow:hidden;
  isolation:isolate;
  z-index:1;
+ width:100%;
  height:28px;
  min-height:28px;
- min-width:88px;
- padding:0 13px;
- gap:7px;
+ min-width:0;
+ padding:0 10px;
+ gap:6px;
  border:0;
  border-radius:9px;
  background:transparent;
@@ -657,6 +672,11 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button{
  font-size:12px;
  font-weight:600;
  transition:color 150ms ease,background-color 140ms ease,transform 140ms cubic-bezier(.22,1,.36,1);
+}
+@media(max-width:780px){
+ html[data-presentation] .app.in-office .company-navigation{
+  grid-template-columns:repeat(3,minmax(0,1fr));
+ }
 }
 html[data-presentation] .app.in-office .company-navigation .app-view-button::after{
  content:'';
@@ -710,9 +730,9 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
  gap:2px;
  padding:2px;
  border-radius:999px;
- background:color-mix(in srgb,var(--bg-elev) 96%,transparent);
- border:1px solid color-mix(in srgb,var(--fg) 8%,var(--border-soft));
- box-shadow:0 4px 14px -3px rgba(15,23,42,.13);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ border:1px solid rgba(255,255,255,.62);
+ box-shadow:0 6px 20px -4px rgba(15,23,42,.15),0 1px 4px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.82);
  opacity:0;
  visibility:visible;
  pointer-events:none;
@@ -724,7 +744,9 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
  opacity:1;
  visibility:visible;
  pointer-events:auto;
- background:color-mix(in srgb,var(--bg-elev) 92%,transparent);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
  transform:translate3d(0,0,0) scale(1);
  transition:opacity 150ms ease,transform 190ms cubic-bezier(.22,1.08,.36,1),visibility 0s;
 }
@@ -809,6 +831,8 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
  justify-content:center;
  padding:min(12vh,96px) 16px 24px;
  background:rgba(15,23,42,.26);
+ backdrop-filter:blur(8px);
+ -webkit-backdrop-filter:blur(8px);
  animation:spotlight-fade-in 150ms ease both;
 }
 .spotlight-dialog{
@@ -818,9 +842,11 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
  flex-direction:column;
  overflow:hidden;
  border-radius:18px;
- border:1px solid color-mix(in srgb,var(--fg) 10%,var(--border-soft));
- background:color-mix(in srgb,var(--bg-elev) 94%,transparent);
- box-shadow:0 28px 70px -14px rgba(15,23,42,.28),0 4px 16px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.65);
+ border:1px solid rgba(255,255,255,.62);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ box-shadow:0 24px 64px -14px rgba(15,23,42,.26),0 4px 16px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.82);
  color:var(--fg);
  animation:spotlight-dialog-in 210ms cubic-bezier(.22,1.08,.36,1) both;
 }
@@ -1239,9 +1265,11 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
  flex-direction:column;
  overflow:hidden;
  border-radius:18px;
- border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 10%,var(--border-soft)));
- background:var(--surface-glass-strong,color-mix(in srgb,var(--bg-elev) 95%,transparent));
- box-shadow:var(--shadow-modal,0 28px 70px -14px rgba(15,23,42,.28)),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.68));
+ border:1px solid rgba(255,255,255,.62);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ box-shadow:0 24px 64px -14px rgba(15,23,42,.26),0 4px 16px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.82);
  color:var(--fg);
  animation:spotlight-dialog-in 210ms cubic-bezier(.22,1.08,.36,1) both;
 }
@@ -1970,25 +1998,30 @@ html[data-presentation] .app.in-office .company-navigation .app-view-button:acti
 /* 17. Unified Liquid-Glass Popovers, Application Menu, Modals & Crisp Focus Rings */
 .messenger-menu,
 .application-menu.messenger-menu{
- border-radius:15px;
- padding:6px;
- border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 8%,var(--border-soft)));
- background:var(--surface-glass,color-mix(in srgb,var(--bg-elev) 91%,transparent));
- box-shadow:var(--shadow-popover,0 18px 46px -10px rgba(15,23,42,.20)),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.68));
+ border-radius:13px;
+ padding:4px;
+ border:1px solid rgba(255,255,255,.62);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(26px) saturate(1.45);
+ -webkit-backdrop-filter:blur(26px) saturate(1.45);
+ box-shadow:0 12px 36px -8px rgba(15,23,42,.18),0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.82);
 }
 .messenger-menu hr,
 .application-menu.messenger-menu hr{
  height:1px;
  border:0;
- margin:5px 6px;
- background:color-mix(in srgb,var(--fg) 7%,var(--border-soft));
+ margin:4px 6px;
+ background:color-mix(in srgb,var(--fg) 8%,transparent);
 }
 .messenger-menu>button{
- border-radius:9px;
+ border-radius:7px;
  transition:background-color 115ms ease,color 115ms ease;
 }
 .messenger-menu>button:hover:not(:disabled){
- background:color-mix(in srgb,var(--accent) 9%,var(--bg-hover));
+ background:color-mix(in srgb,var(--message-accent,var(--accent)) 12%,transparent);
+}
+.messenger-menu>button:is(.danger,[data-danger="true"]):hover:not(:disabled){
+ background:color-mix(in srgb,var(--red,#e5484d) 12%,transparent);
 }
 .application-menu-kbd{
  margin-left:auto;
@@ -2181,11 +2214,13 @@ html[data-presentation] .app.in-office .office-home[data-mod-hint="true"] .heade
  max-width:calc(100vw - 16px);
  overflow:hidden;
  box-sizing:border-box;
- padding:4px;
+ padding:3px;
  border-radius:999px;
- border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 9%,var(--border-soft)));
- background:var(--surface-glass-strong,color-mix(in srgb,var(--bg-elev) 92%,transparent));
- box-shadow:0 14px 36px -8px rgba(15,23,42,.22),0 2px 8px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.68);
+ border:1px solid rgba(255,255,255,.62);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ box-shadow:0 12px 36px -8px rgba(15,23,42,.18),0 2px 8px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.82);
  z-index:10110;
  transform-origin:center bottom;
 }
@@ -2197,8 +2232,8 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
  transform-origin:center top;
 }
 :is([data-theme=light],[data-theme=white]) .message-quote-selection.is-omni-capsule{
- border-color:color-mix(in srgb,var(--fg) 10%,var(--border-soft));
- background:color-mix(in srgb,var(--bg-elev) 95%,transparent);
+ border-color:rgba(255,255,255,.66);
+ background:color-mix(in srgb,var(--bg-elev,#ffffff) 78%,transparent);
 }
 .message-quote-selection.is-omni-capsule .quote-capsule-btn{
  display:inline-flex;
@@ -2287,11 +2322,11 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
  64%{opacity:.96;transform:scale3d(1.004,1.004,1)}
  100%{opacity:0;transform:scale3d(1,1,1)}
 }
-:is([data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]){
+:is([data-shell-theme="dark"],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]){
  & .ambient-feedback-pill{
- background:color-mix(in srgb,var(--bg-elev) 90%,transparent);
- border-color:rgba(255,255,255,.11);
- box-shadow:0 16px 40px -6px rgba(0,0,0,.60),inset 0 1px 0 rgba(255,255,255,.085);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ border-color:rgba(255,255,255,.12);
+ box-shadow:0 18px 48px -10px rgba(0,0,0,.58),0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .ambient-feedback-pill[data-tone=success] .ambient-feedback-icon{
  background:color-mix(in srgb,#4ade80 18%,transparent);
@@ -2343,15 +2378,19 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
  box-shadow:0 0 0 3px rgba(251,191,36,.24);
 }
  & .global-activity-popover{
- border-color:rgba(255,255,255,.11);
- box-shadow:0 22px 54px -10px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.08);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ border-color:rgba(255,255,255,.12);
+ box-shadow:0 20px 52px -10px rgba(0,0,0,.62),0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .global-activity-row[data-approval=true] .global-activity-row-copy small{
  color:#fbbf24;
 }
- & .message-stage .message-actions{
- border-color:rgba(255,255,255,.11);
- box-shadow:0 6px 18px -3px rgba(0,0,0,.46);
+ & .message-stage .message-actions,
+ & .message-stage :is(.turn,.group-message):is(:hover,:focus-within) .message-actions,
+ & .message-stage .message-actions:is(:hover,:focus-within,[data-open=true]){
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ border-color:rgba(255,255,255,.12);
+ box-shadow:0 10px 26px -6px rgba(0,0,0,.54),0 2px 6px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .message-stage .message-actions .message-quick-btn[data-copied=true]{
  color:#4ade80;
@@ -2362,8 +2401,8 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
 }
  & .spotlight-dialog,& .shortcuts-dialog{
  border-color:rgba(255,255,255,.12);
- background:color-mix(in srgb,var(--bg-elev) 92%,transparent);
- box-shadow:0 32px 76px -14px rgba(0,0,0,.68),inset 0 1px 0 rgba(255,255,255,.08);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ box-shadow:0 32px 76px -14px rgba(0,0,0,.68),0 4px 16px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .spotlight-scopes>.message-selection-glider{
  border-color:color-mix(in srgb,var(--accent) 38%,rgba(255,255,255,.12));
@@ -2452,9 +2491,11 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
  background:color-mix(in srgb,#4ade80 15%,var(--bg-elev));
 }
  & .messenger-menu,& .application-menu.messenger-menu{
- border-color:rgba(255,255,255,.11);
- background:color-mix(in srgb,var(--bg-elev) 90%,transparent);
- box-shadow:0 22px 54px -10px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.08);
+ border-color:rgba(255,255,255,.12);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ backdrop-filter:blur(26px) saturate(1.45);
+ -webkit-backdrop-filter:blur(26px) saturate(1.45);
+ box-shadow:0 18px 48px -10px rgba(0,0,0,.58),0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .messenger-menu hr,& .application-menu.messenger-menu hr{
  background:rgba(255,255,255,.08);
@@ -2464,9 +2505,11 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
  background:rgba(255,255,255,.06);
 }
  & .app-select-menu{
- border-color:rgba(255,255,255,.11);
- background:color-mix(in srgb,var(--bg-elev) 91%,transparent);
- box-shadow:0 22px 54px -10px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.08);
+ border-color:rgba(255,255,255,.12);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ backdrop-filter:blur(26px) saturate(1.45);
+ -webkit-backdrop-filter:blur(26px) saturate(1.45);
+ box-shadow:0 18px 48px -10px rgba(0,0,0,.58),0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .office-panel-wrap>.office-panel{
  border-color:rgba(255,255,255,.11);
@@ -2480,8 +2523,10 @@ html[data-client-mode="web"] .message-quote-selection.is-omni-capsule{
 }
  & .message-quote-selection.is-omni-capsule{
  border-color:rgba(255,255,255,.12);
- background:color-mix(in srgb,var(--bg-elev) 90%,transparent);
- box-shadow:0 18px 44px -8px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.09);
+ background:color-mix(in srgb,var(--bg-elev,#282a32) 82%,transparent);
+ backdrop-filter:blur(24px) saturate(1.4);
+ -webkit-backdrop-filter:blur(24px) saturate(1.4);
+ box-shadow:0 18px 44px -8px rgba(0,0,0,.62),0 2px 10px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .message-quote-selection.is-omni-capsule .quote-capsule-sep{
  background:rgba(255,255,255,.11);

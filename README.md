@@ -55,7 +55,7 @@ Aexus Bot 把网页端 AI 多会话工作台、Coding Agent 团队协作与资�
 - **丰富消息**：使用图文、引用、讨论串、表情标记、投票与协作清单，在同一段上下文中交流、补充和汇总。
 - **共享资料与内联预览**：预览图片与文档，编辑与管理群组及工作区文件，并从相关消息继续追问。
 
-Dot、Grok 等外部 Worker 以及 **Codex、Claude Agent、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness、Google Antigravity** 均可在 Bots 中创建（本地默认集中在 `~/Aexus-bot-workspaces/<员工名>`，或指定云主机目录）并管理。界面和 CLI 使用同一套管理接口。[原生 Bot 接入](docs/BOT_WORKERS.md) · [Bots 工作台](docs/MESSAGE_EXPERIENCE.md) · [查看引擎能力](ENGINE_CAPABILITIES.md)。
+**Codex、Claude Agent、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness、Google Antigravity** 均可在 Bots 中创建（本地默认集中在 `~/Aexus-bot-workspaces/<员工名>`，或指定云主机目录）并管理。界面和 CLI 使用同一套管理接口。Dot 与 Grok 通过 Chats 的 [Chrome 网页中转](docs/BOT_WORKERS.md) 使用。[Bots 工作台](docs/MESSAGE_EXPERIENCE.md) · [查看引擎能力](ENGINE_CAPABILITIES.md)。
 
 ### News · 订阅频道中心
 

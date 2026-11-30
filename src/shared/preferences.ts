@@ -19,7 +19,7 @@ export const DEFAULT_VIEW_APPEARANCE:ViewAppearanceMap={chats:{theme:'white',the
 export const LIBRARY_ORDER_SECTIONS=['workspaces','messages'] as const
 export type LibraryOrderSection=typeof LIBRARY_ORDER_SECTIONS[number]
 export type LibraryItemOrder=Partial<Record<LibraryOrderSection,string[]>>
-export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;theme:typeof THEMES[number];themeColor:string;shellTheme:ShellTheme;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;libraryItemOrder:LibraryItemOrder;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
+export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;keepBackgroundTasksRunning:boolean;theme:typeof THEMES[number];themeColor:string;shellTheme:ShellTheme;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;libraryItemOrder:LibraryItemOrder;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
 export type PreferencesPatch=Omit<Partial<Preferences>,'viewAppearance'|'messageWallpaper'|'libraryItemOrder'>&{messageWallpaper?:Partial<MessageWallpaperSettings>;viewAppearance?:Partial<Record<PresentationView,Partial<ViewAppearance>>>;libraryItemOrder?:LibraryItemOrder}
 export const UI_PREFERENCE_KEYS = [
   'messageWallpaper',
@@ -42,6 +42,7 @@ export type UiPreferences = Pick<Preferences, UiPreferenceKey>
 export const CORE_PREFERENCE_KEYS = [
   'defaultPermissionMode',
   'employeeWorkspacesRoot',
+  'keepBackgroundTasksRunning',
   'defaultCodexModel',
   'defaultClaudeModel',
   'defaultClineModel',
@@ -95,6 +96,7 @@ export function pickCorePreferences(preferences: Partial<Preferences> = {}): Cor
   return {
     defaultPermissionMode: merged.defaultPermissionMode,
     employeeWorkspacesRoot: merged.employeeWorkspacesRoot,
+    keepBackgroundTasksRunning: merged.keepBackgroundTasksRunning,
     defaultCodexModel: merged.defaultCodexModel,
     defaultClaudeModel: merged.defaultClaudeModel,
     defaultClineModel: merged.defaultClineModel,
@@ -102,7 +104,7 @@ export function pickCorePreferences(preferences: Partial<Preferences> = {}): Cor
   }
 }
 
-export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'default',employeeWorkspacesRoot:'',theme:'white',themeColor:'#526dc3',shellTheme:'light',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,libraryItemOrder:{},defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
+export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'default',employeeWorkspacesRoot:'',keepBackgroundTasksRunning:false,theme:'white',themeColor:'#526dc3',shellTheme:'light',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,libraryItemOrder:{},defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
 export const THEME_LABELS:Record<Preferences['theme'],string> = {violet:'Violet',blue:'Blue',mint:'Green',teal:'Teal',cyan:'Cyan',rose:'Rose',coral:'Coral',amber:'Amber',indigo:'Indigo',graphite:'Graphite',custom:'Custom color',white:'White',light:'Light',space:'Space gray',black:'Black',midnight:'Midnight blue',sage:'Sage'}
 
 /** Legacy color fields remain Messages aliases; a partial edit never recolors another view. */
@@ -138,7 +140,7 @@ const appearanceSchema={type:'object',additionalProperties:false,properties:{the
 export const PREFERENCES_PATCH_SCHEMA={type:'object',additionalProperties:false,properties:{
   messageWallpaper:MESSAGE_WALLPAPER_SCHEMA,
   language:{enum:LANGUAGES},defaultPermissionMode:{enum:['default','acceptEdits','bypassPermissions']},
-  employeeWorkspacesRoot:{type:'string',maxLength:1000},
+  keepBackgroundTasksRunning:{type:'boolean'}, employeeWorkspacesRoot:{type:'string',maxLength:1000},
   theme:{enum:THEMES,description:'Legacy alias for Messages appearance only'},themeColor:appearanceSchema.properties.themeColor,
   shellTheme:{enum:SHELL_THEMES},
   viewAppearance:{type:'object',additionalProperties:false,properties:Object.fromEntries(PRESENTATION_VIEWS.map(view=>[view,appearanceSchema])),description:'Partial per-view changes; omitted views and fields are retained'},

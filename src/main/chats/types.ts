@@ -7,6 +7,7 @@ import type {
   ChatToolState,
   ChatsStreamEvent,
 } from '../../shared/chats'
+import type { RelayCapability, RelayNotice, RelayTabOperation } from './relay-protocol'
 
 export type ProviderToolConfig = {
   id: string
@@ -150,6 +151,9 @@ export type ChatsFollowSnapshot = {
 
 export type ExtensionBridgeLike = {
   readonly connected: boolean
+  readonly listenError?: string | null
+  readonly extension?: RelayNotice | null
+  supports?(capability: RelayCapability): boolean
   on(event: string, listener: (...args: any[]) => void): unknown
   once(event: string, listener: (...args: any[]) => void): unknown
   off(event: string, listener: (...args: any[]) => void): unknown
@@ -158,7 +162,7 @@ export type ExtensionBridgeLike = {
   closeTab(tabId: number): Promise<unknown>
   cleanupTabs(): Promise<unknown>
   reloadExtension(): Promise<unknown>
-  tabOp<T = any>(tabId: number, op: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>
+  tabOp<T = any>(tabId: number, op: RelayTabOperation, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>
   close(): void
 }
 

@@ -119,8 +119,8 @@ export const MessageActions=memo(function MessageActions({text,onReply,onEdit,on
       {canAnnotate&&<><button disabled={busy} role="menuitem" onClick={()=>change({saved:!preferences.saved})}><Icon name="bookmark"/>{preferences.saved?uiText("Remove from saved"):uiText("Save message")}</button>
       <button disabled={busy} role="menuitem" onClick={()=>change({pinned:!pinned})}><Icon name="pinned"/>{pinned?uiText("Unpin message"):uiText("Pin message")}</button></>}
       {conversation&&id&&<button disabled={busy} role="menuitem" onClick={()=>{actions?.setSelection({conversation,ids:[id]});setMenu(null)}}><Icon name="checklist"/>{uiText("Select message")}</button>}
-      {onRemove&&<button disabled={busy} role="menuitem" onClick={()=>{setMenu(null);onRemove()}}><Icon name="discard"/>{uiText("Withdraw message")}</button>}
-      {canAnnotate&&<><hr/><button disabled={busy} role="menuitem" onClick={()=>change({hidden:true})}><Icon name="eye-closed"/>{uiText("Hide for me")}</button></>}
+      {onRemove&&<button disabled={busy} role="menuitem" data-danger="true" onClick={()=>{setMenu(null);onRemove()}}><Icon name="discard"/>{uiText("Withdraw message")}</button>}
+      {canAnnotate&&<><hr/><button disabled={busy} role="menuitem" data-danger="true" onClick={()=>change({hidden:true})}><Icon name="eye-closed"/>{uiText("Hide for me")}</button></>}
     </MessageMenu>}
   </>
 })

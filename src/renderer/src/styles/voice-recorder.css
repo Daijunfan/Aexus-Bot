@@ -2,9 +2,11 @@
 .message-record-voice .codicon{font-size:22px}
 .message-record-voice:hover{background:var(--bg-elev);color:var(--accent)}
 .message-record-voice:disabled{opacity:.35;cursor:default}
-.voice-recorder-overlay{position:fixed;inset:0;z-index:10065;display:grid;place-items:center;padding:22px;color:var(--fg)}
-.voice-recorder-backdrop{position:absolute;inset:0;background:color-mix(in srgb,var(--theme-wash,#d8c9ee) 60%,transparent);backdrop-filter:none}
-.voice-recorder-dialog{position:relative;width:min(470px,100%);max-height:calc(100vh - 44px);overflow:auto;border:1px solid #e0e8e1;border-radius:25px;background:var(--bg-elev);box-shadow:0 22px 85px #3e594326,0 3px 12px #30402f0a;outline:none;border-color:#d9e4d5}
+.voice-recorder-overlay{position:fixed;inset:0;z-index:10065;display:grid;place-items:center;padding:20px;color:var(--fg)}
+.voice-recorder-backdrop{position:absolute;inset:0;background:rgba(15,23,42,.24);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+:root:is([data-shell-theme="dark"],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .voice-recorder-backdrop{background:rgba(2,6,23,.52)}
+.voice-recorder-dialog{position:relative;width:min(460px,100%);height:auto;max-height:min(84dvh,720px);overflow:auto;border:1px solid var(--surface-border-subtle,color-mix(in srgb,var(--fg) 8%,var(--border-soft)));border-radius:20px;background:color-mix(in srgb,var(--bg-elev,#ffffff) 84%,transparent);backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);box-shadow:var(--shadow-modal,0 28px 72px -14px rgba(15,23,42,.28),0 4px 16px rgba(15,23,42,.08)),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.78));outline:none}
+:root:is([data-shell-theme="dark"],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .voice-recorder-dialog{border-color:var(--surface-border-subtle,rgba(255,255,255,.12));box-shadow:var(--shadow-modal,0 32px 80px -14px rgba(0,0,0,.72),0 6px 20px rgba(0,0,0,.36)),var(--surface-specular,inset 0 1px 0 rgba(255,255,255,.08))}
 .voice-recorder-dialog>header{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:24px 26px 0}
 .voice-recorder-dialog header span{font-size:9px;font-weight:600;letter-spacing:1.6px;color:var(--fg-dim)}
 .voice-recorder-dialog h2{margin:7px 0 0;font-size:24px;line-height:1.4;letter-spacing:-.6px;font-weight:600;color:var(--fg)}
@@ -28,7 +30,7 @@
 .voice-recorder-error,.voice-recorder-notice{font-size:11px;line-height:1.75;margin:12px 0 0}
 .voice-recorder-error{color:color-mix(in srgb,var(--red,#dc2626) 60%,var(--fg))}
 .voice-recorder-notice{color:var(--fg-dim)}
-.voice-recorder-preview{display:flex;align-items:center;gap:10px;padding:11px 13px;margin-top:12px;border:1px solid #e0e9dc;border-radius:14px;background:var(--bg-elev)}
+.voice-recorder-preview{display:flex;align-items:center;gap:10px;padding:10px 12px;margin-top:12px;border:1px solid var(--border-soft);border-radius:12px;background:color-mix(in srgb,var(--bg-alt) 78%,transparent)}
 .voice-recorder-preview audio{display:none}
 .voice-recorder-preview button{width:34px;min-height:34px;flex:none;padding:0;border-radius:50%;background:color-mix(in srgb,var(--accent) 15%,var(--bg-elev))}
 .voice-recorder-preview input{appearance:none;flex:1;min-width:0;height:28px;margin:0;background:transparent;accent-color:var(--accent);cursor:pointer}
@@ -38,7 +40,7 @@
 .voice-recorder-preview input::-moz-range-progress{height:4px;border-radius:4px;background:var(--accent)}
 .voice-recorder-preview input::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:var(--accent)}
 .voice-recorder-preview>span{font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--fg-dim)}
-.voice-recorder-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:17px 20px;border-top:1px solid #e7ece3}
+.voice-recorder-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-top:1px solid var(--border-soft)}
 .voice-recorder-dialog footer>div{display:flex;gap:7px}
 .voice-recorder-dialog .primary{background:var(--accent);color:var(--button-ink,#fff);box-shadow:0 3px 9px #4c764321}
 .voice-recorder-dialog .primary:hover{background:color-mix(in srgb,var(--accent) 88%,#243047)}

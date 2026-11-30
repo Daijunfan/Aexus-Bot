@@ -6,6 +6,7 @@ import { listChatGroups,getChatGroup,createChatGroup,updateChatGroup,muteChatMem
 import { getView,setView } from '../presentation'
 export async function chatRequest(command:string,a:Record<string,any>){
  if(['chat.send','chat.post'].includes(command)&&botGroup(a.id))return (await sendBotMessage(a)).message
+ if(a.composerSelections?.length)throw Error('Native apps and skills require a linked external Worker conversation.')
  if(GROUP_COLLABORATION_APIS.has(command))return groupCollaborationRequest(command,a,(args,card)=>requestContext().principal.kind==='operator'?sendChatMessage(args,undefined,undefined,card):postChatMessage({...args,kind:'question'},false,undefined,card))
  const s=(value:unknown)=>String(value)
  switch(command){

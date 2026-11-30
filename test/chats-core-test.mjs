@@ -255,7 +255,9 @@ try {
           reply(true, { ok: true, data: { ok: true, remainingTextLen: 0 } })
         } else if (op === 'responseSnapshot') {
           st.polls += 1
-          if (st.stopped) {
+          if (st.count === 0) {
+            reply(true, { ok: true, data: { count: 0, lastText: '', isGenerating: false, url: st.url } })
+          } else if (st.stopped) {
             reply(true, { ok: true, data: { count: st.count, lastText: 'Partial stopped text', isGenerating: false, livePhase: '', url: st.url } })
           } else if (st.slow) {
             reply(true, { ok: true, data: { count: st.count, lastText: `Slow partial ${st.polls}`, isGenerating: true, livePhase: '正在深度推理思考…', url: st.url } })
@@ -302,9 +304,13 @@ try {
 
   await f.until(async () => {
     const s = await f.cli('chats', 'status')
-    return s.extensionConnected && s.providers.find((p) => p.id === 'chatgpt')?.status === 'ready'
-  }, 'mock chrome extension connected and chatgpt ready')
-  pass('mock Chrome Extension connects on ephemeral port and marks providers ready')
+    return s.extensionConnected && s.providers.find((p) => p.id === 'chatgpt')?.status === 'unchecked'
+  }, 'mock Chrome extension connected without visiting providers')
+  assert.equal(tabStates.size, 0)
+  const checkedProvider = await f.cli('chats', 'sync', '--provider-id', 'chatgpt')
+  assert.equal(checkedProvider.providers.find((p) => p.id === 'chatgpt')?.status, 'ready')
+  assert.equal(tabStates.size, 0)
+  pass('Chrome connects without opening a tab; an explicit provider check closes its tab')
 
   // Create two characters sharing the SAME provider ('chatgpt')
   const charA = await f.cli('chats', 'create', '--name', 'Alpha', '--provider-id', 'chatgpt', '--avatar', 'fate-saber-chibi')
@@ -315,7 +321,7 @@ try {
   // Concurrent send to BOTH same-provider characters
   const sendBoth = await f.cli('chats', 'send', '--characters', JSON.stringify([charA.id, charB.id]), '--prompt', 'Concurrent same-provider hello')
   assert.equal(sendBoth.results.length, 2)
-  assert.ok(sendBoth.results.every((r) => r.ok))
+  assert.ok(sendBoth.results.every((r) => r.ok), JSON.stringify(sendBoth.results))
   assert.notEqual(sendBoth.results[0].sessionUrl, sendBoth.results[1].sessionUrl, 'Same-provider characters must keep isolated sessionUrls & warm tabs')
 
   const getA = await f.cli('chats', 'get', charA.id)
@@ -368,6 +374,9 @@ try {
   assert.equal(imported.character.rounds.length, 1)
   assert.equal(imported.character.rounds[0].prompt, 'Imported user question')
   assert.equal(imported.character.rounds[0].assistantText, 'Imported assistant reply')
+  const remotePage = await f.cli('chats', 'chrome-history', 'chatgpt', '--url', imported.character.sessionUrl, '--limit', '1')
+  assert.deepEqual(remotePage.messages, [{ role: 'assistant', text: 'Imported assistant reply' }])
+  assert.equal(remotePage.nextBefore, 1)
   pass('models, model-set (model+currentModel), tool-toggle, chrome-sessions (sessions+conversations), and chrome-open origin validation work end-to-end')
 
   // Stop test on Chrome Extension mode
@@ -577,6 +586,7 @@ try {
           reply(true, { ok: true, data: { ok: true, remainingTextLen: 0 } })
         } else if (op === 'responseSnapshot') {
           st.polls += 1
+          if (st.count === 0) return reply(true, { ok: true, data: { count: 0, lastText: '', isGenerating: false, url: st.url } })
           const done = st.slow ? st.polls >= 35 : st.polls >= 3
           reply(true, { ok: true, data: { count: st.count, lastText: done ? `Done ${st.tabId}.` : `Part ${st.polls}`, isGenerating: !done, livePhase: done ? '' : '生成中…', url: st.url } })
         } else if (op === 'getUrl') {
@@ -601,8 +611,22 @@ try {
     assert.equal(slowStateMid.rounds.at(-1).status, 'streaming', 'cSlow must still be streaming when cFast single-character follow closed')
     await f.until(async () => (await f.cli('chats', 'get', cSlow.id)).rounds.at(-1).status === 'done', 'cSlow finishes')
     assert.ok(batch.runId)
-    ext2.close()
     pass('chats.follow --character closes immediately on that character done without waiting for slower sibling or emitting complete')
+
+    const relayEmployee = await f.create('Chrome conversation caller')
+    const relayToken = await f.token(relayEmployee.id)
+    await f.cli('chats', 'access', cFast.id, '--grants', JSON.stringify([{ employeeId: relayEmployee.id, level: 'send' }]), '--expected-revision', '0')
+    const key = 'linked-chrome-demo'
+    const prompt = 'Read this linked conversation'
+    const accepted = await f.call(relayToken, 'chats', 'request', cFast.id, '--prompt', prompt, '--client-request-id', key)
+    const answer = await f.call(relayToken, 'chats', 'request-status', cFast.id, '--client-request-id', key, '--wait-seconds', '8')
+    assert.equal(answer.roundId, accepted.roundId)
+    assert.equal(answer.status, 'done')
+    assert.match(answer.reply, /^Done /)
+    const matching = [...tabs2.values()].filter(tab => tab.prompt === prompt)
+    assert.deepEqual(matching.map(tab => [tab.url, tab.count]), [['https://chatgpt.com/c/fast', 2]])
+    ext2.close()
+    pass('authorized employee sends and reads a reply through the Chrome extension protocol in the exact linked conversation')
   }
 
   // History & new-chat
@@ -640,7 +664,7 @@ try {
   assert.equal(secFork.forkedFromId, secChar.id)
   await f.call(secToken, 'chats', 'delete', secFork.id)
   await f.call(secToken, 'chats', 'delete', secChar.id)
-  pass('Secretary and operator have full parity across chats.* while employee, manager, and governor are denied')
+  pass('Secretary and operator have parity on Chats administration, while other roles are denied')
 
   // 6. Startup recovery of interrupted 'streaming' round across Core restart
   const recChar = await f.cli('chats', 'create', '--name', 'RecoverMe', '--provider-id', 'fixture')

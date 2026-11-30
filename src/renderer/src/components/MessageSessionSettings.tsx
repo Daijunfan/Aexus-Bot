@@ -39,7 +39,7 @@ export function MessageSessionSettings({messages,open,title,onClose,children}:{m
    </section>
   }
  }).sort((a,b)=>a.order-b.order||a.index-b.index)
- return <MessageWorkspace className="message-runtime-settings" title={t('Conversation settings')} subtitle={title} icon="settings-gear" onClose={onClose} closeLabel={t('Close conversation settings')}>
+ return <MessageWorkspace className="message-runtime-settings" size="md" title={t('Conversation settings')} subtitle={title} icon="settings-gear" onClose={onClose} closeLabel={t('Close conversation settings')}>
   <div className="message-runtime-grid">{rawItems.map(item=>item.node)}</div>
  </MessageWorkspace>
 }

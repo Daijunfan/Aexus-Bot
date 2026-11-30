@@ -5,7 +5,6 @@ import path from 'node:path'
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv,createHash} from 'node:crypto'
 import {APP_HOME,SOCKET_PATH} from '../shared/protocol'
 import {atomicWrite} from './atomic-file'
-import {clearCredentialCache} from './bot-bridge/credentials'
 import {remoteTarget,type RemoteTarget,type CloudHost} from '../shared/remote'
 const directory=path.join(APP_HOME,'cloud-hosts'),file=path.join(directory,'hosts.json'),keyFile=path.join(directory,'credential.key')
 type RecordHost=CloudHost&{secret?:string}
@@ -20,7 +19,7 @@ function load():RecordHost[]{
  hostsCache={mtimeMs:stat.mtimeMs,size:stat.size,hosts}
  return structuredClone(hosts)
 }
-function save(hosts:RecordHost[]){atomicWrite(file,JSON.stringify(hosts,null,2)+'\n',{fsync:false});try{const stat=fs.statSync(file);hostsCache={mtimeMs:stat.mtimeMs,size:stat.size,hosts:structuredClone(hosts)}}catch{hostsCache=undefined}clearCredentialCache()}
+function save(hosts:RecordHost[]){atomicWrite(file,JSON.stringify(hosts,null,2)+'\n',{fsync:false});try{const stat=fs.statSync(file);hostsCache={mtimeMs:stat.mtimeMs,size:stat.size,hosts:structuredClone(hosts)}}catch{hostsCache=undefined}}
 function key(){if(!fs.existsSync(keyFile)){fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.writeFileSync(keyFile,randomBytes(32),{mode:0o600,flag:'wx'})}return fs.readFileSync(keyFile)}
 function encrypt(password:string){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key(),iv),data=Buffer.concat([cipher.update(password,'utf8'),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64')}
 const publicHost=({secret,...host}:RecordHost):CloudHost=>({...host,hasPassword:!!secret})

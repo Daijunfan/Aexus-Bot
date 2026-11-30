@@ -1,9 +1,32 @@
-import {AVATAR_CATALOG,displayAvatar,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
-import {DEFAULT_AVATAR,currentAvatar,type AvatarKind} from '../shared/office'
+import {DEMON_AVATARS} from '../shared/demon-slayer-avatars'
+import {ANIME_COLLECTION,AVATAR_CATALOG,displayAvatar,distributePortraits,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
+import {AVATARS,DEFAULT_AVATAR,SELECTABLE_AVATARS,isAnimeAvatar,currentAvatar,type AvatarKind} from '../shared/office'
 import {readStore,transactStore,STORE_NO_WRITE} from './store'
+import {ARCHIVED_ENGINEER_AVATAR_IDS} from '../shared/engineer-avatars'
 
 export const activeAvatarIds=()=>enabledAvatarIds(readStore().avatarCatalog)
+export function migrateAvatarCollection(){
+ transactStore(store=>{
+  const catalog=store.avatarCatalog
+  if(catalog?.collection===ANIME_COLLECTION){
+   if(catalog.edition===2)return STORE_NO_WRITE
+   store.avatarCatalog={...catalog,enabled:[...new Set([...catalog.enabled,...DEMON_AVATARS])],edition:2,revision:catalog.revision+1}
+   return true
+  }
+  const enabled=[...SELECTABLE_AVATARS]
+  const next=distributePortraits(enabled,store.sessions.filter(employee=>!employee.deleting).map(employee=>employee.avatar))
+  for(const employee of store.sessions){
+   if(!employee.deleting&&!isAnimeAvatar(employee.avatar))employee.avatar=next()
+  }
+  const template=store.lastEmployeeTemplate
+  if(template?.avatar&&!isAnimeAvatar(template.avatar))template.avatar=DEFAULT_AVATAR
+  store.avatarCatalog={enabled,revision:(catalog?.revision??0)+1,collection:ANIME_COLLECTION,edition:2}
+  return true
+ })
+}
+
 export function avatarCatalog(args:{id?:string;query?:string;style?:string;status?:string;all?:boolean}={}){
+ if(args.id&&!AVATARS.includes(args.id as AvatarKind))return []
  const store=readStore(),enabled=enabledAvatarIds(store.avatarCatalog),revision=store.avatarCatalog?.revision??0
  const status=args.status??(args.all?'all':'active')
  if(!['active','archived','all'].includes(status))throw Error('status must be active, archived or all')
@@ -21,15 +44,16 @@ export function getAvatar(id:string){
 }
 export function updateAvatar(args:{id:string;enabled:boolean;expectedRevision?:number}){
  if(typeof args.enabled!=='boolean')throw Error('enabled must be true or false')
- const item=AVATAR_CATALOG.find(item=>item.id===currentAvatar(args.id as AvatarKind))
+ const item=AVATARS.includes(args.id as AvatarKind)&&AVATAR_CATALOG.find(item=>item.id===currentAvatar(args.id as AvatarKind))
  if(!item)throw Error('Unknown character; discover current IDs with avatar.list --all')
+ if(args.enabled&&ARCHIVED_ENGINEER_AVATAR_IDS.some(id=>id===item.id))throw Error('This historical portrait is available from the asset archive.')
  transactStore(store=>{
   const before=enabledAvatarIds(store.avatarCatalog),revision=store.avatarCatalog?.revision??0
   if(args.expectedRevision!==undefined&&args.expectedRevision!==revision)throw Error('Character catalog changed; read avatar.get and retry with its revision')
   if(before.includes(item.id)===args.enabled)return STORE_NO_WRITE
   const enabled=args.enabled?[...before,item.id]:before.filter(id=>id!==item.id)
   if(!enabled.length)throw Error('Keep at least one enabled character; enable its replacement before archiving this one')
-  store.avatarCatalog={revision:revision+1,enabled} satisfies AvatarCatalogState
+  store.avatarCatalog={revision:revision+1,enabled,collection:ANIME_COLLECTION,edition:2} satisfies AvatarCatalogState
   return true
  })
  return getAvatar(item.id)

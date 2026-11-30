@@ -331,6 +331,7 @@ export function ForwardMessageDialog({ store, groups }: { store: Store; groups: 
   return (
     <MessageWorkspace
       className="message-forward-dialog"
+      size="sm"
       title={
         reply
           ? uiText('Choose where to reply')

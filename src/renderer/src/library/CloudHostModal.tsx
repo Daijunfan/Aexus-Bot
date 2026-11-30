@@ -48,18 +48,6 @@ type HostCheckResult = {
   error?: string;
 };
 
-const MODAL_STYLE = {
-  width: 'min(680px, 100%)',
-  maxHeight: '90vh',
-  overflowY: 'auto' as const,
-  padding: 22,
-  borderRadius: 16,
-  border: '1px solid var(--border)',
-  background: 'var(--bg-elev)',
-  color: 'var(--fg)',
-  boxShadow: '0 24px 70px rgba(0, 0, 0, 0.25)',
-};
-
 function emptyDraft(): HostDraft {
   return {
     name: '',
@@ -241,7 +229,6 @@ export function CloudHostModal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        style={MODAL_STYLE}
       >
         <header className="library-access-header">
           <div>
@@ -416,7 +403,7 @@ export function CloudHostModal({
             <label className="is-wide">
               <span>{lt('Notes', '备注')}</span>
               <textarea
-                rows={3}
+                rows={2}
                 aria-label={lt('Notes', '备注')}
                 value={draft.notes}
                 onChange={(event) => update('notes', event.target.value)}

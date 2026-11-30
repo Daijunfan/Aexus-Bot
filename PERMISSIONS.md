@@ -66,7 +66,7 @@ Governor 仍不能创建、删除、升降级自己或其他 Governor，不能�
 
 Secretary 可在 Library、Bots、News 中直接管理，使用 Core 主机的本地引擎和集中本地工作区，不能作为云端远程员工创建。Manager/Governor 的员工管理能力保持原有职位规则；插件和云主机内容使用逐项授权，不因职位自动开放全库。
 
-秘书使用自己的普通认证 Core/CLI 管理软件，与 UI 进入相同 dispatcher。`channel.access {id}` 读取授权；写入 `{id,employeeIds,expectedRevision}` 替换阅读人员，只有用户或 Secretary 可调用。普通员工只能发现和读取获授权频道；Secretary 自动访问所有频道。阅读授权不赋予发布、群组办公室或自动任务能力。`messenger.state` 读取用户保存的分类与顺序，`messenger.reorder {scope,order,expectedOrder}` 修改同一持久化列表；并发冲突必须回读。
+秘书使用自己的普通认证 Core/CLI 管理软件，与 UI 进入相同 dispatcher。`channel.access {id}` 读取授权，用户或 Secretary 可用 `{id,grants,expectedRevision}` 原子保存平台默认权限与单订阅权限。员工仅能发现和读取获准的订阅。读写权限允许员工以自身身份发布 Aexus 频道条目。Secretary 按角色获得访问权限。`messenger.state` 读取用户保存的分类与顺序，`messenger.reorder {scope,order,expectedOrder}` 修改同一持久化列表；并发冲突必须回读。
 
 个人消息头像的 `messenger.profile/profile-image` 向用户和 Secretary 开放；头像不改变真实作者。
 
@@ -135,7 +135,7 @@ Cloud Hosts 按具体主机授权，与直接 host.* API 共用权限：普通�
 
 ## 人物形象
 
-`avatar.list` / `avatar.get` 对所有员工开放，返回实时启用/归档状态、目录版本和匿名使用数量。`avatar.update` 仅允许用户和 Secretary 启用或归档已注册角色，并即时同步全部界面；不会删除素材或变更员工、引擎、会话和工作目录。创建时省略形象，或仅调用 `card.avatar {id}`，从当前启用目录中随机选择。归档的历史形象保留原 ID，展示对应的已启用可爱版或稳定替代形象。完整契约见 `core/avatars`。
+`avatar.list` / `avatar.get` 对所有员工开放，返回实时启用/归档状态、目录版本和匿名使用数量。`avatar.update` 仅允许用户和 Secretary 管理可用头像在选择器里的启用和归档状态，并即时同步全部界面。历史系列在角色档案中可查。创建时省略形象，或仅调用 `card.avatar {id}`，从当前启用目录中随机选择。归档的历史形象保留原 ID，展示对应的已启用可爱版或稳定替代形象。完整契约见 `core/avatars`。
 
 所有职位都可用 `avatar.list` 查询完整可选目录，包括初始化期间。`character`/`avatarStyle` 或 `avatar` 仅选择视觉形象；`profession`（旧字段 `role`）仅描述职业；职级仍由 `managementRole` 控制。Manager 可用 `card.avatar` 修改自己及 Employee，Governor 可在管理范围内修改 Employee 及 Manager；该接口不修改名字、引擎、权限、职位、目录或历史。
 
@@ -152,6 +152,8 @@ Messages 与原会话复用相同权限、阅读范围和员工身份，但私�
 Message 的右键菜单复用原有 Core 授权；移除悬浮操作条不改变阅读、引用、转发、收藏、编辑和删除边界。用户选择的 @员工 保留在正文位置，`mentions` 仍使用稳定员工 ID；UI 删除该标签时同步移除该已选对象，Core 不根据同名文本自行提升权限或猜测收件人。
 
 ## 群聊与共享视图
+
+用户或 Secretary 可在群高级设置中配置新消息的可见范围。员工汇报可仅对用户和作者可见。用户消息可只发给显式 `@` 的员工，`@all` 覆盖当前成员。收件人在发出时确定，既有消息保留原范围。Core 在群历史、引用、导出和上下文使用同一可见性检查。共享工作区独立于消息的可见范围。
 
 群成员可读取本群消息、共享上下文并在未禁言时发布。群组 Owner/Admin 管理成员和禁言，Owner 解散群组，用户保留恢复入口；Aexus 职位不授予群内治理或他人私聊权限。
 
@@ -336,7 +338,7 @@ Messages 私聊是独立已发布账本，只显示显式 `direct.send`/`direct.
 
 ## 频道阅读授权与 Secretary 全局操作
 
-`channel.access` 的无 employeeIds 查询不需要写入批准，设置人员必须携带当前 revision。授权与撤销在发现、文本、图片和搜索接口中立即重查；分页及远端异步读取结束后再次校验。旧频道别名归一到同一授权记录，人员变更不重发旧消息、不创建员工任务。Secretary 不需要任何逐频道授权。
+`channel.access` 查询不需要写入批准，保存必须携带当前 revision。单订阅可继承、关闭、只读、读写。旧阅读名单按只读迁移。授权与撤销在发现、正文、图片、附件、搜索与写入时生效，远端分页返回前再次校验。旧频道别名归一到同一授权记录。发布写权限只作用于当前 Aexus 订阅和该员工自己的条目，采集器能力与角色管理权限独立。Secretary 无需逐频道授权。
 
 
 ## 资料库与云主机授权
@@ -351,19 +353,25 @@ Messages 私聊是独立已发布账本，只显示显式 `direct.send`/`direct.
 
 ## 外部 Worker 与监控程序
 
-Private 默认收录员工私聊、Grok／Dot Bot 与 Grok 原生群组；这只是分类投影，不改原生群组身份、成员、消息协议或授权。
+Web AI 会话通过 `chats.access` 逐会话授权，由用户或 Secretary 设置。普通员工、Manager 和 Governor 默认无权访问。`read` 包含列表可见性、历史、搜索、轮次及该轮次的附件读取。`send` 还允许通过 `chats.request` 提交文本，并允许取消本人提交的请求。常规员工的返回数据省略浏览器会话地址、服务器文件路径、其他人的请求标识与授权清单。新开、分叉或从 Chrome 重新关联会话需要重新授权。
 
-完整原生目录与原生管理（`bot.catalog/profile/connect/configure/members/native-create/control/native-delete`）仅用户与 Secretary 可调用。普通员工的 `bot.access` 只授予既有会话的消息与文件能力，不授予账户目录或管理权。原生对象还要检查平台所有者/管理权限，不由 Aexus 身份替代。原生群组成员使用原生 Bot ID，与 Aexus 员工授权独立。
+Chats 群组的列表、成员管理和发送限用户与 Secretary。Core 给每个成员建立专属网页会话，每次只向当前成员发送用户的消息及附件，成员之间没有回复转发。群组会话不出现在普通角色目录中。
 
-未知操作结果的核验继续绑定原调用主体、原生账户、请求 ID 与参数指纹；只读取并核验已知原生身份，不重新派发创建或删除。删除回执仅保留归档所需的原生身份字段，不存放凭据。确认变更后的目录同步失败不会扩大权限，也不会触发另一次原生写入。
+Chrome 原生目录和网页历史由 `chats.chrome-sessions`、`chats.chrome-history` 读取，限用户和 Secretary。检查网页历史不会授予员工访问权限，也不会关联或覆盖 Aexus 会话。普通员工继续通过已授权的 Aexus 会话读取历史及发送消息。
 
-目录缓存按原生账户隔离；变更前后核验当前账户与调用主体。设置/成员写入检查版本并读回结果。创建与破坏性控制使用持久请求身份，未知结果不会自动重放。原生删除要求准确 ID 确认，核验原生目录不存在后归档 Aexus 连接，不删除员工工作区。`bot.delete` 仍只撤销本地接入，显式恢复不恢复旧员工授权。
+Mac 无障碍通道由用户或 Secretary 为单个 ChatGPT 会话选择，使用前需在 macOS 授予辅助功能权限。原生助手只读取选中的 Chrome 网页，核对会话及原生发送控件后发送文本。员工委托、群聊、附件和原生工具使用 Chrome 扩展通道。
 
-Mac 原生执行组件由 Core 为已经接入的提供方自动启动，沿用官方登录、机器标识和既有本机执行权限。只调用已安装运行时，不自动打开官方窗口、不修改权限上限、不提供 Core token 或 Aexus 角色。bot.localComputer 仅向原有会话可读主体投影非敏感连接状态；它不授予新的员工或云端主机权限。已有官方进程不被终止，退出仅关闭 Aexus 自己启动且仍由它监督的进程；删除最后一个同提供方会话会停止这一接入。模型用量限制与 Mac 连接分开处理，不更改付费设置。
+通过 `@` 或 `/` 浏览本地工具目录、从 Chrome 刷新目录及选择提供方原生应用、技能或工具，需要用户或 Secretary 的应用管理权限。实际发送时，Aexus 在该会话核验原生选择，并使用 Chrome 中现有的提供方授权。普通会话读写授权不包含浏览或选择这些应用的权限。
 
-Grok 用量检查仅查询原生账户可用额度，不写入账单、套餐或按量付费设置。已获会话权限的员工可通过 `bot.list` 和发送回执读取该会话的运行问题及重置时间；不返回账户付款资料、用量明细或原生错误中的个人账户链接。
+定时任务使用目标员工身份。已排队的 Web AI 请求在实际提交前复核凭据和会话授权版本。撤权即时阻止后续读取与提交，已经由提供方接收的消息仍按提供方状态结算。用户与 Secretary 保有原有管理权限。
 
-Dot/Grok 不是 Aexus 员工，不获取 Core token、管理角色或本项目的系统上下文。bot.access 按会话授权员工显式调用同一 direct/chat/conversation API；Secretary 自动可用。bot.create/group-create/sync/access 由用户/Secretary 管理，外部 Bot 自身不可调用。本地和云端员工的资源权限相同，文件默认下载到本人的 员工执行主机。程序监控使用所属员工的主机与工作区，没有 Core 身份；普通员工仅管理自己的监控，Secretary 全局管理。详见 docs/BOT_WORKERS.md。
+Dot/Grok 外部 Worker 与员工身份独立，保留 Aexus 已有会话、历史、工作区和授权。Core 仅通过已连接的 Chrome 扩展操作提供方的官方网页。扩展使用当前 Chrome 用户资料中的正常登录状态，Core 不读取或传递提供方凭据。
+
+`bot.catalog/profile/connect/browser-link/browser-open/browser-inspect/browser-reload` 仅用户与 Secretary 可调用。关联地址由 Core 与扩展检查 HTTPS 和官方域名。现有会话关联需检查版本。网页控制只支持能够核验会话和控件的动作，缺失能力明确失败。
+
+普通员工仍要经过 `bot.access` 授权使用现有 direct/chat/conversation API，授权不赋予管理或账户访问能力。发送只提交明确给出的正文、引用和附件，不加入 Aexus 身份或工具。送达不确定的请求不重放。断开与恢复本地记录不覆盖工作区与历史，恢复后需重新授予员工访问。
+
+程序监控使用所属员工的主机与工作区。普通员工仅管理自己的监控，Secretary 全局管理。详见 [Chrome 中转](docs/BOT_WORKERS.md)。
 
 
 用户明确选择 Dot 固定使用 OpenAI 原生蓝色电脑 Codey 动画。bot.appearance 返回只读原生形象信息（editable:false），其他角色覆盖请求明确拒绝；不改外部 Worker 提示词、身份、权限、文件授权或原生账号资料。Dot 展示不依赖员工角色库的启用状态。Grok 保持原生 shape/color 与动画。

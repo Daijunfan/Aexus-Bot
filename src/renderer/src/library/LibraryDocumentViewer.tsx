@@ -323,7 +323,7 @@ export function LibraryDocumentViewer({
       const clamped = Math.max(1, Math.min(pageCount || 1, nextPage));
       setCurrentPage(clamped);
       const node = scrollRef.current?.querySelector<HTMLElement>(`[data-pdf-page="${clamped}"]`);
-      node?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      node?.scrollIntoView({ behavior: 'instant', block: 'start' });
     },
     [pageCount],
   );

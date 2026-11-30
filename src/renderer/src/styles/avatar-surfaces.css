@@ -4,7 +4,9 @@
 .message-list-avatar:not([data-avatar-playing=true]){overflow:hidden}
 .message-list-avatar>.message-avatar{width:100%;height:100%;border-radius:0!important}
 .message-list-avatar>.message-avatar-live{visibility:visible}
-.message-list-avatar[data-avatar-playing=true]>.portrait-image{visibility:hidden}
+.message-list-avatar[data-avatar-playing=true]>.portrait-image{animation:engine-working 2.6s ease-in-out infinite;transform-origin:50% 65%}
+.message-list-avatar[data-avatar-state=attention][data-avatar-playing=true]>.portrait-image{animation:engine-attention 3.4s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){.message-list-avatar>.portrait-image{animation:none!important}}
 .profile-portrait>.message-avatar{border:0!important;box-shadow:none!important;background:transparent!important}
 .group-avatar-cell{background:transparent!important;border:0!important;box-shadow:none!important}
 .engine-avatar{display:grid;place-items:center;flex:none;isolation:isolate}
@@ -50,5 +52,5 @@
 :root .channel-source-avatar:has(>.channel-avatar[data-avatar-kind=brand]){border-radius:0;overflow:visible}
 :root .message-user-avatar:is([data-user-avatar=image],[data-user-avatar=default]),:root .message-former-avatar{border-radius:50%}
 .message-sidebar .message-list-heading>.message-profile-open{border:0;border-radius:50%;background:transparent}
-.group-avatar:not(.group-portrait-single):not(.group-portrait-grid):not(.bot-group-avatar){border-radius:50%}
+.group-avatar:not(.group-portrait-single):not(.group-portrait-grid):not(.bot-group-avatar):not(.group-monogram){border-radius:50%}
 html[data-window-hidden=true] *,html[data-window-hidden=true] :before,html[data-window-hidden=true] :after{animation-play-state:paused!important}

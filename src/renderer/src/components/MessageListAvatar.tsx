@@ -1,101 +1,31 @@
-import {memo,useContext,useEffect,useRef,useState,type CSSProperties} from 'react'
-import {DEFAULT_AVATAR,isFateAvatar,type AvatarKind} from '../../../shared/office'
-import {isEngineerAvatar} from '../../../shared/engineer-avatars'
-import {PortraitImage} from './PortraitImage'
-import {Mascot} from '../office/Mascot'
-import {CanvasMotion} from '../office/motion'
-import {useMessageMotion} from '../chat/surfaceMotion'
-import portraits from '../assets/pets/portraits/manifest.json'
-import {avatarFraming} from '../../../shared/avatar-framing'
-import {useDisplayedAvatar} from './AvatarCatalog'
-import {watchMessageAvatar} from './avatarVisibility'
-export {watchMessageAvatar} from './avatarVisibility'
+import { memo, useContext, useEffect, useRef, useState } from 'react'
+import { isAnimeAvatar, type AvatarKind } from '../../../shared/office'
+import { AnimeCompanion } from '../office/AnimeCompanion'
+import { CanvasMotion } from '../office/motion'
+import { watchMessageAvatar } from './avatarVisibility'
+import { useDisplayedAvatar } from './AvatarCatalog'
+import { PortraitImage } from './PortraitImage'
 
-export type MessageAvatarState='idle'|'working'|'responding'|'attention'
-const crops=new Map(portraits.map(portrait=>[portrait.id,portrait]))
+export type MessageAvatarState = 'idle' | 'working' | 'responding' | 'attention'
+export const useMessageAvatarMotion = (active = true) => active
 
-export const useMessageAvatarMotion=(active=true)=>useMessageMotion(active)
-
-const engagedHosts=new Map<Element,Set<(engaged:boolean)=>void>>()
-let delegatedBound=false
-function notifyEngaged(target:EventTarget|null,related:EventTarget|null,value:boolean){
- let cur=target instanceof Element?target:null
- const rel=related instanceof Node?related:null
- while(cur){
-  const callbacks=engagedHosts.get(cur)
-  if(callbacks){
-   if(!value&&rel&&cur.contains(rel)){cur=cur.parentElement;continue}
-   const next=value||(cur.matches(':hover')||cur.matches(':focus-within'))
-   for(const cb of callbacks)cb(next)
-  }
-  cur=cur.parentElement
- }
-}
-const onDocPointerOver=(e:PointerEvent)=>notifyEngaged(e.target,e.relatedTarget,true)
-const onDocPointerOut=(e:PointerEvent)=>notifyEngaged(e.target,e.relatedTarget,false)
-const onDocFocusIn=(e:FocusEvent)=>notifyEngaged(e.target,e.relatedTarget,true)
-const onDocFocusOut=(e:FocusEvent)=>notifyEngaged(e.target,e.relatedTarget,false)
-
-function bindDelegatedListeners(){
- if(delegatedBound)return
- delegatedBound=true
- document.addEventListener('pointerover',onDocPointerOver,{passive:true})
- document.addEventListener('pointerout',onDocPointerOut,{passive:true})
- document.addEventListener('focusin',onDocFocusIn,{passive:true})
- document.addEventListener('focusout',onDocFocusOut,{passive:true})
-}
-function unbindDelegatedListeners(){
- if(!delegatedBound||engagedHosts.size>0)return
- delegatedBound=false
- document.removeEventListener('pointerover',onDocPointerOver)
- document.removeEventListener('pointerout',onDocPointerOut)
- document.removeEventListener('focusin',onDocFocusIn)
- document.removeEventListener('focusout',onDocFocusOut)
-}
-function watchAvatarEngage(host:Element,cb:(engaged:boolean)=>void){
- let set=engagedHosts.get(host)
- if(!set){set=new Set();engagedHosts.set(host,set)}
- set.add(cb)
- bindDelegatedListeners()
- return()=>{
-  const current=engagedHosts.get(host)
-  if(current){
-   current.delete(cb)
-   if(!current.size)engagedHosts.delete(host)
-  }
-  unbindDelegatedListeners()
- }
-}
-
-export const MessageListAvatar=memo(function MessageListAvatar({avatar=DEFAULT_AVATAR,color,state,className=''}:{avatar?:AvatarKind;color?:string;state:MessageAvatarState;continuous?:boolean;className?:string}){
-  const allowed=useContext(CanvasMotion),root=useRef<HTMLSpanElement>(null),[visible,setVisible]=useState(false),[engaged,setEngaged]=useState(false),[playing,setPlaying]=useState(false)
-  const motion=useMessageAvatarMotion(allowed),display=useDisplayedAvatar(avatar,color),kind=display.avatar,active=state!=='idle',portrait=crops.get(kind)
-  const frame=portrait?avatarFraming(portrait.crop,portrait.frame):undefined
-  const framing=frame?{'--avatar-width':frame.width,'--avatar-height':frame.height,'--avatar-left':frame.left,'--avatar-top':frame.top} as CSSProperties:undefined
-  useEffect(()=>{
-   if(!allowed||!motion){setVisible(false);return}
-   const element=root.current;if(!element)return;return watchMessageAvatar(element,setVisible)
-  },[allowed,motion])
-  useEffect(()=>{
-   if(!allowed||!motion||active){setEngaged(false);return}
-   const el=root.current;if(!el)return
-   const host=el.closest('button,[role=button],tr,.board-roster-row,.message-list-avatar')??el
-   return watchAvatarEngage(host,setEngaged)
-  },[allowed,motion,active])
-  useEffect(()=>{
-    if(!allowed||!motion||!visible){setPlaying(false);return}
-    if(active||engaged){setPlaying(true);return}
-    // A quiet idle greeting; no timers or sprite players run off screen.
-    setPlaying(false)
-    let timer:ReturnType<typeof setTimeout>,stopped=false
-    const seed=Array.from(kind).reduce((sum,char,index)=>sum+char.charCodeAt(0)*(index+1),0)
-    const pause=7600+seed%2600
-    const fullLoop=isEngineerAvatar(kind)
-    const tick=()=>{if(stopped)return;setPlaying(true);timer=setTimeout(()=>{setPlaying(false);timer=setTimeout(tick,pause)},fullLoop?3250:1000)}
-    timer=setTimeout(tick,fullLoop?900+seed%2100:pause)
-    return()=>{stopped=true;clearTimeout(timer)}
-  },[allowed,motion,visible,state,active,engaged,kind])
-  const animated=playing&&allowed&&motion&&visible
-  const portraitState=state==='responding'?'streaming':state==='attention'?'thinking':state
-  return <span ref={root} className={`message-list-avatar ${className}`} data-avatar-state={state} data-avatar-playing={animated||undefined} aria-hidden="true"><PortraitImage avatar={kind} color={display.color} animated={animated} state={portraitState}/></span>
+export const MessageListAvatar = memo(function MessageListAvatar({
+  avatar, color, state, className = '',
+}: { avatar?: AvatarKind; color?: string; state: MessageAvatarState; continuous?: boolean; className?: string }) {
+  const allowed = useContext(CanvasMotion)
+  const root = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const { avatar: kind } = useDisplayedAvatar(avatar, color)
+  const wantsMotion = allowed && isAnimeAvatar(kind) && (hovered || state !== 'idle')
+  useEffect(() => {
+    if (!wantsMotion || !root.current) return
+    return watchMessageAvatar(root.current, setVisible)
+  }, [wantsMotion])
+  const pose = state === 'working' ? 'work' : state === 'responding' || hovered ? 'greet' : 'idle'
+  return <span ref={root} className={`message-list-avatar ${className}`} data-avatar-state={state} aria-hidden="true"
+    onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+    <PortraitImage avatar={avatar} color={color} />
+    {wantsMotion && visible && isAnimeAvatar(kind) && <AnimeCompanion id={kind} pose={pose} cropped />}
+  </span>
 })

@@ -181,7 +181,6 @@ export const TeamViews = memo(function TeamViews({
             key={mode.id}
             type="button"
             data-view-id={mode.id}
-            data-mod-key={String(index + 1)}
             className={`app-view-button ${mode.id}-view-trigger ${activeMode === mode.id ? 'active' : ''}`}
             aria-label={text}
             title={`${text} · ${modKey}${index + 1}`}

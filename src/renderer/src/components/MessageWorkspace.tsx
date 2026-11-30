@@ -8,22 +8,23 @@ import {hasVisibleFloatingMenu} from '../chat/useMessageSurfaceVisible'
 import {Icon} from './Icon'
 import '../styles/message-workspace.css'
 
-type Props=Omit<HTMLAttributes<HTMLElement>,'title'|'children'>&{title:string;label?:string;subtitle?:string;icon?:string|ReactNode;className?:string;style?:CSSProperties;closeLabel?:string;onClose:()=>void;closeDisabled?:boolean;busy?:boolean;dirty?:boolean;compact?:boolean;navigation?:ReactNode;actions?:ReactNode;footer?:ReactNode;scroll?:boolean;initialFocus?:string;children:ReactNode}
+export type MessageWorkspaceSize='sm'|'md'|'lg'|'xl'
+export type MessageWorkspaceNavLayout='sidebar'|'tabs'
+
+type Props=Omit<HTMLAttributes<HTMLElement>,'title'|'children'>&{title:string;label?:string;subtitle?:string;icon?:string|ReactNode;className?:string;style?:CSSProperties;closeLabel?:string;onClose:()=>void;closeDisabled?:boolean;busy?:boolean;dirty?:boolean;compact?:boolean;size?:MessageWorkspaceSize;navLayout?:MessageWorkspaceNavLayout;navigation?:ReactNode;actions?:ReactNode;footer?:ReactNode;scroll?:boolean;initialFocus?:string;children:ReactNode}
 
 function isWorkspaceHostActive(hostParent:HTMLElement|null|undefined):boolean{
  if(typeof document==='undefined')return false
+ if(hostParent)return isSurfaceNodeActive(hostParent)
  const presentation=document.documentElement.dataset.presentation
- if(presentation&&presentation!=='messages'&&(!hostParent||hostParent.closest('.message-view')))return false
- if(hostParent&&(!hostParent.isConnected||hostParent.closest('[hidden], [inert], [data-view-frozen="true"]')))return false
- for(let cur:HTMLElement|null=hostParent??null;cur;cur=cur.parentElement){
-  if(cur.style.display==='none')return false
- }
- return true
+ return !presentation||presentation==='messages'
 }
 
 /** One predictable surface for Message tools. Feature state and Core policy stay with the caller. */
-export function MessageWorkspace({title,label=title,subtitle,icon='comment-discussion',className='',style,closeLabel,onClose,closeDisabled=false,busy=false,dirty=false,compact=false,navigation,actions,footer,scroll=true,initialFocus,children,...attributes}:Props){
+export function MessageWorkspace({title,label=title,subtitle,icon='comment-discussion',className='',style,closeLabel,onClose,closeDisabled=false,busy=false,dirty=false,compact=false,size,navLayout='sidebar',navigation,actions,footer,scroll=true,initialFocus,children,...attributes}:Props){
  useI18n()
+ const resolvedSize:MessageWorkspaceSize=size??(compact?'md':'xl')
+ const isCompactChrome=resolvedSize!=='xl'
  const id='message-workspace-'+useId().replace(/:/g,''),surface=useSurfaceMotion<HTMLElement>('dialog')
  const hostProbeRef=useRef<HTMLSpanElement>(null)
  const openerRef=useRef<HTMLElement|null>(typeof document!=='undefined'?document.activeElement as HTMLElement|null:null)
@@ -73,8 +74,7 @@ export function MessageWorkspace({title,label=title,subtitle,icon='comment-discu
    if(!isWorkspaceHostActive(hostProbeRef.current?.parentElement))return
    if(surface.current?.querySelector('.picker .ctl.open, .picker > .menu')||hasVisibleFloatingMenu())return
    if(document.querySelector('.cmdk-backdrop, .spotlight-backdrop:not([hidden]), .spotlight-dialog[aria-modal="true"], .shortcuts-dialog[aria-modal="true"]'))return
-   const presentation=document.documentElement.dataset.presentation
-   const top=[...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')].filter(el=>!el.closest('[hidden],[inert],[data-view-frozen="true"],[aria-hidden="true"]')&&!(presentation&&presentation!=='messages'&&el.closest('.message-view'))&&getComputedStyle(el).visibility!=='hidden'&&el.getBoundingClientRect().height>0).at(-1)
+   const top=[...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')].filter(el=>isSurfaceNodeActive(el)&&!el.closest('[aria-hidden="true"]')&&getComputedStyle(el).visibility!=='hidden'&&el.getBoundingClientRect().height>0).at(-1)
    if(top?.id!==id)return
    event.preventDefault();event.stopPropagation();if(!busy&&!closeDisabled)onClose()
   }
@@ -82,14 +82,14 @@ export function MessageWorkspace({title,label=title,subtitle,icon='comment-discu
  },[surfaceActive,id,busy,closeDisabled,onClose])
  return <><span ref={hostProbeRef} hidden data-workspace-host-probe="true" aria-hidden="true"/>{surfaceActive?createPortal(<div className="message-workspace-overlay">
   <div className="message-workspace-backdrop" onClick={close}/>
-  <section {...attributes} ref={surface} id={id} className={'message-workspace '+className+(compact?' is-compact':'' )} style={style} role="dialog" aria-modal="true" aria-label={label} aria-busy={busy}>
+  <section {...attributes} ref={surface} id={id} data-size={resolvedSize} data-nav-layout={navLayout} className={'message-workspace '+className+' is-size-'+resolvedSize+(isCompactChrome?' is-compact':'')+(navLayout==='tabs'?' has-tabs-nav':'')} style={style} role="dialog" aria-modal="true" aria-label={label} aria-busy={busy}>
    <header className="message-workspace-header">
     <button type="button" className="message-workspace-back" disabled={busy||closeDisabled} aria-label={closeLabel??t('Back to conversation')} title={closeLabel??t('Back to conversation')} onClick={close}><Icon name="arrow-left"/></button>
     <span className={'message-workspace-mark'+(typeof icon==='string'?'':' has-avatar')}>{typeof icon==='string'?<Icon name={icon}/>:icon}</span>
     <div className="message-workspace-title"><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>
     <div className="message-workspace-actions">{busy?<span className="message-workspace-progress" role="status"><span className="spinner"/>{t('Working…')}</span>:dirty?<span className="message-workspace-progress" role="status">{t('Unsaved changes')}</span>:null}{actions}</div>
    </header>
-   <div className={'message-workspace-layout'+(navigation?' has-navigation':'')}>
+   <div className={'message-workspace-layout'+(navigation?' has-navigation':'')+(navigation&&navLayout==='tabs'?' is-tabs':'')}>
     {navigation}
     <main className={'message-workspace-content'+(!scroll?' has-own-scroll':'')}>{children}</main>
    </div>

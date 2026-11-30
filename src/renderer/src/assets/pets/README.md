@@ -1,6 +1,6 @@
 # Companion collection
 
-The live picker enables the 21 Fate chibi characters by default. Other registered artwork is archived, retained for compatibility and available for user/Secretary reactivation. Settings and the avatar catalog API share this availability; source files and stored employee IDs are never deleted by an availability change. A complete backup is kept under Archive/Avatars/2026-11-07.
+The live picker enables 60 chibi head portraits by default, grouped into Fate, Attack on Titan, Hunter × Hunter, and Demon Slayer. The anime-style Fate variants and previous Aexus engineer portraits are available from the archive.
 
 The eight previously imported OpenAI atlases are restored byte-for-byte from project history (8 columns × 9 rows). Hoots comes from the installed official OpenAI extension 26.917.61114 (8 × 11). All cells are 192 × 208. Source URLs or versioned extension resource paths, sizes and SHA-256 values are in `sources.json`.
 

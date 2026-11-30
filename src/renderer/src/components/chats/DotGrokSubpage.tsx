@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react'
 import type { NativeBotSummary } from '../../../../shared/bot-management'
 import type { ChatGroupView } from '../../../../shared/chat-groups'
@@ -16,7 +17,6 @@ import type { Session, Store } from '../../../../shared/types'
 import { api } from '../../api'
 import { useI18n, translate as uiText } from '../../i18n'
 import { formatMessageClock, formatMessageDateTime } from '../../message-time'
-import { consumeChatsSubpageIntent, useChatsSubpageIntent } from '../../navigation/hubActivityStore'
 import { botConversationSubtitle, botProviderLabel } from '../BotAvatar'
 import {
   NativeBotDirectoryContext,
@@ -26,11 +26,13 @@ import {
   useNativeBotDirectory,
 } from '../BotDirectory'
 import { botIssueLabel } from '../BotIssueNotice'
+import { AppSelect } from '../AppSelect'
 import type { GroupDraft } from '../GroupConversationCore'
 import { Icon } from '../Icon'
 import { MessageMenu, messageContextAnchor } from '../MessageMenu'
-import { useMessengerActions, useMessengerMeta } from '../useMessenger'
+import { useMessengerActions, useMessengerMeta, useMessengerUI } from '../useMessenger'
 import { BotGroupAvatar } from './BotGroupAvatar'
+import type { ChatsCategory } from './ChatsCategories'
 import { DotGrokConversation } from './DotGrokConversation'
 
 const BotWorkers = lazy(() =>
@@ -41,6 +43,9 @@ const BotConnectionDialog = lazy(() =>
 )
 const BotAccessDialog = lazy(() =>
   import('../BotWorkerParts').then((m) => ({ default: m.BotAccessDialog })),
+)
+const BotBrowserLinkDialog = lazy(() =>
+  import('../BotWorkerParts').then((m) => ({ default: m.BotBrowserLinkDialog })),
 )
 
 const EMPTY_PREFS: ConversationPreferences = {}
@@ -56,6 +61,10 @@ type Props = {
   groupDrafts: Record<string, GroupDraft>
   onRefreshCatalogs?: () => void
   onOpenEmployee?: (id: string) => void
+  category?: ChatsCategory
+  onShowAll: () => void
+  onOrganize: (id: string) => void
+  themeToggle?: ReactNode
 }
 
 const dateLabel = (value: number | null) => {
@@ -76,63 +85,58 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
   groupDrafts,
   onRefreshCatalogs,
   onOpenEmployee,
+  category,
+  onShowAll,
+  onOrganize,
+  themeToggle,
 }: Props) {
   const { language } = useI18n()
   const isZh = language === 'zh-CN'
   const actions = useMessengerActions()
   const meta = useMessengerMeta()
+  const ui = useMessengerUI()
   const native = useNativeBotDirectory(active)
   const nativeBotItems = useMemo(() => native.catalog?.items ?? EMPTY_NATIVE_BOTS, [native.catalog?.items])
   const nativeRequests = useRef(new Map<string, Promise<{ id: string }>>())
   const nativeEpoch = useRef(0)
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => chatId ?? null)
+  const selectedGroupId = chatId
   const [query, setQuery] = useState('')
   const [providerFilter, setProviderFilter] = useState<'all' | 'dots' | 'grok'>('all')
-  const [nativeOpening, setNativeOpening] = useState<string | null>(null)
+  const [nativeOpening, setNativeOpening] = useState<{ key: string; epoch: number } | null>(null)
   const [nativeTarget, setNativeTarget] = useState<Pick<NativeBotSummary, 'provider' | 'nativeId'> | undefined>()
   const [botsOpen, setBotsOpen] = useState(false)
   const [botAction, setBotAction] = useState<{ bot: ChatGroupView; mode: 'edit' | 'remove' } | null>(null)
   const [accessTarget, setAccessTarget] = useState<ChatGroupView | null>(null)
+  const [linkTarget, setLinkTarget] = useState<ChatGroupView | 'new' | null>(null)
   const [context, setContext] = useState<(ReturnType<typeof messageContextAnchor> & { group: ChatGroupView; owner: HTMLElement | null }) | null>(null)
   const [error, setError] = useState('')
 
-  const intent = useChatsSubpageIntent()
+  const prevActiveRef = useRef(active)
 
   useEffect(() => () => { nativeEpoch.current++ }, [])
+  useEffect(() => {
+    nativeEpoch.current++
+    setNativeOpening(null)
+  }, [active, chatId])
 
   useEffect(() => {
+    const wasActive = prevActiveRef.current
+    prevActiveRef.current = active
     if (!active) {
       setBotsOpen(false)
       setBotAction(null)
       setAccessTarget(null)
+      setLinkTarget(null)
       setContext(null)
+      if (wasActive && actions && ui) {
+        if (ui.forward) actions.setForward(null)
+        if (ui.replyTarget) actions.setReplyTarget(null)
+      }
     }
-  }, [active])
+  }, [active, actions, ui?.forward, ui?.replyTarget])
 
   const botGroups = useMemo(() => groups.filter((group) => Boolean(group.bot)), [groups])
-
-  useEffect(() => {
-    if (chatId && botGroups.some((g) => g.id === chatId)) {
-      setSelectedGroupId(chatId)
-    } else if (chatId === undefined && selectedGroupId && !botGroups.some((g) => g.id === selectedGroupId)) {
-      setSelectedGroupId(null)
-    }
-  }, [chatId, botGroups, selectedGroupId])
-
-  useEffect(() => {
-    if (selectedGroupId && !botGroups.some((g) => g.id === selectedGroupId)) {
-      setSelectedGroupId(null)
-    }
-  }, [botGroups, selectedGroupId])
-
-  useEffect(() => {
-    if (!intent || intent.subpage !== 'dot-grok') return
-    if (intent.botGroupId) {
-      setSelectedGroupId(intent.botGroupId)
-    }
-    consumeChatsSubpageIntent(intent.intentId)
-  }, [intent])
 
   const conversationsPrefs = meta?.state.conversations ?? {}
   const sortedBotGroups = useMemo(() => {
@@ -149,7 +153,9 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
 
   const needle = query.trim().toLocaleLowerCase()
   const filteredGroups = useMemo(() => {
+    const members = category ? new Set(category.members) : undefined
     return sortedBotGroups.filter((group) => {
+      if (members && !members.has(group.id)) return false
       if (providerFilter !== 'all' && group.bot?.provider !== providerFilter) return false
       if (!needle) return true
       const hay = [group.name, group.bot?.provider, group.bot?.nativeId, group.lastMessage?.text]
@@ -158,53 +164,58 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
         .toLocaleLowerCase()
       return hay.includes(needle)
     })
-  }, [sortedBotGroups, providerFilter, needle])
+  }, [category, sortedBotGroups, providerFilter, needle])
 
   const nativeCandidates = useMemo(
     () =>
       nativeBotItems.filter(
         (item) =>
-          (providerFilter === 'all' || item.provider === providerFilter) &&
           !botGroups.some(
             (group) =>
-              group.bot?.provider === item.provider &&
-              (group.bot.nativeId === item.nativeId || group.bot.remoteId === item.messagingId),
+              item.connectionId === group.id || (
+                group.bot?.provider === item.provider &&
+                (group.bot.nativeId === item.nativeId || group.bot.remoteId === item.messagingId)
+              ),
           ),
       ),
-    [nativeBotItems, botGroups, providerFilter],
+    [nativeBotItems, botGroups],
   )
 
   const nativeAvailable = useMemo(() => {
-    if (!needle) return nativeCandidates
-    return nativeCandidates.filter((item) =>
-      [item.name, item.localName, item.descriptionPreview, item.provider, item.nativeId]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(needle),
-    )
-  }, [nativeCandidates, needle])
+    if (category) return EMPTY_NATIVE_BOTS
+    return nativeCandidates.filter((item) => {
+      if (providerFilter !== 'all' && item.provider !== providerFilter) return false
+      if (!needle) return true
+      return [item.name, item.localName, item.descriptionPreview, item.provider, item.nativeId]
+        .filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)
+    })
+  }, [category, nativeCandidates, needle, providerFilter])
 
   const selectGroup = useCallback(
     (id: string) => {
       nativeEpoch.current++
-      setSelectedGroupId(id)
+      setNativeOpening(null)
+      setContext(null)
+      setError('')
       const key = conversationKey('group', id)
       if (conversationsPrefs[key]?.unread && actions) {
         void actions.conversations([key], { unread: false })
       }
       void act('view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: id })
+      if (botGroups.find((group) => group.id === id)?.bot?.browserUrl) {
+        void api.call('bot.refresh', { id }).catch(() => {})
+      }
     },
-    [actions, act, conversationsPrefs],
+    [actions, act, botGroups, conversationsPrefs],
   )
 
   const clearSelectedGroup = useCallback(() => {
-    setSelectedGroupId(null)
     void act('view.open', { kind: 'chats', chatsSubpage: 'dot-grok' })
   }, [act])
 
   const manageNative = useCallback((item?: Pick<NativeBotSummary, 'provider' | 'nativeId'>) => {
     nativeEpoch.current++
+    setNativeOpening(null)
     setNativeTarget(item)
     setBotsOpen(true)
   }, [])
@@ -213,7 +224,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
     async (item: NativeBotSummary) => {
       const key = nativeBotKey(item)
       const epoch = ++nativeEpoch.current
-      setNativeOpening(key)
+      setNativeOpening({ key, epoch })
       setError('')
       let request = nativeRequests.current.get(key)
       if (!request) {
@@ -234,7 +245,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
         if (epoch === nativeEpoch.current) setError((cause as Error).message)
       } finally {
         if (nativeRequests.current.get(key) === request) nativeRequests.current.delete(key)
-        setNativeOpening((value) => (value === key ? null : value))
+        setNativeOpening((value) => (value?.epoch === epoch ? null : value))
       }
     },
     [native, onRefreshCatalogs, selectGroup],
@@ -274,6 +285,22 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
           )
         : uiText('Loading native directory…')
 
+  const providerErrors = useMemo(
+    () => (native.catalog?.providers ?? []).filter((provider) => Boolean(provider.error)),
+    [native.catalog?.providers],
+  )
+
+  const providerNotices = useMemo(() => {
+    const byError = new Map<string, string[]>()
+    for (const provider of providerErrors) {
+      if (!provider.error) continue
+      const names = byError.get(provider.error) ?? []
+      names.push(botProviderLabel(provider.provider))
+      byError.set(provider.error, names)
+    }
+    return [...byError]
+  }, [providerErrors])
+
   const totalCount = botGroups.length + nativeCandidates.length
 
   return (
@@ -284,13 +311,17 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
           data-dot-grok-subpage="true"
         >
           <aside className="dot-grok-sidebar" aria-label="Dot & Grok">
-            <header className="dot-grok-sidebar-header">
-              <div className="dot-grok-heading-copy">
-                <h1>
-                  <span>Dot &amp; Grok</span>
-                  <span className="dot-grok-heading-count">{totalCount}</span>
-                </h1>
+            <header className="dot-grok-sidebar-header chats-sidebar-top">
+              <div className="chats-sidebar-title">
+                <h2>{isZh ? '会话' : 'Conversations'}</h2>
+                {totalCount > 0 && <span className="dot-grok-heading-count">{totalCount}</span>}
               </div>
+              <div className="chats-sidebar-tools">
+              {themeToggle}
+              <button type="button" aria-label={isZh ? '关联 Chrome 会话' : 'Link Chrome conversation'}
+                title={isZh ? '关联 Chrome 会话' : 'Link Chrome conversation'} onClick={() => setLinkTarget('new')}>
+                <Icon name="link" />
+              </button>
               <button
                 type="button"
                 aria-label={uiText('Refresh native directory')}
@@ -311,49 +342,46 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
               >
                 <Icon name="robot" />
               </button>
+              </div>
             </header>
 
-            <label className="dot-grok-search">
-              <Icon name="search" />
-              <input
-                aria-label={isZh ? '搜索 Dot 与 Grok' : 'Search Dot & Grok'}
-                placeholder={isZh ? '搜索 Dot 与 Grok…' : 'Search Dot & Grok…'}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label={uiText('Clear search')}
-                  onClick={() => setQuery('')}
-                >
-                  <Icon name="close" />
-                </button>
-              )}
-            </label>
-
-            <div className="dot-grok-provider-filters" role="group" aria-label={isZh ? '提供方筛选' : 'Provider filter'}>
-              {([
-                { id: 'all' as const, label: isZh ? '全部' : 'All' },
-                { id: 'dots' as const, label: 'Dot' },
-                { id: 'grok' as const, label: 'Grok' },
-              ]).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  className={`dot-grok-filter-chip${providerFilter === chip.id ? ' is-active' : ''}`}
-                  aria-pressed={providerFilter === chip.id}
-                  onClick={() => setProviderFilter(chip.id)}
-                >
-                  {chip.label}
-                </button>
-              ))}
+            <div className="dot-grok-search-row">
+              <label className="dot-grok-search">
+                <Icon name="search" />
+                <input
+                  type="search"
+                  aria-label={isZh ? '搜索 Dot 与 Grok' : 'Search Dot & Grok'}
+                  placeholder={isZh ? '搜索…' : 'Search…'}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <AppSelect className="dot-grok-provider-picker" value={providerFilter}
+                aria-label={isZh ? '筛选提供方' : 'Filter by provider'}
+                onChange={(event) => setProviderFilter(event.target.value as typeof providerFilter)}>
+                <option value="all">{isZh ? '所有平台' : 'All providers'}</option>
+                <option value="dots">Dot</option>
+                <option value="grok">Grok</option>
+              </AppSelect>
             </div>
 
             {(error || native.error) && (
               <p className="message-list-error" role="alert">
                 {error || native.error}
               </p>
+            )}
+            {providerNotices.map(([notice, names]) => (
+              <div className="dot-grok-connection-note" role="status" key={notice}>
+                <Icon name="link" />
+                <div><strong>{names.join(' · ')}</strong><span>{notice}</span></div>
+              </div>
+            ))}
+            {providerErrors.some((provider) => provider.error?.includes('chrome://extensions')) && (
+              <button type="button" className="chats-toolbar-btn" onClick={() => void api.call('bot.browser-reload')
+                .then(() => window.setTimeout(() => void native.refresh(), 1400))
+                .catch((cause) => setError((cause as Error).message))}>
+                {isZh ? '重新加载 Chrome 中转扩展' : 'Reload Chrome relay'}
+              </button>
             )}
 
             <div className="dot-grok-contacts message-contacts" role="list" aria-label="Dot & Grok">
@@ -397,7 +425,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                       type="button"
                       className={`message-contact message-group-contact ${current ? 'selected' : ''}`}
                       data-chat={group.id}
-                      data-native-id={bot.nativeId}
+                      data-native-id={bot.nativeId ?? bot.remoteId}
                       data-bot-provider={bot.provider}
                       data-unread={unread || undefined}
                       aria-label={uiText('Message {0}', [group.name])}
@@ -446,27 +474,26 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 <NativeBotRows
                   items={nativeAvailable}
                   directory={nativeBotItems}
-                  opening={nativeOpening}
+                  opening={nativeOpening?.key ?? null}
                   onOpen={(item) => void openNative(item)}
                   onManage={manageNative}
                 />
               )}
 
-              {!filteredGroups.length && !nativeAvailable.length && !native.loading && (
+              {!filteredGroups.length && !nativeAvailable.length && (
                 <div className="dot-grok-empty hub-empty-state">
                   <Icon name="robot" />
-                  <strong>{isZh ? '暂无 Dot 或 Grok 会话' : 'No Dot or Grok conversations'}</strong>
-                  <p>
-                    {native.error
-                      ? native.error
-                      : isZh
-                        ? '打开 Native Bot Manager 连接或创建 Dot / Grok。'
-                        : 'Open Native Bot Manager to connect or create Dot or Grok bots.'}
-                  </p>
-                  <button type="button" onClick={() => manageNative()}>
-                    <Icon name="robot" />
-                    <span>{uiText('Manage native bots and groups')}</span>
-                  </button>
+                  <strong role="status">
+                    {native.loading ? (isZh ? '正在加载会话…' : 'Loading conversations…') :
+                      needle || providerFilter !== 'all' ? (isZh ? '没有匹配的会话' : 'No matching conversations') :
+                      category ? (isZh ? '此分类还没有会话' : 'No conversations in this category') :
+                        (isZh ? '暂无 Dot 或 Grok 会话' : 'No Dot or Grok conversations')}
+                  </strong>
+                  {!native.loading && (needle || category || providerFilter !== 'all') && (
+                    <button type="button" onClick={() => { setQuery(''); setProviderFilter('all'); if (category) onShowAll() }}>
+                      {isZh ? '清除筛选' : 'Clear filters'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -482,19 +509,14 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 drafts={groupDrafts}
                 onBack={clearSelectedGroup}
                 onPrivate={(employeeId) => onOpenEmployee?.(employeeId)}
+                onLinkChrome={() => setLinkTarget(selectedGroup)}
               />
             ) : (
               <div className="dot-grok-welcome message-welcome">
                 <div className="message-welcome-mark">
                   <Icon name="robot" />
                 </div>
-                <span>AEXUS · DOT &amp; GROK</span>
                 <h2>{isZh ? '选择或连接原生 Dot / Grok' : 'Choose or connect a Dot & Grok bot'}</h2>
-                <p>
-                  {isZh
-                    ? 'Dot 与 Grok 原生会话已与 Bots 编程代理团队解耦，在此集中管理与对话。'
-                    : 'Native Dot & Grok workers live here inside Chats, separated from your coding-agent Bots.'}
-                </p>
                 <div className="message-welcome-stats">
                   <span className="message-welcome-stat">
                     <Icon name="robot" />
@@ -506,6 +528,9 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                   </span>
                 </div>
                 <div className="message-welcome-actions">
+                  <button type="button" onClick={() => setLinkTarget('new')}>
+                    <Icon name="link" /><span>{isZh ? '关联 Chrome 会话' : 'Link Chrome conversation'}</span><Icon name="arrow-right" />
+                  </button>
                   <button type="button" onClick={() => manageNative()}>
                     <Icon name="robot" />
                     <span>{uiText('Manage native bots and groups')}</span>
@@ -524,6 +549,12 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
               onClose={() => setContext(null)}
             >
               <span className="messenger-menu-label">{uiText('CONVERSATION')}</span>
+              <button role="menuitem" onClick={() => { onOrganize(context.group.id); setContext(null) }}>
+                <Icon name="tag" />{isZh ? '加入分类' : 'Organize conversation'}
+              </button>
+              <button role="menuitem" onClick={() => {setLinkTarget(context.group);setContext(null)}}>
+                <Icon name="link" />{isZh ? '关联 Chrome 会话' : 'Link Chrome conversation'}
+              </button>
               <button
                 role="menuitem"
                 onClick={() => {
@@ -533,7 +564,8 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                     nativeBotItems.find(
                       (item) =>
                         item.connectionId === g.id ||
-                        (item.provider === g.bot?.provider && item.nativeId === g.bot?.nativeId),
+                        (item.provider === g.bot?.provider &&
+                          (item.nativeId === g.bot?.nativeId || item.messagingId === g.bot?.remoteId)),
                     ),
                   )
                 }}
@@ -634,6 +666,12 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 onClose={() => setAccessTarget(null)}
                 onRefresh={onRefreshCatalogs}
               />
+            </Suspense>
+          )}
+          {active && linkTarget && (
+            <Suspense fallback={null}>
+              <BotBrowserLinkDialog group={linkTarget === 'new' ? undefined : linkTarget} onClose={() => setLinkTarget(null)}
+                onSaved={(id) => {setLinkTarget(null);onRefreshCatalogs?.();selectGroup(id)}} />
             </Suspense>
           )}
 

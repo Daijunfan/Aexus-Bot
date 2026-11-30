@@ -8,8 +8,9 @@ const ALWAYS_FALSE=()=>false
 const NOOP=()=>{}
 
 /** One refresh has a stable cursor; arriving items never reshuffle a reader's current scroll. */
-export const ChannelPostsTimeline=memo(function ChannelPostsTimeline({posts,scrollRef,sourceAvatar,loading,canLoadMore,onMore,onRefresh,onChanged,onAuthor}:{posts:ChannelPost[];scrollRef:RefObject<HTMLDivElement|null>;sourceAvatar?:ChannelView['avatar'];loading:boolean;canLoadMore:boolean;onMore:()=>void;onRefresh:()=>void;onChanged:(id:string,post:ChannelPost|null)=>void;onAuthor:(id:string)=>void}){
- const viewport=useRef<MessageViewportHandle|null>(null)
+export const ChannelPostsTimeline=memo(function ChannelPostsTimeline({posts,scrollRef,viewportRef,sourceAvatar,loading,canLoadMore,onMore,onRefresh,onChanged,onAuthor}:{posts:ChannelPost[];scrollRef:RefObject<HTMLDivElement|null>;viewportRef?:RefObject<MessageViewportHandle|null>;sourceAvatar?:ChannelView['avatar'];loading:boolean;canLoadMore:boolean;onMore:()=>void;onRefresh:()=>void;onChanged:(id:string,post:ChannelPost|null)=>void;onAuthor:(id:string)=>void}){
+ const internalViewport=useRef<MessageViewportHandle|null>(null)
+ const viewport=viewportRef??internalViewport
  const sentinel=useRef<HTMLDivElement>(null),touch=useRef<number|null>(null)
  const onMoreRef=useRef(onMore);onMoreRef.current=onMore
  const onChangedRef=useRef(onChanged);onChangedRef.current=onChanged

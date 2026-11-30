@@ -62,13 +62,6 @@ export type ChannelTriageRuntimeContext = {
   prepareReply?: AskBotWithContextInput['prepareReply']
 }
 
-function smoothScrollBehavior(): ScrollBehavior {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'instant'
-  }
-  return 'smooth'
-}
-
 export function isEditableTriageTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
@@ -148,7 +141,7 @@ export function moveChannelKeyboardFocus(
 
   nextCard.dataset.kbFocused = 'true'
   focusedPostIdRef.current = nextCard.dataset.newsId ?? null
-  nextCard.scrollIntoView({ block: 'nearest', behavior: smoothScrollBehavior() })
+  nextCard.scrollIntoView({ block: 'nearest', behavior: 'instant' })
 
   if (typeof document !== 'undefined') {
     const active = document.activeElement

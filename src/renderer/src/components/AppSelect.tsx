@@ -4,6 +4,7 @@ import {retainEqual} from '../snapshot'
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type HTMLAttributes,type KeyboardEvent,type ReactNode,type RefObject,type SelectHTMLAttributes} from 'react'
 import {createPortal} from 'react-dom'
 import {inheritSurfacePalette,useSurfaceMotion} from '../chat/surfaceMotion'
+import {isPresentationMismatch} from '../chat/useMessageSurfaceVisible'
 
 type Choice={value:string;label:string;disabled:boolean}
 type MenuPosition={left:number;top:number;width:number;maxHeight:number;transformOrigin:string;up:boolean}
@@ -62,7 +63,7 @@ export function AppSelect({children,className='',onChange,renderChoice,menuClass
       for(let cur:HTMLElement|null=el;cur;cur=cur.parentElement){
         if(cur.style.display==='none')return false
       }
-      if(el.closest('.message-view')&&document.documentElement.dataset.presentation&&document.documentElement.dataset.presentation!=='messages')return false
+      if(isPresentationMismatch(el))return false
       return true
     }
     if(!isTriggerActive()){setOpen(false);return}

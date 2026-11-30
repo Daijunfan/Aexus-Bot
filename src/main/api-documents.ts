@@ -21,6 +21,7 @@ const coreDocuments=[
  ['core/channels','docs/CHANNELS.md'],['core/channel-filters','docs/CHANNEL_FILTERS.md'],
  ['core/knowledge-channels','docs/KNOWLEDGE_CHANNELS.md'],
  ['core/secretary-api','docs/SECRETARY_API_PARITY.md'],
+ ['core/scheduler','docs/SCHEDULER.md'],
  ['core/visual-and-storage','docs/VISUAL_AND_STORAGE_API.md']
 ] as const
 
@@ -59,7 +60,8 @@ function materialize(){
   '| 视图 | 内容 | Core API |','| --- | --- | --- |',
   '| Library | 统一资料存储管理、超级搜索、云主机管理、全栈空间治理 | `library.*`、`storage.*`、`host.*`、`assets.*` |',
   '| Bots | 员工创建与私聊、群组、外部 Worker、原样截屏与富视觉卡片 | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*`、`bot.*`、`capture.*`、`visual.*`、`team.radar`、`governance.*` |',
-  '| News | 资讯频道、来源筛选、外刊与媒体归档 | `channel.*` |','',
+  '| News | 资讯频道、来源筛选、外刊与媒体归档 | `channel.*` |',
+  '| Scheduler | 定时任务与实时事件驱动（频道/新闻计数阈值、多源合并/共振、消息、会话完成、脚本监控） | `schedule.*`、`monitor.*`（详阅 `core/scheduler`） |','',
   'Library 的云主机用 `host.resources` 查已授权云主机；外部扩展插件用 `plugin.resources`。','',
   '查询入口：`api.list {prefix}` 缩小命令范围；`describe` 查询 Core 命令 schema；第三方插件读 `plugin/ID/index`。`--all` 只扩展公开文档，不增加执行权。','',
   '## Core 文档','',

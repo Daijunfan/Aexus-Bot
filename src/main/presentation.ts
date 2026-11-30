@@ -68,7 +68,7 @@ const isChatsMap = (value: unknown): value is Record<string, ChatsLocation> =>
   Object.values(value).every(
     (view: any) =>
       view?.kind === 'chats' &&
-      (view.chatsSubpage === undefined || ['web', 'dot-grok'].includes(view.chatsSubpage)) &&
+      (view.chatsSubpage === undefined || ['web', 'dot-grok', 'board'].includes(view.chatsSubpage)) &&
       (view.chatId === undefined || typeof view.chatId === 'string'),
   )
 

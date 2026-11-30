@@ -2,15 +2,15 @@ import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Session, StoredSession, Store } from '../../../shared/types';
 import type { ViewState } from '../../../shared/view';
 import { dismissAmbientFeedbackForConversation, emitAmbientFeedback } from '../chat/ambientFeedback';
-import { resolveSessionPresence, type PresencePhase } from '../chat/LivePresenceBar';
+import { presencePhaseLabel, resolveSessionPresence, type PresencePhase } from '../chat/LivePresenceBar';
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple';
 import { translate as uiText, useI18n } from '../i18n';
 import { useHubActivities, type HubLiveActivity } from '../navigation/hubActivityStore';
 import { openHubEntity } from '../navigation/hubRouter';
 import { useSessionSummaries } from '../state/sessionStore';
 import { isImeComposing } from '../utils/clientPlatform';
-import { BotAvatar } from './BotAvatar';
 import { Icon } from './Icon';
+import { PortraitImage } from './PortraitImage';
 import { hasVisibleModalDialog } from './TeamViews';
 
 type Action = (cmd: string, args?: Record<string, unknown>) => Promise<any>;
@@ -20,25 +20,12 @@ type ActiveEntry = {
   employee: StoredSession;
   phase: PresencePhase;
   detail?: string;
-  previewText?: string;
   needsApproval: boolean;
   groupId?: string;
 };
 
 function phaseLabel(entry: ActiveEntry): string {
-  if (entry.needsApproval) return uiText('Needs your approval');
-  if (entry.previewText) return entry.previewText;
-  if (entry.detail) return entry.detail;
-  switch (entry.phase) {
-    case 'reading':
-      return uiText('Reading message');
-    case 'replying':
-      return uiText('Writing reply');
-    case 'tool':
-      return uiText('Using tool');
-    default:
-      return uiText('Thinking now');
-  }
+  return entry.needsApproval ? uiText('Needs your approval') : entry.detail ?? presencePhaseLabel(entry.phase);
 }
 
 export const GlobalActivityPill = memo(function GlobalActivityPill({
@@ -52,7 +39,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
   view: ViewState;
   act: Action;
 }) {
-  useI18n();
+  const { language } = useI18n();
   const liveSessions = useSessionSummaries();
   const sessions = propSessions ?? liveSessions;
   const hubActivities = useHubActivities();
@@ -82,21 +69,18 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       const presence = resolveSessionPresence(session);
       const chat = session.currentTask?.chat;
       const groupId = chat && 'groupId' in chat ? chat.groupId : undefined;
-      const rawPreview = session.activityPreview?.text?.replace(/\s+/g, ' ').trim();
-      const previewText = rawPreview ? (rawPreview.length > 64 ? rawPreview.slice(0, 61) + '…' : rawPreview) : undefined;
       list.push({
         id,
         employee,
         phase: presence.phase,
         detail: presence.detail,
-        previewText,
         needsApproval,
         groupId,
       });
     }
     list.sort((a, b) => Number(b.needsApproval) - Number(a.needsApproval));
     return list;
-  }, [store.sessions, sessions]);
+  }, [store.sessions, sessions, language]);
 
   const activeConversation =
     view.kind === 'messages'
@@ -233,7 +217,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       ? uiText('{0} needs approval', [approvalCount])
       : totalActiveCount === 1
         ? primary
-          ? `${primary.employee.title} · ${primary.detail ?? phaseLabel(primary)}`
+          ? `${primary.employee.title} · ${phaseLabel(primary)}`
           : `${primaryHub.title}${primaryHub.subtitle ? ` · ${primaryHub.subtitle}` : ''}`
         : uiText('{0} working', [totalActiveCount]);
 
@@ -295,12 +279,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
           <span className="global-activity-avatars" aria-hidden="true">
             {entries.slice(0, 3).map((entry) => (
               <span key={entry.id} className="global-activity-avatar">
-                <BotAvatar
-                  engine={entry.employee.engine}
-                  color={entry.employee.color}
-                  size="xs"
-                  status={entry.needsApproval ? 'approval' : entry.phase === 'tool' ? 'tool' : 'thinking'}
-                />
+                <PortraitImage avatar={entry.employee.avatar} color={entry.employee.color} />
               </span>
             ))}
           </span>
@@ -341,12 +320,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
                 onClick={() => jumpTo(entry)}
               >
                 <span className="global-activity-row-avatar" aria-hidden="true">
-                  <BotAvatar
-                    engine={entry.employee.engine}
-                    color={entry.employee.color}
-                    size="sm"
-                    status={entry.needsApproval ? 'approval' : entry.phase === 'tool' ? 'tool' : 'thinking'}
-                  />
+                  <PortraitImage avatar={entry.employee.avatar} color={entry.employee.color} />
                 </span>
                 <span className="global-activity-row-copy">
                   <strong>{entry.employee.title}</strong>

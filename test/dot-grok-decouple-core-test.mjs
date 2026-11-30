@@ -1,32 +1,32 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import http from 'node:http'
 import path from 'node:path'
+import { WebSocket } from 'ws'
 import { fixtureCore } from './fixtures/headless-core.mjs'
 
-const bots = [
-  { id: 'dot-1', nativeId: 'dot-profile-1', name: 'Primary Dot', provider: 'dots', kind: 'private' },
-  { id: 'grok-1', nativeId: 'grok-1', name: 'Researcher', provider: 'grok', kind: 'private' },
-]
+const bots = {
+  dots: { messagingId: 'dot-1', nativeId: 'dot-profile-1', name: 'Primary Dot', kind: 'private', url: 'https://chatgpt.com/dots/dot-1' },
+  grok: { messagingId: 'grok-1', nativeId: 'grok-1', name: 'Researcher', kind: 'private', url: 'https://grok.com/c/grok-1' },
+}
 
-const botsServer = http.createServer(async (req, res) => {
-  let raw = ''
-  for await (const chunk of req) raw += chunk
-  const q = JSON.parse(raw || '{}')
-  let result
-  if (q.method === 'list') result = bots.filter((b) => b.provider === q.args.provider)
-  else if (q.method === 'status') result = { issue: null, checkedAt: Date.now() }
-  else if (q.method === 'messages') result = []
-  else if (q.method === 'connect') result = bots.find((b) => (b.nativeId ?? b.id) === q.args.nativeId)
-  else result = {}
-  res.setHeader('content-type', 'application/json')
-  res.end(JSON.stringify(result))
-})
-await new Promise((r) => botsServer.listen(0, '127.0.0.1', r))
-
-let f
+let f, chrome
 try {
-  f = await fixtureCore({ AEXUS_BOT_TEST_BOTS_URL: `http://127.0.0.1:${botsServer.address().port}` })
+  f = await fixtureCore({ AEXUS_BOT_CHATS_EXT_PORT: '0' })
+  const { extensionPort } = await f.cli('chats', 'status')
+  chrome = new WebSocket(`ws://127.0.0.1:${extensionPort}/ext-ws`)
+  await new Promise((resolve, reject) => { chrome.once('open', resolve); chrome.once('error', reject) })
+  chrome.on('message', payload => {
+    const { id, method, params } = JSON.parse(payload)
+    if (id === undefined) return
+    let result = {}
+    if (method === 'botPage') {
+      if (params.operation === 'directory') result = [bots[params.provider]]
+      if (params.operation === 'history') result = []
+    }
+    chrome.send(JSON.stringify({ id, ok: true, result }))
+  })
+  chrome.send(JSON.stringify({ type: 'hello', client: 'fixture-chrome', version: '1.0.0' }))
+  await f.until(async () => (await f.cli('chats', 'status')).extensionConnected, 'Chrome connected')
   const rpc = async (token, cmd, args = {}) => {
     const reply = await f.request(token, cmd, args)
     assert.ok(reply.ok, `${cmd}: ${reply.error}`)
@@ -95,13 +95,23 @@ try {
   assert.equal(msgGroup.chatId, teamGroup.id)
   await deny(null, 'view.open', { kind: 'chats', chatId: teamGroup.id })
 
-  // 5. chat.delete on active g.bot resets to chats / dot-grok
+  // 5. chat.delete & bot.delete on active g.bot reset to chats / dot-grok
   await rpc(null, 'view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: dot.id })
   await rpc(null, 'chat.delete', { id: dot.id })
   const afterDelete = await rpc(null, 'view.get')
   assert.equal(afterDelete.kind, 'chats')
   assert.equal(afterDelete.chatsSubpage, 'dot-grok')
   assert.equal(afterDelete.chatId, undefined)
+
+  // Recreate a temporary bot for bot.delete view reset check before testing directory/parity on grok
+  await rpc(null, 'view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: grok.id })
+  await rpc(null, 'bot.delete', { id: grok.id })
+  const afterBotDelete = await rpc(null, 'view.get')
+  assert.equal(afterBotDelete.kind, 'chats')
+  assert.equal(afterBotDelete.chatsSubpage, 'dot-grok')
+  assert.equal(afterBotDelete.chatId, undefined)
+  const restoredGrok = await rpc(null, 'bot.restore', { id: grok.id })
+  assert.equal(restoredGrok.id, grok.id)
 
   // 6. messenger.directory --type outsource backward compatibility & employee:<botId> upload-begin
   const outDir = await rpc(null, 'messenger.directory', { type: 'outsource' })
@@ -127,9 +137,15 @@ try {
   await deny(empToken, 'bot.sync')
   await deny(govToken, 'bot.sync')
 
+  assert.deepEqual((await rpc(empToken, 'chats.list')).bots, [])
+  const access = await rpc(null, 'bot.access', { id: grok.id })
+  await rpc(null, 'bot.access', { id: grok.id, employeeIds: [emp.id], expectedRevision: access.revision })
+  const discovered = (await f.call(empToken, 'chats', 'list')).bots
+  assert.deepEqual(discovered.map(({ id, directEmployeeId }) => [id, directEmployeeId]), [[grok.id, grok.id]])
+  assert.deepEqual((await rpc(govToken, 'chats.list')).bots, [])
+
   console.log('PASS dot-grok-decouple-core: view routing, stale message-nav sanitization, chat.delete reset, upload normalization, outsource directory, and Secretary parity')
 } finally {
+  chrome?.terminate()
   await f?.close()
-  botsServer.closeAllConnections()
-  await new Promise((r) => botsServer.close(r))
 }

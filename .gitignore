@@ -5,6 +5,7 @@ artifacts/
 .dist/
 build/plugins/
 build/cli/
+build/chats-ax/
 build/Source.zip
 resources/library-reader/ui/vendor/
 PlugIns/*/node_modules/

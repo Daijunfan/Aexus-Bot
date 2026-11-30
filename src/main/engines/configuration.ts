@@ -6,7 +6,6 @@ import {isEngine,isNativeAcp,type EngineId} from '../../shared/engines'
 import {deepseekHasCredential} from './deepseek-config'
 import {codeHasCredential} from './opencode-config'
 import {atomicJson,readJson} from '../atomic-file'
-import {clearCredentialCache} from '../bot-bridge/credentials'
 export type Config={inheritNative?:boolean;sharedClineConfig?:boolean;sharedPiConfig?:boolean;path?:string;managedPath?:string;sdkPath?:string;baseUrl?:string;model?:string;secret?:string}
 const directory=path.join(APP_HOME,'engines'),file=path.join(directory,'settings.json')
 const all=()=>readJson<Partial<Record<EngineId,Config>>>(file,()=>({}))
@@ -33,9 +32,9 @@ export function configureEngine(engine:EngineId,patch:{inheritNative?:boolean;pa
   if(patch.inheritNative!==undefined)value.inheritNative=patch.inheritNative
   if(patch.path!==undefined){if(patch.path&&(!path.isAbsolute(patch.path)||!fs.existsSync(patch.path)||!fs.statSync(patch.path).isFile()))throw Error('Choose an existing executable on the Core host');value.path=patch.path||undefined}
   if(patch.sdkPath!==undefined){if(engine!=='claude'||patch.sdkPath&&(!path.isAbsolute(patch.sdkPath)||!fs.existsSync(patch.sdkPath)||!fs.statSync(patch.sdkPath).isFile()))throw Error('Choose an existing Claude Agent SDK module on the Core host');value.sdkPath=patch.sdkPath||undefined}
-  data[engine]=value;atomicJson(file,data,true);clearCredentialCache();return publicEngineConfiguration(engine)
+  data[engine]=value;atomicJson(file,data,true);return publicEngineConfiguration(engine)
 }
-export function setManagedEngine(engine:EngineId,executable:string,sdkPath?:string){const data=all();data[engine]={...data[engine],path:undefined,managedPath:executable,...(sdkPath?{sdkPath}:{})};atomicJson(file,data,true);clearCredentialCache()}
+export function setManagedEngine(engine:EngineId,executable:string,sdkPath?:string){const data=all();data[engine]={...data[engine],path:undefined,managedPath:executable,...(sdkPath?{sdkPath}:{})};atomicJson(file,data,true)}
 /** Provider credentials never cross engine boundaries. Process adapters use saved keys only. */
 export function engineProcessEnvironment(engine:EngineId,base:NodeJS.ProcessEnv):NodeJS.ProcessEnv{
   const env={...base},processAdapter=engine==='cline'||engine==='pi'||engine==='antigravity'

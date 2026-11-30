@@ -4,8 +4,8 @@
  */
 
 (() => {
-  if (window.__AEXUS_CHATS_CONTENT_INSTALLED__) return;
-  window.__AEXUS_CHATS_CONTENT_INSTALLED__ = true;
+  if (window.__AEXUS_CHATS_CONTENT_IMPLEMENTATION__ === 5) return;
+  window.__AEXUS_CHATS_CONTENT_IMPLEMENTATION__ = 5;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,167 +42,7 @@
     document.dispatchEvent(new KeyboardEvent('keydown', ev));
   };
 
-  const KNOWN_LANG_RE =
-    /^(js|javascript|ts|typescript|jsx|tsx|py|python|bash|sh|zsh|shell|json|yaml|yml|html|xml|css|scss|less|sql|swift|go|golang|rust|rs|java|kt|kotlin|c|cpp|c\+\+|cs|csharp|php|ruby|rb|r|dart|lua|markdown|md|diff|toml|ini|dockerfile|graphql|plaintext|text|txt)$/i;
-
-  const domToMarkdown = (root) => {
-    if (!root) return '';
-    const skipTags = new Set(['SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT', 'TEMPLATE', 'MS-THOUGHT-CHUNK']);
-    const isActionButton = (el) => {
-      if (el.tagName === 'BUTTON' || el.getAttribute?.('role') === 'button') return true;
-      const cls = String(el.className || '');
-      if (/sr-only|visually-hidden/i.test(cls)) return true;
-      return false;
-    };
-    const extractCodeLang = (pre) => {
-      const code = pre.querySelector('code');
-      const cls = String(code?.className || pre.className || '');
-      const m = cls.match(/(?:language-|lang-)([a-zA-Z0-9_+#-]+)/);
-      if (m && m[1]) return m[1].toLowerCase();
-      const attrLang =
-        pre.getAttribute('data-language') ||
-        code?.getAttribute('data-language') ||
-        pre.parentElement?.getAttribute('data-language') ||
-        '';
-      if (attrLang && KNOWN_LANG_RE.test(attrLang.trim())) return attrLang.trim().toLowerCase();
-      const header = pre.previousElementSibling || pre.parentElement?.firstElementChild;
-      if (header && header !== pre && !header.contains(pre)) {
-        const ht = (header.textContent || '').trim().split(/\s+/)[0] || '';
-        if (ht && KNOWN_LANG_RE.test(ht)) return ht.toLowerCase();
-      }
-      const firstChild = pre.firstElementChild;
-      if (firstChild && firstChild.tagName !== 'CODE' && !firstChild.contains(code)) {
-        const ht = (firstChild.textContent || '').trim().split(/\s+/)[0] || '';
-        if (ht && KNOWN_LANG_RE.test(ht)) return ht.toLowerCase();
-      }
-      return '';
-    };
-    const extractCleanCode = (pre) => {
-      const codeEl = pre.querySelector('code') || pre;
-      const clone = codeEl.cloneNode(true);
-      try {
-        clone
-          .querySelectorAll(
-            'button, [role="button"], .cm-gutters, .line-numbers, .hljs-ln-numbers, [class*="gutter"], [class*="line-number"], [class*="linenumber"], [class*="line-num"], [class*="lineNum"], [aria-hidden="true"]'
-          )
-          .forEach((n) => n.remove());
-      } catch {}
-      let raw = (clone.textContent || '').replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
-      const lines = raw.split('\n');
-      if (lines.length >= 2 && lines[0].trim() === '1') {
-        const stripped = [];
-        let expected = 1;
-        let matchedNums = 0;
-        for (const l of lines) {
-          if (l.trim() === String(expected)) {
-            expected++;
-            matchedNums++;
-            continue;
-          }
-          stripped.push(l);
-        }
-        if (matchedNums >= 2) {
-          raw = stripped.join('\n').replace(/^\n+|\n+$/g, '');
-        }
-      }
-      return raw;
-    };
-
-    const walk = (node, listDepth = 0) => {
-      if (!node) return '';
-      if (node.nodeType === 3) return node.nodeValue || '';
-      if (node.nodeType !== 1) return '';
-      const tag = node.tagName;
-      if (skipTags.has(tag) || isActionButton(node)) return '';
-      if (tag === 'BR') return '\n';
-      if (tag === 'HR') return '\n\n---\n\n';
-      if (tag === 'PRE') {
-        const lang = extractCodeLang(node);
-        const rawCode = extractCleanCode(node);
-        return '\n\n```' + lang + '\n' + rawCode + '\n```\n\n';
-      }
-      if (tag === 'CODE') {
-        const txt = (node.textContent || '').trim();
-        return txt ? '`' + txt.replace(/`/g, '\\`') + '`' : '';
-      }
-      if (tag === 'A') {
-        const href = node.getAttribute('href') || '';
-        const label = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        if (!label) return '';
-        if (!href || href.startsWith('javascript:') || href.startsWith('#')) return label;
-        if (/^\[?(?:post|web|cite):\d+\]?$/i.test(label)) return '';
-        return `[${label}](${href})`;
-      }
-      if (tag === 'STRONG' || tag === 'B') {
-        const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        return inner ? `**${inner}**` : '';
-      }
-      if (tag === 'EM' || tag === 'I') {
-        const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        return inner ? `*${inner}*` : '';
-      }
-      if (/^H[1-6]$/.test(tag)) {
-        const level = Math.min(4, Number(tag[1]) || 2);
-        const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        return inner ? `\n\n${'#'.repeat(level)} ${inner}\n\n` : '';
-      }
-      if (tag === 'BLOCKQUOTE') {
-        const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        if (!inner) return '';
-        return '\n\n' + inner.split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
-      }
-      if (tag === 'UL' || tag === 'OL') {
-        const isOrd = tag === 'OL';
-        let idx = 1;
-        const lines = [];
-        for (const child of node.children) {
-          if (child.tagName !== 'LI') continue;
-          const inner = Array.from(child.childNodes).map((c) => walk(c, listDepth + 1)).join('').trim();
-          if (!inner) continue;
-          const indent = '  '.repeat(listDepth);
-          const prefix = isOrd ? `${idx++}. ` : '- ';
-          lines.push(indent + prefix + inner.replace(/\n+/g, '\n' + indent + '  '));
-        }
-        return lines.length ? '\n' + lines.join('\n') + '\n' : '';
-      }
-      if (tag === 'TABLE') {
-        const rows = Array.from(node.querySelectorAll('tr'))
-          .map((tr) =>
-            Array.from(tr.children).map((cell) =>
-              (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()
-            )
-          )
-          .filter((r) => r.length > 0);
-        if (!rows.length) return '';
-        const header = rows[0];
-        const sep = header.map(() => '---');
-        const body = rows.slice(1);
-        return (
-          '\n\n' +
-          [
-            '| ' + header.join(' | ') + ' |',
-            '| ' + sep.join(' | ') + ' |',
-            ...body.map((r) => '| ' + r.join(' | ') + ' |'),
-          ].join('\n') +
-          '\n\n'
-        );
-      }
-
-      const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('');
-      if (tag === 'P') {
-        const t = inner.trim();
-        return t ? `\n\n${t}\n\n` : '';
-      }
-      if (tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE') {
-        const t = inner.trim();
-        return t ? `\n${t}\n` : '';
-      }
-      return inner;
-    };
-
-    const md = walk(root, 0).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return md || (root.innerText || root.textContent || '').trim();
-  };
+  const domToMarkdown = globalThis.aexusRelayMarkdown;
 
   const findFirstVisible = (selectors = []) => {
     for (const sel of selectors) {
@@ -261,22 +101,22 @@
     };
   };
 
-  const responseSnapshot = (adapter) => {
-    let nodes = [];
+  const responseSnapshot = (adapter, readNode = domToMarkdown, initialText) => {
+    let messages = [];
     let matchedSelector = null;
     for (const sel of adapter.responseSelectors || []) {
       try {
         const found = Array.from(document.querySelectorAll(sel));
-        const nonEmpty = found.filter((n) => domToMarkdown(n).trim().length > 0);
+        const nonEmpty = found.map(readNode).filter(Boolean);
         if (nonEmpty.length > 0) {
-          nodes = nonEmpty;
+          messages = nonEmpty;
           matchedSelector = sel;
           break;
         }
       } catch {}
     }
 
-    if (nodes.length === 0 && (adapter.assistantHeadingPatterns || []).length > 0) {
+    if (messages.length === 0 && (adapter.assistantHeadingPatterns || []).length > 0) {
       try {
         const candidates = document.querySelectorAll('h1,h2,h3,h4,h5,h6,[class*="sr-only"],[role="heading"]');
         const containers = [];
@@ -289,10 +129,10 @@
           );
           if (!matched) continue;
           let best = h.closest('article, section, [data-turn="assistant"], [data-testid*="conversation-turn"]');
-          if (!best || (best.innerText || '').trim().length <= txt.length + 1) {
+          if (!best || (best.textContent || '').trim().length <= txt.length + 1) {
             let cur = h.parentElement;
             for (let d = 0; d < 7 && cur && cur !== document.body; d++, cur = cur.parentElement) {
-              const ct = (cur.innerText || '').trim();
+              const ct = (cur.textContent || '').trim();
               if (userHeadingRe.test(ct)) break;
               best = cur;
               if (ct.length > txt.length + 2) break;
@@ -303,14 +143,13 @@
           if (!containers.includes(inner)) containers.push(inner);
         }
         if (containers.length > 0) {
-          nodes = containers;
+          messages = containers.map(readNode).filter(Boolean);
           matchedSelector = '__heading_fallback__';
         }
       } catch {}
     }
 
-    const lastNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
-    const lastText = lastNode ? domToMarkdown(lastNode) : '';
+    const lastText = messages.at(-1) || '';
 
     let isGenerating = false;
     for (const sel of [...(adapter.stopSelectors || []), ...(adapter.streamingSelectors || [])]) {
@@ -330,7 +169,7 @@
     }
 
     let livePhase = '';
-    if (isGenerating || !lastText) {
+    if ((!lastText || isGenerating) && (initialText === undefined || lastText === initialText)) {
       const tail = (document.body?.innerText || '').slice(-900);
       if (/Searching X|正在搜索\s*X|Searching posts/i.test(tail)) livePhase = '正在实时检索 X 帖子…';
       else if (/Searching the web|正在联网搜索|正在搜索|网页搜索中/i.test(tail)) livePhase = '正在联网检索资料…';
@@ -339,13 +178,114 @@
     }
 
     return {
-      count: nodes.length,
+      count: messages.length,
       matchedSelector,
       lastText,
       isGenerating,
       livePhase,
       url: location.href,
     };
+  };
+
+  const responseEpoch = crypto.randomUUID();
+  let responseRevision = 0;
+  let observedResponse;
+  let cancelResponseWait;
+
+  const waitForResponse = ({ adapter, after, waitMs }) => {
+    cancelResponseWait?.();
+    const read = () => {
+      const previous = observedResponse;
+      const current = responseSnapshot(adapter);
+      if (!previous || Object.keys(current).some(key => current[key] !== previous.value[key])) {
+        observedResponse = { revision: responseEpoch + ':' + (++responseRevision), value: current };
+      }
+      const revision = observedResponse.revision;
+      if (revision === after) return { revision };
+      if (previous && previous.revision === after && current.lastText.startsWith(previous.value.lastText)) {
+        const { lastText, ...state } = current;
+        return { revision, patch: { ...state, append: lastText.slice(previous.value.lastText.length) } };
+      }
+      return { revision, snapshot: current };
+    };
+    const first = read();
+    if (first.revision !== after) return first;
+    return new Promise(resolve => {
+      const finish = result => {
+        cancelResponseWait = undefined;
+        observer.disconnect();
+        clearTimeout(deadline);
+        resolve(result);
+      };
+      const observer = new MutationObserver(() => {
+        const result = read();
+        if (result.revision !== after) finish(result);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ['aria-label', 'aria-busy', 'aria-disabled', 'disabled', 'class', 'data-state', 'data-status'] });
+      const deadline = setTimeout(() => finish(read()), Math.min(1000, Math.max(100, Number(waitMs) || 600)));
+      cancelResponseWait = () => finish({ revision: after });
+    });
+  };
+
+  const responseAttributes = ['aria-label', 'aria-busy', 'aria-disabled', 'disabled', 'class',
+    'data-state', 'data-status', 'data-testid', 'data-is-streaming', 'data-message-author-role',
+    'data-is-only-visible-when-selected', 'hidden', 'style', 'href'];
+  let responseWatch;
+
+  const stopResponseWatch = (watchId) => {
+    if (responseWatch?.id !== watchId) return;
+    responseWatch.close();
+    responseWatch = undefined;
+  };
+
+  const startResponseWatch = ({ adapter, watchId }) => {
+    if (responseWatch) stopResponseWatch(responseWatch.id);
+    const cache = new WeakMap();
+    const readNode = (node) => {
+      if (!cache.has(node)) cache.set(node, domToMarkdown(node));
+      return cache.get(node);
+    };
+    const tasks = new MessageChannel();
+    let scheduled = false;
+    let last = responseSnapshot(adapter, readNode);
+    const initialText = last.lastText;
+    let sequence = 0;
+    const update = () => {
+      scheduled = false;
+      const next = responseSnapshot(adapter, readNode, initialText);
+      if (Object.keys(next).every(key => next[key] === last[key])) return;
+      const { lastText, ...state } = next;
+      const data = lastText.startsWith(last.lastText)
+        ? { patch: { ...state, append: lastText.slice(last.lastText.length) } }
+        : { snapshot: next };
+      last = next;
+      chrome.runtime.sendMessage({ type: 'responseUpdate', watchId, sequence: ++sequence, ...data })
+        .then(reply => { if (!reply?.ok) stopResponseWatch(watchId); })
+        .catch(() => stopResponseWatch(watchId));
+    };
+    tasks.port1.onmessage = update;
+    const observer = new MutationObserver(mutations => {
+      // An unchanged reply node can reuse its Markdown even when a new token
+      // or an unrelated control changes elsewhere in the conversation.
+      for (const mutation of mutations) {
+        for (let node = mutation.target; node && node !== document.body; node = node.parentNode) {
+          cache.delete(node);
+        }
+      }
+      if (!scheduled) {
+        scheduled = true;
+        tasks.port2.postMessage(null);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: responseAttributes });
+    responseWatch = { id: watchId, close: () => {
+      observer.disconnect();
+      tasks.port1.close();
+      tasks.port2.close();
+    }};
+    return { sequence, snapshot: last };
   };
 
   const stopGenerating = (adapter) => {
@@ -683,7 +623,7 @@
     for (const sel of adapter.conversationSelectors || []) {
       try {
         for (const el of document.querySelectorAll(sel)) {
-          if (conversations.length >= 40) break;
+          if (conversations.length >= 500) break;
           let href = el.getAttribute('href') || '';
           let title = (el.getAttribute('title') || el.innerText || el.textContent || '')
             .replace(/\s+/g, ' ')
@@ -753,7 +693,7 @@
             active: Boolean(normalizedUrl && normalizedUrl === currentHref),
           });
         }
-        if (conversations.length >= 4) break;
+        if (conversations.length >= 500) break;
       } catch {}
     }
 
@@ -985,8 +925,9 @@
     };
   };
 
-  const clickConversation = ({ adapter, title }) => {
+  const clickConversation = ({ adapter, title, exact = false }) => {
     const needle = String(title || '').trim().toLowerCase();
+    const matchingTargets = new Set();
     for (const sel of adapter.conversationSelectors || []) {
       try {
         for (const el of document.querySelectorAll(sel)) {
@@ -1020,7 +961,9 @@
           if (adapter.id === 'qwen') {
             clickTarget = el.closest('.cursor-pointer, [class*="cursor-pointer"]') || el;
           }
-          if (txt && (txt.toLowerCase() === needle || txt.toLowerCase().includes(needle))) {
+          if (exact) {
+            if (txt.toLowerCase() === needle && isVisible(clickTarget)) matchingTargets.add(clickTarget);
+          } else if (txt && (txt.toLowerCase() === needle || txt.toLowerCase().includes(needle))) {
             realisticClick(clickTarget);
             return { clicked: true };
           }
@@ -1028,15 +971,26 @@
       } catch {}
     }
 
+    if (exact && matchingTargets.size > 0) {
+      if (matchingTargets.size !== 1) return { clicked: false };
+      realisticClick(matchingTargets.values().next().value);
+      return { clicked: true };
+    }
+
     for (const el of document.querySelectorAll('nav a, aside a, nav li, aside li, [role="navigation"] a, [role="navigation"] button, [role="navigation"] div')) {
       const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       if (t && t.length <= 120 && t.toLowerCase() === needle) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0 && r.left < 420) {
+          if (exact) { matchingTargets.add(el.closest('a[href], button, [role="link"], [role="button"]') || el); continue; }
           realisticClick(el);
           return { clicked: true };
         }
       }
+    }
+    if (matchingTargets.size === 1) {
+      realisticClick(matchingTargets.values().next().value);
+      return { clicked: true };
     }
     return { clicked: false };
   };
@@ -1071,7 +1025,7 @@
         const isUser = !gotUsers && userHeadingRe.test(txt);
         if (!isAssistant && !isUser) continue;
         let best = h.closest('article, section, [data-turn], [data-testid*="conversation-turn"]');
-        if (!best || (best.innerText || '').trim().length <= txt.length + 1) {
+        if (!best || (best.textContent || '').trim().length <= txt.length + 1) {
           let cur = h.parentElement;
           for (let d = 0; d < 7 && cur && cur !== document.body; d++, cur = cur.parentElement) {
             const ct = (cur.innerText || '').trim();
@@ -1111,15 +1065,48 @@
     }));
   };
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const { op, params = {} } = msg || {};
+    if (!op || sender.id !== chrome.runtime.id) return false;
     (async () => {
       try {
         switch (op) {
           case 'inspectPage':
             return sendResponse({ ok: true, data: inspectPage(params.adapter) });
           case 'responseSnapshot':
+            cancelResponseWait?.();
             return sendResponse({ ok: true, data: responseSnapshot(params.adapter) });
+          case 'waitForResponse':
+            return sendResponse({ ok: true, data: await waitForResponse(params) });
+          case 'startResponseWatch':
+            return sendResponse({ ok: true, data: startResponseWatch(params) });
+          case 'stopResponseWatch':
+            stopResponseWatch(params.watchId);
+            return sendResponse({ ok: true });
+          case 'composerStatus': {
+            const { adapter, match } = params;
+            const visibleControls = [...document.querySelectorAll('button,[role="button"]')].filter(isVisible);
+            const knownApproval = /^(?:allow(?:\s+(?:once|always))?|authorize|approve|sign in|connect|continue|允许(?:一次|始终)?|授权|批准|登录|连接|继续)$/i;
+            const composer = findFirstVisible(adapter.inputSelectors);
+            const messages = (adapter.userMessageSelectors || []).flatMap(selector => [...document.querySelectorAll(selector)]).filter(isVisible);
+            const snap = responseSnapshot(adapter);
+            return sendResponse({ ok: true, data: {
+              hasWarmTab: true,
+              hasComposer: Boolean(composer?.el),
+              hasDraft: Boolean(composer?.el && readInputText(composer.el)),
+              userMessageCount: new Set(messages).size,
+              replyCount: snap.count,
+              generating: snap.isGenerating,
+              approvalControls: [...new Set(visibleControls.map(button => (button.getAttribute('aria-label') || button.innerText || '').trim()).filter(label => knownApproval.test(label)))],
+              appMenuControls: visibleControls.filter(button => /^(?:plugins|apps|more|add files and more|插件|应用|更多|添加文件等内容)$/i.test((button.getAttribute('aria-label') || button.innerText || '').trim()) || button.getAttribute('data-testid') === 'composer-plus-btn')
+                .slice(0, 6).map(button => ({ label: (button.getAttribute('aria-label') || button.innerText || '').trim(), testId: button.getAttribute('data-testid'), expanded: button.getAttribute('aria-expanded'), inComposer: Boolean(button.closest('form,input-container,rich-textarea')) })),
+              sendControls: visibleControls.filter(button => /^(?:send(?: message| prompt)?|submit|发送(?:消息|提示)?|提交)$/i.test((button.getAttribute('aria-label') || button.innerText || '').trim()) || button.closest('.send-button-container'))
+                .slice(0, 6).map(button => ({ label: (button.getAttribute('aria-label') || button.innerText || '').trim(), disabled: Boolean(button.disabled) || button.getAttribute('aria-disabled') === 'true' })),
+              ...(typeof match === 'string' ? { draftMatches: Boolean(composer?.el && readInputText(composer.el).includes(match)),
+                anyUserMessageMatches: messages.some(el => (el.innerText || '').includes(match)),
+                lastReplyMatches: (snap.lastText || '').includes(match) } : {}),
+            } });
+          }
           case 'stopGenerating':
             return sendResponse({ ok: true, data: stopGenerating(params.adapter) });
           case 'injectAndSubmit':

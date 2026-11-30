@@ -43,7 +43,7 @@ export function LibraryDialogs({
       }}
     >
       <form
-        className="library-modal-card"
+        className="library-modal-card library-folder-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={
@@ -56,7 +56,7 @@ export function LibraryDialogs({
           void onSubmitFolderDialog(folderDialog, folderValue);
         }}
       >
-        <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>
+        <h2>
           {folderDialog.kind === 'mkdir' ? lt('New Folder', '新建文件夹') : lt('Rename', '重命名')}
         </h2>
         <input
@@ -74,17 +74,8 @@ export function LibraryDialogs({
             e.target.select();
           }}
           onChange={(e) => setFolderValue(e.target.value)}
-          style={{
-            width: '100%',
-            padding: '8px 10px',
-            borderRadius: 8,
-            border: '1px solid var(--border)',
-            background: 'var(--bg-alt)',
-            color: 'var(--fg)',
-            boxSizing: 'border-box',
-          }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+        <div className="library-folder-dialog-actions">
           <button type="button" className="btn" onClick={onCloseFolderDialog}>
             {lt('Cancel', '取消')}
           </button>

@@ -1,5 +1,6 @@
 import {createContext,Fragment,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type Dispatch,type ReactNode,type RefObject,type SetStateAction} from 'react'
 import {defaultRangeExtractor,elementScroll,useVirtualizer,type Range} from '@tanstack/react-virtual'
+import {flushSync} from 'react-dom'
 import '../styles/message-viewport.css'
 
 export type MessageViewportHandle={
@@ -10,6 +11,7 @@ export type MessageViewportHandle={
 }
 type OwnerContext={handle:MessageViewportHandle;pin:(id:string)=>()=>void;state:Map<string,Map<string,unknown>>}
 const ViewportContext=createContext<OwnerContext|null>(null),RowContext=createContext<string|null>(null)
+const keepPinchAnchor=()=>false
 export function useMessageViewport(){return useContext(ViewportContext)?.handle??null}
 /** Open media and menus retain only their owning row, even outside the visible range. */
 export function useMessageOwner(active:boolean){
@@ -34,9 +36,11 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
  const root=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,HTMLDivElement>()),owners=useRef(new Map<string,number>()),rowState=useRef(new Map<string,Map<string,unknown>>()),detailsDefaults=useRef(new WeakMap<HTMLDetailsElement,boolean>()),alive=useRef(true),pendingEnd=useRef(false),navigation=useRef<{cancel:()=>void}|null>(null)
  const rowRefs=useRef(new Map<string,(node:HTMLDivElement|null)=>void>())
  const userScrolled=useRef(false),writtenTop=useRef<number|null>(null)
+ const restoreZoomAnchor=useRef<(()=>void)|null>(null)
  const markUserScroll=()=>{userScrolled.current=true}
  const cancelNavigation=useCallback(()=>{pendingEnd.current=false;navigation.current?.cancel();userScrolled.current=true},[])
  const [ownerVersion,setOwnerVersion]=useState(0),[activeOwners,setActiveOwners]=useState<string[]>([]),[margin,setMargin]=useState(0),[scrollElement,setScrollElement]=useState<HTMLDivElement|null>(null)
+ const [zooming,setZooming]=useState(false)
  const callbacks=useRef({following,onProgrammaticScroll});callbacks.current={following,onProgrammaticScroll}
  const indices=useMemo(()=>new Map(items.map((item,index)=>[item.id,index])),[items]),currentIndices=useRef(indices);currentIndices.current=indices
  // Sync scrollElement immediately when already attached, with effect fallback for parent ref order.
@@ -55,15 +59,18 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
  },[])
  const rangeExtractor=useCallback((range:Range)=>{
   if(items.length<=renderAllBelow)return items.map((_,index)=>index)
-  const result=new Set(defaultRangeExtractor(range))
+  // Zoom-out can reveal a second screen before the final layout is measured.
+  const overscan=zooming?Math.max(range.overscan,range.endIndex-range.startIndex+1):range.overscan
+  const result=new Set(defaultRangeExtractor({...range,overscan}))
   for(const id of [...owners.current.keys(),...activeOwners]){const index=indices.get(id);if(index!==undefined)result.add(index)}
   if(callbacks.current.following())for(let index=Math.max(0,items.length-6);index<items.length;index++)result.add(index)
   return [...result].sort((a,b)=>a-b)
- },[items,indices,ownerVersion,activeOwners,renderAllBelow])
+ },[items,indices,ownerVersion,activeOwners,renderAllBelow,zooming])
  const selection=getSelection(),readingSelection=!!selection&&!selection.isCollapsed&&!!scrollRef.current?.contains(selection.anchorNode)&&!!scrollRef.current?.contains(selection.focusNode)
+ const normalAnchor=useRef<'start'|'end'>('end');normalAnchor.current=readingSelection?'start':'end'
  const virtual=useVirtualizer<HTMLDivElement,HTMLDivElement>({
   count:items.length,getScrollElement:()=>scrollElement,getItemKey:useCallback((index:number)=>items[index].id,[items]),estimateSize:()=>180,
-  enabled,overscan:8,rangeExtractor,scrollMargin:margin,anchorTo:readingSelection?'start':'end',followOnAppend:!readingSelection&&callbacks.current.following(),useFlushSync:false,
+  enabled,overscan:8,rangeExtractor,scrollMargin:margin,anchorTo:zooming?'start':normalAnchor.current,followOnAppend:!zooming&&!readingSelection&&callbacks.current.following(),useFlushSync:false,
   scrollToFn:(offset,options,instance)=>{
    // A previous scrollToEnd may still reconcile measurements after a real gesture.
    // Rebase that command before it can pull them back; ordinary anchor corrections
@@ -73,6 +80,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
   }
  })
  useLayoutEffect(()=>{if(!enabled)pendingEnd.current=false;else if(scrollElement&&pendingEnd.current){pendingEnd.current=false;virtual.scrollToEnd()}},[enabled,scrollElement,virtual])
+ useLayoutEffect(()=>{restoreZoomAnchor.current?.()})
  useLayoutEffect(()=>{
   if(!enabled||!root.current||!scrollRef.current)return
   const element=root.current,scroll=scrollRef.current
@@ -87,14 +95,45 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
   const update=()=>{if(!alive.current)return;const selection=getSelection(),ids=[owner(document.activeElement),...(!selection?.isCollapsed?[owner(selection?.anchorNode??null),owner(selection?.focusNode??null)]:[])],next=[...new Set(ids.filter((id):id is string=>!!id))];setActiveOwners(previous=>previous.length===next.length&&previous.every((id,index)=>id===next[index])?previous:next)}
   const blur=()=>queueMicrotask(update)
   const cancel=cancelNavigation
+  const cancelWheel=(event:WheelEvent)=>{if(!event.ctrlKey)cancel()}
   const cancelPointer=(event:PointerEvent)=>{if((event.target as Element|null)?.closest('button, a, input, textarea, select, [role="button"], .message-actions, .message-annotations, .message-photo, .group-reply-link, .group-thread-link'))return;cancel()}
   const manual=()=>{if(writtenTop.current===null||Math.abs(scroll.scrollTop-writtenTop.current)>1)markUserScroll()}
   const key=(event:KeyboardEvent)=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)&&!(event.target as Element)?.closest('input,textarea,[contenteditable=true]'))cancel()}
   const toggle=(event:Event)=>{const details=event.target;if(!(details instanceof HTMLDetailsElement))return;const row=details.closest<HTMLElement>('[data-message-owner]'),id=row?.dataset.messageOwner;if(row&&id)rememberDetails(id,details,Array.from(row.querySelectorAll('details')).indexOf(details))}
+  let releaseZoomRow:(()=>void)|undefined
+  let zoomActive=false
+  const zoomStart=(event:Event)=>{
+   const {node}=(event as CustomEvent<{node?:HTMLElement}>).detail
+   const owner=node?.closest<HTMLElement>('[data-message-owner]')?.dataset.messageOwner
+   cancel()
+   zoomActive=true
+   if(owner)releaseZoomRow=pin(owner)
+   virtual.shouldAdjustScrollPositionOnItemSizeChange=keepPinchAnchor
+   virtual.setOptions({...virtual.options,anchorTo:'start',followOnAppend:false})
+   setZooming(true)
+  }
+  const zoomMeasure=(event:Event)=>{
+   const {restore}=(event as CustomEvent<{restore:()=>void}>).detail
+   restoreZoomAnchor.current=restore
+   const sizes=[...rows.current.values()].map(row=>[virtual.indexFromElement(row),row.offsetHeight] as const)
+   // Commit the new size before the next paint, while keeping the pinned row in view.
+   flushSync(()=>{
+    for(const [index,height] of sizes)virtual.resizeItem(index,height)
+   })
+  }
+  const zoomEnd=()=>{
+   zoomActive=false
+   setZooming(false)
+   restoreZoomAnchor.current=null
+   releaseZoomRow?.();releaseZoomRow=undefined
+   virtual.shouldAdjustScrollPositionOnItemSizeChange=undefined
+   virtual.setOptions({...virtual.options,anchorTo:normalAnchor.current,followOnAppend:normalAnchor.current==='end'&&callbacks.current.following()})
+  }
   scroll.addEventListener('focusin',update);scroll.addEventListener('focusout',blur);document.addEventListener('selectionchange',update)
-  scroll.addEventListener('wheel',cancel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancelPointer,{passive:true});scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true)
-  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancelPointer);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);userScrolled.current=false}
- },[enabled,scrollRef,scrollElement,rememberDetails])
+  scroll.addEventListener('wheel',cancelWheel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancelPointer,{passive:true});scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true);scroll.addEventListener('channel:zoom-start',zoomStart);scroll.addEventListener('channel:zoom',zoomMeasure)
+  scroll.addEventListener('channel:zoom-end',zoomEnd)
+  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancelWheel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancelPointer);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);scroll.removeEventListener('channel:zoom-start',zoomStart);scroll.removeEventListener('channel:zoom',zoomMeasure);scroll.removeEventListener('channel:zoom-end',zoomEnd);if(zoomActive)zoomEnd();userScrolled.current=false}
+ },[enabled,scrollRef,scrollElement,pin,rememberDetails,virtual])
  const handle=useMemo<MessageViewportHandle>(()=>({
   managed:enabled,
   cancelNavigation,

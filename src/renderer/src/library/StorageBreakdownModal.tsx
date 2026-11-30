@@ -35,46 +35,6 @@ const DOMAIN_DESC_ZH: Record<LibraryDomainId, string> = {
   hosts: 'SSH 远程云主机、SFTP 远端目录与连接指纹',
 };
 
-const MODAL_STYLE = {
-  width: 'min(900px, 100%)',
-  maxHeight: '90vh',
-  overflowY: 'auto' as const,
-  padding: 22,
-  borderRadius: 16,
-  border: '1px solid var(--border)',
-  background: 'var(--bg-elev)',
-  color: 'var(--fg)',
-  boxShadow: '0 24px 70px rgba(0, 0, 0, 0.25)',
-};
-
-const BAR_STYLE = {
-  display: 'flex' as const,
-  height: 12,
-  overflow: 'hidden' as const,
-  borderRadius: 999,
-  background: 'var(--bg-alt)',
-  border: '1px solid var(--border-soft)',
-};
-
-const DOMAIN_CARD_STYLE = {
-  display: 'flex' as const,
-  flexDirection: 'column' as const,
-  gap: 8,
-  textAlign: 'left' as const,
-  cursor: 'pointer',
-  padding: 14,
-  borderRadius: 14,
-  border: '1px solid var(--border-soft)',
-  background: 'var(--bg-elev)',
-  color: 'var(--fg)',
-};
-
-const GRID_STYLE = {
-  display: 'grid' as const,
-  gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-  gap: 12,
-};
-
 function fileIcon(file: LibraryFileHighlight): string {
   return DOMAIN_ICONS[file.domain] ?? 'file';
 }
@@ -141,20 +101,8 @@ export function StorageBreakdownModal({
           <li key={`${file.domain}:${file.id}`}>
             <button
               type="button"
+              className="library-storage-file-btn"
               onClick={() => chooseFile(file)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                width: '100%',
-                textAlign: 'left',
-                padding: '9px 11px',
-                borderRadius: 11,
-                border: '1px solid var(--border-soft)',
-                background: 'var(--bg-alt)',
-                color: 'var(--fg)',
-                cursor: 'pointer',
-              }}
             >
               <Icon name={fileIcon(file)} />
               <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
@@ -198,7 +146,6 @@ export function StorageBreakdownModal({
         role="dialog"
         aria-modal="true"
         aria-label={lt('Storage Overview', '存储空间总览')}
-        style={MODAL_STYLE}
       >
         <header className="library-access-header">
           <div>
@@ -226,12 +173,12 @@ export function StorageBreakdownModal({
           </div>
         </header>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 24px', marginBottom: 12 }}>
+        <div className="library-storage-stats">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <small style={{ color: 'var(--fg-faint)', fontSize: 11 }}>
               {lt('Total size', '总大小')}
             </small>
-            <strong style={{ fontSize: 22, fontVariantNumeric: 'tabular-nums' }}>
+            <strong style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>
               {loading && !overview ? '…' : formatBytes(totalBytes)}
             </strong>
           </div>
@@ -239,7 +186,7 @@ export function StorageBreakdownModal({
             <small style={{ color: 'var(--fg-faint)', fontSize: 11 }}>
               {lt('Total files', '文件总数')}
             </small>
-            <strong style={{ fontSize: 22, fontVariantNumeric: 'tabular-nums' }}>
+            <strong style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>
               {loading && !overview ? '…' : totalFiles.toLocaleString(language === 'zh-CN' ? 'zh-CN' : 'en-US')}
             </strong>
           </div>
@@ -253,7 +200,7 @@ export function StorageBreakdownModal({
         </div>
 
         <div
-          style={BAR_STYLE}
+          className="library-storage-bar"
           role="img"
           aria-label={lt('Storage distribution by domain', '各存储域的空间分布')}
         >
@@ -282,8 +229,8 @@ export function StorageBreakdownModal({
           </div>
         ) : (
           <>
-            <section aria-label={lt('Storage domains', '存储域')} style={{ marginTop: 18 }}>
-              <div style={GRID_STYLE}>
+            <section aria-label={lt('Storage domains', '存储域')} className="library-storage-section">
+              <div className="library-storage-grid">
                 {domains.map((domain) => {
                   const color = DOMAIN_COLORS[domain.id];
                   const interactive = Boolean(domain.assetRootId);
@@ -305,21 +252,18 @@ export function StorageBreakdownModal({
                             }
                           : undefined
                       }
-                      style={{ ...DOMAIN_CARD_STYLE, cursor: interactive ? 'pointer' : 'default' }}
+                      style={{ cursor: interactive ? 'pointer' : 'default' }}
                     >
                       <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span
                           className="library-domain-badge"
-                          style={{ background: `${color}18`, color, borderRadius: 9, padding: 5 }}
+                          style={{ background: `${color}18`, color, borderRadius: 8, padding: 4 }}
                         >
                           <Icon name={DOMAIN_ICONS[domain.id]} />
                         </span>
-                        <h3 style={{ margin: 0, fontSize: 15 }}>{dynamicText(domain.name)}</h3>
+                        <h3>{dynamicText(domain.name)}</h3>
                       </header>
-                      <p
-                        className="library-domain-desc"
-                        style={{ margin: 0, color: 'var(--fg-dim)', fontSize: 12, lineHeight: 1.45 }}
-                      >
+                      <p className="library-domain-desc">
                         {language === 'zh-CN' ? DOMAIN_DESC_ZH[domain.id] ?? dynamicText(domain.description) : domain.description}
                       </p>
                       <footer
@@ -360,13 +304,13 @@ export function StorageBreakdownModal({
 
             {overview && (
               <>
-                <section aria-label={lt('Recent Files', '最近文件')} style={{ marginTop: 22 }}>
-                  <h3 style={{ fontSize: 15, margin: '0 0 10px' }}>{lt('Recent Files', '最近文件')}</h3>
+                <section aria-label={lt('Recent Files', '最近文件')} className="library-storage-section">
+                  <h3>{lt('Recent Files', '最近文件')}</h3>
                   {fileList(overview.recentFiles, lt('No recent files yet.', '暂无最近文件。'))}
                 </section>
 
-                <section aria-label={lt('Largest Files', '最大文件')} style={{ marginTop: 22 }}>
-                  <h3 style={{ fontSize: 15, margin: '0 0 10px' }}>{lt('Largest Files', '最大文件')}</h3>
+                <section aria-label={lt('Largest Files', '最大文件')} className="library-storage-section">
+                  <h3>{lt('Largest Files', '最大文件')}</h3>
                   {fileList(overview.largestFiles, lt('No files indexed yet.', '尚未索引任何文件。'))}
                 </section>
               </>

@@ -1,7 +1,7 @@
 import { useContext, useMemo } from 'react'
 import { LivePresenceBar, botPresenceEntry } from '../../chat/LivePresenceBar'
 import type { ChatGroupView, ChatMessage } from '../../../../shared/chat-groups'
-import { translate as uiText } from '../../i18n'
+import { translate as uiText, useI18n } from '../../i18n'
 import { BotAvatar, botProviderLabel } from '../BotAvatar'
 import { NativeBotDirectoryContext, NativeBotManageContext } from '../BotDirectory'
 import { BotIssueNotice } from '../BotIssueNotice'
@@ -14,7 +14,9 @@ import {
 import { Icon } from '../Icon'
 import { BotGroupAvatar } from './BotGroupAvatar'
 
-export function DotGrokConversation(props: GroupConversationProps) {
+export function DotGrokConversation({onLinkChrome,...props}: GroupConversationProps & {onLinkChrome?:()=>void}) {
+  const {language}=useI18n()
+  const zh=language==='zh-CN'
   const manageNative = useContext(NativeBotManageContext)
   const nativeDirectory = useContext(NativeBotDirectoryContext)
   const bot = props.group.bot!
@@ -65,7 +67,7 @@ export function DotGrokConversation(props: GroupConversationProps) {
         ),
       renderHeaderSubtitle: (b) => (
         <>
-          {botProviderLabel(b.provider)} <b>·</b> {uiText('Worker')}
+          {botProviderLabel(b.provider)} <b>·</b> Chrome
           {b.kind === 'group' && (
             <>
               {' '}
@@ -80,11 +82,17 @@ export function DotGrokConversation(props: GroupConversationProps) {
       ),
       renderBanner: (b) => (
         <>
-          {b.issue && <BotIssueNotice issue={b.issue} />}
-          {b.connection === 'error' && (
+          {!b.browserUrl ? (
+            <div className="group-context-note" role="status">
+              <Icon name="info" />
+              <span>{zh?'关联对应的官方网页后，可在 Aexus 收发消息。':'Link the exact official Chrome conversation to send and receive in Aexus.'}</span>
+              {onLinkChrome && <button type="button" onClick={onLinkChrome}>{zh?'关联 Chrome 会话':'Link Chrome conversation'}</button>}
+            </div>
+          ) : b.connection === 'error' && (
             <div className="group-context-note bot-connection-note" role="status">
               <Icon name="info" />
-              <span>{uiText('Bot connection error. New replies may be delayed.')}</span>
+              <span>{b.error || (zh?'Chrome 会话暂不可用。':'The Chrome conversation is unavailable.')}</span>
+              {onLinkChrome && <button type="button" onClick={onLinkChrome}>{zh?'检查链接':'Check link'}</button>}
             </div>
           )}
         </>
@@ -100,7 +108,7 @@ export function DotGrokConversation(props: GroupConversationProps) {
       ),
       onManageNative: manageNative ? () => manageNative(nativeTarget) : undefined,
     }),
-    [bot, manageNative, nativeTarget],
+    [bot, manageNative, nativeTarget,onLinkChrome,zh],
   )
 
   return <GroupConversationCore {...props} botAdapter={botAdapter} />

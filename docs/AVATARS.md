@@ -34,9 +34,10 @@ enabled entry, enabling a replacement before archiving the last current entry.
 Availability applies immediately to open pickers and all views. The API changes
 registered artwork availability, not source files or native Agent configuration.
 
-By default, the 21 Fate chibi characters are enabled. Other complete assets remain
-archived and can be re-enabled. Existing stored IDs, employee identity, native
-session, workspace and history remain intact. An archived assignment displays its
+The default picker includes 21 Fate, 19 Attack on Titan, six Hunter × Hunter and 14 Demon Slayer portraits.
+Other available artwork can be re-enabled from the archive. The collection upgrade
+assigns anime artwork once for retired defaults and keeps existing anime assignments.
+Employee identities, native sessions, workspaces and histories are independent of appearances. An archived assignment displays its
 enabled chibi counterpart, or a stable enabled fallback; `displayId` reports it.
 Legacy aliases keep working whenever their underlying artwork is enabled.
 
@@ -64,6 +65,16 @@ and licenses are backed up in `Archive/Avatars/2026-11-07`. The manifest records
 file's SHA-256. Archiving does not establish additional redistribution permissions.
 
 
-Character portraits have transparent UI surfaces throughout Library, Bots and News. The live sprite uses the same portrait framing and original artwork; working/responding/attention comes from that employee ID's actual session, not a shared avatar name. Visible active portraits animate continuously; idle portraits use short greetings. Reduced motion, background documents and off-screen portraits stop playback. Worker engine marks preserve their native logos with restrained activity motion, without an outer plate.
+The four active series use individually redrawn, two-frame chibi head portraits.
+The approved Levi portrait and the selected Gilgamesh, Giyu and Gon sheet guide
+their facial perspective, ink, cel shading and scale. Each 512-pixel cell includes the complete
+silhouette with transparent space around hair and accessories. The static chat
+portrait comes from the same open-eye cell as the animated preview. Archiving a
+character remains persistent after an application restart.
 
-The 19 Attack on Titan chibi characters use the Fate chibi collection as their drawing reference: rounded chibi proportions, crisp ink outlines and warm cel shading on transparent full-body artwork. Both collections use the same head-and-shoulders portrait crop; Titan's existing breathing, greeting and working motion keeps that crop aligned with the static portrait. Artwork replacement preserves character IDs and existing employee/user selections. Generation prompts, reference hashes and replacement asset hashes are recorded in `src/renderer/src/assets/pets/titan/sources.json`; the redistribution review remains pending.
+`src/renderer/src/assets/pets/portraits/companion-sources.json` records the prompts,
+source hashes and packed artwork. The previous Fate portraits are preserved in
+`Archive/Avatars/2026-11-29/fate-original-portraits`. The old Titan art is under
+`Archive/Avatars/2026-11-29/titan-static`.
+The preceding 60 head pairs, static portraits and their source records are in
+`Archive/Avatars/2026-11-30/previous-chibi-heads.tar.gz`.

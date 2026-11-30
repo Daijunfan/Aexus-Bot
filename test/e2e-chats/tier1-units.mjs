@@ -548,7 +548,7 @@ export const tests = [
   {
     id: 'T1-A4-02',
     area: 'A4',
-    title: 'Broadcast grid column toggle & status jump strip',
+    title: 'Broadcast grid column toggle & explicit recipients',
     surfaces: ['web'],
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true, web: true })
@@ -559,11 +559,13 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
+      await page.locator('[data-chats-mode="grid"]').click()
+      for (const name of ['A', 'B', 'C']) await page.getByRole('checkbox', { name: `Select ${name}`, exact: true }).check()
       const colBtn = page.locator('[data-chats-grid-cols], #btn-grid-cols').first()
       await colBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await colBtn.click()
       await expect(page.locator('.reply-grid').first()).toBeVisible({ timeout: 4_000 })
-      await expect(page.locator('.round-status-strip').first()).toBeVisible({ timeout: 4_000 })
+      await expect(page.locator('.reply-grid [data-round-status="done"]')).toHaveCount(3)
     },
   },
   {

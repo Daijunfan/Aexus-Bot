@@ -1,12 +1,13 @@
 import type {ReactNode} from 'react'
 import type {Engine} from '../../../shared/types'
+import antigravityMark from '../assets/engines/antigravity.svg'
 import opencodeMark from '../assets/engines/opencode.svg'
 import kiloMark from '../assets/engines/kilo.png'
 import deepseekMark from '../assets/engines/deepseek.svg'
 
-// Inline, exhaustive SVG registry: no CSS masks or external image load can hide an engine.
+// Engine marks use inline paths or assets bundled with the renderer.
 const marks:Record<Engine,{label:string;viewBox:string;body:ReactNode}>={
-  antigravity:{label:'Google Antigravity',viewBox:'0 0 24 24',body:<><path d="M6 18 12 5l6 13M8 14h8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M5 21h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></>},
+  antigravity:{label:'Google Antigravity',viewBox:'0 0 180 180',body:<image href={antigravityMark} width="180" height="180"/>},
   deepseek:{label:'DeepSeek Harness',viewBox:'0 0 24 24',body:<image href={deepseekMark} width="24" height="24"/>},
   opencode:{label:'OpenCode',viewBox:'0 0 512 512',body:<image href={opencodeMark} width="512" height="512"/>},
   kilo:{label:'Kilo Code',viewBox:'0 0 512 512',body:<image href={kiloMark} width="512" height="512"/>},

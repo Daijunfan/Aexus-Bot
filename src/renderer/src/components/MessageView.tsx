@@ -12,19 +12,22 @@ import {useSortableList} from '../chat/useSortableList'
 import {handleTelegramRippleClick,handleTelegramRipplePointerDown} from '../chat/telegramRipple'
 import {playMessageMotion} from '../chat/surfaceMotion'
 import {mergeOrder,orderedKeys,pinnedFirst} from '../../../shared/messenger-order'
-import {MessageWallpaper} from '../chat/MessageWallpaper'
+import {MessageWallpaper,wallpaperColors,wallpaperIsDark} from '../chat/MessageWallpaper'
 import {translate as uiText,useI18n} from '../i18n'
 import {useDraftText,useMessengerActions,useMessengerDirectory,useMessengerMeta,useMessengerUI,type MessengerActions,type MessengerMeta,type MessengerUI} from './useMessenger'
 import {MessageMenu,messageContextAnchor} from './MessageMenu'
 import {hasVisibleModalDialog} from './TeamViews'
 import {conversationKey,plainMessagePreview,type ConversationFolder,type ConversationPreferences} from '../../../shared/messenger'
 import {EmployeePortrait} from './EmployeePortrait'
+import {AvatarPicker} from './AvatarPicker'
 import {MessageListAvatar,useMessageAvatarMotion,type MessageAvatarState} from './MessageListAvatar'
 import {CanvasMotion} from '../office/motion'
 import {lazy,memo,Suspense,useCallback,useContext,useEffect,useMemo,useRef,useState,type MouseEvent as ReactMouseEvent,type ReactNode} from 'react'
 import {defaultRangeExtractor,useVirtualizer} from '@tanstack/react-virtual'
 import type {Store,StoredSession,Session} from '../../../shared/types'
 import type {InboxEntry} from '../../../shared/messages'
+import type {EmployeeProfileData} from '../../../shared/employee-profile'
+import {DEFAULT_AVATAR} from '../../../shared/office'
 import {employeeReady} from '../../../shared/types'
 import {engineDefinition} from '../../../shared/engines'
 import {rolePolicy} from '../../../shared/roles'
@@ -40,7 +43,6 @@ const ConversationFolderEditor=lazy(()=>import('./CategoryEditor').then(m=>({def
 const MessageProfileEditor=lazy(()=>import('./MessageProfileEditor').then(m=>({default:m.MessageProfileEditor})))
 
 const EmployeeProfile=lazy(()=>import('./EmployeeProfile').then(m=>({default:m.EmployeeProfile})))
-const ForwardMessageDialog=lazy(()=>import('./ForwardMessageDialog').then(m=>({default:m.ForwardMessageDialog})))
 const GroupEditor=lazy(()=>import('./GroupEditor').then(m=>({default:m.GroupEditor})))
 const EmployeeDeleteDialog=lazy(()=>import('./EmployeeDeleteDialog').then(m=>({default:m.EmployeeDeleteDialog})))
 const MessageEmployeesDialog=lazy(()=>import('./MessageEmployeesDialog').then(m=>({default:m.MessageEmployeesDialog})))
@@ -419,24 +421,25 @@ const MessageViewInner=memo(function MessageViewInner({active=true,language,acti
   const hasConversation=Boolean(selectedId||groupId)
   const msgThemeDark=['black','space','midnight','sage'].includes(store.preferences?.viewAppearance?.messages?.theme??store.preferences?.theme??'')
   const wp=store.preferences?.messageWallpaper
-  const customWpDark=(()=>{if(wp?.palette!=='custom'||!wp.colors?.length)return msgThemeDark;const lums=wp.colors.map(hex=>{const m=/^#?([0-9a-f]{6})$/i.exec(hex.trim());if(!m)return 0.5;const v=parseInt(m[1],16);return(0.299*((v>>16)&255)+0.587*((v>>8)&255)+0.114*(v&255))/255});return lums.reduce((a,b)=>a+b,0)/lums.length<0.48})()
-  return <CanvasMotion.Provider value={active&&animatedAvatars}><div className={`message-view${hasConversation?' has-conversation':''}${sidebarCollapsed?' is-sidebar-collapsed':''}`} hidden={!active} inert={!active} data-view-frozen={!active?'true':undefined} style={!active?{contain:'layout style paint'}:undefined} data-wallpaper-tone={wp?.palette==='custom'?(customWpDark?'dark':'light'):undefined}>
+  const wallpaperPalette=wallpaperColors(wp,msgThemeDark)
+  const customWpDark=wallpaperIsDark(wallpaperPalette,msgThemeDark)
+  return <CanvasMotion.Provider value={active&&animatedAvatars}><div className={`message-view${hasConversation?' has-conversation':''}${sidebarCollapsed?' is-sidebar-collapsed':''}`} hidden={!active} inert={!active} data-view-frozen={!active?'true':undefined} style={!active?{contain:'layout style paint'}:undefined} data-wallpaper-tone={wallpaperPalette.length?(customWpDark?'dark':'light'):undefined}>
     <MessageWallpaper settings={wp} dark={msgThemeDark}/>
     <aside className="message-sidebar" aria-label={uiText("Conversations")} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-contact, .message-archive-entry')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-contact, .message-archive-entry')}>
       <header className="message-list-heading"><button className="message-profile-open" aria-label={uiText('Your message profile')} title={uiText('Your message profile')} onClick={()=>setProfileOpen(true)}><UserMessageAvatar profile={meta.state.profile}/></button><div className="message-heading-copy"><h1 title={uiText('Conversations')+' · '+headingCount}><span className="message-heading-title">Bots</span><span className="message-heading-count">{headingCount}</span></h1></div><button onClick={()=>openHubQuickPeek({ref:{kind:'library',section:'saved-clips',title:isZh?'已收藏情报 · Saved Clips':'Saved Clips'}})} aria-label={uiText("Saved messages")} title={isZh?'已收藏情报 · Saved Clips':'Saved Clips (Library)'}><Icon name="bookmark"/></button><button className="message-directory-settings" aria-label={uiText("Conversation list options")} title={uiText("Bots settings and options")} aria-expanded={!!listMenu} onClick={event=>{const box=event.currentTarget.getBoundingClientRect();setListMenu(listMenu?null:{x:box.right-260,y:box.bottom+6})}}><Icon name="settings-gear"/></button></header>
-      <nav className="message-segment-switcher" role="tablist" aria-label={isZh?'会话视图切换':'Bots sidebar segments'} style={{display:'flex',alignItems:'center',gap:4,padding:'0 12px 8px'}}>
+      <nav className="message-segment-switcher" role="tablist" aria-label={isZh?'会话视图切换':'Bots sidebar segments'} style={{display:'flex',alignItems:'center',gap:4,padding:'0 10px 6px'}}>
         {([
           {id:'direct' as const,label:isZh?'私聊':'Direct'},
           {id:'groups' as const,label:isZh?'群组':'Groups'},
           {id:'unread' as const,label:isZh?'未读':'Unread',badge:categoryUnread.all},
         ]).map(seg=>{
           const activeSeg=sidebarSegment===seg.id
-          return <button key={seg.id} type="button" role="tab" aria-selected={activeSeg} data-sidebar-segment={seg.id} onClick={()=>setSidebarSegment(activeSeg?'all':seg.id)} style={{flex:1,display:'inline-flex',alignItems:'center',justifyContent:'center',gap:4,padding:'5px 6px',borderRadius:8,border:activeSeg?'1px solid color-mix(in srgb, var(--accent, #3b82f6) 45%, transparent)':'1px solid transparent',background:activeSeg?'color-mix(in srgb, var(--accent, #3b82f6) 13%, transparent)':'color-mix(in srgb, var(--surface-subtle, rgba(148,163,184,0.1)) 100%, transparent)',color:activeSeg?'var(--accent, #3b82f6)':'inherit',fontSize:11.5,fontWeight:activeSeg?600:500,cursor:'pointer',whiteSpace:'nowrap'}}>
+          return <button key={seg.id} type="button" role="tab" aria-selected={activeSeg} data-sidebar-segment={seg.id} onClick={()=>setSidebarSegment(activeSeg?'all':seg.id)} style={{flex:1,display:'inline-flex',alignItems:'center',justifyContent:'center',gap:4,height:24,padding:'0 6px',borderRadius:7,border:activeSeg?'1px solid color-mix(in srgb, var(--accent, #3b82f6) 45%, transparent)':'1px solid transparent',background:activeSeg?'color-mix(in srgb, var(--accent, #3b82f6) 13%, transparent)':'color-mix(in srgb, var(--surface-subtle, rgba(148,163,184,0.1)) 100%, transparent)',color:activeSeg?'var(--accent, #3b82f6)':'inherit',fontSize:11,fontWeight:activeSeg?600:500,cursor:'pointer',whiteSpace:'nowrap'}}>
             <span>{seg.label}</span>
-            {seg.badge? <b style={{fontSize:10.5,opacity:0.85}}>{compactUnreadLabel(seg.badge)}</b>:null}
+            {seg.badge? <b style={{fontSize:10,opacity:0.85}}>{compactUnreadLabel(seg.badge)}</b>:null}
           </button>
         })}
-        {sidebarSegment!=='all'&&<button type="button" data-sidebar-segment="all" title={isZh?'显示全部':'Show All'} onClick={()=>setSidebarSegment('all')} style={{padding:'5px 7px',borderRadius:8,border:'1px solid transparent',background:'transparent',color:'inherit',opacity:0.7,fontSize:11,cursor:'pointer'}}>{isZh?'全':'All'}</button>}
+        {sidebarSegment!=='all'&&<button type="button" data-sidebar-segment="all" title={isZh?'显示全部':'Show All'} onClick={()=>setSidebarSegment('all')} style={{height:24,padding:'0 6px',borderRadius:7,border:'1px solid transparent',background:'transparent',color:'inherit',opacity:0.7,fontSize:11,cursor:'pointer'}}>{isZh?'全':'All'}</button>}
       </nav>
       <label className="message-search"><Icon name="search"/><input ref={search} aria-label={uiText("Search conversations")} placeholder={uiText("Search conversations…")} value={query} onChange={event=>patchDirectory({query:event.target.value})} onKeyDown={event=>{if(isImeComposing(event))return;if(event.key==='ArrowDown'){if(!displayEntries.length)return;event.preventDefault();if(virtualizeSidebar){const targetKey=displayEntries[0].key;focusedSidebarKeyRef.current=targetKey;sidebarVirtual.scrollToIndex(0,{align:'auto'});requestAnimationFrame(()=>{const btn=contacts.current?.querySelector<HTMLButtonElement>(`[data-conversation-key="${CSS.escape(targetKey)}"] .message-contact`);btn?.focus({preventScroll:true})})}else{const first=contacts.current?.querySelector<HTMLButtonElement>('.message-contact:not(:disabled)');if(first){first.focus();first.scrollIntoView({block:'nearest'})}}}else if(event.key==='Enter'&&query.trim()){if(displayEntries.length){event.preventDefault();const firstEntry=displayEntries[0];handleRowClick(firstEntry,preferences(firstEntry.key))}}else if(event.key==='Escape'){event.preventDefault();if(query){patchDirectory({query:''})}else if(unreadOnly){setUnreadOnly(false)}else{search.current?.blur()}}}}/>{query&&<button type="button" aria-label={uiText("Clear search")} onClick={event=>{event.preventDefault();patchDirectory({query:''});search.current?.focus()}}><Icon name="close"/></button>}{scope!=='archive'&&(categoryUnread.all>0||unreadOnly)&&<button type="button" className="message-unread-filter" data-unread-filter="true" aria-pressed={unreadOnly} aria-label={isZh?'仅看未读会话':'Filter unread conversations'} title={isZh?'仅看未读会话':'Filter unread conversations'} onClick={event=>{event.preventDefault();event.stopPropagation();setUnreadOnly(v=>!v)}}><i className="message-unread-filter-dot" aria-hidden="true"/><span>{categoryUnread.all>0?compactUnreadLabel(categoryUnread.all):(isZh?'未读':'Unread')}</span></button>}</label>
       <ConversationFolders folders={folders} selectedId={activeFolder?.id} allSelected={!activeFolder} allUnread={categoryUnread.all} unreadCounts={categoryUnread.counts} onSelect={chooseCategory} onAll={chooseAllCategory} onCreate={openCreateCategory} onEdit={setFolderEditor}/>
@@ -463,7 +466,7 @@ const MessageViewInner=memo(function MessageViewInner({active=true,language,acti
         {!conversations.length&&<div className="message-no-results hub-empty-state"><Icon name={unreadOnly?'pass':activeFolder?'folder':'search'}/><strong>{unreadOnly?(isZh?'全部未读消息已清零':'All unread updates triaged'):activeFolder&&!needle?uiText('No conversations in this category'):catalog.length?uiText("No conversations found"):uiText("Your team starts here")}</strong><p>{unreadOnly?(isZh?'当前筛选下没有待处理的未读会话。':'No unread conversations remain in this view.'):editableFolder&&!needle?uiText('Choose any conversations to keep together.'):activeFolder&&!needle?uiText('New matching conversations are included automatically.'):catalog.length?uiText("Try another name or select All."):uiText("Add an employee to start a direct conversation.")}</p>{unreadOnly?<button onClick={()=>setUnreadOnly(false)}>{isZh?'显示全部会话':'Show all conversations'}</button>:editableFolder&&!needle?<button onClick={()=>setFolderEditor(editableFolder)}>{uiText('Add conversations')}</button>:catalog.length?<button onClick={()=>{chooseCategory()}}>{uiText('All conversations')}</button>:<button onClick={onNew}>{uiText("Add Employee")}</button>}</div>}
       </div></CanvasMotion.Provider>
     </aside>
-    {listMenu&&<MessageMenu className="message-list-menu" anchor={listMenu} label={uiText('Conversation list options')} onClose={()=>setListMenu(null)}><button role="menuitem" onClick={()=>{setListMenu(null);void api.call('view.open',{kind:'settings'}).catch(cause=>setError(cause.message))}}><Icon name="settings-gear"/>{uiText('Bots settings')}</button><button role="menuitem" onClick={()=>{setListMenu(null);toggleSidebar()}}><Icon name={sidebarCollapsed?'layout-sidebar-left':'layout-sidebar-left-off'}/>{sidebarCollapsed?(isZh?'展开侧边栏':'Expand sidebar'):(isZh?`收起侧边栏 (${clientModSymbol()}\\) `:`Collapse sidebar (${clientModSymbol()}\\)`)}</button>{scope!=='archive'&&<button role="menuitemcheckbox" aria-checked={unreadOnly} onClick={()=>{setListMenu(null);setUnreadOnly(v=>!v)}}><Icon name="mail"/>{isZh?'仅看未读会话':'Unread conversations only'}</button>}<hr/>{(scope!=='all'||!!activeFolder)&&<button role="menuitem" onClick={()=>chooseScope('all')}><Icon name="arrow-left"/>{uiText('Back to inbox')}</button>}<button role="menuitem" onClick={()=>chooseScope('favorites')}><Icon name="star"/>{uiText('Favorites')}</button>{allInbox&&archived.length>0&&<button role="menuitem" onClick={()=>chooseScope('archive')}><Icon name="archive"/>{uiText('Archived')}</button>}{savedOrder.length>0&&<button role="menuitem" onClick={()=>resetOrder(orderingScope)}><Icon name="history"/>{uiText('Restore recent conversation order')}</button>}{!!meta.state.orders?.categories?.length&&<button role="menuitem" onClick={()=>resetOrder('categories')}><Icon name="list-ordered"/>{uiText('Restore category order')}</button>}<hr/><button role="menuitem" onClick={()=>{setListMenu(null);onNew()}}><Icon name="add"/>{uiText('Add Employee')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setEmployeesOpen(true)}}><Icon name="person"/>{uiText('Manage employees')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setNewGroup(true)}}><Icon name="organization"/>{uiText('New group')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setSelecting(!selecting);setSelected([])}}><Icon name="checklist"/>{uiText('Select conversations')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setFolderEditor('new')}}><Icon name="add"/>{uiText('Create category')}</button>{editableFolder&&<button role="menuitem" onClick={()=>{setListMenu(null);setFolderEditor(editableFolder)}}><Icon name="edit"/>{uiText('Edit category')}</button>}</MessageMenu>}
+    {listMenu&&<MessageMenu className="message-list-menu" anchor={listMenu} label={uiText('Conversation list options')} onClose={()=>setListMenu(null)}><button role="menuitem" onClick={()=>{setListMenu(null);void api.call('view.open',{kind:'settings'}).catch(cause=>setError(cause.message))}}><Icon name="settings-gear"/>{uiText('Bots settings')}</button><button role="menuitemcheckbox" aria-checked={(wp?.pattern??'none')==='none'} onClick={()=>{setListMenu(null);void api.call('settings.set',{messageWallpaper:{pattern:(wp?.pattern??'none')==='none'?'telegram':'none'}}).catch(cause=>setError(cause.message))}}><Icon name="color-mode"/>{uiText('Pure gradient wallpaper')}</button><button role="menuitem" onClick={()=>{setListMenu(null);toggleSidebar()}}><Icon name={sidebarCollapsed?'layout-sidebar-left':'layout-sidebar-left-off'}/>{sidebarCollapsed?(isZh?'展开侧边栏':'Expand sidebar'):(isZh?`收起侧边栏 (${clientModSymbol()}\\) `:`Collapse sidebar (${clientModSymbol()}\\)`)}</button>{scope!=='archive'&&<button role="menuitemcheckbox" aria-checked={unreadOnly} onClick={()=>{setListMenu(null);setUnreadOnly(v=>!v)}}><Icon name="mail"/>{isZh?'仅看未读会话':'Unread conversations only'}</button>}<hr/>{(scope!=='all'||!!activeFolder)&&<button role="menuitem" onClick={()=>chooseScope('all')}><Icon name="arrow-left"/>{uiText('Back to inbox')}</button>}<button role="menuitem" onClick={()=>chooseScope('favorites')}><Icon name="star"/>{uiText('Favorites')}</button>{allInbox&&archived.length>0&&<button role="menuitem" onClick={()=>chooseScope('archive')}><Icon name="archive"/>{uiText('Archived')}</button>}{savedOrder.length>0&&<button role="menuitem" onClick={()=>resetOrder(orderingScope)}><Icon name="history"/>{uiText('Restore recent conversation order')}</button>}{!!meta.state.orders?.categories?.length&&<button role="menuitem" onClick={()=>resetOrder('categories')}><Icon name="list-ordered"/>{uiText('Restore category order')}</button>}<hr/><button role="menuitem" onClick={()=>{setListMenu(null);onNew()}}><Icon name="add"/>{uiText('Add Employee')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setEmployeesOpen(true)}}><Icon name="person"/>{uiText('Manage employees')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setNewGroup(true)}}><Icon name="organization"/>{uiText('New group')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setSelecting(!selecting);setSelected([])}}><Icon name="checklist"/>{uiText('Select conversations')}</button><button role="menuitem" onClick={()=>{setListMenu(null);setFolderEditor('new')}}><Icon name="add"/>{uiText('Create category')}</button>{editableFolder&&<button role="menuitem" onClick={()=>{setListMenu(null);setFolderEditor(editableFolder)}}><Icon name="edit"/>{uiText('Edit category')}</button>}</MessageMenu>}
     {profileOpen&&<Suspense fallback={null}><MessageProfileEditor onClose={()=>setProfileOpen(false)}/></Suspense>}
     {folderEditor&&<Suspense fallback={null}><ConversationFolderEditor excludeOutsource folder={folderEditor==='new'?undefined:folderEditor} conversations={catalog.map(entry=>entry.kind==='group'?{key:entry.key,title:entry.group.name,kind:entry.kind,description:uiText('Group ·')+' '+entry.group.members.length+' '+uiText('members'),avatar:<GroupAvatar group={entry.group} store={store}/>,archived:preferences(entry.key).archived}:{key:entry.key,title:entry.card.title,kind:entry.kind,description:uiText(rolePolicy(entry.card.managementRole).label)+' · '+engineDefinition(entry.card.engine).label,avatar:<MessageAvatar employee={entry.card}/>,archived:preferences(entry.key).archived})} onClose={()=>setFolderEditor(null)} onSaved={id=>{const creating=folderEditor==='new';setFolderEditor(null);if(creating)chooseCategory(id)}}/></Suspense>}
     {context&&<MessageMenu anchor={context} owner={context.owner} label={uiText("Conversation actions")} onClose={()=>setContext(null)}>
@@ -477,7 +480,6 @@ const MessageViewInner=memo(function MessageViewInner({active=true,language,acti
       {archiveAvailable&&<><hr/><button role="menuitem" onClick={()=>update([context.key],{archived:!preferences(context.key).archived})}><Icon name="archive"/>{preferences(context.key).archived?uiText("Move to inbox"):uiText("Archive conversation")}</button></>}
       <button role="menuitem" onClick={()=>{setSelecting(true);setSelected([context.key]);setContext(null)}}><Icon name="checklist"/>{uiText("Select conversations")}</button>
     </MessageMenu>}
-    {active&&(ui.forward||ui.replyTarget)&&<Suspense fallback={null}><ForwardMessageDialog key={ui.replyTarget?'reply':'forward'} store={store} groups={agentGroups}/></Suspense>}
     {active&&newGroup&&<Suspense fallback={null}><GroupEditor store={store} onClose={()=>setNewGroup(false)} onSaved={group=>{setNewGroup(false);chooseScope('all');onGroup(group.id)}}/></Suspense>}
     {active&&employeesOpen&&<Suspense fallback={null}><MessageEmployeesDialog store={store} onClose={()=>setEmployeesOpen(false)} onNew={onNew} onOpen={onOpen} onEdit={editEmployee} onRemove={card=>{setEmployeesOpen(false);setDeleteEmployee(card)}}/></Suspense>}
     {active&&deleteEmployee&&<Suspense fallback={null}><EmployeeDeleteDialog employee={deleteEmployee} onCancel={()=>setDeleteEmployee(null)} onRemove={async deleteWorkspace=>{await api.call('card.remove',{ids:[deleteEmployee.id],deleteWorkspace});if(selectedId===deleteEmployee.id)await api.call('view.open',{kind:'messages'});setDeleteEmployee(null);onRefresh?.()}}/></Suspense>}
@@ -534,13 +536,44 @@ export const MessageView=memo(function MessageView(props:Props){
   return <MessageViewInner {...props} language={language} actions={actions} meta={meta} ui={ui} pendingQuestions={pending}/>
 })
 
+function MessageHeaderAvatar({employee,state}:{employee:StoredSession;state:MessageAvatarState}){
+  const allowed=useContext(CanvasMotion),motion=useMessageAvatarMotion(allowed)
+  const [picker,setPicker]=useState<{loading:boolean;error?:string}|null>(null)
+  const openPicker=async()=>{
+    const pending={loading:true}
+    setPicker(pending)
+    let error:string|undefined
+    try{
+      const profile=await api.call<EmployeeProfileData>('card.profile',{id:employee.id})
+      if(!profile.canEditProfile)error='You do not have permission to change this avatar.'
+    }catch(cause){error=(cause as Error).message}
+    setPicker(current=>current===pending?{loading:false,error}:current)
+  }
+  const label=uiText('Change avatar')
+  return <>
+    <button type="button" className="message-header-avatar message-avatar-edit" aria-label={label} title={label} aria-haspopup="dialog" onClick={()=>void openPicker()}>
+      <CanvasMotion.Provider value={allowed&&motion}><MessageListAvatar avatar={employee.avatar} color={employee.color} state={state} continuous/></CanvasMotion.Provider>
+      <span className="message-avatar-edit-mark" aria-hidden="true"><Icon name="edit"/></span>
+    </button>
+    {picker&&<AvatarPicker value={employee.avatar??DEFAULT_AVATAR} loading={picker.loading} loadError={picker.error} onClose={()=>setPicker(null)} onApply={async avatar=>{await api.call('card.avatar',{id:employee.id,avatar})}}/>}
+  </>
+}
+
 export function MessageHeader({employee,session,opening,settings,search,peekOpen,onPeek,onSearch,onFiles,onSettings,onBack,onWorkspace,onProfile}:{employee:StoredSession;session?:Session;opening:boolean;settings:boolean;search:boolean;peekOpen?:boolean;onPeek?:()=>void;onSearch:()=>void;onFiles?:()=>void;onSettings:()=>void;onBack:()=>void;onWorkspace:()=>void;onProfile:()=>void}){
   useI18n()
-
-  const allowed=useContext(CanvasMotion),motion=useMessageAvatarMotion(allowed),state:MessageAvatarState=session?.approvals?.length||session?.error||employee.workspaceError?'attention':session?.busy?'working':'idle'
+  const status=messageStatus(employee,session)
+  const state:MessageAvatarState=status==='Initialization failed'||status==='Needs your approval'||status==='Needs attention'?'attention':session?.busy?'working':'idle'
+  const statusLabel=opening?'Connecting…':status==='Ready'&&employee.initialization?.status==='ready'?'Setup complete':status
+  const statusMark=opening||status==='Getting ready…'?'connecting':state
   return <header className="message-thread-header">
     <button className="message-back" aria-label={uiText("Back to conversations")} onClick={onBack}><Icon name="arrow-left"/></button>
-    <button className="message-person" onClick={onProfile} aria-label={uiText("Employee profile")}><CanvasMotion.Provider value={allowed&&motion}><span className="message-header-avatar"><MessageListAvatar avatar={employee.avatar} color={employee.color} state={state} continuous/></span></CanvasMotion.Provider><span><strong>{employee.title}</strong><small><i className={session?.approvals?.length||session?.error||employee.workspaceError?'attention':session?.busy?'working':''}/><span>{opening?uiText("Connecting…"):uiText(messageStatus(employee,session))}</span><b>·</b><span className="message-person-team">{uiText(rolePolicy(employee.managementRole).label)}</span></small></span></button>
+    <div className="message-person">
+      <MessageHeaderAvatar key={employee.id} employee={employee} state={state}/>
+      <button type="button" className="message-person-info" onClick={onProfile} aria-label={uiText('Employee profile')}>
+        <strong>{employee.title}</strong>
+        <small><i className={statusMark}/><span>{uiText(statusLabel)}</span><b>·</b><span className="message-person-team">{uiText(rolePolicy(employee.managementRole).label)}</span></small>
+      </button>
+    </div>
     <div className="message-thread-actions" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-thread-actions > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-thread-actions > button')}><CollaborationHealth/>{onPeek&&<button type="button" className={`private-peek-trigger${session?.busy?' is-busy':''}`} data-private-peek-toggle="true" title={uiText("Peek live tools")} aria-label={uiText("Peek live tools")} aria-expanded={peekOpen} onClick={onPeek}><Icon name="tools"/></button>}<button data-message-search-trigger title={uiText("Search conversation · {0} F",[isClientMac()?'⌘':uiText("Ctrl")])} aria-label={uiText("Search conversation")} aria-expanded={search} onClick={onSearch}><Icon name="search"/></button>{onFiles&&<button title={uiText("Private files and history")} aria-label={uiText("Private files and history")} onClick={onFiles}><Icon name="file-text"/></button>}<span className="message-action-divider"/><button title={uiText("Conversation settings")} aria-label={uiText("Conversation settings")} aria-expanded={settings} onClick={onSettings}><Icon name="settings-gear"/></button><button title={uiText("Agent conversation")} aria-label={uiText("Agent conversation")} onClick={onWorkspace}><Icon name="agent-conversation"/></button><button title={uiText("Employee details")} aria-label={uiText("Employee details")} onClick={onProfile}><Icon name="person"/></button></div>
   </header>
 }

@@ -54,14 +54,19 @@ function sameNonDraftMeta(a:MessengerState,b:MessengerState):boolean{
  )
 }
 
+type RememberedChannelView={view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number;viewScales?:Partial<Record<'conversation'|'board'|'posts',number>>;version?:3}
+
 function useMessengerInternal(enabled:boolean){
  const [attachmentRequest,setAttachmentRequest]=useState<{id:string;conversation:string;files:File[]}|null>(null)
- const [channelViews,setChannelViews]=useState<Record<string,{view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number;version?:3}>>(()=>{try{const saved=JSON.parse(localStorage.getItem(directoryKey()+'-feeds')??'{}')??{};return Object.fromEntries(Object.entries(saved).map(([key,value])=>{const entry=value as {view:'conversation'|'board'|'posts';source?:string;sourceIds?:string[];previousSourceIds?:string[];postsScale?:number;version?:number};return [key,{view:entry.view==='posts'&&!entry.version?'board':entry.view,sourceIds:entry.sourceIds??(entry.source?[entry.source.slice(entry.source.indexOf(':')+1)]:[]),previousSourceIds:entry.previousSourceIds??[],postsScale:entry.postsScale,version:3}]}))}catch{return {}}})
+ const [channelViews,setChannelViews]=useState<Record<string,RememberedChannelView>>(()=>{try{const saved=JSON.parse(localStorage.getItem(directoryKey()+'-feeds')??'{}')??{};return Object.fromEntries(Object.entries(saved).map(([key,value])=>{const entry=value as RememberedChannelView&{source?:string};return [key,{view:entry.view==='posts'&&!entry.version?'board':entry.view,sourceIds:entry.sourceIds??(entry.source?[entry.source.slice(entry.source.indexOf(':')+1)]:[]),previousSourceIds:entry.previousSourceIds??[],postsScale:entry.postsScale,viewScales:entry.viewScales,version:3}]}))}catch{return {}}})
  useEffect(()=>{
   const timer=setTimeout(()=>{try{localStorage.setItem(directoryKey()+'-feeds',JSON.stringify(channelViews))}catch{}},160)
   return()=>clearTimeout(timer)
  },[channelViews])
- const rememberChannelView=useCallback((key:string,value:{view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number})=>setChannelViews(previous=>({...previous,[key]:{...previous[key],...value,version:3}})),[])
+ const rememberChannelView=useCallback((key:string,value:Partial<RememberedChannelView>)=>setChannelViews(previous=>{
+  const current:RememberedChannelView=previous[key]??{view:'conversation',sourceIds:key.startsWith('source:')?[key.slice('source:'.length)]:[]}
+  return {...previous,[key]:{...current,...value,viewScales:value.viewScales?{...current.viewScales,...value.viewScales}:current.viewScales,version:3}}
+ }),[])
 
  const [replyTarget,setReplyTarget]=useState<ReplyDestination|null>(null),[replyIntent,setReplyIntent]=useState<{conversation:string;source:MessageTarget;reply:MessageReply;textOnly?:boolean}|null>(null)
  const [navigationReturn,setNavigationReturn]=useState<{from:MessageTarget;viewing:string}|null>(null)

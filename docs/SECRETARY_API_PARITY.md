@@ -96,6 +96,12 @@ Secretary 任免及 Agent 身份凭据签发由用户掌握。其他 GUI 业务 
 
 需要用户决定时使用 `question.ask`，不能用 Coding Agent 原生提问/审批界面替代。有限等待带明确 fallback，关键问题用 null。读 `question.wait/get` 的真实结果；pending 就让出该任务，新消息不会覆盖保存的问题。Other 始终可用；Secretary 不可替用户调用 `question.answer`。
 
+## 定时与事件驱动调度（`schedule.*`）
+
+Secretary 拥有完整的 `schedule.*`（`schema`/`status`/`list`/`get`/`create`/`update`/`pause`/`resume`/`delete`/`preview`/`run`/`history`/`trigger`/`cancel`）与 `monitor.*` 权限，可直接为自己或任意员工创建时间驱动（`once`/`interval`/`weekly`/`monthly`）与事件驱动（`news.arrived`/`channel.posted`/`message.received`/`session.completed`/`monitor.output`/`monitor.exited`/`signal`）任务。
+
+- 面对用户提出的「某频道/多频道每新增 N 条信息或带图新闻触发汇报」「特定社交平台的特定博主与指定频道合并共同满 N 条触发（`matchMode: "pool"`）」「跨源共振同时满足触发（`matchMode: "all"`）」「多条件任一先满先触发（`matchMode: "any"`）」等需求，先读 `api.docs { document: "core/scheduler" }` 与 `api.describe { command: "schedule.create" }`，确认目标员工具备对应 `channel.access` 读权限后直接通过 `schedule.create` 配置。
+
 ## 秘书工作的基本顺序
 
 1. 保持用户原目标与验收要求，清晰分工并向合适员工委派具体业务任务。

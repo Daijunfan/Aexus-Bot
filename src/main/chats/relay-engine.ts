@@ -1,14 +1,22 @@
+import { watchRelayResponse } from './response-watch'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { cachedComposerChoices, discardComposerChoices, saveComposerChoices } from './composer-cache'
+import { MacAxRelay } from './mac-ax'
+import { atomicJson, readJson } from '../atomic-file'
 import type {
   ChatAttachmentDescriptor,
   ChatCharacter,
   ChatChromeConversation,
+  ChatComposerChoice,
+  ChatComposerTrigger,
   ChatProviderId,
   ChatProviderModelOption,
   ChatProviderView,
   ChatRound,
+  ChatTransportMode,
+  ChatTransportTrace,
   ChatStatusSnapshot,
   ChatToolState,
   ChatsStreamEvent,
@@ -42,6 +50,7 @@ import type {
   ExtensionBridgeLike,
   ProviderAdapter,
   ProviderMetaSnapshot,
+  ResponseSnapshotResult,
   WarmTab,
 } from './types'
 import {
@@ -67,6 +76,8 @@ import {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+type ChromeConversationTarget = { providerId: ChatProviderId; url?: string; title?: string; characterId?: string }
+
 type RunBuffer = {
   runId: string
   characterIds: string[]
@@ -84,6 +95,7 @@ export class RelayEngine {
   private readonly adapters: ProviderAdapter[]
   private readonly launcher: HeadlessChromeLauncher
   private readonly fixtureDriver = new FixtureRelayDriver()
+  private readonly macAx = new MacAxRelay()
 
   private cdp: CDPClientLike | null = null
   public relayMode = 'initializing'
@@ -106,6 +118,7 @@ export class RelayEngine {
   private refreshPromise: Promise<ReturnType<RelayEngine['getProvidersSnapshot']>> | null = null
 
   private readonly activeRuns = new Map<string, Map<string, AbortController>>()
+  private readonly submittedSignals = new WeakSet<AbortSignal>()
   private readonly runBuffers = new Map<string, RunBuffer>()
 
   constructor(
@@ -138,6 +151,12 @@ export class RelayEngine {
     this.matchedEmail = config.accountEmail
 
     if (this.extBridge) {
+      this.extBridge.on('extension-update', () => this.emitEvent('chats:changed', { kind: 'providers' }))
+      this.extBridge.on('tab-closed', (tabId: number) => {
+        for (const tabs of [this.characterTabs, this.providerCheckTabs]) {
+          for (const [id, tab] of tabs) if (tab.tabId === tabId) tabs.delete(id)
+        }
+      })
       this.extBridge.on('connected', () => {
         this._onExtensionConnected().catch((err) => {
           this.logger.log(`[chats] Extension auto-init error: ${err?.message}`)
@@ -221,7 +240,14 @@ export class RelayEngine {
     this.relayMode = 'chrome_extension'
     this.useHiddenTargets = true
     this.initialized = true
-    await this.checkAllProviders()
+    for (const adapter of this.adapters) {
+      if (this._isFixtureProvider(adapter.id)) continue
+      this.providerStates.set(adapter.id, this._makeProviderView(adapter, {
+        authenticated: false,
+        status: 'unchecked',
+        statusDetail: 'Chrome 已连接，使用该服务时检查登录状态',
+      }))
+    }
     this.emitEvent('chats:changed', { kind: 'providers' })
   }
 
@@ -263,7 +289,14 @@ export class RelayEngine {
     return {
       mode: this.relayMode,
       relayMode: this.relayMode,
+      macAxAvailable: this.macAx.available,
       extensionConnected: Boolean(this.extBridge?.connected),
+      transportConnected: this._isTransportConnected(),
+      ...(this.extBridge?.extension ? {
+        extensionProtocol: this.extBridge.extension,
+        extensionNeedsUpdate: !this.extBridge.connected,
+      } : {}),
+      ...(this.extBridge?.listenError ? { extensionListenError: this.extBridge.listenError } : {}),
       extensionDir: this.config.extensionDir,
       extensionPort: extPort,
       extensionHost: this.config.host,
@@ -271,6 +304,22 @@ export class RelayEngine {
       profileDir: this.profileDir,
       providers: this.adapters.map((a) => this.providerStates.get(a.id)!),
     }
+  }
+
+  private get transportSamplesFile() { return path.join(this.config.chatsRootDir, 'transport-timings.json') }
+
+  async getMacAxStatus(prompt = false) {
+    return { ...await this.macAx.status(prompt), samples: readJson<ChatTransportTrace[]>(this.transportSamplesFile, () => []) }
+  }
+
+  private saveTransportTrace(trace: ChatTransportTrace) {
+    const samples = readJson<ChatTransportTrace[]>(this.transportSamplesFile, () => [])
+      .filter(sample => sample.mode !== trace.mode || sample.providerId !== trace.providerId || sample.continuing !== trace.continuing)
+    atomicJson(this.transportSamplesFile, [...samples, trace], false, 'background')
+  }
+
+  private transportTrace(mode: ChatTransportMode, providerId: ChatProviderId, continuing: boolean): ChatTransportTrace {
+    return { mode, providerId, continuing, recordedAt: new Date().toISOString(), steps: [], updates: 0 }
   }
 
   getProvidersSnapshot(): {
@@ -400,6 +449,7 @@ export class RelayEngine {
       }
     }
     this.activeRuns.clear()
+    this.macAx.close()
 
     if (this._isExt()) {
       await this.extBridge!.cleanupTabs().catch(() => {})
@@ -453,15 +503,11 @@ export class RelayEngine {
         }
 
         if (providerId) {
-          await this._closeProviderCheckTab(providerId)
           this.providerMetaCache.delete(providerId)
           this.providerModelsCache.delete(providerId)
           const adapter = getProviderById(providerId, this.adapters)
           if (adapter) await this.checkProvider(adapter)
         } else {
-          for (const pid of [...this.providerCheckTabs.keys()]) {
-            await this._closeProviderCheckTab(pid)
-          }
           this.providerMetaCache.clear()
           this.providerModelsCache.clear()
           await this.checkAllProviders()
@@ -478,7 +524,7 @@ export class RelayEngine {
     return await work
   }
 
-  async checkAllProviders({ concurrency = 6, providerId }: { concurrency?: number; providerId?: ChatProviderId } = {}): Promise<ReturnType<RelayEngine['getProvidersSnapshot']>> {
+  async checkAllProviders({ concurrency = 1, providerId }: { concurrency?: number; providerId?: ChatProviderId } = {}): Promise<ReturnType<RelayEngine['getProvidersSnapshot']>> {
     const selected = providerId ? this.adapters.filter((a) => a.id === providerId) : this.adapters
     if (this.config.fixtureMode) {
       for (const adapter of selected) {
@@ -535,6 +581,16 @@ export class RelayEngine {
   }
 
   async checkProvider(adapter: ProviderAdapter): Promise<void> {
+    await this._withProviderCheckLock(adapter.id, async () => {
+      try {
+        await this.inspectProvider(adapter)
+      } finally {
+        await this._closeProviderCheckTab(adapter.id)
+      }
+    })
+  }
+
+  private async inspectProvider(adapter: ProviderAdapter): Promise<void> {
     if (this._isFixtureProvider(adapter.id)) {
       this.providerStates.set(
         adapter.id,
@@ -615,7 +671,6 @@ export class RelayEngine {
             statusDetail: '站点安全验证拦截（已自动跳过）',
           }),
         )
-        await this._closeProviderCheckTab(adapter.id)
         return
       }
 
@@ -688,7 +743,6 @@ export class RelayEngine {
           statusDetail: '未检测到登录会话，请先在 Chrome 中登录',
         }),
       )
-      await this._closeProviderCheckTab(adapter.id)
     } catch (err) {
       this.providerStates.set(
         adapter.id,
@@ -698,7 +752,6 @@ export class RelayEngine {
           statusDetail: `连接失败: ${(err as Error).message}`,
         }),
       )
-      await this._closeProviderCheckTab(adapter.id)
     }
   }
 
@@ -724,7 +777,7 @@ export class RelayEngine {
     }
   }
 
-  private async _ensureCharacterTab(character: ChatCharacter, adapter: ProviderAdapter): Promise<WarmTab> {
+  private async _ensureCharacterTab(character: ChatCharacter, adapter: ProviderAdapter, extensionSettleMs = 900): Promise<WarmTab> {
     let tab = this.characterTabs.get(character.id)
     if (tab) return tab
     const initialUrl =
@@ -732,9 +785,8 @@ export class RelayEngine {
         ? character.sessionUrl
         : adapter.url
     if (this._isExt()) {
-      tab = await this.extBridge!.createTab('about:blank')
+      tab = await this.openManagedTab(initialUrl, extensionSettleMs)
       this.characterTabs.set(character.id, tab)
-      await this.extBridge!.navigateTab(tab.tabId!, initialUrl, { waitMs: 900 })
       return tab
     }
     tab = await this.cdp!.createPageSession('about:blank', {
@@ -752,9 +804,8 @@ export class RelayEngine {
     let tab = this.providerCheckTabs.get(adapter.id)
     if (tab) return tab
     if (this._isExt()) {
-      tab = await this.extBridge!.createTab('about:blank')
+      tab = await this.openManagedTab(adapter.url, 0)
       this.providerCheckTabs.set(adapter.id, tab)
-      await this.extBridge!.navigateTab(tab.tabId!, adapter.url, { waitMs: 900 })
       return tab
     }
     tab = await this.cdp!.createPageSession('about:blank', {
@@ -766,6 +817,18 @@ export class RelayEngine {
       await this.cdp!.ensureHiddenActive(tab.sessionId!)
     }
     return tab
+  }
+
+  private async openManagedTab(url: string, waitMs: number): Promise<WarmTab> {
+    const bridge = this.extBridge!
+    const tab = await bridge.createTab()
+    try {
+      await bridge.navigateTab(tab.tabId, url, { waitMs })
+      return tab
+    } catch (error) {
+      await bridge.closeTab(tab.tabId)
+      throw error
+    }
   }
 
   private async _withCharacterLock<T>(characterId: string, fn: () => Promise<T>): Promise<T> {
@@ -821,9 +884,9 @@ export class RelayEngine {
     const adapter = getProviderById(char.providerId, this.adapters)
     if (!adapter) throw new Error(`未知的 AI 提供商: ${char.providerId}`)
 
-    await this._withCharacterLock(characterId, async () => {
+    const updated = await this._withCharacterLock(characterId, async () => {
       const tab = this.characterTabs.get(characterId)
-      if (tab && !this._isFixtureProvider(adapter.id) && this._isTransportConnected()) {
+      if (tab && char.transport !== 'mac_ax' && !this._isFixtureProvider(adapter.id) && this._isTransportConnected()) {
         if (this._isExt()) {
           await this.extBridge!.navigateTab(tab.tabId!, adapter.newChatUrl || adapter.url, { waitMs: 900 })
         } else {
@@ -833,9 +896,11 @@ export class RelayEngine {
           }
         }
       }
+      const result = await this.store.newChat(characterId, keepHistory)
+      discardComposerChoices(this.composerScope(characterId))
+      return result
     })
 
-    const updated = await this.store.newChat(characterId, keepHistory)
     this.emitEvent('chats:changed', { kind: 'character', characterId })
     return updated
   }
@@ -847,6 +912,7 @@ export class RelayEngine {
     }
     await this.closeCharacterTab(characterId)
     const res = await this.store.delete(characterId)
+    discardComposerChoices(this.composerScope(characterId))
     this.emitEvent('chats:changed', { kind: 'character', characterId, deleted: true })
     return res
   }
@@ -1277,146 +1343,108 @@ export class RelayEngine {
     }
   }
 
-  async getChromeSessions(providerId: ChatProviderId, refresh = false): Promise<{
-    ok: true
-    providerId: ChatProviderId
-    currentModel: string
-    sessions: ChatChromeConversation[]
-    conversations: ChatChromeConversation[]
-  }> {
-    const meta = await this.getModelsAndMeta({
-      providerId,
-      fetchModels: false,
-      fresh: refresh,
-    })
+  async getChromeSessions(providerId: ChatProviderId, refresh = false, query = '', limit?: number, offset = 0) {
+    const meta = await this.getModelsAndMeta({ providerId, fetchModels: false, fresh: refresh })
+    const term = query.trim().toLowerCase()
+    const visible = term ? meta.conversations.filter(item => item.title.toLowerCase().includes(term)) : meta.conversations
+    const sessions = visible.slice(offset, limit === undefined ? undefined : offset + limit)
     return {
-      ok: true,
-      providerId,
-      currentModel: meta.currentModel,
-      sessions: meta.conversations,
-      conversations: meta.conversations,
+      ok: true as const, providerId, currentModel: meta.currentModel, sessions, conversations: sessions,
+      visibleCount: visible.length, nextOffset: offset + sessions.length < visible.length ? offset + sessions.length : null,
     }
   }
 
-  async openChromeConversation(opts: {
-    providerId: ChatProviderId
-    url?: string
-    title?: string
-    characterId?: string
-    name?: string
-    avatar?: string
-    character?: string
-    avatarStyle?: string
-  }): Promise<{
-    ok: true
-    character: ChatCharacter
-    importedMessages: number
-    url: string
-  }> {
+  async readChromeConversation(opts: ChromeConversationTarget) {
     const adapter = getProviderById(opts.providerId, this.adapters)
-    if (!adapter) throw new Error(`未知的 AI 提供商: ${opts.providerId}`)
-
-    const validatedUrl =
-      typeof opts.url === 'string' && opts.url.trim().length > 0
-        ? validateProviderUrl(adapter, opts.url)
-        : undefined
-
-    let targetChar = opts.characterId ? this.store.get(opts.characterId) : null
-    if (targetChar && targetChar.providerId !== opts.providerId) {
-      throw new Error(`角色 ${targetChar.name} 绑定的是 ${targetChar.providerId}，无法导入 ${opts.providerId} 会话`)
+    if (!adapter) throw new Error(`Unknown Web AI provider: ${opts.providerId}`)
+    const character = opts.characterId ? this.store.get(opts.characterId) : undefined
+    if (character && character.providerId !== adapter.id) throw Error('The character belongs to a different provider')
+    const rawUrl = opts.url?.trim() || (!opts.title ? character?.sessionUrl : undefined)
+    const validatedUrl = rawUrl ? validateProviderUrl(adapter, rawUrl) : undefined
+    const title = opts.title?.trim()
+    if (!validatedUrl && !title) throw Error('Provide a Chrome session URL, an exact title, or a linked character ID')
+    if (this._isFixtureProvider(adapter.id)) {
+      return this.fixtureDriver.openConversation(adapter.id, { url: validatedUrl, title })
     }
+    if (!this._isTransportConnected()) throw new Error('Chrome relay is disconnected')
 
-    const scrapeResult = await (async () => {
-      if (this._isFixtureProvider(opts.providerId)) {
-        return this.fixtureDriver.openConversation(opts.providerId, {
-          url: validatedUrl,
-          title: opts.title,
-        })
-      }
-      if (!this._isTransportConnected()) throw new Error('Chrome 中继未连接')
-
-      const runScrape = async (tab: WarmTab) => {
-        if (this._isExt()) {
-          if (validatedUrl) {
-            await this.extBridge!.navigateTab(tab.tabId!, validatedUrl, { waitMs: 1100 })
-          } else if (opts.title) {
-            const clicked = await this.extBridge!.tabOp(tab.tabId!, 'clickConversation', {
-              adapter,
-              title: opts.title,
-            })
-            if (!clicked?.clicked) throw new Error(`未在 ${adapter.name} 侧边栏找到会话「${opts.title}」`)
-            await sleep(1400)
-          } else {
-            throw new Error('url or title is required')
-          }
-        } else {
-          if (this.useHiddenTargets) {
-            await this.cdp!.ensureHiddenActive(tab.sessionId!)
-          }
-          if (validatedUrl) {
-            await this.cdp!.navigate(tab.sessionId!, validatedUrl, { waitMs: 1100 })
-            if (this.useHiddenTargets) {
-              await this.cdp!.ensureHiddenActive(tab.sessionId!)
-            }
-          } else if (opts.title) {
-            const clicked = await this.cdp!.evaluate(
-              tab.sessionId!,
-              buildClickConversationByTitleExpression(adapter, opts.title),
-            )
-            if (!clicked?.clicked) {
-              throw new Error(`未在 ${adapter.name} 侧边栏找到会话「${opts.title}」`)
-            }
-            await sleep(1500)
-          } else {
-            throw new Error('url or title is required')
-          }
-        }
-
-        let rawMessages: Array<{ role?: string; text?: string }> = []
-        const deadline = Date.now() + 4500
-        while (Date.now() < deadline) {
-          rawMessages = this._isExt()
-            ? (await this.extBridge!.tabOp(tab.tabId!, 'extractHistory', { adapter }).catch(() => [])) || []
-            : (await this.cdp!.evaluate(tab.sessionId!, buildExtractHistoryMessagesExpression(adapter))) || []
-          if (rawMessages.length > 0) break
-          await sleep(350)
-        }
-
-        const messages = rawMessages
-          .map((m) => ({
-            role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-            text:
-              m.role === 'assistant'
-                ? cleanExtractedText(m.text || '')
-                : (m.text || '').replace(/^(?:你说[：:\s]*|You said[：:\s]*|You\n+)/i, '').trim(),
-          }))
-          .filter((m) => m.text.length > 0)
-
-        const meta = this._isExt()
-          ? (await this.extBridge!.tabOp(tab.tabId!, 'extractMeta', { adapter }).catch(() => ({}))) || {}
-          : (await this.cdp!.evaluate(tab.sessionId!, buildExtractMetaExpression(adapter))) || {}
-
-        return {
-          ok: true as const,
-          providerId: opts.providerId,
-          url: String(meta.currentUrl || validatedUrl || adapter.url),
-          title: opts.title || adapter.name,
-          currentModel: String(meta.currentModel || ''),
-          messages,
-        }
+    return this._withProviderCheckLock(adapter.id, async () => {
+      const tab = await this._ensureProviderCheckTab(adapter)
+      const extension = this._isExt()
+      const inspect = () => extension
+        ? this.extBridge!.tabOp(tab.tabId!, 'inspectPage', { adapter })
+        : this.cdp!.evaluate(tab.sessionId!, buildPageInspectExpression(adapter))
+      if (validatedUrl) {
+        if (extension) await this.extBridge!.navigateTab(tab.tabId!, validatedUrl, { waitMs: 0 })
+        else await this.cdp!.navigate(tab.sessionId!, validatedUrl, { waitMs: 0 })
+      } else {
+        if (extension) await this.extBridge!.navigateTab(tab.tabId!, adapter.url, { waitMs: 0 })
+        else await this.cdp!.navigate(tab.sessionId!, adapter.url, { waitMs: 0 })
+        const clicked = extension
+          ? await this.extBridge!.tabOp(tab.tabId!, 'clickConversation', { adapter, title, exact: true })
+          : await this.cdp!.evaluate(tab.sessionId!, buildClickConversationByTitleExpression(adapter, title!))
+        if (!clicked?.clicked) throw Error(`The Chrome sidebar has no unique session titled “${title}”`)
       }
 
-      if (targetChar) {
-        return await this._withCharacterLock(targetChar.id, async () => {
-          const tab = await this._ensureCharacterTab(targetChar!, adapter)
-          return await runScrape(tab)
-        })
+      const startPage = validateProviderUrl(adapter, adapter.newChatUrl || adapter.url)
+      const conversationKey = (value: string) => value.replace(/\/$/, '')
+      const deadline = Date.now() + 5500
+      let raw: { role?: string; text?: string }[] = []
+      let url = ''
+      while (Date.now() < deadline) {
+        const page = await inspect()
+        if (isChallengePage(page || {})) throw Error(`${adapter.name} requires verification in Chrome`)
+        if (page?.hasLoginPrompt) throw Error(`Sign in to ${adapter.name} in Chrome`)
+        if (page?.url) {
+          url = validateProviderUrl(adapter, page.url)
+          const matches = validatedUrl
+            ? conversationKey(url) === conversationKey(validatedUrl)
+            : conversationKey(url) !== conversationKey(startPage)
+          if (matches) {
+            raw = extension
+              ? await this.extBridge!.tabOp(tab.tabId!, 'extractHistory', { adapter })
+              : await this.cdp!.evaluate(tab.sessionId!, buildExtractHistoryMessagesExpression(adapter))
+            if (raw?.length) break
+          }
+        }
+        await sleep(250)
       }
-      return await this._withProviderCheckLock(opts.providerId, async () => {
-        const tab = await this._ensureProviderCheckTab(adapter)
-        return await runScrape(tab)
-      })
-    })()
+      if (!url || validatedUrl && conversationKey(url) !== conversationKey(validatedUrl) ||
+        !validatedUrl && conversationKey(url) === conversationKey(startPage)) {
+        throw Error('Chrome did not open the selected provider conversation')
+      }
+      if (!raw?.length) throw Error('Chrome did not expose any messages in the selected conversation')
+      const meta = extension
+        ? await this.extBridge!.tabOp(tab.tabId!, 'extractMeta', { adapter })
+        : await this.cdp!.evaluate(tab.sessionId!, buildExtractMetaExpression(adapter))
+      if (meta?.currentUrl && conversationKey(validateProviderUrl(adapter, meta.currentUrl)) !== conversationKey(url)) {
+        throw Error('Chrome switched conversations before history could be read')
+      }
+      const messages = raw.map(message => ({
+        role: (message.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+        text: message.role === 'user'
+          ? (message.text || '').replace(/^(?:你说[：:\s]*|You said[：:\s]*|You\n+)/i, '').trim()
+          : cleanExtractedText(message.text || ''),
+      })).filter(message => message.text.length > 0)
+      if (!messages.length) throw Error('Chrome did not expose any readable messages')
+      return { ok: true as const, providerId: adapter.id, url, title: title || adapter.name,
+        currentModel: String(meta?.currentModel || ''), messages }
+    })
+  }
+
+  async openChromeConversation(opts: ChromeConversationTarget & {
+    name?: string; avatar?: string; character?: string; avatarStyle?: string
+  }): Promise<{ ok: true; character: ChatCharacter; importedMessages: number; url: string }> {
+    if (opts.characterId) return this._withCharacterLock(opts.characterId, () => this.importChromeConversation(opts))
+    return this.importChromeConversation(opts)
+  }
+
+  private async importChromeConversation(opts: ChromeConversationTarget & {
+    name?: string; avatar?: string; character?: string; avatarStyle?: string
+  }) {
+    const scrapeResult = await this.readChromeConversation(opts)
+    let targetChar = opts.characterId ? this.store.get(opts.characterId) : null
+    if (!scrapeResult.messages.length && targetChar?.rounds.length) throw Error('No Chrome messages were available to import')
 
     const now = new Date().toISOString()
     const importedRounds: ChatRound[] = []
@@ -1454,15 +1482,17 @@ export class RelayEngine {
     }
 
     if (targetChar) {
+      if (targetChar.sessionUrl !== scrapeResult.url) discardComposerChoices(this.composerScope(targetChar.id))
       targetChar = await this.store.replaceImportedRounds(
         targetChar.id,
         importedRounds,
         scrapeResult.url,
         scrapeResult.currentModel || undefined,
       )
+      await this.closeCharacterTab(targetChar.id)
     } else {
       targetChar = await this.store.create({
-        name: opts.name?.trim() || scrapeResult.title || adapter.name,
+        name: opts.name?.trim() || scrapeResult.title,
         providerId: opts.providerId,
         avatar: opts.avatar,
         character: opts.character,
@@ -1475,7 +1505,7 @@ export class RelayEngine {
 
     this.emitEvent('chats:changed', { kind: 'character', characterId: targetChar.id })
     return {
-      ok: true,
+      ok: true as const,
       character: targetChar,
       importedMessages: scrapeResult.messages.length,
       url: scrapeResult.url,
@@ -1485,7 +1515,11 @@ export class RelayEngine {
   private _recordStreamEvent(runId: string, event: ChatsStreamEvent): void {
     const buf = this.runBuffers.get(runId)
     if (buf) {
-      buf.events.push(event)
+      if (event.event === 'chunk' || event.event === 'done') {
+        const previousChunk = buf.events.findIndex(item => item.event === 'chunk' && item.roundId === event.roundId)
+        if (previousChunk !== -1) buf.events.splice(previousChunk, 1)
+      }
+      buf.events.push(event.event === 'chunk' ? { ...event, delta: event.fullText } : event)
       if (buf.events.length > 1000) {
         buf.events.splice(0, buf.events.length - 1000)
       }
@@ -1561,7 +1595,7 @@ export class RelayEngine {
           ctrl.abort()
           stoppedRunIds.add(runId)
           stoppedCharacterIds.add(charId)
-          this._triggerRemoteStop(charId).catch(() => {})
+          if (this.submittedSignals.has(ctrl.signal)) this._triggerRemoteStop(charId).catch(() => {})
         }
       }
     }
@@ -1587,19 +1621,77 @@ export class RelayEngine {
     }
   }
 
+  private composerScope(characterId: string) {
+    return JSON.stringify(['chats', characterId, this.config.chromeProfile])
+  }
+
+  async getComposerOptions(characterId: string, trigger: ChatComposerTrigger, query = '', refresh = false): Promise<ChatComposerChoice[]> {
+    if (this.store.getAccess(characterId) === null) throw Error('Unknown Web AI conversation.')
+    const scope = this.composerScope(characterId)
+    if (!refresh) return cachedComposerChoices(scope, trigger, query)
+    if (this.store.get(characterId).transport === 'mac_ax') throw Error('Switch this conversation to Chrome extension mode to refresh native tools.')
+    if (!this._isExt()) throw Error('Connect the Chrome relay to browse native apps and skills.')
+    if ([...this.activeRuns.values()].some(run => run.has(characterId))) throw Error('Wait for the current reply before refreshing browser tools.')
+    return this._withCharacterLock(characterId, async () => {
+      const character = this.store.get(characterId)
+      const adapter = getProviderById(character.providerId, this.adapters)
+      if (!adapter || this._isFixtureProvider(character.providerId)) return []
+      const tab = await this._ensureCharacterTab(character, adapter, 0)
+      const inspect = () => this.extBridge!.tabOp<{ url: string; hasInput: boolean }>(tab.tabId!, 'inspectPage', { adapter })
+      const norm = (value: string) => value.replace(/[#?].*$/, '').replace(/\/$/, '')
+      const targetUrl = validateProviderUrl(adapter, character.sessionUrl || adapter.url)
+      let info = await inspect()
+      if (info?.url && !info.hasInput && norm(info.url) !== norm(targetUrl)) {
+        await this.extBridge!.navigateTab(tab.tabId!, targetUrl, { waitMs: 0 })
+        info = await inspect()
+      }
+      for (let attempt = 0; !info?.hasInput && attempt < 5; attempt++) {
+        await sleep(140)
+        info = await inspect()
+      }
+      if (!info?.hasInput) throw Error('The signed-in provider composer is not available.')
+      if (character.sessionUrl && norm(info.url) !== norm(character.sessionUrl)) throw Error('The provider opened a different conversation.')
+      validateProviderUrl(adapter, info.url)
+      try {
+        const items = await this.extBridge!.tabOp<ChatComposerChoice[]>(tab.tabId!, 'composerOptions', { adapter, trigger, query, expectedPageUrl: info.url })
+        return saveComposerChoices(scope, trigger, query, items)
+      } catch (error) {
+        if ((error as Error).message.includes('changed conversations')) {
+          await this.extBridge!.navigateTab(tab.tabId!, info.url, { waitMs: 0 })
+        }
+        throw error
+      }
+    })
+  }
+
+  async inspectComposer(characterId: string, match?: string) {
+    const character = this.store.get(characterId)
+    const adapter = getProviderById(character.providerId, this.adapters)
+    const tab = this.characterTabs.get(characterId)
+    if (!adapter || !tab?.tabId || !this._isExt()) return { hasWarmTab: false }
+    return this.extBridge!.tabOp(tab.tabId, 'composerStatus', { adapter, match })
+  }
+
   async sendToCharacters(opts: {
     characterIds: string[]
+    groupId?: string
     prompt: string
     attachments?: string[]
     newChat?: boolean
     model?: string
     tools?: string[]
+    composerSelections?: ChatComposerChoice[]
     async?: boolean
+    request?: Omit<NonNullable<ChatRound['request']>, 'runId'>
+    assertRequestAccess?: () => void
   }): Promise<ChatsSendResponse> {
     const uniqueIds = [...new Set(opts.characterIds)]
     if (uniqueIds.length === 0) throw new Error('characterIds must be non-empty')
 
+    if (opts.request && uniqueIds.length !== 1) throw new Error('A delegated request needs one conversation')
+    opts.assertRequestAccess?.()
     const characters = uniqueIds.map((id) => this.store.get(id))
+    if (characters.some(character => character.groupId !== opts.groupId)) throw Error('Send to group conversations through their Chats group.')
     const resolvedAttachments: ChatAttachmentDescriptor[] = []
     for (const ref of opts.attachments ?? []) {
       const staged = resolveStagedAttachment(ref, this.config.attachmentsDir)
@@ -1617,8 +1709,29 @@ export class RelayEngine {
     }
 
     const promptText = typeof opts.prompt === 'string' ? opts.prompt : ''
+    const selections = opts.composerSelections?.length ? opts.composerSelections : undefined
+    const axTargets = characters.filter(character => character.transport === 'mac_ax' && !this._isFixtureProvider(character.providerId))
+    if (axTargets.length) {
+      if (axTargets.length > 1 || this.macAx.busy) throw Error('Mac Accessibility uses one selected Chrome conversation at a time.')
+      if (opts.request || opts.assertRequestAccess || selections || resolvedAttachments.length) {
+        throw Error('Mac Accessibility currently sends text in an explicitly selected ChatGPT conversation.')
+      }
+      const ax = await this.macAx.status()
+      if (!ax.trusted) throw Error('Allow Aexus in macOS System Settings under Privacy & Security → Accessibility.')
+      if (!ax.chromeRunning) throw Error('Open the matching ChatGPT conversation in Google Chrome.')
+    }
+    if (selections && (characters.length !== 1 || !this._isExt() || this._isFixtureProvider(characters[0].providerId))) {
+      throw Error('Send native apps and skills to one conversation through the Chrome relay.')
+    }
     if (!promptText.trim() && resolvedAttachments.length === 0) {
       throw new Error('prompt or attachments is required')
+    }
+    if (!this._isTransportConnected() && characters.some((character) => !this._isFixtureProvider(character.providerId) && character.transport !== 'mac_ax')) {
+      throw Object.assign(new Error('Chrome relay is disconnected'), { code: 'CHATS_RELAY_OFFLINE' })
+    }
+
+    if (opts.request && characters.some(char => !this._isFixtureProvider(char.providerId)) && !this._isExt()) {
+      throw Object.assign(Error('The Chrome relay is unavailable'), { code: 'CHATS_RELAY_OFFLINE' })
     }
 
     const runId = `crun_${randomUUID()}`
@@ -1654,14 +1767,17 @@ export class RelayEngine {
         attachments: resolvedAttachments,
         assistantText: '',
         status: 'streaming',
-        model: opts.model || char.model,
-        tools: opts.tools ?? char.tools,
+        ...(char.transport !== 'mac_ax' ? { model: opts.model || char.model, tools: opts.tools ?? char.tools } : {}),
+        ...(selections ? { composerSelections: selections } : {}),
+        ...(opts.groupId ? { groupTurnId: runId } : {}),
+        ...(opts.request ? { request: { ...opts.request, runId } } : {}),
         createdAt: now,
         updatedAt: now,
       }
       await this.store.appendRound(char.id, round)
       if (opts.newChat) {
-        await this.store.update(char.id, { sessionUrl: null })
+        await this.store.update(char.id, { sessionUrl: null, resetAccess: true })
+        discardComposerChoices(this.composerScope(char.id))
       }
     }
     this.emitEvent('chats:changed', { kind: 'rounds', characterIds: uniqueIds, runId })
@@ -1703,8 +1819,11 @@ export class RelayEngine {
           }
 
           let latestText = ''
+          let submittedThreadUrl: string | undefined
           try {
             const result = await this._withCharacterLock(char.id, async () => {
+              if (ctrl.signal.aborted) throw Error('Stopped by user')
+              opts.assertRequestAccess?.()
               const latestChar = this.store.get(char.id)
               if (this._isFixtureProvider(adapter.id)) {
                 return await this.fixtureDriver.runPrompt({
@@ -1741,10 +1860,17 @@ export class RelayEngine {
               }
 
               return await this._runCharacterPrompt(latestChar, adapter, promptText, {
-                newChat: Boolean(opts.newChat),
+                newChat: Boolean(opts.newChat || (opts.request && !latestChar.sessionUrl)),
                 attachments: resolvedAttachments,
+                selections,
+                onNativeSelections: async (nativeSelections) => {
+                  await this.store.updateRound(char.id, roundId, { nativeSelections })
+                  this.emitEvent('chats:changed', { kind: 'character', characterId: char.id, roundId })
+                },
+                rememberSubmittedThread: (url) => { submittedThreadUrl = url },
                 expectedUrl: opts.newChat ? '' : (latestChar.sessionUrl || ''),
                 signal: ctrl.signal,
+                assertRequestAccess: opts.assertRequestAccess,
                 onStatus: (phase) => {
                   this._recordStreamEvent(runId, {
                     runId,
@@ -1813,7 +1939,8 @@ export class RelayEngine {
                 status: aborted ? 'interrupted' : 'error',
                 assistantText: latestText,
                 error: errMsg,
-              })
+                ...(submittedThreadUrl ? { sessionUrl: submittedThreadUrl } : {}),
+              }, submittedThreadUrl)
               .catch(() => {})
             this._recordStreamEvent(runId, {
               runId,
@@ -1878,6 +2005,10 @@ export class RelayEngine {
       attachments: ChatAttachmentDescriptor[]
       expectedUrl: string
       signal: AbortSignal
+      assertRequestAccess?: () => void
+      selections?: ChatComposerChoice[]
+      onNativeSelections?: (labels: string[]) => Promise<void>
+      rememberSubmittedThread?: (url: string) => void
       onStatus: (phase: string) => void
       onChunk: (delta: string, fullText: string) => void
     },
@@ -1889,11 +2020,28 @@ export class RelayEngine {
     }
 
     checkAborted()
+    const continuing = !opts.newChat && Boolean(opts.expectedUrl)
+    if (character.transport === 'mac_ax') {
+      const trace = this.transportTrace('mac_ax', adapter.id, continuing)
+      const result = await this.macAx.run({
+        expectedUrl: continuing ? opts.expectedUrl : undefined, startUrl: adapter.newChatUrl || adapter.url,
+        text: prompt.trim(), signal: opts.signal, onStatus: opts.onStatus, onChunk: opts.onChunk,
+        remember: opts.rememberSubmittedThread, trace,
+      })
+      try { this.saveTransportTrace(trace) } catch { /* Timings do not affect message delivery. */ }
+      return result
+    }
     if (!this._isTransportConnected()) {
       throw new Error('Chrome 中继未连接，请先加载 Aexus Bot Chrome 扩展')
     }
 
     const useExt = this._isExt()
+    const trace = useExt ? this.transportTrace('chrome_extension', adapter.id, continuing) : undefined
+    const tracedAt = performance.now()
+    const mark = (phase: ChatTransportTrace['steps'][number]['phase']) => {
+      trace?.steps.push({ phase, ms: Math.round(performance.now() - tracedAt) })
+    }
+    if ((opts.assertRequestAccess || opts.selections) && !useExt) throw Error('The Chrome relay is unavailable')
     let extDisconnected = false
     let rejectDisconnect: ((err: Error) => void) | null = null
     const disconnectPromise = useExt
@@ -1947,8 +2095,9 @@ export class RelayEngine {
       checkActive()
     }
 
+    let responseWatch: ReturnType<typeof watchRelayResponse> | undefined
     try {
-      const tab = await raceActive(this._ensureCharacterTab(character, adapter))
+      const tab = await raceActive(this._ensureCharacterTab(character, adapter, 0))
       const { sessionId, tabId } = tab
 
       const inspectNow = async () =>
@@ -1956,7 +2105,7 @@ export class RelayEngine {
           ? await raceActive(this.extBridge!.tabOp(tabId!, 'inspectPage', { adapter }))
           : await this.cdp!.evaluate(sessionId!, buildPageInspectExpression(adapter))
 
-      const snapNow = async () =>
+      const snapNow = async (): Promise<ResponseSnapshotResult> =>
         useExt
           ? await raceActive(this.extBridge!.tabOp(tabId!, 'responseSnapshot', { adapter }))
           : await this.cdp!.evaluate(sessionId!, buildResponseSnapshotExpression(adapter))
@@ -1980,55 +2129,36 @@ export class RelayEngine {
 
       const normUrl = (u: string) => String(u || '').split('?')[0].split('#')[0].replace(/\/+$/, '')
 
-      checkActive()
-      if (opts.newChat) {
-        const currentInfo = await inspectNow().catch((err) => {
-          checkActive()
-          return null
-        })
-        const currentSnap = await snapNow().catch((err) => {
-          checkActive()
-          return null
-        })
-        const targetUrl = normUrl(adapter.newChatUrl || adapter.url)
-        const currentUrl = normUrl(currentInfo?.url || '')
-        const alreadyFresh =
-          Boolean(currentInfo?.hasInput) &&
-          (currentSnap?.count ?? 0) === 0 &&
-          currentUrl === targetUrl
+      const waitForComposer = async (deadline: number) => {
+        let info = await inspectNow()
+        while (!info?.hasInput && !info?.hasLoginPrompt && !isChallengePage(info || {}) && Date.now() < deadline) {
+          await sleepActive(150)
+          info = await inspectNow()
+        }
+        return info
+      }
 
-        if (!alreadyFresh) {
-          await navNow(adapter.newChatUrl || adapter.url, 750)
-          const navDeadline = Date.now() + 6000
-          let readyCheck = await inspectNow()
-          while (!readyCheck?.hasInput && !readyCheck?.hasLoginPrompt && !isChallengePage(readyCheck || {}) && Date.now() < navDeadline) {
-            await sleepActive(300)
-            readyCheck = await inspectNow().catch((err) => {
-              checkActive()
-              return readyCheck
-            })
-          }
+      const expectedUrl = !opts.newChat && /^https?:\/\//i.test(opts.expectedUrl ?? '') ? opts.expectedUrl : undefined
+      checkActive()
+      let pageInfo = await waitForComposer(Date.now() + 6000)
+      let beforeSnap
+      if (opts.newChat) {
+        const targetUrl = adapter.newChatUrl || adapter.url
+        if (pageInfo?.hasInput && normUrl(pageInfo.url) === normUrl(targetUrl)) {
+          beforeSnap = await snapNow()
         }
-      } else if (opts.expectedUrl && /^https?:\/\//i.test(opts.expectedUrl)) {
-        const curHref = await getUrlNow().catch(() => '')
-        checkActive()
-        if (normUrl(curHref) !== normUrl(opts.expectedUrl)) {
-          opts.onStatus('正在切回对应会话…')
-          await navNow(opts.expectedUrl, 900)
-          const navDeadline = Date.now() + 5000
-          let readyCheck = await inspectNow()
-          while (!readyCheck?.hasInput && !readyCheck?.hasLoginPrompt && Date.now() < navDeadline) {
-            await sleepActive(300)
-            readyCheck = await inspectNow().catch((err) => {
-              checkActive()
-              return readyCheck
-            })
-          }
+        if (!beforeSnap || beforeSnap.count > 0) {
+          await navNow(targetUrl, useExt ? 0 : 750)
+          pageInfo = await waitForComposer(Date.now() + 6000)
+          beforeSnap = undefined
         }
+      } else if (expectedUrl && normUrl(pageInfo?.url) !== normUrl(expectedUrl)) {
+        opts.onStatus('正在切回对应会话…')
+        await navNow(expectedUrl, useExt ? 0 : 900)
+        pageInfo = await waitForComposer(Date.now() + 5000)
       }
 
       checkActive()
-      const pageInfo = await inspectNow()
       if (isChallengePage(pageInfo || {})) {
         this.providerStates.set(
           adapter.id,
@@ -2048,9 +2178,22 @@ export class RelayEngine {
         )
       }
 
-      const beforeSnap = await snapNow()
+      if (expectedUrl && normUrl(pageInfo.url) !== normUrl(expectedUrl)) {
+        throw new Error(`${adapter.name} 未能打开对应会话，请恢复草稿后重试`)
+      }
+      beforeSnap ??= await snapNow()
+      if (opts.assertRequestAccess && opts.newChat) {
+        const startUrl = adapter.newChatUrl || adapter.url
+        if (normUrl(pageInfo.url) !== normUrl(startUrl) || beforeSnap?.count !== 0) {
+          throw Error('The browser did not open a fresh conversation')
+        }
+      }
+      if (beforeSnap?.isGenerating) {
+        throw new Error(`${adapter.name} 上一条回复仍在生成，请稍后重试`)
+      }
       const beforeCount = beforeSnap?.count ?? 0
       const beforeLastText = beforeSnap?.lastText ?? ''
+      mark('target-ready')
 
       const effectivePrompt =
         (prompt && prompt.trim()) ||
@@ -2058,46 +2201,53 @@ export class RelayEngine {
 
       checkActive()
       if (useExt) {
-        const filesPayload: Array<{ name: string; mimeType: string; base64: string }> = []
-        for (const item of opts.attachments) {
+        const files = await Promise.all(opts.attachments.map(async (item) => {
+          const data = await fs.readFile(item.path)
+          if (data.length > 20 * 1024 * 1024) throw new Error(`附件超过 20 MB：${item.name}`)
+          return { name: item.name, mimeType: guessMimeType(item.path, item.mimeType), base64: data.toString('base64') }
+        }))
+        if (files.length) opts.onStatus('正在上传附件…')
+        if (this.extBridge!.supports?.('responsePush')) {
+          const watch = watchRelayResponse(this.extBridge!, tabId!)
           try {
-            const data = await fs.readFile(item.path)
-            if (data.length <= 20 * 1024 * 1024) {
-              filesPayload.push({
-                name: item.name,
-                mimeType: guessMimeType(item.path, item.mimeType),
-                base64: data.toString('base64'),
-              })
-            }
-          } catch {}
-        }
-        if (filesPayload.length > 0) {
-          opts.onStatus('正在上传附件…')
-        }
-        const submitRes = await raceActive(
-          this._withFocusLock(() =>
-            this.extBridge!.tabOp(
-              tabId!,
-              'injectAndSubmit',
-              { adapter, prompt: effectivePrompt, files: filesPayload },
-              30000,
-            ),
-          ),
-        )
-        if (submitRes?.remainingTextLen > 0 && effectivePrompt) {
-          await sleepActive(500)
-          await raceActive(
-            this._withFocusLock(() =>
-              this.extBridge!.tabOp(
-                tabId!,
-                'injectAndSubmit',
-                { adapter, prompt: effectivePrompt, files: [] },
-                20000,
-              ),
-            ),
-          ).catch((err) => {
+            await raceActive(watch.start(adapter))
+            responseWatch = watch
+          } catch {
+            watch.close()
             checkActive()
+          }
+        }
+        // These text composers expose Send separately from Stop. Observe the
+        // reply after one click even if the outgoing draft clears slowly.
+        const singleSubmit = (adapter.id === 'chatgpt' || adapter.id === 'doubao') && files.length === 0
+        const submitAdapter = singleSubmit && adapter.id === 'chatgpt' ? { ...adapter, sendSelectors: [
+          'button[data-testid="send-button"]',
+          'button#composer-submit-button[aria-label^="Send" i]',
+          'button#composer-submit-button[aria-label*="发送"]',
+        ] } : adapter
+        const submitRes = await raceActive(this._withFocusLock(() => {
+          checkActive()
+          opts.assertRequestAccess?.()
+          this.submittedSignals.add(opts.signal)
+          return this.extBridge!.tabOp(tabId!, opts.selections?.length ? 'injectAndSubmitNative' : 'injectAndSubmit', {
+            adapter: submitAdapter, prompt: effectivePrompt, files, expectedPageUrl: pageInfo.url, singleSubmit, selections: opts.selections,
+          }, 30000).catch((error: Error) => {
+            if (error.message.includes('Unknown op: injectAndSubmitNative')) {
+              throw Error('请重载 Aexus Chrome 中继后再发送带原生 @ 的消息。')
+            }
+            throw error
           })
+        }))
+        if (submitRes?.remainingTextLen > 0 && effectivePrompt) {
+          throw new Error(`${adapter.name} 未确认发送，请检查后恢复草稿`)
+        }
+        if (opts.selections?.length) {
+          const expected = opts.selections.map(choice => choice.label)
+          const reported = submitRes?.nativeSelections
+          if (!Array.isArray(reported) || reported.length !== expected.length || expected.some((label, i) => reported[i] !== label)) {
+            throw Error('Chrome did not provide a native selection receipt. Check the provider conversation and reload the relay before retrying.')
+          }
+          await opts.onNativeSelections?.(expected)
         }
       } else {
         const runInjectAndSubmit = async () => {
@@ -2166,6 +2316,7 @@ export class RelayEngine {
             }
           }
 
+          this.submittedSignals.add(opts.signal)
           await this._submitPrompt(sessionId!, adapter, effectivePrompt)
           await sleep(150)
         }
@@ -2177,37 +2328,84 @@ export class RelayEngine {
         }
       }
 
-      const pollIntervalMs = 90
+      mark('submitted')
+      opts.onStatus('waiting_reply')
+      let useResponseWatch = useExt && Boolean(this.extBridge?.supports?.('responseWatch'))
+      let responseRevision: string | undefined
+      let observedResponse: ResponseSnapshotResult | undefined
+      const nextResponse = async (): Promise<ResponseSnapshotResult> => {
+        if (useResponseWatch) {
+          try {
+            const update = await raceActive(this.extBridge!.tabOp<{
+              revision: string
+              snapshot?: ResponseSnapshotResult
+              patch?: Omit<ResponseSnapshotResult, 'lastText'> & { append: string }
+            }>(tabId!, 'waitForResponse', { adapter, after: responseRevision, waitMs: 600 }, 2200))
+            if (update.snapshot) observedResponse = update.snapshot
+            if (update.patch && observedResponse) {
+              const { append, ...state } = update.patch
+              observedResponse = { ...state, lastText: observedResponse.lastText + append }
+            }
+            if (observedResponse) {
+              responseRevision = update.revision
+              return observedResponse
+            }
+          } catch (cause) {
+            checkActive()
+            if ((cause as { code?: string }).code !== 'CHROME_RELAY_TIMEOUT') throw cause
+          }
+          // Chromium can throttle a background document's own timers. Its
+          // immediate snapshot remains available without replaying the send.
+          useResponseWatch = false
+          return await snapNow()
+        }
+        await sleepActive(90)
+        return await snapNow()
+      }
       const baseFirstTokenTimeout = adapter.firstTokenTimeoutMs ?? 45000
       const firstTokenTimeoutMs = opts.attachments.length > 0 ? Math.max(baseFirstTokenTimeout, 65000) : baseFirstTokenTimeout
-      const totalTimeoutMs = adapter.totalTimeoutMs ?? 140000
+      const totalTimeoutMs = Math.max(adapter.totalTimeoutMs ?? 140000, opts.selections?.length ? 240000 : 0)
       const stableAfterStopMs = 1150
       const stableWithoutStopMs = 2300
-      const maxIdleAfterTextMs = 8000
 
       const streamStart = Date.now()
       let lastFullText = ''
+      let lastRawText: string | undefined
       let lastPhase = ''
       let lastChangeAt = streamStart
       let sawNewResponse = false
-      let sawGenerating = false
+      let lastGeneratingAt = 0
+      let wasGenerating = false
+      let submittedThreadRemembered = false
 
-      const finishWithUrl = async (text: string) => {
-        const currentUrl = await getUrlNow().catch((err) => {
+      const finishWithUrl = async (text: string, snapshotUrl?: string) => {
+        const currentUrl = snapshotUrl || await getUrlNow().catch((err) => {
           checkActive()
           return ''
         })
+        if (trace) {
+          mark('complete')
+          try { this.saveTransportTrace(trace) } catch { /* Timings do not affect message delivery. */ }
+        }
         return { fullText: text, currentUrl }
       }
 
-      while (true) {
-        await sleepActive(pollIntervalMs)
-
+      for (;;) {
+        const snap: ResponseSnapshotResult = responseWatch ? await raceActive(responseWatch.next(snapNow, wasGenerating ? 700 : 500)) : await nextResponse()
+        checkActive()
         const now = Date.now()
         const elapsed = now - streamStart
-
-        const snap = await snapNow()
-        if (snap?.isGenerating) sawGenerating = true
+        if (snap?.isGenerating || wasGenerating) lastGeneratingAt = now
+        wasGenerating = Boolean(snap?.isGenerating)
+        if (!submittedThreadRemembered && opts.rememberSubmittedThread && snap?.url && (snap.isGenerating || snap.count > beforeCount)) {
+          try {
+            const conversationUrl = validateProviderUrl(adapter, snap.url)
+            if (normUrl(conversationUrl) !== normUrl(adapter.newChatUrl || adapter.url)) {
+              opts.rememberSubmittedThread(conversationUrl)
+              submittedThreadRemembered = true
+            }
+          } catch { /* Only retain provider conversation URLs. */ }
+        }
 
         if (!sawNewResponse && snap?.livePhase && snap.livePhase !== lastPhase) {
           lastPhase = snap.livePhase
@@ -2220,17 +2418,18 @@ export class RelayEngine {
           beforeCount > 0 &&
           (snap?.lastText ?? '') !== beforeLastText
 
-        if (hasNewNode || sameNodeChanged) {
-          const cleaned = cleanExtractedText(snap.lastText || '')
+        if ((hasNewNode || sameNodeChanged) && snap.lastText !== lastRawText) {
+          lastRawText = snap.lastText
+          const cleaned = cleanExtractedText(lastRawText || '')
           if (cleaned) {
             sawNewResponse = true
             if (cleaned !== lastFullText) {
+              if (!lastFullText) mark('first-reply')
+              if (trace) trace.updates += 1
               const delta = computeDelta(lastFullText, cleaned)
               lastFullText = cleaned
               lastChangeAt = now
-              if (delta) {
-                opts.onChunk(delta, lastFullText)
-              }
+              opts.onChunk(delta, lastFullText)
             }
           }
         }
@@ -2239,18 +2438,18 @@ export class RelayEngine {
         const looksComplete =
           trimmedTail.length <= 24 ||
           /[。！？.!?"'”’）)\]`\n]$/.test(trimmedTail)
-        const baseStableMs = sawGenerating ? stableAfterStopMs : stableWithoutStopMs
-        const requiredStableMs = looksComplete ? baseStableMs : baseStableMs + 2200
+        const requiredStableMs = lastGeneratingAt ? (responseWatch ? 420 : stableAfterStopMs) :
+          stableWithoutStopMs + (looksComplete ? 0 : 2200)
         if (
           sawNewResponse &&
           lastFullText.length > 0 &&
-          ((!snap?.isGenerating && now - lastChangeAt >= requiredStableMs) ||
-            now - lastChangeAt >= maxIdleAfterTextMs)
+          snap && !snap.isGenerating &&
+          now - Math.max(lastChangeAt, lastGeneratingAt) >= requiredStableMs
         ) {
-          return await finishWithUrl(lastFullText)
+          return await finishWithUrl(lastFullText, snap?.url)
         }
 
-        if (!sawNewResponse && elapsed > firstTokenTimeoutMs) {
+        if (!sawNewResponse && elapsed > firstTokenTimeoutMs && !(opts.selections?.length && snap?.isGenerating)) {
           const check = await inspectNow().catch((err) => {
             checkActive()
             return {}
@@ -2262,13 +2461,15 @@ export class RelayEngine {
         }
 
         if (elapsed > totalTimeoutMs) {
-          if (lastFullText.length > 0) {
-            return await finishWithUrl(lastFullText)
+          if (lastFullText.length > 0 && snap && !snap.isGenerating) {
+            return await finishWithUrl(lastFullText, snap.url)
           }
           throw new Error(`${adapter.name} 生成超时`)
         }
       }
     } finally {
+      responseWatch?.close()
+      this.submittedSignals.delete(opts.signal)
       if (useExt && this.extBridge) {
         this.extBridge.off('disconnected', onExtDisconnected)
       }

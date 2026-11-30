@@ -1793,16 +1793,20 @@
   },
   {
     "name": "chats.status",
-    "args": "",
+    "args": "[--probe]",
     "summary": "User or Secretary: read Web AI relay mode, Chrome extension connection, port and provider status",
     "gui": "Chats 中继状态",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "probe": {
+          "type": "boolean"
+        }
+      },
       "required": []
     },
-    "readOnly": true,
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
@@ -1873,14 +1877,14 @@
       },
       "required": []
     },
-    "readOnly": true,
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
   {
     "name": "chats.list",
     "args": "[--provider-id ID]",
-    "summary": "User or Secretary: list strict 1-character-1-session Web AI characters",
+    "summary": "List Web AI conversations and linked Dot/Grok rooms visible to the caller. Employees see only authorized conversations.",
     "gui": "Chats 角色列表",
     "inputSchema": {
       "type": "object",
@@ -1904,14 +1908,14 @@
       },
       "required": []
     },
-    "readOnly": true,
-    "permission": "operator",
+    "readOnly": false,
+    "permission": "chat",
     "target": "request"
   },
   {
     "name": "chats.get",
     "args": "ID",
-    "summary": "User or Secretary: read one Web AI character and its complete local transcript",
+    "summary": "Read a Web AI conversation. Employees receive metadata for a conversation with a read or send grant.",
     "gui": "Chats 角色详情",
     "inputSchema": {
       "type": "object",
@@ -1926,7 +1930,26 @@
         "id"
       ]
     },
-    "readOnly": true,
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.ax-status",
+    "args": "[--request-access]",
+    "summary": "User or Secretary: inspect Mac Accessibility and recent transport timings; request macOS access explicitly",
+    "gui": "Mac Accessibility mode",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requestAccess": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
@@ -2000,8 +2023,8 @@
   },
   {
     "name": "chats.update",
-    "args": "ID [--name NAME] [--avatar ID | --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON]",
-    "summary": "User or Secretary: update a Web AI character profile or preferred model/tools",
+    "args": "ID [--name NAME] [--avatar ID | --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON] [--transport chrome_extension|mac_ax]",
+    "summary": "User or Secretary: update a Web AI character profile, preferred transport, model or tools",
     "gui": "编辑 Chats 角色",
     "inputSchema": {
       "type": "object",
@@ -2038,6 +2061,12 @@
             "minLength": 1
           },
           "maxItems": 30
+        },
+        "transport": {
+          "enum": [
+            "chrome_extension",
+            "mac_ax"
+          ]
         }
       },
       "required": [
@@ -2139,8 +2168,179 @@
     "target": "request"
   },
   {
+    "name": "chats.browser-inspect",
+    "args": "ID [--match TEXT]",
+    "summary": "User or Secretary: inspect a managed Web AI tab’s composer and reply state without returning message bodies",
+    "gui": "Web AI relay diagnostics",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.composer-options",
+    "args": "ID --trigger @|/ [--query TEXT] [--refresh]",
+    "summary": "User or Secretary: read cached native @ or slash choices, or refresh from the linked Web AI composer",
+    "gui": "Native apps and skills",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trigger": {
+          "enum": [
+            "@",
+            "/"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\r\\n]*$"
+        },
+        "refresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "trigger"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.group-save",
+    "args": "--name NAME --members JSON [--id ID --expected-revision N]",
+    "summary": "User or Secretary: create or edit a Web AI group with separate conversations for its members",
+    "gui": "Chats groups",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "memberIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "name",
+        "memberIds"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.group-send",
+    "args": "ID [--prompt TEXT] [--attachments JSON] [--revision N] [--async]",
+    "summary": "User or Secretary: send a user message to a Web AI group and stream its individual replies",
+    "gui": "Chats group composer",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 20
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "async": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "prompt"
+          ],
+          "properties": {
+            "prompt": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "required": [
+            "attachments"
+          ],
+          "properties": {
+            "attachments": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "chats.send",
-    "args": "--characters JSON [--prompt TEXT] [--attachments JSON] [--new-chat] [--model M] [--tools JSON] [--async]",
+    "args": "--characters JSON [--prompt TEXT] [--attachments JSON] [--composer-selections JSON] [--new-chat] [--model M] [--tools JSON] [--async]",
     "summary": "User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs",
     "gui": "多角色并发发送",
     "inputSchema": {
@@ -2182,6 +2382,51 @@
             "minLength": 1
           },
           "maxItems": 30
+        },
+        "composerSelections": {
+          "type": "array",
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "trigger": {
+                "enum": [
+                  "@",
+                  "/"
+                ]
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[^\\r\\n]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "enum": [
+                  "app",
+                  "skill",
+                  "tool"
+                ]
+              },
+              "origin": {
+                "enum": [
+                  "apps-menu"
+                ]
+              }
+            },
+            "required": [
+              "trigger",
+              "query",
+              "label",
+              "kind"
+            ]
+          }
         },
         "async": {
           "type": "boolean"
@@ -2251,7 +2496,7 @@
         }
       ]
     },
-    "readOnly": true,
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
@@ -2280,9 +2525,59 @@
     "target": "request"
   },
   {
+    "name": "chats.access",
+    "args": "ID [--grants JSON|@file --expected-revision N]",
+    "summary": "User or Secretary: list or replace the explicit read/send grants for one Web AI conversation",
+    "gui": "Chats authorization",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grants": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "employeeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "enum": [
+                  "read",
+                  "send"
+                ]
+              }
+            },
+            "required": [
+              "employeeId",
+              "level"
+            ]
+          }
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "chats.history",
-    "args": "ID [--limit N]",
-    "summary": "User or Secretary: read saved transcript rounds for a Web AI character",
+    "args": "ID [--limit N] [--before-round-id ROUND_ID]",
+    "summary": "Read saved Web AI transcript rounds with cursor pagination. Employees require conversation access.",
     "gui": "读取 Chats 历史",
     "inputSchema": {
       "type": "object",
@@ -2296,14 +2591,223 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
+        },
+        "beforeRoundId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
         "id"
       ]
     },
-    "readOnly": true,
-    "permission": "operator",
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.round",
+    "args": "ID --round-id ROUND_ID",
+    "summary": "Read one saved round in an authorized Web AI conversation",
+    "gui": "Chats transcript round",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "roundId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "roundId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.search",
+    "args": "ID --query TEXT [--limit N --before-round-id ROUND_ID]",
+    "summary": "Search saved prompts and replies in one authorized Web AI conversation; returns short excerpts and round IDs",
+    "gui": "Chats transcript search",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "\\S"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "beforeRoundId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "query"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.attachment-read",
+    "args": "ID --round-id ROUND_ID --attachment-id ID [--offset N --limit N]",
+    "summary": "Read a bounded base64 chunk from an attachment in an authorized Web AI round",
+    "gui": "Chats attachment",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "roundId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attachmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "id",
+        "roundId",
+        "attachmentId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.request",
+    "args": "ID --prompt TEXT --client-request-id KEY",
+    "summary": "Submit one text prompt in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.",
+    "gui": "Delegated Chats request",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000,
+          "pattern": "\\S"
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "prompt",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.request-status",
+    "args": "ID --client-request-id KEY [--wait-seconds N]",
+    "summary": "Read the current state and saved reply of the caller’s own delegated Web AI request",
+    "gui": "Delegated Chats receipt",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        },
+        "waitSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 45
+        }
+      },
+      "required": [
+        "id",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.request-cancel",
+    "args": "ID --client-request-id KEY",
+    "summary": "Cancel the caller’s own active delegated Web AI request with a send grant",
+    "gui": "Cancel delegated Chats request",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
     "target": "request"
   },
   {
@@ -2340,7 +2844,7 @@
       },
       "required": []
     },
-    "readOnly": true,
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
@@ -2403,8 +2907,8 @@
   },
   {
     "name": "chats.chrome-sessions",
-    "args": "PROVIDER_ID [--refresh]",
-    "summary": "User or Secretary: scrape sidebar conversation history from Chrome for a Web AI provider",
+    "args": "PROVIDER_ID [--refresh] [--query TEXT] [--limit N --offset N]",
+    "summary": "User or Secretary: list searchable conversation entries visible in a signed-in provider sidebar",
     "gui": "Chrome 历史会话列表",
     "inputSchema": {
       "type": "object",
@@ -2427,13 +2931,96 @@
         },
         "refresh": {
           "type": "boolean"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
         "providerId"
       ]
     },
-    "readOnly": true,
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.chrome-history",
+    "args": "PROVIDER_ID [--url URL | --title TEXT | --character-id ID] [--limit N --before N]",
+    "summary": "User or Secretary: read messages visible in one Chrome conversation without importing or sending",
+    "gui": "读取 Chrome 会话",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerId": {
+          "enum": [
+            "gemini",
+            "chatgpt",
+            "grok",
+            "deepseek",
+            "doubao",
+            "qwen",
+            "claude",
+            "kimi",
+            "perplexity",
+            "aistudio",
+            "fixture"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "characterId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "providerId"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "required": [
+            "title"
+          ]
+        },
+        {
+          "required": [
+            "characterId"
+          ]
+        }
+      ]
+    },
+    "readOnly": false,
     "permission": "operator",
     "target": "request"
   },
@@ -3536,7 +4123,7 @@
   },
   {
     "name": "direct.send",
-    "args": "--employee ID --text TEXT [--images JSON --files JSON --mode send|enqueue|steer --client-message-id KEY --reply-to ID --persistent-mission]",
+    "args": "--employee ID --text TEXT [--images JSON --files JSON --mode send|enqueue|steer --client-message-id KEY --reply-to ID --persistent-mission --composer-selections JSON]",
     "summary": "Send a private message using employee ID. Ordinary Secretary private chats run as normal single-turn conversations; pass --persistent-mission (persistentMission: true) only when explicitly creating a durable supervised Mission. For an external Dot/Grok Worker ID from bot.list, any employee with bot.access may explicitly delegate raw text/images/files; no Aexus context is injected. Native session.send/enqueue alone do not publish private messages.",
     "gui": "Message private composer",
     "inputSchema": {
@@ -3613,6 +4200,51 @@
         },
         "persistentMission": {
           "type": "boolean"
+        },
+        "composerSelections": {
+          "type": "array",
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "trigger": {
+                "enum": [
+                  "@",
+                  "/"
+                ]
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[^\\r\\n]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "enum": [
+                  "app",
+                  "skill",
+                  "tool"
+                ]
+              },
+              "origin": {
+                "enum": [
+                  "apps-menu"
+                ]
+              }
+            },
+            "required": [
+              "trigger",
+              "query",
+              "label",
+              "kind"
+            ]
+          }
         }
       },
       "required": [
@@ -3940,6 +4572,164 @@
     "target": "request"
   },
   {
+    "name": "bot.composer-options",
+    "args": "ID --trigger @|/ [--query TEXT] [--refresh]",
+    "summary": "User/Secretary: read cached @ or slash choices, or refresh from the linked Bot composer",
+    "gui": "Native Bot tools",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trigger": {
+          "enum": [
+            "@",
+            "/"
+          ]
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\r\\n]*$"
+        },
+        "refresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "trigger"
+      ]
+    },
+    "readOnly": true,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "bot.browser-open",
+    "args": "[--id ID | --provider dots|grok]",
+    "summary": "User/Secretary: explicitly open a saved conversation or the official platform entry in Chrome. Only the webpage URL is sent to the local Chrome relay.",
+    "gui": "Open in Chrome",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "enum": [
+            "dots",
+            "grok"
+          ]
+        }
+      }
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "bot.browser-link",
+    "args": "--url HTTPS_URL [--id ID --expected-revision N | --provider dots|grok --name NAME --kind private|group]",
+    "summary": "User/Secretary: save the official webpage link that you selected in Chrome. Existing Aexus and native identities, history and access stay attached to their local record.",
+    "gui": "Link Chrome conversation",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "enum": [
+            "dots",
+            "grok"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "enum": [
+            "private",
+            "group"
+          ]
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "bot.browser-inspect",
+    "args": "--provider dots|grok [--url HTTPS_URL] [--match TEXT]",
+    "summary": "User/Secretary: inspect controls and route shapes; optionally count visible message articles matching locally supplied text. Excludes message bodies.",
+    "gui": "Chrome relay diagnostics",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "dots",
+            "grok"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "match": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "bot.browser-reload",
+    "args": "",
+    "summary": "User/Secretary: explicitly reload the connected Aexus Chrome relay after an application upgrade.",
+    "gui": "Reload Chrome relay",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "bot.appearance",
     "args": "ID [--avatar ID --expected-revision N]",
     "summary": "User/Secretary: read Dot’s fixed native OpenAI Codey animation. Other Dot character overrides are unsupported. Grok uses its original native shape, color and animation. Does not modify the external Worker prompt or identity.",
@@ -3972,7 +4762,7 @@
   {
     "name": "bot.list",
     "args": "[--include-removed]",
-    "summary": "List authorized Dot/Grok Worker conversations, native Mac executor state in bot.localComputer, and durable execution/usage issues with reset times. User/Secretary may include removed local connections for explicit restoration. Native bots have no application credentials.",
+    "summary": "List authorized Dot/Grok conversations and their Chrome relay status. User/Secretary may include archived local connections. Historical delivery receipts are retained.",
     "gui": "Message bot workers",
     "inputSchema": {
       "type": "object",
@@ -3985,6 +4775,28 @@
     },
     "readOnly": true,
     "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "bot.refresh",
+    "args": "ID",
+    "summary": "User/Secretary: refresh one linked Dot/Grok transcript and watch its open Chrome tab",
+    "gui": "Refresh conversation from Chrome",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
     "target": "request"
   },
   {
@@ -4023,7 +4835,7 @@
   {
     "name": "bot.delete",
     "args": "ID",
-    "summary": "User/Secretary: remove a Dot/Grok connection from Aexus, revoke local access and stop its watcher. Retain the native bot and recoverable history; ordinary sync never reimports removed connections.",
+    "summary": "User/Secretary: remove a Dot/Grok connection from Aexus, revoke local access and stop its watcher. Retain the official Bot, local history and workspace; ordinary directory refresh does not restore removed connections.",
     "gui": "Remove bot",
     "inputSchema": {
       "type": "object",
@@ -4045,7 +4857,7 @@
   {
     "name": "bot.restore",
     "args": "ID",
-    "summary": "User/Secretary: explicitly restore a removed local bot connection after verifying the native bot still exists. Restore history and appearance; employee grants must be added again.",
+    "summary": "User/Secretary: explicitly restore a removed local Bot record. Reuse its history, appearance and saved Chrome link. Employee grants must be added again.",
     "gui": "Restore bot",
     "inputSchema": {
       "type": "object",
@@ -4067,7 +4879,7 @@
   {
     "name": "bot.sync",
     "args": "",
-    "summary": "User/Secretary: import the primary Dot and the complete Grok account bot/group directory, including team agents and all native room enum forms. Preserve explicitly disconnected entries, native prompts, history and permissions. Refreshes account connectivity.",
+    "summary": "User/Secretary: import Bot conversations actually identified in the signed-in official Chrome webpage. Keep existing identities and local history; removed connections stay archived.",
     "gui": "Connect bots",
     "inputSchema": {
       "type": "object",
@@ -4081,7 +4893,7 @@
   {
     "name": "bot.create",
     "args": "--name NAME --client-request-id UUID [--description TEXT]",
-    "summary": "User/Secretary: create a native Grok Worker. A stable UUID is the remote creation identity; unchanged retries never create another bot. No Aexus context is injected.",
+    "summary": "User/Secretary: create a Grok Worker only when the official Chrome webpage exposes a verified creation control. Currently unavailable.",
     "gui": "New Grok bot",
     "inputSchema": {
       "type": "object",
@@ -4114,7 +4926,7 @@
   {
     "name": "bot.group-create",
     "args": "--name NAME --members JSON --client-request-id UUID",
-    "summary": "User/Secretary: create a native Grok group from imported Grok Worker conversation IDs. Does not add Aexus employees to the native group; bot.access grants application access separately.",
+    "summary": "User/Secretary: create a Grok group only when the official Chrome webpage exposes a verified creation control. Currently unavailable.",
     "gui": "New Grok group",
     "inputSchema": {
       "type": "object",
@@ -4188,7 +5000,7 @@
   {
     "name": "bot.catalog",
     "args": "",
-    "summary": "User/Secretary: read the complete native Dot/Grok account directory and separate bot/group counts, including conversations not connected to Aexus. Fetches metadata only, never all histories. Offline snapshots are marked stale and native truncation is explicit.",
+    "summary": "User/Secretary: list Dot and Grok Bot entries visible in the official signed-in Chrome webpages. This is not a complete account directory.",
     "gui": "Native bot manager",
     "inputSchema": {
       "type": "object",
@@ -4202,7 +5014,7 @@
   {
     "name": "bot.profile",
     "args": "--provider dots|grok --native-id ID",
-    "summary": "User/Secretary: read one native bot/group profile and its actual supported management actions. Does not expose account credentials or change the native instructions.",
+    "summary": "User/Secretary: read the webpage-visible profile and verified controls for one Bot.",
     "gui": "Native bot settings",
     "inputSchema": {
       "type": "object",
@@ -4231,7 +5043,7 @@
   {
     "name": "bot.connect",
     "args": "--provider dots|grok --native-id ID",
-    "summary": "User/Secretary: explicitly connect or restore one existing native bot/group to Aexus, preserving native identity and local history. Restoring does not revive employee grants.",
+    "summary": "User/Secretary: link a verified Chrome directory entry to Aexus. Reuse exact local/native identity and history when matched. Archived records require explicit restoration.",
     "gui": "Open native conversation",
     "inputSchema": {
       "type": "object",
@@ -4260,7 +5072,7 @@
   {
     "name": "bot.configure",
     "args": "--provider dots|grok --native-id ID --expected-version HASH --patch JSON",
-    "summary": "User/Secretary: save supported native profile fields with a fresh version check, targeted updates and read-back verification. This changes the official bot profile, not an Aexus-only alias.",
+    "summary": "User/Secretary: use verified Bot settings controls in the official Chrome webpage. Returns an unsupported-operation error while no verified editor is available.",
     "gui": "Save native profile",
     "inputSchema": {
       "type": "object",
@@ -4325,7 +5137,7 @@
   {
     "name": "bot.members",
     "args": "--provider grok --native-id ID [--members JSON --expected-version HASH]",
-    "summary": "User/Secretary: read or replace native Grok group bot members. Native membership and Aexus employee access are independent. Uses actual native bot IDs and verifies the saved membership.",
+    "summary": "User/Secretary: use verified member controls in the official Grok webpage. Returns an unsupported-operation error while no verified editor is available.",
     "gui": "Native group members",
     "inputSchema": {
       "type": "object",
@@ -4368,7 +5180,7 @@
   {
     "name": "bot.native-create",
     "args": "--provider dots|grok --name NAME --client-request-id UUID [--kind private|group --description TEXT --members JSON]",
-    "summary": "User/Secretary: create a native Dot/Grok bot or Grok group. Persisted request identity prevents duplicate native creation after retries or an uncertain response; no Aexus system context is injected.",
+    "summary": "User/Secretary: create a Bot in Chrome when a verified creation control is available. Currently unavailable.",
     "gui": "Create native bot or group",
     "inputSchema": {
       "type": "object",
@@ -4423,7 +5235,7 @@
   {
     "name": "bot.control",
     "args": "--provider dots|grok --native-id ID --action pause|resume|primary|interrupt|new-conversation|duplicate --expected-version HASH --client-request-id UUID [--confirm-native-id ID]",
-    "summary": "User/Secretary: use verified native lifecycle controls. Dot supports pause/resume/primary; Grok supports interrupt/new conversation/duplicate. Resetting a conversation requires exact native-ID confirmation. Unsupported actions fail explicitly.",
+    "summary": "User/Secretary: act on verified Chrome controls. Stop is available only when the selected Bot page exposes an unambiguous stop button.",
     "gui": "Native bot controls",
     "inputSchema": {
       "type": "object",
@@ -4479,7 +5291,7 @@
   {
     "name": "bot.native-delete",
     "args": "--provider dots|grok --native-id ID --expected-version HASH --confirm-native-id ID --client-request-id UUID",
-    "summary": "User/Secretary: delete the native platform bot/group after exact-ID confirmation and fresh-version checks. Verify native absence and archive the Aexus connection/history without deleting workspaces. This is distinct from bot.delete, which only disconnects Aexus.",
+    "summary": "User/Secretary: delete a Bot in Chrome when a verified deletion control is available. Currently unavailable.",
     "gui": "Delete native bot or group",
     "inputSchema": {
       "type": "object",
@@ -4736,9 +5548,9 @@
   },
   {
     "name": "channel.access",
-    "args": "CHANNEL_ID [--employees JSON --expected-revision N]",
-    "summary": "User or Secretary: list or replace employees authorized to read/search this news channel. Secretary always has access; grants never start jobs or enable posting.",
-    "gui": "Channel authorized people",
+    "args": "CHANNEL_ID [--grants JSON | --employees JSON] [--expected-revision N]",
+    "summary": "User or Secretary: read or atomically replace News access. Rules contain employeeId, level (read, write, or none for a source), and optional sourceId to override channel defaults. Secretary has automatic access.",
+    "gui": "Channel access",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -4755,6 +5567,34 @@
           },
           "maxItems": 200,
           "uniqueItems": true
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "employeeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sourceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "enum": [
+                  "none",
+                  "read",
+                  "write"
+                ]
+              }
+            },
+            "required": [
+              "employeeId",
+              "level"
+            ]
+          }
         },
         "expectedRevision": {
           "type": "integer",
@@ -5772,7 +6612,7 @@
   {
     "name": "channel.source-image",
     "args": "SOURCE_ID",
-    "summary": "User: read original platform author avatar bytes",
+    "summary": "Read original platform author avatar bytes for an authorized source",
     "gui": "Channel avatar",
     "inputSchema": {
       "type": "object",
@@ -5788,7 +6628,7 @@
       ]
     },
     "readOnly": true,
-    "permission": "operator",
+    "permission": "chat",
     "target": "request"
   },
   {
@@ -6929,7 +7769,7 @@
   {
     "name": "channel.media-put",
     "args": "--data JSON|@file",
-    "summary": "External collector or user import only: upload a source-scoped image; employees cannot publish channel content",
+    "summary": "Upload a source-scoped image as an authorized publisher. Employee images belong to their own publication.",
     "gui": "Channel publishing",
     "inputSchema": {
       "type": "object",
@@ -7010,7 +7850,7 @@
   {
     "name": "channel.publish",
     "args": "--data JSON|@file",
-    "summary": "External collector or user import only: publish source-scoped news; employees read channels through fetch/search APIs and cannot post",
+    "summary": "Publish to the selected Aexus news source. Employees require write access and publish under their own identity.",
     "gui": "Channel publishing",
     "inputSchema": {
       "type": "object",
@@ -10641,7 +11481,7 @@
   {
     "name": "chat.details-update",
     "args": "ID --patch JSON --expected-revision N",
-    "summary": "Owner/Admin updates group profile and posting policy atomically; independent profile revision avoids reading-receipt conflicts.",
+    "summary": "Owner/Admin updates group settings. User or Secretary sets advanced visibility of newly published messages.",
     "gui": "Group settings",
     "inputSchema": {
       "type": "object",
@@ -10713,6 +11553,24 @@
                 },
                 "pin": {
                   "type": "boolean"
+                }
+              }
+            },
+            "messagePolicy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "employeeMessages": {
+                  "enum": [
+                    "everyone",
+                    "user-and-author"
+                  ]
+                },
+                "userMessages": {
+                  "enum": [
+                    "everyone",
+                    "mentioned"
+                  ]
                 }
               }
             }
@@ -11844,7 +12702,7 @@
   },
   {
     "name": "view.select",
-    "args": "chats|messages|news [--subpage web|dot-grok]",
+    "args": "chats|messages|news [--subpage web|dot-grok|board]",
     "summary": "Switch between Chats, Bots and News directly.",
     "gui": "Main views",
     "inputSchema": {
@@ -11863,7 +12721,8 @@
           "type": "string",
           "enum": [
             "web",
-            "dot-grok"
+            "dot-grok",
+            "board"
           ]
         },
         "toggleNavigation": {
@@ -12240,7 +13099,7 @@
   },
   {
     "name": "chat.send",
-    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--mentions JSON|all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only]",
+    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--mentions JSON|all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON]",
     "summary": "Deliver to current members; mentions and user replies select work, other recipients receive context",
     "gui": "Shared views / group conversations",
     "inputSchema": {
@@ -12321,6 +13180,51 @@
         },
         "replyTextOnly": {
           "type": "boolean"
+        },
+        "composerSelections": {
+          "type": "array",
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "trigger": {
+                "enum": [
+                  "@",
+                  "/"
+                ]
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[^\\r\\n]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "kind": {
+                "enum": [
+                  "app",
+                  "skill",
+                  "tool"
+                ]
+              },
+              "origin": {
+                "enum": [
+                  "apps-menu"
+                ]
+              }
+            },
+            "required": [
+              "trigger",
+              "query",
+              "label",
+              "kind"
+            ]
+          }
         }
       },
       "required": [
@@ -13271,7 +14175,7 @@
   },
   {
     "name": "settings.set",
-    "args": "[--view chats|messages|news | --view-appearance JSON|@file] [--message-wallpaper JSON|@file] [--library-item-order JSON|@file] [--employee-workspaces-root PATH] [--language en|zh-CN] [--theme violet|blue|mint|teal|cyan|rose|coral|amber|indigo|graphite|custom|white|light|space|black|midnight|sage] [--theme-color #RRGGBB] [--default-permission default|acceptEdits|bypassPermissions] [--explorer-width N] [--explorer-collapsed on|off] [--explorer-tree-collapsed on|off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]",
+    "args": "[--view chats|messages|news | --view-appearance JSON|@file] [--message-wallpaper JSON|@file] [--library-item-order JSON|@file] [--keep-background-tasks-running on|off] [--employee-workspaces-root PATH] [--language en|zh-CN] [--theme violet|blue|mint|teal|cyan|rose|coral|amber|indigo|graphite|custom|white|light|space|black|midnight|sage] [--theme-color #RRGGBB] [--default-permission default|acceptEdits|bypassPermissions] [--explorer-width N] [--explorer-collapsed on|off] [--explorer-tree-collapsed on|off] [--asset-drawer-width N] [--terminal-height N] [--page-zoom N] [--sidebar-width N] [--default-codex-model ID] [--default-claude-model ID] [--default-cline-model ID] [--default-pi-model ID]",
     "summary": "Patch independent view appearances, shared settings and centralized workspace root; legacy theme flags target Messages only",
     "gui": "外观、侧栏与工作区目录设置",
     "inputSchema": {
@@ -13366,6 +14270,9 @@
             "acceptEdits",
             "bypassPermissions"
           ]
+        },
+        "keepBackgroundTasksRunning": {
+          "type": "boolean"
         },
         "employeeWorkspacesRoot": {
           "type": "string",
@@ -13591,8 +14498,8 @@
   },
   {
     "name": "view.open",
-    "args": "chats|library|messages|news|employee|conversation|initialization|plugin|settings [--subpage web|dot-grok] [--section overview|files|search|hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID | --chat GROUP_ID | --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]",
-    "summary": "Open Chats (Web AI or Dot & Grok), Library sections in Settings, a form, news channel, group chat or employee conversation",
+    "args": "chats|library|messages|news|employee|conversation|initialization|plugin|settings [--subpage web|dot-grok|board] [--section overview|files|search|hosts] [--host-id ID] [--query TEXT] [--name NAME] [--employee ID | --chat GROUP_ID | --channel CHANNEL_ID] [--source SOURCE_ID] [--plugin ID]",
+    "summary": "Open Chats (Web AI, Dot & Grok or Board), Library sections in Settings, a form, news channel, group chat or employee conversation",
     "gui": "打开资料或会话",
     "readOnly": false,
     "permission": "operator",
@@ -14751,6 +15658,3027 @@
     "readOnly": false,
     "permission": "operator",
     "target": "session-or-employee"
+  },
+  {
+    "name": "schedule.schema",
+    "args": "",
+    "summary": "Describe the host scheduling contract",
+    "gui": "CLI 调度基础，供插件复用",
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.status",
+    "args": "",
+    "summary": "Read scheduler health and active runs",
+    "gui": "CLI 调度基础，供插件复用",
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.list",
+    "args": "[--employee ID --source NAMESPACE]",
+    "summary": "Read raw saved schedules, including orphan records for application administrators",
+    "gui": "Schedule list",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "employee": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.get",
+    "args": "ID",
+    "summary": "Read the exact saved configuration and revision, even when its employee was removed",
+    "gui": "Schedule details",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.create",
+    "args": "--spec JSON|@file [--client-request-id KEY]",
+    "summary": "Schedule an existing employee or yourself; supports timed, recurring, and rich real-time event-driven news/signal/monitor rules; enabled by default; retry-safe clientRequestId",
+    "gui": "Schedule create",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "spec": {
+          "type": "object",
+          "required": [
+            "name",
+            "action"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "action": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "agent"
+                },
+                "employeeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Stable employee ID; self resolves from authenticated Agent identity, not a display name"
+                },
+                "engine": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "cline",
+                    "pi",
+                    "opencode",
+                    "kilo",
+                    "deepseek",
+                    "antigravity"
+                  ]
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64000
+                },
+                "channelId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Employee-engine publishing channel; the target must remain a publisher"
+                },
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Publish completed work to this group as the scheduled employee"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                "thinking": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "employeeId",
+                "prompt"
+              ]
+            },
+            "rule": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "once"
+                    },
+                    "at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO 8601 instant with Z or numeric UTC offset"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "interval"
+                    },
+                    "everySeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31536000
+                    },
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO instant; omitted means first occurrence one interval after acceptance"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "everySeconds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "weekly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "days": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7
+                      },
+                      "description": "1=Monday through 7=Sunday; all seven days means daily"
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "days",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "monthly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "day": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31
+                        },
+                        {
+                          "const": "last"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "day",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "event"
+                    },
+                    "event": {
+                      "enum": [
+                        "signal",
+                        "channel.posted",
+                        "news.arrived",
+                        "message.received",
+                        "session.completed",
+                        "monitor.output",
+                        "monitor.exited"
+                      ]
+                    },
+                    "conversation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for message.received: canonical group:ID or employee:ID from the conversation API"
+                    },
+                    "employeeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for session.completed: authorized employee ID"
+                    },
+                    "monitorId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for monitor.output/monitor.exited: monitor.list ID"
+                    },
+                    "channelId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required only for channel.posted; both the caller and target must have current channel access"
+                    },
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 60
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "description": "Optional label shown in live radar UI and trigger summaries"
+                    },
+                    "channelIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                    },
+                    "platforms": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "telegram",
+                          "x",
+                          "youtube",
+                          "zhihu",
+                          "linkedin",
+                          "reddit",
+                          "employee",
+                          "process"
+                        ]
+                      },
+                      "description": "Platforms to match (OR)"
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 200,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific subscription source IDs (OR) from channel.sources"
+                    },
+                    "authors": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                    },
+                    "keywordsAny": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match at least one keyword"
+                    },
+                    "keywordsAll": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match every keyword"
+                    },
+                    "excludeKeywords": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Skip posts matching any excluded keyword"
+                    },
+                    "hasMedia": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) images/media"
+                    },
+                    "hasLinks": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) HTTP(S) links"
+                    },
+                    "minCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 500,
+                      "default": 1,
+                      "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                    },
+                    "countBy": {
+                      "enum": [
+                        "total",
+                        "channel",
+                        "platform",
+                        "source"
+                      ],
+                      "default": "total",
+                      "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                    },
+                    "maxWaitSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 0,
+                      "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                    },
+                    "dedupeBy": {
+                      "enum": [
+                        "post",
+                        "title"
+                      ],
+                      "default": "post",
+                      "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                    },
+                    "matchMode": {
+                      "enum": [
+                        "any",
+                        "all",
+                        "pool"
+                      ],
+                      "default": "any",
+                      "description": "For news.arrived branches: any (OR — first satisfied branch wakes), all (AND — cross-source resonance where every branch must be satisfied), or pool (UNION — combine posts matching ANY branch into one shared counter governed by top-level minCount/countBy/dedupeBy/maxWaitSeconds)"
+                    },
+                    "branches": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "description": "Optional label shown in live radar UI and trigger summaries"
+                          },
+                          "channelIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 8,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "telegram",
+                                "x",
+                                "youtube",
+                                "zhihu",
+                                "linkedin",
+                                "reddit",
+                                "employee",
+                                "process"
+                              ]
+                            },
+                            "description": "Platforms to match (OR)"
+                          },
+                          "sourceIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 200,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific subscription source IDs (OR) from channel.sources"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 64,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                          },
+                          "keywordsAny": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match at least one keyword"
+                          },
+                          "keywordsAll": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match every keyword"
+                          },
+                          "excludeKeywords": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Skip posts matching any excluded keyword"
+                          },
+                          "hasMedia": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) images/media"
+                          },
+                          "hasLinks": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) HTTP(S) links"
+                          },
+                          "minCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 500,
+                            "default": 1,
+                            "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                          },
+                          "countBy": {
+                            "enum": [
+                              "total",
+                              "channel",
+                              "platform",
+                              "source"
+                            ],
+                            "default": "total",
+                            "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                          },
+                          "maxWaitSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 86400,
+                            "default": 0,
+                            "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                          },
+                          "dedupeBy": {
+                            "enum": [
+                              "post",
+                              "title"
+                            ],
+                            "default": "post",
+                            "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                          }
+                        }
+                      },
+                      "description": "Optional 1–8 composable news.arrived condition branches"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "event"
+                  ]
+                }
+              ]
+            },
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31536000,
+              "description": "One-time delay from Core acceptance; mutually exclusive with rule"
+            },
+            "window": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "start",
+                "end",
+                "timezone"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                },
+                "days": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                }
+              }
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exclusive absolute end instant"
+            },
+            "maxOccurrences": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Scheduled occurrences, including skips; manual runs do not consume this limit"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 1800
+            },
+            "graceSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 60,
+              "description": "Late-start catch-up grace in seconds; defaults to 43200 (12h) for weekly/monthly calendar rules and 60 for once/interval"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "plan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high",
+                    "urgent"
+                  ],
+                  "default": "normal"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 16000
+                },
+                "durationMinutes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 43200,
+                  "description": "Optional planned duration for timeline display; independent of timeout and actual run duration"
+                }
+              }
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "rule"
+              ],
+              "not": {
+                "required": [
+                  "afterSeconds"
+                ]
+              }
+            },
+            {
+              "required": [
+                "afterSeconds"
+              ],
+              "not": {
+                "required": [
+                  "rule"
+                ]
+              }
+            }
+          ]
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "spec"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.update",
+    "args": "ID --patch @file.json [--expected-revision N]",
+    "summary": "Update an idle schedule; full action/rule replacement, optional revision; retains execution count",
+    "gui": "Schedule update",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "patch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "action": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "agent"
+                },
+                "employeeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Stable employee ID; self resolves from authenticated Agent identity, not a display name"
+                },
+                "engine": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "cline",
+                    "pi",
+                    "opencode",
+                    "kilo",
+                    "deepseek",
+                    "antigravity"
+                  ]
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64000
+                },
+                "channelId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Employee-engine publishing channel; the target must remain a publisher"
+                },
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Publish completed work to this group as the scheduled employee"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                "thinking": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "employeeId",
+                "prompt"
+              ]
+            },
+            "rule": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "once"
+                    },
+                    "at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO 8601 instant with Z or numeric UTC offset"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "interval"
+                    },
+                    "everySeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31536000
+                    },
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO instant; omitted means first occurrence one interval after acceptance"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "everySeconds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "weekly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "days": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7
+                      },
+                      "description": "1=Monday through 7=Sunday; all seven days means daily"
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "days",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "monthly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "day": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31
+                        },
+                        {
+                          "const": "last"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "day",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "event"
+                    },
+                    "event": {
+                      "enum": [
+                        "signal",
+                        "channel.posted",
+                        "news.arrived",
+                        "message.received",
+                        "session.completed",
+                        "monitor.output",
+                        "monitor.exited"
+                      ]
+                    },
+                    "conversation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for message.received: canonical group:ID or employee:ID from the conversation API"
+                    },
+                    "employeeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for session.completed: authorized employee ID"
+                    },
+                    "monitorId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for monitor.output/monitor.exited: monitor.list ID"
+                    },
+                    "channelId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required only for channel.posted; both the caller and target must have current channel access"
+                    },
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 60
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "description": "Optional label shown in live radar UI and trigger summaries"
+                    },
+                    "channelIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                    },
+                    "platforms": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "telegram",
+                          "x",
+                          "youtube",
+                          "zhihu",
+                          "linkedin",
+                          "reddit",
+                          "employee",
+                          "process"
+                        ]
+                      },
+                      "description": "Platforms to match (OR)"
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 200,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific subscription source IDs (OR) from channel.sources"
+                    },
+                    "authors": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                    },
+                    "keywordsAny": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match at least one keyword"
+                    },
+                    "keywordsAll": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match every keyword"
+                    },
+                    "excludeKeywords": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Skip posts matching any excluded keyword"
+                    },
+                    "hasMedia": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) images/media"
+                    },
+                    "hasLinks": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) HTTP(S) links"
+                    },
+                    "minCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 500,
+                      "default": 1,
+                      "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                    },
+                    "countBy": {
+                      "enum": [
+                        "total",
+                        "channel",
+                        "platform",
+                        "source"
+                      ],
+                      "default": "total",
+                      "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                    },
+                    "maxWaitSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 0,
+                      "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                    },
+                    "dedupeBy": {
+                      "enum": [
+                        "post",
+                        "title"
+                      ],
+                      "default": "post",
+                      "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                    },
+                    "matchMode": {
+                      "enum": [
+                        "any",
+                        "all",
+                        "pool"
+                      ],
+                      "default": "any",
+                      "description": "For news.arrived branches: any (OR — first satisfied branch wakes), all (AND — cross-source resonance where every branch must be satisfied), or pool (UNION — combine posts matching ANY branch into one shared counter governed by top-level minCount/countBy/dedupeBy/maxWaitSeconds)"
+                    },
+                    "branches": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "description": "Optional label shown in live radar UI and trigger summaries"
+                          },
+                          "channelIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 8,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "telegram",
+                                "x",
+                                "youtube",
+                                "zhihu",
+                                "linkedin",
+                                "reddit",
+                                "employee",
+                                "process"
+                              ]
+                            },
+                            "description": "Platforms to match (OR)"
+                          },
+                          "sourceIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 200,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific subscription source IDs (OR) from channel.sources"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 64,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                          },
+                          "keywordsAny": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match at least one keyword"
+                          },
+                          "keywordsAll": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match every keyword"
+                          },
+                          "excludeKeywords": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Skip posts matching any excluded keyword"
+                          },
+                          "hasMedia": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) images/media"
+                          },
+                          "hasLinks": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) HTTP(S) links"
+                          },
+                          "minCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 500,
+                            "default": 1,
+                            "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                          },
+                          "countBy": {
+                            "enum": [
+                              "total",
+                              "channel",
+                              "platform",
+                              "source"
+                            ],
+                            "default": "total",
+                            "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                          },
+                          "maxWaitSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 86400,
+                            "default": 0,
+                            "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                          },
+                          "dedupeBy": {
+                            "enum": [
+                              "post",
+                              "title"
+                            ],
+                            "default": "post",
+                            "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                          }
+                        }
+                      },
+                      "description": "Optional 1–8 composable news.arrived condition branches"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "event"
+                  ]
+                }
+              ]
+            },
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31536000,
+              "description": "One-time delay from Core acceptance; mutually exclusive with rule"
+            },
+            "window": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "start",
+                "end",
+                "timezone"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                },
+                "days": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                }
+              }
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exclusive absolute end instant"
+            },
+            "maxOccurrences": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Scheduled occurrences, including skips; manual runs do not consume this limit"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 1800
+            },
+            "graceSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 60,
+              "description": "Late-start catch-up grace in seconds; defaults to 43200 (12h) for weekly/monthly calendar rules and 60 for once/interval"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "plan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high",
+                    "urgent"
+                  ],
+                  "default": "normal"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 16000
+                },
+                "durationMinutes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 43200,
+                  "description": "Optional planned duration for timeline display; independent of timeout and actual run duration"
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "id",
+        "patch"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.pause",
+    "args": "ID [--expected-revision N]",
+    "summary": "Pause future triggers without stopping the current run",
+    "gui": "Schedule pause",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.resume",
+    "args": "ID [--expected-revision N]",
+    "summary": "Resume future triggers after rechecking the current target and original delegation",
+    "gui": "Schedule resume",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.delete",
+    "args": "[ID | --ids JSON] [--expected-revision N | --expected-revisions JSON]",
+    "summary": "Delete selected schedules, including orphaned records for Secretary; preflight all IDs and revisions before any cancellation; retain run history",
+    "gui": "Schedule delete",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expectedRevisions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "id"
+          ],
+          "not": {
+            "required": [
+              "ids"
+            ]
+          }
+        },
+        {
+          "required": [
+            "ids"
+          ],
+          "not": {
+            "required": [
+              "id"
+            ]
+          }
+        }
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.preview",
+    "args": "[ID [--patch JSON|@file] | --spec @file.json] [--after ISO --count N]",
+    "summary": "Preview saved or draft occurrences without executing; a saved job retains its consumed quota",
+    "gui": "Schedule preview",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "spec": {
+          "type": "object",
+          "required": [
+            "name",
+            "action"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "action": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "agent"
+                },
+                "employeeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Stable employee ID; self resolves from authenticated Agent identity, not a display name"
+                },
+                "engine": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "cline",
+                    "pi",
+                    "opencode",
+                    "kilo",
+                    "deepseek",
+                    "antigravity"
+                  ]
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64000
+                },
+                "channelId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Employee-engine publishing channel; the target must remain a publisher"
+                },
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Publish completed work to this group as the scheduled employee"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                "thinking": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "employeeId",
+                "prompt"
+              ]
+            },
+            "rule": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "once"
+                    },
+                    "at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO 8601 instant with Z or numeric UTC offset"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "interval"
+                    },
+                    "everySeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31536000
+                    },
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO instant; omitted means first occurrence one interval after acceptance"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "everySeconds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "weekly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "days": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7
+                      },
+                      "description": "1=Monday through 7=Sunday; all seven days means daily"
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "days",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "monthly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "day": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31
+                        },
+                        {
+                          "const": "last"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "day",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "event"
+                    },
+                    "event": {
+                      "enum": [
+                        "signal",
+                        "channel.posted",
+                        "news.arrived",
+                        "message.received",
+                        "session.completed",
+                        "monitor.output",
+                        "monitor.exited"
+                      ]
+                    },
+                    "conversation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for message.received: canonical group:ID or employee:ID from the conversation API"
+                    },
+                    "employeeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for session.completed: authorized employee ID"
+                    },
+                    "monitorId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for monitor.output/monitor.exited: monitor.list ID"
+                    },
+                    "channelId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required only for channel.posted; both the caller and target must have current channel access"
+                    },
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 60
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "description": "Optional label shown in live radar UI and trigger summaries"
+                    },
+                    "channelIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                    },
+                    "platforms": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "telegram",
+                          "x",
+                          "youtube",
+                          "zhihu",
+                          "linkedin",
+                          "reddit",
+                          "employee",
+                          "process"
+                        ]
+                      },
+                      "description": "Platforms to match (OR)"
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 200,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific subscription source IDs (OR) from channel.sources"
+                    },
+                    "authors": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                    },
+                    "keywordsAny": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match at least one keyword"
+                    },
+                    "keywordsAll": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match every keyword"
+                    },
+                    "excludeKeywords": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Skip posts matching any excluded keyword"
+                    },
+                    "hasMedia": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) images/media"
+                    },
+                    "hasLinks": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) HTTP(S) links"
+                    },
+                    "minCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 500,
+                      "default": 1,
+                      "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                    },
+                    "countBy": {
+                      "enum": [
+                        "total",
+                        "channel",
+                        "platform",
+                        "source"
+                      ],
+                      "default": "total",
+                      "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                    },
+                    "maxWaitSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 0,
+                      "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                    },
+                    "dedupeBy": {
+                      "enum": [
+                        "post",
+                        "title"
+                      ],
+                      "default": "post",
+                      "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                    },
+                    "matchMode": {
+                      "enum": [
+                        "any",
+                        "all",
+                        "pool"
+                      ],
+                      "default": "any",
+                      "description": "For news.arrived branches: any (OR — first satisfied branch wakes), all (AND — cross-source resonance where every branch must be satisfied), or pool (UNION — combine posts matching ANY branch into one shared counter governed by top-level minCount/countBy/dedupeBy/maxWaitSeconds)"
+                    },
+                    "branches": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "description": "Optional label shown in live radar UI and trigger summaries"
+                          },
+                          "channelIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 8,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "telegram",
+                                "x",
+                                "youtube",
+                                "zhihu",
+                                "linkedin",
+                                "reddit",
+                                "employee",
+                                "process"
+                              ]
+                            },
+                            "description": "Platforms to match (OR)"
+                          },
+                          "sourceIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 200,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific subscription source IDs (OR) from channel.sources"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 64,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                          },
+                          "keywordsAny": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match at least one keyword"
+                          },
+                          "keywordsAll": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match every keyword"
+                          },
+                          "excludeKeywords": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Skip posts matching any excluded keyword"
+                          },
+                          "hasMedia": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) images/media"
+                          },
+                          "hasLinks": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) HTTP(S) links"
+                          },
+                          "minCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 500,
+                            "default": 1,
+                            "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                          },
+                          "countBy": {
+                            "enum": [
+                              "total",
+                              "channel",
+                              "platform",
+                              "source"
+                            ],
+                            "default": "total",
+                            "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                          },
+                          "maxWaitSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 86400,
+                            "default": 0,
+                            "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                          },
+                          "dedupeBy": {
+                            "enum": [
+                              "post",
+                              "title"
+                            ],
+                            "default": "post",
+                            "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                          }
+                        }
+                      },
+                      "description": "Optional 1–8 composable news.arrived condition branches"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "event"
+                  ]
+                }
+              ]
+            },
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31536000,
+              "description": "One-time delay from Core acceptance; mutually exclusive with rule"
+            },
+            "window": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "start",
+                "end",
+                "timezone"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                },
+                "days": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                }
+              }
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exclusive absolute end instant"
+            },
+            "maxOccurrences": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Scheduled occurrences, including skips; manual runs do not consume this limit"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 1800
+            },
+            "graceSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 60,
+              "description": "Late-start catch-up grace in seconds; defaults to 43200 (12h) for weekly/monthly calendar rules and 60 for once/interval"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "plan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high",
+                    "urgent"
+                  ],
+                  "default": "normal"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 16000
+                },
+                "durationMinutes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 43200,
+                  "description": "Optional planned duration for timeline display; independent of timeout and actual run duration"
+                }
+              }
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "rule"
+              ],
+              "not": {
+                "required": [
+                  "afterSeconds"
+                ]
+              }
+            },
+            {
+              "required": [
+                "afterSeconds"
+              ],
+              "not": {
+                "required": [
+                  "rule"
+                ]
+              }
+            }
+          ]
+        },
+        "patch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "action": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "agent"
+                },
+                "employeeId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Stable employee ID; self resolves from authenticated Agent identity, not a display name"
+                },
+                "engine": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "cline",
+                    "pi",
+                    "opencode",
+                    "kilo",
+                    "deepseek",
+                    "antigravity"
+                  ]
+                },
+                "prompt": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64000
+                },
+                "channelId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Employee-engine publishing channel; the target must remain a publisher"
+                },
+                "groupId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Publish completed work to this group as the scheduled employee"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "effort": {
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                "thinking": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "employeeId",
+                "prompt"
+              ]
+            },
+            "rule": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "once"
+                    },
+                    "at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO 8601 instant with Z or numeric UTC offset"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "at"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "interval"
+                    },
+                    "everySeconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31536000
+                    },
+                    "anchor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Absolute ISO instant; omitted means first occurrence one interval after acceptance"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "everySeconds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "weekly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "days": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7
+                      },
+                      "description": "1=Monday through 7=Sunday; all seven days means daily"
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "days",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "monthly"
+                    },
+                    "time": {
+                      "type": "string",
+                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                    },
+                    "day": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31
+                        },
+                        {
+                          "const": "last"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "time",
+                    "day",
+                    "timezone"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "event"
+                    },
+                    "event": {
+                      "enum": [
+                        "signal",
+                        "channel.posted",
+                        "news.arrived",
+                        "message.received",
+                        "session.completed",
+                        "monitor.output",
+                        "monitor.exited"
+                      ]
+                    },
+                    "conversation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for message.received: canonical group:ID or employee:ID from the conversation API"
+                    },
+                    "employeeId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for session.completed: authorized employee ID"
+                    },
+                    "monitorId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required for monitor.output/monitor.exited: monitor.list ID"
+                    },
+                    "channelId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Required only for channel.posted; both the caller and target must have current channel access"
+                    },
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 60
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "description": "Optional label shown in live radar UI and trigger summaries"
+                    },
+                    "channelIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                    },
+                    "platforms": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "telegram",
+                          "x",
+                          "youtube",
+                          "zhihu",
+                          "linkedin",
+                          "reddit",
+                          "employee",
+                          "process"
+                        ]
+                      },
+                      "description": "Platforms to match (OR)"
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 200,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Specific subscription source IDs (OR) from channel.sources"
+                    },
+                    "authors": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                    },
+                    "keywordsAny": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match at least one keyword"
+                    },
+                    "keywordsAll": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Post title/body must match every keyword"
+                    },
+                    "excludeKeywords": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "description": "Skip posts matching any excluded keyword"
+                    },
+                    "hasMedia": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) images/media"
+                    },
+                    "hasLinks": {
+                      "type": "boolean",
+                      "description": "Require posts with (true) or without (false) HTTP(S) links"
+                    },
+                    "minCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 500,
+                      "default": 1,
+                      "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                    },
+                    "countBy": {
+                      "enum": [
+                        "total",
+                        "channel",
+                        "platform",
+                        "source"
+                      ],
+                      "default": "total",
+                      "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                    },
+                    "maxWaitSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400,
+                      "default": 0,
+                      "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                    },
+                    "dedupeBy": {
+                      "enum": [
+                        "post",
+                        "title"
+                      ],
+                      "default": "post",
+                      "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                    },
+                    "matchMode": {
+                      "enum": [
+                        "any",
+                        "all",
+                        "pool"
+                      ],
+                      "default": "any",
+                      "description": "For news.arrived branches: any (OR — first satisfied branch wakes), all (AND — cross-source resonance where every branch must be satisfied), or pool (UNION — combine posts matching ANY branch into one shared counter governed by top-level minCount/countBy/dedupeBy/maxWaitSeconds)"
+                    },
+                    "branches": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "description": "Optional label shown in live radar UI and trigger summaries"
+                          },
+                          "channelIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific channel IDs to watch (OR); omit for all currently authorized channels"
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 8,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "telegram",
+                                "x",
+                                "youtube",
+                                "zhihu",
+                                "linkedin",
+                                "reddit",
+                                "employee",
+                                "process"
+                              ]
+                            },
+                            "description": "Platforms to match (OR)"
+                          },
+                          "sourceIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 200,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "description": "Specific subscription source IDs (OR) from channel.sources"
+                          },
+                          "authors": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 64,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "description": "Author names, @handles, or profile locators (OR, case-insensitive)"
+                          },
+                          "keywordsAny": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match at least one keyword"
+                          },
+                          "keywordsAll": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Post title/body must match every keyword"
+                          },
+                          "excludeKeywords": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": "Skip posts matching any excluded keyword"
+                          },
+                          "hasMedia": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) images/media"
+                          },
+                          "hasLinks": {
+                            "type": "boolean",
+                            "description": "Require posts with (true) or without (false) HTTP(S) links"
+                          },
+                          "minCount": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 500,
+                            "default": 1,
+                            "description": "Accumulate at least N matching new posts per bucket before waking the employee"
+                          },
+                          "countBy": {
+                            "enum": [
+                              "total",
+                              "channel",
+                              "platform",
+                              "source"
+                            ],
+                            "default": "total",
+                            "description": "Bucket dimension: total (global sum), channel (per channel), platform (per platform), or source (per author/source)"
+                          },
+                          "maxWaitSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 86400,
+                            "default": 0,
+                            "description": "Optional smart flush deadline in seconds; flushes >=1 buffered post once oldest waiting post ages past this window"
+                          },
+                          "dedupeBy": {
+                            "enum": [
+                              "post",
+                              "title"
+                            ],
+                            "default": "post",
+                            "description": "Deduplicate buffered posts by post ID or normalized headline across reposts"
+                          }
+                        }
+                      },
+                      "description": "Optional 1–8 composable news.arrived condition branches"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "event"
+                  ]
+                }
+              ]
+            },
+            "afterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31536000,
+              "description": "One-time delay from Core acceptance; mutually exclusive with rule"
+            },
+            "window": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "start",
+                "end",
+                "timezone"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "IANA time zone, for example Asia/Shanghai; never a floating browser local time"
+                },
+                "days": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  }
+                }
+              }
+            },
+            "until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exclusive absolute end instant"
+            },
+            "maxOccurrences": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "Scheduled occurrences, including skips; manual runs do not consume this limit"
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 1800
+            },
+            "graceSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "default": 60,
+              "description": "Late-start catch-up grace in seconds; defaults to 43200 (12h) for weekly/monthly calendar rules and 60 for once/interval"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "plan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high",
+                    "urgent"
+                  ],
+                  "default": "normal"
+                },
+                "tags": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 16000
+                },
+                "durationMinutes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 43200,
+                  "description": "Optional planned duration for timeline display; independent of timeout and actual run duration"
+                }
+              }
+            }
+          }
+        },
+        "after": {
+          "type": "string",
+          "description": "Exclusive ISO instant; saved-job forecasts do not replenish remaining occurrences when the cursor advances"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 5
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "id"
+          ],
+          "not": {
+            "required": [
+              "spec"
+            ]
+          }
+        },
+        {
+          "required": [
+            "spec"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "id"
+                ]
+              },
+              {
+                "required": [
+                  "patch"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.run",
+    "args": "ID [--expected-revision N]",
+    "summary": "Run once now; may use a model, does not consume the next occurrence",
+    "gui": "Schedule run",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.history",
+    "args": "[ID] [--employee ID --limit N]",
+    "summary": "Read durable run and job IDs, exact execution times and outcomes; deletion preserves authorized history",
+    "gui": "Schedule history",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "employee": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
+    },
+    "readOnly": true,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.trigger",
+    "args": "ID --event-id KEY",
+    "summary": "Submit a deduplicated signal to an event schedule; current caller and original scheduling authority are checked; native channel events cannot be forged",
+    "gui": "Schedule trigger",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "id",
+        "eventId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
+  },
+  {
+    "name": "schedule.cancel",
+    "args": "ID",
+    "summary": "Cancel an active run, preserving its history",
+    "gui": "Schedule cancel",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "schedule",
+    "target": "schedule"
   },
   {
     "name": "plugin.list",

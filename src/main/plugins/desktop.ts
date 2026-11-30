@@ -6,7 +6,7 @@ import type {PluginWindowState} from '../../shared/plugin-windows'
 
 type Record={win:BrowserWindow;state:PluginWindowState;ready:boolean;allowClose:boolean}
 
-export function attachPluginDesktop(main:()=>BrowserWindow|undefined,hidden:boolean,preload:string){
+export function attachPluginDesktop(main:()=>BrowserWindow|undefined,hidden:()=>boolean,preload:string){
   const records=new Map<string,Record>(),flushes=new Map<string,{owner:number;resolve:()=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>()
   const flush=(record:Record)=>new Promise<void>((resolve,reject)=>{
     if(!record.ready||record.win.webContents.isDestroyed()||record.win.webContents.isCrashed()){resolve();return}
@@ -29,7 +29,7 @@ export function attachPluginDesktop(main:()=>BrowserWindow|undefined,hidden:bool
   setPluginWindowDriver({
     async present(state){
       const existing=records.get(state.id)
-      if(existing&&!existing.win.isDestroyed()){if(!hidden){existing.win.restore();existing.win.show();existing.win.focus()}return}
+      if(existing&&!existing.win.isDestroyed()){if(!hidden()){existing.win.restore();existing.win.show();existing.win.focus()}return}
       const parent=main(),display=parent?screen.getDisplayMatching(parent.getBounds()):screen.getPrimaryDisplay(),area=display.workArea
       const width=Math.min(1000,area.width-64),height=Math.min(780,area.height-64),origin=parent?.getBounds()??area
       const bounds=state.bounds??{width,height,x:Math.max(area.x,Math.min(origin.x+origin.width+24,area.x+area.width-width-24)),y:Math.max(area.y,Math.min(origin.y+48,area.y+area.height-height-24))}
@@ -45,12 +45,12 @@ export function attachPluginDesktop(main:()=>BrowserWindow|undefined,hidden:bool
       win.webContents.on('render-process-gone',()=>{record.ready=false})
       try{await win.loadURL(state.url)}catch(error){record.allowClose=true;win.destroy();throw error}
       placePluginWindow(state.id,win.getBounds(),true)
-      if(!hidden){win.show();win.focus()}
+      if(!hidden()){win.show();win.focus()}
     },
     place(state){const record=records.get(state.id);if(record&&state.bounds)record.win.setBounds(state.bounds)},
     mode(state){
       const record=records.get(state.id);if(!record)return
-      if(!hidden){const win=record.win;if(state.mode==='fullscreen')win.setFullScreen(true);else{if(win.isFullScreen())win.setFullScreen(false);if(state.mode==='minimized')win.minimize();else{win.restore();state.mode==='maximized'?win.maximize():win.unmaximize()}}}
+      if(!hidden()){const win=record.win;if(state.mode==='fullscreen')win.setFullScreen(true);else{if(win.isFullScreen())win.setFullScreen(false);if(state.mode==='minimized')win.minimize();else{win.restore();state.mode==='maximized'?win.maximize():win.unmaximize()}}}
     },
     async close(state){
       const record=records.get(state.id);if(!record)return

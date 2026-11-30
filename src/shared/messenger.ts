@@ -9,11 +9,12 @@ import type {MessageAttachment} from './message-attachments'
 import type {PrincipalRef} from './management'
 import type {ChannelPost} from './channels'
 import type {AvatarKind} from './office'
+import type {ChatComposerChoice} from './chats'
 /** Operator-owned organization of existing conversations, never a second history. */
 export type ConversationPreferences={notifications?:'all'|'direct'|'off';pinned?:boolean;favorite?:boolean;archived?:boolean;unread?:boolean}
 export type MessagePreferences={saved?:boolean;pinned?:boolean;hidden?:boolean;reaction?:string}
-export type MessageDraft={text:string;images?:string[];files?:string[];mentions?:string[]|'all';replyTo?:string;replyQuote?:MessageQuote;replyConversation?:string;replyTextOnly?:boolean;clientMessageId?:string;sourceView?:MessageSourceView;updatedAt:number}
-export const hasDraftContent=(draft:Omit<MessageDraft,'updatedAt'>)=>!!(draft.text||draft.files?.length||draft.images?.length||draft.mentions?.length||draft.replyTo)
+export type MessageDraft={text:string;images?:string[];files?:string[];mentions?:string[]|'all';composerSelections?:ChatComposerChoice[];replyTo?:string;replyQuote?:MessageQuote;replyConversation?:string;replyTextOnly?:boolean;clientMessageId?:string;sourceView?:MessageSourceView;updatedAt:number}
+export const hasDraftContent=(draft:Omit<MessageDraft,'updatedAt'>)=>!!(draft.text||draft.files?.length||draft.images?.length||draft.mentions?.length||draft.composerSelections?.length||draft.replyTo)
 export type ConversationFolder={id:string;name:string;conversations:string[];revision:number;include?:CategoryInclude;excluded?:string[]}
 export type ForwardDraftInput={clientMessageId:string;messages:{conversation:string;id:string}[];to?:string;comment:string;textOnly:boolean;preview:{text:string;images:number};attempted:boolean}
 export type ForwardResult={to:string;count:number;status:'posted'|'queued';messageId:string|null}

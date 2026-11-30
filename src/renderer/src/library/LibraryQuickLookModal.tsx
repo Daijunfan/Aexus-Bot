@@ -352,12 +352,6 @@ function renderQuickLookMarkdown(content: string): ReactNode[] {
   return blocks;
 }
 
-function shouldInstantClose(): boolean {
-  if (typeof window === 'undefined') return true;
-  if (document.documentElement.dataset.windowHidden === 'true') return true;
-  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-}
-
 export function LibraryQuickLookModal({
   files,
   index,
@@ -377,10 +371,6 @@ export function LibraryQuickLookModal({
   const [copiedContent, setCopiedContent] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [imageZoom, setImageZoom] = useState<'fit' | 'actual'>('fit');
-  const [closing, setClosing] = useState(false);
-  const [stepDir, setStepDir] = useState<'initial' | 'next' | 'prev'>('initial');
-  const prevIndexRef = useRef(index);
-  const closeTimerRef = useRef(0);
   const closingRef = useRef(false);
   const skipFocusRestoreRef = useRef(false);
   const latestEntryIdRef = useRef<string | null>(entry?.id ?? null);
@@ -392,32 +382,10 @@ export function LibraryQuickLookModal({
       : null,
   );
 
-  useEffect(() => {
-    if (index !== prevIndexRef.current) {
-      setStepDir(index > prevIndexRef.current ? 'next' : 'prev');
-      prevIndexRef.current = index;
-    }
-  }, [index]);
-
-  useEffect(
-    () => () => {
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-    },
-    [],
-  );
-
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
-    if (shouldInstantClose()) {
-      onClose();
-      return;
-    }
     closingRef.current = true;
-    setClosing(true);
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = 0;
-      onClose();
-    }, 135);
+    onClose();
   }, [onClose]);
 
   const canPrev = index > 0;
@@ -552,14 +520,12 @@ export function LibraryQuickLookModal({
   return createPortal(
     <div
       className="spotlight-backdrop quicklook-backdrop"
-      data-phase={closing ? 'exit' : 'enter'}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) requestClose();
       }}
     >
       <section
         className="quicklook-dialog"
-        data-phase={closing ? 'exit' : 'enter'}
         role="dialog"
         aria-modal="true"
         aria-label={uiText('Quick Look · {0}', [entry.name])}
@@ -647,7 +613,7 @@ export function LibraryQuickLookModal({
         </header>
 
         <div className="quicklook-body">
-          <div key={entry.id} className="quicklook-stage" data-step-dir={stepDir}>
+          <div key={entry.id} className="quicklook-stage">
             {preview.kind === 'loading' && (
               <div
                 className="quicklook-shimmer-stage"

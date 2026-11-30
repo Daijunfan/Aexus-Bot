@@ -9,6 +9,7 @@
 :is(.board-sidebar,.message-sidebar) :is(button,input){font-family:inherit}
 .message-view{background:var(--bg-alt);grid-template-columns:300px minmax(0,1fr)}
 .message-sidebar .message-list-heading{display:grid;grid-template-columns:30px minmax(0,1fr) repeat(3,26px);padding:16px 12px 12px;min-height:64px;gap:4px}
+.news-view .message-sidebar .message-list-heading{grid-template-columns:minmax(0,1fr) repeat(3,30px)}
 .message-sidebar .message-list-heading h1{gap:8px;min-width:0;font-size:20px;white-space:nowrap}.message-heading-copy{min-width:0}.message-heading-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.message-heading-count{flex:none}
 .message-sidebar .message-list-heading>.message-profile-open{width:30px;height:30px;border:1px solid var(--border-soft);border-radius:8px;background:var(--bg-alt)}
 .message-list-heading>.message-profile-open>.message-user-avatar{width:100%;height:100%;border-radius:inherit}

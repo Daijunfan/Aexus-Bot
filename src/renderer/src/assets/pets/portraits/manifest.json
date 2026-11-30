@@ -241,11 +241,23 @@
   },
   {
     "id": "fate-saber-anime",
-    "crop": {
-      "left": 146,
-      "top": 9,
-      "width": 118,
-      "height": 120
+    "layout": {
+      "center": 202,
+      "crown": 10,
+      "eyes": 65,
+      "chin": 91,
+      "originalFateCrop": {
+        "left": 146,
+        "top": 9,
+        "width": 118,
+        "height": 120
+      },
+      "blinkRegistration": {
+        "dx": -16,
+        "dy": 0,
+        "scale": 1,
+        "score": 46.710743801652896
+      }
     },
     "frame": {
       "width": 384,
@@ -257,27 +269,36 @@
   },
   {
     "id": "fate-saber-chibi",
-    "crop": {
-      "left": 69,
-      "top": 12,
-      "width": 215,
-      "height": 249
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 81596
+    "bytes": 62144
   },
   {
     "id": "fate-archer-anime",
-    "crop": {
-      "left": 138,
-      "top": 7,
-      "width": 127,
-      "height": 123
+    "layout": {
+      "center": 201,
+      "crown": 9,
+      "eyes": 52,
+      "chin": 77,
+      "originalFateCrop": {
+        "left": 138,
+        "top": 7,
+        "width": 127,
+        "height": 123
+      },
+      "blinkRegistration": {
+        "dx": -8,
+        "dy": 1,
+        "scale": 1,
+        "score": 38.88157894736842
+      }
     },
     "frame": {
       "width": 384,
@@ -289,27 +310,36 @@
   },
   {
     "id": "fate-archer-chibi",
-    "crop": {
-      "left": 79,
-      "top": 9,
-      "width": 224,
-      "height": 248
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 65470
+    "bytes": 47438
   },
   {
     "id": "fate-cu-chulainn-anime",
-    "crop": {
-      "left": 139,
-      "top": 6,
-      "width": 144,
-      "height": 123
+    "layout": {
+      "center": 211,
+      "crown": 7,
+      "eyes": 54,
+      "chin": 76,
+      "originalFateCrop": {
+        "left": 139,
+        "top": 6,
+        "width": 144,
+        "height": 123
+      },
+      "blinkRegistration": {
+        "dx": -7,
+        "dy": -1,
+        "scale": 0.94,
+        "score": 39.90384615384615
+      }
     },
     "frame": {
       "width": 384,
@@ -321,27 +351,36 @@
   },
   {
     "id": "fate-cu-chulainn-chibi",
-    "crop": {
-      "left": 72,
-      "top": 8,
-      "width": 235,
-      "height": 252
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 78916
+    "bytes": 53352
   },
   {
     "id": "fate-medusa-anime",
-    "crop": {
-      "left": 154,
-      "top": 10,
-      "width": 112,
-      "height": 121
+    "layout": {
+      "center": 213,
+      "crown": 11,
+      "eyes": 51,
+      "chin": 79,
+      "originalFateCrop": {
+        "left": 154,
+        "top": 10,
+        "width": 112,
+        "height": 121
+      },
+      "blinkRegistration": {
+        "dx": -14,
+        "dy": 0,
+        "scale": 0.97,
+        "score": 41.283018867924525
+      }
     },
     "frame": {
       "width": 384,
@@ -353,27 +392,36 @@
   },
   {
     "id": "fate-medusa-chibi",
-    "crop": {
-      "left": 66,
-      "top": 13,
-      "width": 252,
-      "height": 247
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 71168
+    "bytes": 59296
   },
   {
     "id": "fate-medea-anime",
-    "crop": {
-      "left": 139,
-      "top": 2,
-      "width": 140,
-      "height": 123
+    "layout": {
+      "center": 207,
+      "crown": 3,
+      "eyes": 55,
+      "chin": 80,
+      "originalFateCrop": {
+        "left": 139,
+        "top": 2,
+        "width": 140,
+        "height": 123
+      },
+      "blinkRegistration": {
+        "dx": -11,
+        "dy": -1,
+        "scale": 0.97,
+        "score": 23.767123287671232
+      }
     },
     "frame": {
       "width": 384,
@@ -385,27 +433,36 @@
   },
   {
     "id": "fate-medea-chibi",
-    "crop": {
-      "left": 55,
-      "top": 6,
-      "width": 248,
-      "height": 253
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 77826
+    "bytes": 63646
   },
   {
     "id": "fate-sasaki-anime",
-    "crop": {
-      "left": 156,
-      "top": 6,
-      "width": 118,
-      "height": 121
+    "layout": {
+      "center": 214,
+      "crown": 7,
+      "eyes": 58,
+      "chin": 83,
+      "originalFateCrop": {
+        "left": 156,
+        "top": 6,
+        "width": 118,
+        "height": 121
+      },
+      "blinkRegistration": {
+        "dx": 0,
+        "dy": 0,
+        "scale": 1,
+        "score": 24.566037735849058
+      }
     },
     "frame": {
       "width": 384,
@@ -417,27 +474,36 @@
   },
   {
     "id": "fate-sasaki-chibi",
-    "crop": {
-      "left": 57,
-      "top": 2,
-      "width": 248,
-      "height": 257
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 76068
+    "bytes": 58014
   },
   {
     "id": "fate-cursed-arm-anime",
-    "crop": {
-      "left": 132,
-      "top": 7,
-      "width": 159,
-      "height": 122
+    "layout": {
+      "center": 216,
+      "crown": 8,
+      "eyes": 53,
+      "chin": 73,
+      "originalFateCrop": {
+        "left": 132,
+        "top": 7,
+        "width": 159,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -10,
+        "dy": 3,
+        "scale": 1,
+        "score": 17.44318181818182
+      }
     },
     "frame": {
       "width": 384,
@@ -449,27 +515,36 @@
   },
   {
     "id": "fate-cursed-arm-chibi",
-    "crop": {
-      "left": 67,
-      "top": 5,
-      "width": 229,
-      "height": 252
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 60480
+    "bytes": 44572
   },
   {
     "id": "fate-heracles-anime",
-    "crop": {
-      "left": 115,
-      "top": 2,
-      "width": 199,
-      "height": 124
+    "layout": {
+      "center": 212,
+      "crown": 3,
+      "eyes": 56,
+      "chin": 79,
+      "originalFateCrop": {
+        "left": 115,
+        "top": 2,
+        "width": 199,
+        "height": 124
+      },
+      "blinkRegistration": {
+        "dx": -15,
+        "dy": -1,
+        "scale": 0.94,
+        "score": 21.986842105263158
+      }
     },
     "frame": {
       "width": 384,
@@ -481,27 +556,30 @@
   },
   {
     "id": "fate-heracles-chibi",
-    "crop": {
-      "left": 48,
-      "top": 3,
-      "width": 276,
-      "height": 252
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 67916
+    "bytes": 52598
   },
   {
     "id": "fate-gilgamesh-anime",
-    "crop": {
-      "left": 121,
-      "top": 5,
-      "width": 163,
-      "height": 124
+    "layout": {
+      "center": 205,
+      "crown": 8,
+      "eyes": 56,
+      "chin": 83,
+      "blinkRegistration": {
+        "dx": -10,
+        "dy": -1,
+        "scale": 0.94,
+        "score": 47.50609756097561
+      }
     },
     "frame": {
       "width": 384,
@@ -509,31 +587,40 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 61422
+    "bytes": 37478
   },
   {
     "id": "fate-gilgamesh-chibi",
-    "crop": {
-      "left": 69,
-      "top": 8,
-      "width": 216,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 75366
+    "bytes": 54842
   },
   {
     "id": "fate-diarmuid-anime",
-    "crop": {
-      "left": 145,
-      "top": 5,
-      "width": 123,
-      "height": 122
+    "layout": {
+      "center": 204,
+      "crown": 8,
+      "eyes": 53,
+      "chin": 77,
+      "originalFateCrop": {
+        "left": 145,
+        "top": 5,
+        "width": 123,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -18,
+        "dy": 0,
+        "scale": 0.97,
+        "score": 24.25
+      }
     },
     "frame": {
       "width": 384,
@@ -545,27 +632,36 @@
   },
   {
     "id": "fate-diarmuid-chibi",
-    "crop": {
-      "left": 63,
-      "top": 10,
-      "width": 227,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 65920
+    "bytes": 50038
   },
   {
     "id": "fate-iskandar-anime",
-    "crop": {
-      "left": 114,
-      "top": 5,
-      "width": 185,
-      "height": 121
+    "layout": {
+      "center": 209,
+      "crown": 6,
+      "eyes": 47,
+      "chin": 72,
+      "originalFateCrop": {
+        "left": 114,
+        "top": 5,
+        "width": 185,
+        "height": 121
+      },
+      "blinkRegistration": {
+        "dx": -27,
+        "dy": 0,
+        "scale": 0.97,
+        "score": 41.44892473118279
+      }
     },
     "frame": {
       "width": 384,
@@ -577,27 +673,36 @@
   },
   {
     "id": "fate-iskandar-chibi",
-    "crop": {
-      "left": 71,
-      "top": 7,
-      "width": 240,
-      "height": 253
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 80444
+    "bytes": 63964
   },
   {
     "id": "fate-gilles-anime",
-    "crop": {
-      "left": 109,
-      "top": 7,
-      "width": 180,
-      "height": 122
+    "layout": {
+      "center": 204,
+      "crown": 8,
+      "eyes": 49,
+      "chin": 76,
+      "originalFateCrop": {
+        "left": 109,
+        "top": 7,
+        "width": 180,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -6,
+        "dy": -1,
+        "scale": 0.97,
+        "score": 40.515306122448976
+      }
     },
     "frame": {
       "width": 384,
@@ -609,27 +714,36 @@
   },
   {
     "id": "fate-gilles-chibi",
-    "crop": {
-      "left": 33,
-      "top": 10,
-      "width": 294,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 74124
+    "bytes": 50436
   },
   {
     "id": "fate-hundred-faces-anime",
-    "crop": {
-      "left": 145,
-      "top": 8,
-      "width": 132,
-      "height": 123
+    "layout": {
+      "center": 213,
+      "crown": 8,
+      "eyes": 57,
+      "chin": 80,
+      "originalFateCrop": {
+        "left": 145,
+        "top": 8,
+        "width": 132,
+        "height": 123
+      },
+      "blinkRegistration": {
+        "dx": -23,
+        "dy": -2,
+        "scale": 0.94,
+        "score": 31.334033613445378
+      }
     },
     "frame": {
       "width": 384,
@@ -641,27 +755,36 @@
   },
   {
     "id": "fate-hundred-faces-chibi",
-    "crop": {
-      "left": 61,
-      "top": 6,
-      "width": 257,
-      "height": 252
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 54522
+    "bytes": 54926
   },
   {
     "id": "fate-lancelot-anime",
-    "crop": {
-      "left": 115,
-      "top": 8,
-      "width": 196,
-      "height": 120
+    "layout": {
+      "center": 203,
+      "crown": 9,
+      "eyes": 51,
+      "chin": 85,
+      "originalFateCrop": {
+        "left": 115,
+        "top": 8,
+        "width": 196,
+        "height": 120
+      },
+      "blinkRegistration": {
+        "dx": -4,
+        "dy": -1,
+        "scale": 0.94,
+        "score": 16.114197530864196
+      }
     },
     "frame": {
       "width": 384,
@@ -673,27 +796,36 @@
   },
   {
     "id": "fate-lancelot-chibi",
-    "crop": {
-      "left": 28,
-      "top": 9,
-      "width": 266,
-      "height": 248
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 61184
+    "bytes": 50684
   },
   {
     "id": "fate-shirou-anime",
-    "crop": {
-      "left": 153,
-      "top": 6,
-      "width": 107,
-      "height": 122
+    "layout": {
+      "center": 205,
+      "crown": 7,
+      "eyes": 58,
+      "chin": 82,
+      "originalFateCrop": {
+        "left": 153,
+        "top": 6,
+        "width": 107,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -15,
+        "dy": -1,
+        "scale": 0.94,
+        "score": 24.827067669172934
+      }
     },
     "frame": {
       "width": 384,
@@ -705,27 +837,36 @@
   },
   {
     "id": "fate-shirou-chibi",
-    "crop": {
-      "left": 73,
-      "top": 9,
-      "width": 224,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 68774
+    "bytes": 52330
   },
   {
     "id": "fate-rin-anime",
-    "crop": {
-      "left": 134,
-      "top": 6,
-      "width": 142,
-      "height": 123
+    "layout": {
+      "center": 206,
+      "crown": 7,
+      "eyes": 54,
+      "chin": 81,
+      "originalFateCrop": {
+        "left": 134,
+        "top": 6,
+        "width": 142,
+        "height": 123
+      },
+      "blinkRegistration": {
+        "dx": -7,
+        "dy": 0,
+        "scale": 1,
+        "score": 19.142
+      }
     },
     "frame": {
       "width": 384,
@@ -737,27 +878,36 @@
   },
   {
     "id": "fate-rin-chibi",
-    "crop": {
-      "left": 43,
-      "top": 11,
-      "width": 310,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 75704
+    "bytes": 55966
   },
   {
     "id": "fate-sakura-anime",
-    "crop": {
-      "left": 176,
-      "top": 11,
-      "width": 90,
-      "height": 120
+    "layout": {
+      "center": 210,
+      "crown": 11,
+      "eyes": 65,
+      "chin": 91,
+      "originalFateCrop": {
+        "left": 176,
+        "top": 11,
+        "width": 90,
+        "height": 120
+      },
+      "blinkRegistration": {
+        "dx": -28,
+        "dy": 2,
+        "scale": 1,
+        "score": 33.97727272727273
+      }
     },
     "frame": {
       "width": 384,
@@ -769,27 +919,36 @@
   },
   {
     "id": "fate-sakura-chibi",
-    "crop": {
-      "left": 77,
-      "top": 28,
-      "width": 222,
-      "height": 239
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 73170
+    "bytes": 60036
   },
   {
     "id": "fate-illya-anime",
-    "crop": {
-      "left": 137,
-      "top": 6,
-      "width": 125,
-      "height": 122
+    "layout": {
+      "center": 198,
+      "crown": 7,
+      "eyes": 73,
+      "chin": 101,
+      "originalFateCrop": {
+        "left": 137,
+        "top": 6,
+        "width": 125,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -16,
+        "dy": 0,
+        "scale": 1,
+        "score": 21.12156862745098
+      }
     },
     "frame": {
       "width": 384,
@@ -801,27 +960,36 @@
   },
   {
     "id": "fate-illya-chibi",
-    "crop": {
-      "left": 56,
-      "top": 11,
-      "width": 259,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 71022
+    "bytes": 57720
   },
   {
     "id": "fate-kiritsugu-anime",
-    "crop": {
-      "left": 143,
-      "top": 7,
-      "width": 121,
-      "height": 122
+    "layout": {
+      "center": 207,
+      "crown": 9,
+      "eyes": 56,
+      "chin": 79,
+      "originalFateCrop": {
+        "left": 143,
+        "top": 7,
+        "width": 121,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -5,
+        "dy": 0,
+        "scale": 1,
+        "score": 15.910550458715596
+      }
     },
     "frame": {
       "width": 384,
@@ -833,27 +1001,36 @@
   },
   {
     "id": "fate-kiritsugu-chibi",
-    "crop": {
-      "left": 54,
-      "top": 9,
-      "width": 250,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 56976
+    "bytes": 45348
   },
   {
     "id": "fate-kirei-anime",
-    "crop": {
-      "left": 147,
-      "top": 2,
-      "width": 135,
-      "height": 125
+    "layout": {
+      "center": 192,
+      "crown": 3,
+      "eyes": 51,
+      "chin": 75,
+      "originalFateCrop": {
+        "left": 147,
+        "top": 2,
+        "width": 135,
+        "height": 125
+      },
+      "blinkRegistration": {
+        "dx": -9,
+        "dy": -2,
+        "scale": 0.94,
+        "score": 29.882530120481928
+      }
     },
     "frame": {
       "width": 384,
@@ -865,27 +1042,36 @@
   },
   {
     "id": "fate-kirei-chibi",
-    "crop": {
-      "left": 58,
-      "top": 11,
-      "width": 239,
-      "height": 248
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 61766
+    "bytes": 50148
   },
   {
     "id": "fate-waver-anime",
-    "crop": {
-      "left": 155,
-      "top": 10,
-      "width": 95,
-      "height": 122
+    "layout": {
+      "center": 202,
+      "crown": 10,
+      "eyes": 56,
+      "chin": 82,
+      "originalFateCrop": {
+        "left": 155,
+        "top": 10,
+        "width": 95,
+        "height": 122
+      },
+      "blinkRegistration": {
+        "dx": -11,
+        "dy": 1,
+        "scale": 1,
+        "score": 20.277310924369747
+      }
     },
     "frame": {
       "width": 384,
@@ -897,27 +1083,21 @@
   },
   {
     "id": "fate-waver-chibi",
-    "crop": {
-      "left": 72,
-      "top": 9,
-      "width": 217,
-      "height": 250
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
-      "width": 384,
-      "height": 416
+      "width": 512,
+      "height": 512
     },
     "width": 256,
     "height": 256,
-    "bytes": 68992
+    "bytes": 46642
   },
   {
     "id": "titan-eren-chibi",
-    "crop": {
-      "left": 136,
-      "top": 16,
-      "width": 240,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -925,15 +1105,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 63354
+    "bytes": 49088
   },
   {
     "id": "titan-mikasa-chibi",
-    "crop": {
-      "left": 129,
-      "top": 16,
-      "width": 251,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -941,15 +1118,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 66146
+    "bytes": 50556
   },
   {
     "id": "titan-armin-chibi",
-    "crop": {
-      "left": 133,
-      "top": 16,
-      "width": 248,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -957,15 +1131,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 73148
+    "bytes": 58324
   },
   {
     "id": "titan-levi-chibi",
-    "crop": {
-      "left": 117,
-      "top": 16,
-      "width": 272,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -973,15 +1144,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 64294
+    "bytes": 49202
   },
   {
     "id": "titan-erwin-chibi",
-    "crop": {
-      "left": 138,
-      "top": 16,
-      "width": 236,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -989,15 +1157,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 73488
+    "bytes": 48576
   },
   {
     "id": "titan-hange-chibi",
-    "crop": {
-      "left": 110,
-      "top": 16,
-      "width": 292,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1005,15 +1170,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 70898
+    "bytes": 54010
   },
   {
     "id": "titan-jean-chibi",
-    "crop": {
-      "left": 130,
-      "top": 16,
-      "width": 251,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1021,15 +1183,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 65962
+    "bytes": 48222
   },
   {
     "id": "titan-sasha-chibi",
-    "crop": {
-      "left": 116,
-      "top": 16,
-      "width": 284,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1037,15 +1196,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 71092
+    "bytes": 55410
   },
   {
     "id": "titan-connie-chibi",
-    "crop": {
-      "left": 151,
-      "top": 16,
-      "width": 212,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1053,15 +1209,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 62352
+    "bytes": 41578
   },
   {
     "id": "titan-historia-chibi",
-    "crop": {
-      "left": 121,
-      "top": 16,
-      "width": 269,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1069,15 +1222,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 76762
+    "bytes": 60952
   },
   {
     "id": "titan-reiner-chibi",
-    "crop": {
-      "left": 144,
-      "top": 16,
-      "width": 229,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1085,15 +1235,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 67472
+    "bytes": 49930
   },
   {
     "id": "titan-annie-chibi",
-    "crop": {
-      "left": 121,
-      "top": 16,
-      "width": 269,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1101,15 +1248,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 73488
+    "bytes": 57224
   },
   {
     "id": "titan-bertholdt-chibi",
-    "crop": {
-      "left": 139,
-      "top": 16,
-      "width": 230,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1117,15 +1261,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 61900
+    "bytes": 40106
   },
   {
     "id": "titan-ymir-chibi",
-    "crop": {
-      "left": 123,
-      "top": 16,
-      "width": 264,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1133,15 +1274,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 65508
+    "bytes": 50696
   },
   {
     "id": "titan-zeke-chibi",
-    "crop": {
-      "left": 122,
-      "top": 16,
-      "width": 267,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1149,15 +1287,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 75416
+    "bytes": 57542
   },
   {
     "id": "titan-pieck-chibi",
-    "crop": {
-      "left": 119,
-      "top": 16,
-      "width": 274,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1165,15 +1300,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 76264
+    "bytes": 54098
   },
   {
     "id": "titan-porco-chibi",
-    "crop": {
-      "left": 138,
-      "top": 16,
-      "width": 235,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1181,15 +1313,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 69052
+    "bytes": 45192
   },
   {
     "id": "titan-gabi-chibi",
-    "crop": {
-      "left": 112,
-      "top": 16,
-      "width": 288,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1197,15 +1326,12 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 68296
+    "bytes": 53466
   },
   {
     "id": "titan-falco-chibi",
-    "crop": {
-      "left": 138,
-      "top": 16,
-      "width": 236,
-      "height": 298
+    "layout": {
+      "source": "authored head pair"
     },
     "frame": {
       "width": 512,
@@ -1213,6 +1339,266 @@
     },
     "width": 256,
     "height": 256,
-    "bytes": 68462
+    "bytes": 51046
+  },
+  {
+    "id": "hunter-gon-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 49320
+  },
+  {
+    "id": "hunter-killua-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 54426
+  },
+  {
+    "id": "hunter-kurapika-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 61602
+  },
+  {
+    "id": "hunter-leorio-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 43580
+  },
+  {
+    "id": "hunter-hisoka-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 51376
+  },
+  {
+    "id": "hunter-chrollo-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 55632
+  },
+  {
+    "id": "demon-tanjiro-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 50366
+  },
+  {
+    "id": "demon-nezuko-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 60526
+  },
+  {
+    "id": "demon-zenitsu-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 59916
+  },
+  {
+    "id": "demon-inosuke-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 56964
+  },
+  {
+    "id": "demon-giyu-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 55054
+  },
+  {
+    "id": "demon-shinobu-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 53294
+  },
+  {
+    "id": "demon-rengoku-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 71434
+  },
+  {
+    "id": "demon-tengen-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 68488
+  },
+  {
+    "id": "demon-muichiro-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 50918
+  },
+  {
+    "id": "demon-mitsuri-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 68622
+  },
+  {
+    "id": "demon-obanai-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 54640
+  },
+  {
+    "id": "demon-sanemi-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 56350
+  },
+  {
+    "id": "demon-gyomei-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 47556
+  },
+  {
+    "id": "demon-muzan-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 47786
   }
 ]

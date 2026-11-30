@@ -350,7 +350,7 @@ export function LibraryAccessDialog({
         </header>
 
         <div className="library-access-columns">
-          <section className="library-access-pane">
+          <section className="library-access-pane is-resources-pane">
             <div className="library-access-pane-head">
               <h3>
                 {uiText('Resources')} <small>({selected.length})</small>
@@ -427,7 +427,7 @@ export function LibraryAccessDialog({
             </div>
           </section>
 
-          <section className="library-access-pane">
+          <section className="library-access-pane is-permissions-pane">
             <div className="library-access-pane-head">
               <h3>{uiText('Employee permissions')}</h3>
             </div>

@@ -1,5 +1,7 @@
 import { booleanSchema, nonemptySchema, objectSchema, textSchema } from './api-schema.ts'
 import type { CliSpec } from './cli-contract.ts'
+import type { PrincipalRef } from './management.ts'
+import type { AvatarKind } from './office.ts'
 
 export const CHAT_PROVIDER_IDS = [
   'gemini',
@@ -17,7 +19,19 @@ export const CHAT_PROVIDER_IDS = [
 
 export type ChatProviderId = (typeof CHAT_PROVIDER_IDS)[number]
 
+export type ChatTransportMode = 'chrome_extension' | 'mac_ax'
+export type ChatTransportTrace = {
+  mode: ChatTransportMode
+  providerId: ChatProviderId
+  continuing: boolean
+  recordedAt: string
+  updates: number
+  steps: { phase: 'target-ready' | 'submitted' | 'first-reply' | 'complete'; ms: number }[]
+}
+export type ChatAxStatus = { available: boolean; trusted: boolean; chromeRunning: boolean; samples: ChatTransportTrace[] }
+
 export type ChatProviderStatusKind =
+  | 'unchecked'
   | 'checking'
   | 'waiting_extension'
   | 'ready'
@@ -31,6 +45,18 @@ export type ChatToolState = {
   icon: string
   active: boolean
   inMenu?: boolean
+}
+
+export type ChatComposerTrigger = '@' | '/'
+export type ChatComposerChoice = { trigger: ChatComposerTrigger; query: string; label: string; kind: 'app' | 'skill' | 'tool'; origin?: 'apps-menu' }
+
+export const CHAT_COMPOSER_QUERY_FIELDS = {
+  trigger: { enum: ['@', '/'] }, query: { type: 'string', maxLength: 80, pattern: '^[^\\r\\n]*$' },
+}
+export const CHAT_COMPOSER_OPTIONS_FIELDS = { ...CHAT_COMPOSER_QUERY_FIELDS, refresh: booleanSchema }
+export const CHAT_COMPOSER_SELECTIONS_SCHEMA = {
+  type: 'array', maxItems: 6, uniqueItems: true,
+  items: objectSchema({ ...CHAT_COMPOSER_QUERY_FIELDS, label: { ...nonemptySchema, maxLength: 100 }, kind: { enum: ['app', 'skill', 'tool'] }, origin: { enum: ['apps-menu'] } }, ['trigger', 'query', 'label', 'kind']),
 }
 
 export type ChatProviderModelOption = {
@@ -77,6 +103,10 @@ export type ChatAttachmentDescriptor = {
 
 export type ChatRoundStatus = 'streaming' | 'done' | 'error' | 'interrupted'
 
+export type ChatAccessLevel = 'read' | 'send'
+export type ChatAccess = { revision: number; grants: { employeeId: string; level: ChatAccessLevel }[] }
+export type ChatRequestOrigin = { principal: PrincipalRef; clientRequestId: string; runId: string }
+
 export type ChatRound = {
   id: string
   prompt: string
@@ -87,16 +117,23 @@ export type ChatRound = {
   error?: string
   model?: string
   tools?: string[]
+  composerSelections?: ChatComposerChoice[]
+  /** Selection labels confirmed in the provider's composer immediately before sending. */
+  nativeSelections?: string[]
+  groupTurnId?: string
   sessionUrl?: string | null
   latencyMs?: number
+  request?: ChatRequestOrigin
   createdAt: string
   updatedAt: string
 }
 
 export type ChatCharacter = {
   id: string
+  groupId?: string
+  transport?: ChatTransportMode
   name: string
-  avatar: string
+  avatar: AvatarKind
   color?: string
   providerId: ChatProviderId
   sessionUrl: string | null
@@ -107,12 +144,16 @@ export type ChatCharacter = {
   createdAt: string
   updatedAt: string
   rounds: ChatRound[]
+  retiredRequestKeys?: string[]
+  access?: ChatAccess
 }
 
 export type ChatCharacterSummary = {
   id: string
+  groupId?: string
+  transport?: ChatTransportMode
   name: string
-  avatar: string
+  avatar: AvatarKind
   color?: string
   providerId: ChatProviderId
   sessionUrl: string | null
@@ -121,12 +162,23 @@ export type ChatCharacterSummary = {
   forkedFromId?: string
   forkedAtRoundId?: string
   roundCount: number
+  access?: ChatAccess
   lastRoundStatus?: ChatRoundStatus
   lastPrompt?: string
   lastAssistantPreview?: string
   createdAt: string
   updatedAt: string
 }
+
+export type WebAiChatGroup = {
+  id: string
+  name: string
+  revision: number
+  memberIds: string[]
+  sessions: { characterId: string; sessionId: string }[]
+}
+
+export type WebAiChatGroupView = WebAiChatGroup & { conversations: ChatCharacterSummary[] }
 
 export type ChatsStreamEvent =
   | {
@@ -185,7 +237,13 @@ export type ChatsStreamEvent =
 export type ChatStatusSnapshot = {
   mode: string
   relayMode: string
+  macAxAvailable?: boolean
   extensionConnected: boolean
+  transportConnected?: boolean
+  extensionListenError?: string
+  extensionProtocol?: { version: number; extensionVersion: string; capabilities: string[] }
+  extensionNeedsUpdate?: boolean
+  extensionActivity?: { managedTabs: number; relayWindows: number }
   extensionDir: string
   extensionPort: number
   extensionHost: string
@@ -196,6 +254,13 @@ export type ChatStatusSnapshot = {
 
 const providerIdSchema = { enum: [...CHAT_PROVIDER_IDS] }
 const colorHexSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }
+export const EMPLOYEE_CHATS_COMMANDS = [
+  'chats.list', 'chats.get', 'chats.history', 'chats.round', 'chats.search', 'chats.attachment-read',
+  'chats.request', 'chats.request-status', 'chats.request-cancel',
+] as const
+
+const requestIdSchema = { type: 'string', minLength: 1, maxLength: 160, pattern: '\\S' }
+const pageSize = { type: 'integer', minimum: 1, maximum: 100 }
 const stringListSchema = { type: 'array', items: nonemptySchema, maxItems: 30 }
 
 export const CHATS_COMMANDS: {
@@ -208,11 +273,11 @@ export const CHATS_COMMANDS: {
 }[] = [
   {
     name: 'chats.status',
-    args: '',
+    args: '[--probe]',
     summary: 'User or Secretary: read Web AI relay mode, Chrome extension connection, port and provider status',
     gui: 'Chats 中继状态',
     cli: {},
-    inputSchema: objectSchema({}, []),
+    inputSchema: objectSchema({ probe: booleanSchema }, []),
   },
   {
     name: 'chats.sync',
@@ -241,7 +306,7 @@ export const CHATS_COMMANDS: {
   {
     name: 'chats.list',
     args: '[--provider-id ID]',
-    summary: 'User or Secretary: list strict 1-character-1-session Web AI characters',
+    summary: 'List Web AI conversations and linked Dot/Grok rooms visible to the caller. Employees see only authorized conversations.',
     gui: 'Chats 角色列表',
     cli: {},
     inputSchema: objectSchema({ providerId: providerIdSchema }, []),
@@ -249,10 +314,18 @@ export const CHATS_COMMANDS: {
   {
     name: 'chats.get',
     args: 'ID',
-    summary: 'User or Secretary: read one Web AI character and its complete local transcript',
+    summary: 'Read a Web AI conversation. Employees receive metadata for a conversation with a read or send grant.',
     gui: 'Chats 角色详情',
     cli: { positionals: ['id'], required: ['id'] },
     inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.ax-status',
+    args: '[--request-access]',
+    summary: 'User or Secretary: inspect Mac Accessibility and recent transport timings; request macOS access explicitly',
+    gui: 'Mac Accessibility mode',
+    cli: {},
+    inputSchema: objectSchema({ requestAccess: booleanSchema }, []),
   },
   {
     name: 'chats.create',
@@ -277,8 +350,8 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.update',
-    args: 'ID [--name NAME] [--avatar ID | --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON]',
-    summary: 'User or Secretary: update a Web AI character profile or preferred model/tools',
+    args: 'ID [--name NAME] [--avatar ID | --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--tools JSON] [--transport chrome_extension|mac_ax]',
+    summary: 'User or Secretary: update a Web AI character profile, preferred transport, model or tools',
     gui: '编辑 Chats 角色',
     cli: { positionals: ['id'], required: ['id'] },
     inputSchema: objectSchema(
@@ -291,6 +364,7 @@ export const CHATS_COMMANDS: {
         color: colorHexSchema,
         model: textSchema,
         tools: stringListSchema,
+        transport: { enum: ['chrome_extension', 'mac_ax'] },
       },
       ['id'],
     ),
@@ -331,8 +405,54 @@ export const CHATS_COMMANDS: {
     ),
   },
   {
+    name: 'chats.browser-inspect',
+    args: 'ID [--match TEXT]',
+    summary: 'User or Secretary: inspect a managed Web AI tab’s composer and reply state without returning message bodies',
+    gui: 'Web AI relay diagnostics',
+    cli: { positionals: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema, match: { ...nonemptySchema, maxLength: 160 } }, ['id']),
+  },
+  {
+    name: 'chats.composer-options',
+    args: 'ID --trigger @|/ [--query TEXT] [--refresh]',
+    summary: 'User or Secretary: read cached native @ or slash choices, or refresh from the linked Web AI composer',
+    gui: 'Native apps and skills',
+    cli: { positionals: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema, ...CHAT_COMPOSER_OPTIONS_FIELDS }, ['id', 'trigger']),
+  },
+  {
+    name: 'chats.group-save',
+    args: '--name NAME --members JSON [--id ID --expected-revision N]',
+    summary: 'User or Secretary: create or edit a Web AI group with separate conversations for its members',
+    gui: 'Chats groups',
+    cli: { aliases: { memberIds: 'members' } },
+    inputSchema: objectSchema({
+      id: nonemptySchema, name: { ...nonemptySchema, maxLength: 80 },
+      memberIds: { type: 'array', items: nonemptySchema, minItems: 2, maxItems: 50, uniqueItems: true },
+      expectedRevision: { type: 'integer', minimum: 1 },
+    }, ['name', 'memberIds']),
+  },
+  {
+    name: 'chats.group-send',
+    args: 'ID [--prompt TEXT] [--attachments JSON] [--revision N] [--async]',
+    summary: 'User or Secretary: send a user message to a Web AI group and stream its individual replies',
+    gui: 'Chats group composer',
+    cli: { positionals: ['id'], aliases: { expectedRevision: 'revision' } },
+    inputSchema: {
+      ...objectSchema({
+        id: nonemptySchema, prompt: { type: 'string', maxLength: 100000 },
+        attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
+        expectedRevision: { type: 'integer', minimum: 1 }, async: booleanSchema,
+      }, ['id']),
+      anyOf: [
+        { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
+        { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+      ],
+    },
+  },
+  {
     name: 'chats.send',
-    args: '--characters JSON [--prompt TEXT] [--attachments JSON] [--new-chat] [--model M] [--tools JSON] [--async]',
+    args: '--characters JSON [--prompt TEXT] [--attachments JSON] [--composer-selections JSON] [--new-chat] [--model M] [--tools JSON] [--async]',
     summary: 'User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs',
     gui: '多角色并发发送',
     cli: { aliases: { characterIds: 'characters' }, required: ['characterIds'] },
@@ -345,6 +465,7 @@ export const CHATS_COMMANDS: {
           newChat: booleanSchema,
           model: textSchema,
           tools: stringListSchema,
+          composerSelections: CHAT_COMPOSER_SELECTIONS_SCHEMA,
           async: booleanSchema,
         },
         ['characterIds'],
@@ -375,18 +496,85 @@ export const CHATS_COMMANDS: {
     inputSchema: objectSchema({ runId: nonemptySchema, characterId: nonemptySchema }, []),
   },
   {
+    name: 'chats.access',
+    args: 'ID [--grants JSON|@file --expected-revision N]',
+    summary: 'User or Secretary: list or replace the explicit read/send grants for one Web AI conversation',
+    gui: 'Chats authorization',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({
+      id: nonemptySchema,
+      grants: { type: 'array', maxItems: 200, items: objectSchema({ employeeId: nonemptySchema, level: { enum: ['read', 'send'] } }, ['employeeId', 'level']) },
+      expectedRevision: { type: 'integer', minimum: 0 },
+    }, ['id']),
+  },
+  {
     name: 'chats.history',
-    args: 'ID [--limit N]',
-    summary: 'User or Secretary: read saved transcript rounds for a Web AI character',
+    args: 'ID [--limit N] [--before-round-id ROUND_ID]',
+    summary: 'Read saved Web AI transcript rounds with cursor pagination. Employees require conversation access.',
     gui: '读取 Chats 历史',
     cli: { positionals: ['id'], required: ['id'] },
-    inputSchema: objectSchema(
-      {
-        id: nonemptySchema,
-        limit: { type: 'integer', minimum: 1, maximum: 1000 },
-      },
-      ['id'],
-    ),
+    inputSchema: objectSchema({
+      id: nonemptySchema,
+      limit: { type: 'integer', minimum: 1, maximum: 1000 },
+      beforeRoundId: nonemptySchema,
+    }, ['id']),
+  },
+  {
+    name: 'chats.round',
+    args: 'ID --round-id ROUND_ID',
+    summary: 'Read one saved round in an authorized Web AI conversation',
+    gui: 'Chats transcript round',
+    cli: { positionals: ['id'], required: ['id', 'roundId'] },
+    inputSchema: objectSchema({ id: nonemptySchema, roundId: nonemptySchema }, ['id', 'roundId']),
+  },
+  {
+    name: 'chats.search',
+    args: 'ID --query TEXT [--limit N --before-round-id ROUND_ID]',
+    summary: 'Search saved prompts and replies in one authorized Web AI conversation; returns short excerpts and round IDs',
+    gui: 'Chats transcript search',
+    cli: { positionals: ['id'], required: ['id', 'query'] },
+    inputSchema: objectSchema({
+      id: nonemptySchema, query: { type: 'string', minLength: 1, maxLength: 300, pattern: '\\S' },
+      limit: pageSize, beforeRoundId: nonemptySchema,
+    }, ['id', 'query']),
+  },
+  {
+    name: 'chats.attachment-read',
+    args: 'ID --round-id ROUND_ID --attachment-id ID [--offset N --limit N]',
+    summary: 'Read a bounded base64 chunk from an attachment in an authorized Web AI round',
+    gui: 'Chats attachment',
+    cli: { positionals: ['id'], required: ['id', 'roundId', 'attachmentId'] },
+    inputSchema: objectSchema({
+      id: nonemptySchema, roundId: nonemptySchema, attachmentId: nonemptySchema,
+      offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 262144 },
+    }, ['id', 'roundId', 'attachmentId']),
+  },
+  {
+    name: 'chats.request',
+    args: 'ID --prompt TEXT --client-request-id KEY',
+    summary: 'Submit one text prompt in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.',
+    gui: 'Delegated Chats request',
+    cli: { positionals: ['id'], required: ['id', 'prompt', 'clientRequestId'] },
+    inputSchema: objectSchema({
+      id: nonemptySchema, prompt: { type: 'string', minLength: 1, maxLength: 100000, pattern: '\\S' },
+      clientRequestId: requestIdSchema,
+    }, ['id', 'prompt', 'clientRequestId']),
+  },
+  {
+    name: 'chats.request-status',
+    args: 'ID --client-request-id KEY [--wait-seconds N]',
+    summary: 'Read the current state and saved reply of the caller’s own delegated Web AI request',
+    gui: 'Delegated Chats receipt',
+    cli: { positionals: ['id'], required: ['id', 'clientRequestId'] },
+    inputSchema: objectSchema({ id: nonemptySchema, clientRequestId: requestIdSchema, waitSeconds: { type: 'integer', minimum: 0, maximum: 45 } }, ['id', 'clientRequestId']),
+  },
+  {
+    name: 'chats.request-cancel',
+    args: 'ID --client-request-id KEY',
+    summary: 'Cancel the caller’s own active delegated Web AI request with a send grant',
+    gui: 'Cancel delegated Chats request',
+    cli: { positionals: ['id'], required: ['id', 'clientRequestId'] },
+    inputSchema: objectSchema({ id: nonemptySchema, clientRequestId: requestIdSchema }, ['id', 'clientRequestId']),
   },
   {
     name: 'chats.models',
@@ -428,11 +616,24 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.chrome-sessions',
-    args: 'PROVIDER_ID [--refresh]',
-    summary: 'User or Secretary: scrape sidebar conversation history from Chrome for a Web AI provider',
+    args: 'PROVIDER_ID [--refresh] [--query TEXT] [--limit N --offset N]',
+    summary: 'User or Secretary: list searchable conversation entries visible in a signed-in provider sidebar',
     gui: 'Chrome 历史会话列表',
     cli: { positionals: ['providerId'], required: ['providerId'] },
-    inputSchema: objectSchema({ providerId: providerIdSchema, refresh: booleanSchema }, ['providerId']),
+    inputSchema: objectSchema({ providerId: providerIdSchema, refresh: booleanSchema, query: textSchema,
+      limit: pageSize, offset: { type: 'integer', minimum: 0 } }, ['providerId']),
+  },
+  {
+    name: 'chats.chrome-history',
+    args: 'PROVIDER_ID [--url URL | --title TEXT | --character-id ID] [--limit N --before N]',
+    summary: 'User or Secretary: read messages visible in one Chrome conversation without importing or sending',
+    gui: '读取 Chrome 会话',
+    cli: { positionals: ['providerId'], required: ['providerId'] },
+    inputSchema: {
+      ...objectSchema({ providerId: providerIdSchema, url: nonemptySchema, title: nonemptySchema,
+        characterId: nonemptySchema, limit: pageSize, before: { type: 'integer', minimum: 1 } }, ['providerId']),
+      anyOf: [{ required: ['url'] }, { required: ['title'] }, { required: ['characterId'] }],
+    },
   },
   {
     name: 'chats.chrome-open',

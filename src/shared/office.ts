@@ -1,5 +1,6 @@
+import {DEMON_AVATARS,DEMON_LABELS,DEMON_COLORS,type DemonAvatar} from './demon-slayer-avatars.ts'
 import {directoryName} from './directory-names.ts'
-import {ENGINEER_AVATARS,ENGINEER_AVATAR_IDS,GROK_BOT_AVATAR,isEngineerAvatar,type EngineerAvatar} from './engineer-avatars.ts'
+import {ARCHIVED_ENGINEER_AVATAR_IDS,ENGINEER_AVATARS,ENGINEER_AVATAR_IDS,isEngineerAvatar,type EngineerAvatar} from './engineer-avatars.ts'
 /** Stable skin IDs; anime and chibi variants stay adjacent in the flat picker. */
 export const FATE_CHARACTERS = [
   {id:'saber',name:'Saber',identity:'Saber · 阿尔托莉雅',color:'#315a9c'},
@@ -55,6 +56,24 @@ export const TITAN_AVATARS:TitanAvatar[]=TITAN_CHARACTERS.map(character=>`titan-
 export const isTitanAvatar=(id?:string):id is TitanAvatar=>TITAN_AVATARS.some(value=>value===id)
 export const TITAN_LABELS=Object.fromEntries(TITAN_CHARACTERS.map(character=>[`titan-${character.id}-chibi`,character.name+' · 可爱版'])) as Record<TitanAvatar,string>
 export const TITAN_COLORS=Object.fromEntries(TITAN_CHARACTERS.map(character=>[`titan-${character.id}-chibi`,character.color])) as Record<TitanAvatar,string>
+export const HUNTER_CHARACTERS = [
+  {id:'gon',name:'小杰·富力士',aliases:['小杰', '冈·富力士', 'Gon', 'Gon Freecss'],color:'#467e48'},
+  {id:'killua',name:'奇犽·揍敌客',aliases:['奇犽', 'Killua', 'Killua Zoldyck'],color:'#7185a4'},
+  {id:'kurapika',name:'酷拉皮卡',aliases:['酷拉皮卡', '库拉皮卡', 'Kurapika'],color:'#385eaa'},
+  {id:'leorio',name:'雷欧力·帕拉丁奈特',aliases:['雷欧力', '雷欧里奥', 'Leorio', 'Leorio Paladiknight'],color:'#506082'},
+  {id:'hisoka',name:'西索·莫罗',aliases:['西索', 'Hisoka', 'Hisoka Morow'],color:'#a54068'},
+  {id:'chrollo',name:'库洛洛·鲁西鲁',aliases:['库洛洛', '库洛洛·鲁西鲁', 'Chrollo', 'Chrollo Lucilfer'],color:'#4f4865'},
+] as const
+export type HunterAvatar = `hunter-${typeof HUNTER_CHARACTERS[number]['id']}-chibi`
+export const HUNTER_AVATARS:HunterAvatar[]=HUNTER_CHARACTERS.map(character=>`hunter-${character.id}-chibi` as const)
+export const isHunterAvatar=(id?:string):id is HunterAvatar=>HUNTER_AVATARS.some(value=>value===id)
+export const HUNTER_LABELS=Object.fromEntries(HUNTER_CHARACTERS.map(character=>[`hunter-${character.id}-chibi`,character.name+' · 可爱版'])) as Record<HunterAvatar,string>
+export const HUNTER_COLORS=Object.fromEntries(HUNTER_CHARACTERS.map(character=>[`hunter-${character.id}-chibi`,character.color])) as Record<HunterAvatar,string>
+
+export type AnimeAvatar = FateAvatar | TitanAvatar | HunterAvatar | DemonAvatar
+export const ANIME_AVATARS:AnimeAvatar[]=[...FATE_AVATARS,...TITAN_AVATARS,...HUNTER_AVATARS,...DEMON_AVATARS]
+export const isAnimeAvatar=(value?:string):value is AnimeAvatar=>isFateAvatar(value)||isTitanAvatar(value)||isHunterAvatar(value)||DEMON_AVATARS.some(id=>id===value)
+
 export const OFFICIAL_AVATARS = ['codex','dewey','fireball','rocky','seedy','stacky','bsod','null-signal','hoots'] as const
 export type OfficialAvatar = typeof OFFICIAL_AVATARS[number]
 export const isOfficialAvatar=(value?:string):value is OfficialAvatar=>OFFICIAL_AVATARS.some(id=>id===value)
@@ -66,22 +85,22 @@ export type ClaudeAvatar = typeof CLAUDE_AVATARS[number]
 export type CommunityAvatar = typeof COMMUNITY_AVATARS[number]
 export type AtlasAvatar = OfficialAvatar|CommunityAvatar
 export const isAtlasAvatar=(value?:string):value is AtlasAvatar=>[...OFFICIAL_AVATARS,...COMMUNITY_AVATARS].some(id=>id===value)
-export const SELECTABLE_AVATARS:SpriteAvatar[] = [...ENGINEER_AVATAR_IDS,GROK_BOT_AVATAR]
-export const DEFAULT_AVATAR = 'aexus-vector' as const
+export const SELECTABLE_AVATARS:SpriteAvatar[] = [...FATE_AVATARS.filter(id=>id.endsWith('-chibi')),...TITAN_AVATARS,...HUNTER_AVATARS,...DEMON_AVATARS]
+export const DEFAULT_AVATAR = 'fate-saber-chibi' as const
+export const isRetiredGrokAvatar = (value?: string) => value === 'grok-bot'
 // Retired Claude avatar IDs remain valid for saved employees; omit them only from the picker.
-export type SpriteAvatar = AtlasAvatar|ClaudeAvatar|FateAvatar|TitanAvatar|EngineerAvatar|typeof GROK_BOT_AVATAR
-export const isSpriteAvatar=(value?:string):value is SpriteAvatar=>value===GROK_BOT_AVATAR||isEngineerAvatar(value)||isAtlasAvatar(value)||CLAUDE_AVATARS.some(id=>id===value)||isFateAvatar(value)||isTitanAvatar(value)
+export type SpriteAvatar = AtlasAvatar|ClaudeAvatar|AnimeAvatar|EngineerAvatar
+export const isSpriteAvatar=(value?:string):value is SpriteAvatar=>isEngineerAvatar(value)||isAtlasAvatar(value)||CLAUDE_AVATARS.some(id=>id===value)||isAnimeAvatar(value)
 // Historical generic IDs resolve to their existing companion; named sprite IDs stay unchanged.
 export const LEGACY_AVATARS = {cat:'marmalade',fox:'voltcoin',rabbit:'woodi',panda:'inky',penguin:'woodi',robot:'byte',cloud:'wondercube'} as const
-export const AVATARS = [GROK_BOT_AVATAR,...ENGINEER_AVATAR_IDS,...OFFICIAL_AVATARS,...CLAUDE_AVATARS,...COMMUNITY_AVATARS,...FATE_AVATARS,...TITAN_AVATARS,'cat','fox','rabbit','panda','penguin','robot','cloud'] as const
+export const AVATARS = [...ENGINEER_AVATAR_IDS,...ARCHIVED_ENGINEER_AVATAR_IDS,...OFFICIAL_AVATARS,...CLAUDE_AVATARS,...COMMUNITY_AVATARS,...ANIME_AVATARS,'cat','fox','rabbit','panda','penguin','robot','cloud'] as const
 export type AvatarKind = typeof AVATARS[number]
-export const currentAvatar=(kind:AvatarKind):SpriteAvatar=>LEGACY_AVATARS[kind as keyof typeof LEGACY_AVATARS]??kind as SpriteAvatar
+export const currentAvatar=(kind:AvatarKind):SpriteAvatar=>isRetiredGrokAvatar(kind)?DEFAULT_AVATAR:LEGACY_AVATARS[kind as keyof typeof LEGACY_AVATARS]??kind as SpriteAvatar
 export const ACCESSORIES = ['headphones', 'glasses', 'none'] as const
 export type Accessory = typeof ACCESSORIES[number]
 export const AVATAR_LABELS: Record<AvatarKind, string> = {
-  [GROK_BOT_AVATAR]:'Grok Bot',
-  ...Object.fromEntries(ENGINEER_AVATAR_IDS.map(id=>[id,ENGINEER_AVATARS[id].name])) as Record<EngineerAvatar,string>,
-  ...FATE_LABELS,...TITAN_LABELS,
+  ...Object.fromEntries(Object.entries(ENGINEER_AVATARS).map(([id,avatar])=>[id,avatar.name])) as Record<EngineerAvatar,string>,
+  ...FATE_LABELS,...TITAN_LABELS,...HUNTER_LABELS,...DEMON_LABELS,
   hoots:'Hoots',clawd:'Clawd','claude-axolotl':'Axolotl','claude-blob':'Blob','claude-cactus':'Cactus','claude-capybara':'Capybara','claude-cat':'Cat','claude-chonk':'Chonk','claude-dragon':'Dragon','claude-duck':'Duck','claude-ghost':'Ghost','claude-goose':'Goose','claude-mushroom':'Mushroom','claude-octopus':'Octopus','claude-owl':'Owl','claude-penguin':'Penguin','claude-rabbit':'Rabbit','claude-robot':'Robot','claude-snail':'Snail','claude-turtle':'Turtle',
   woodi:'小水獭',marmalade:'橘猫',voltcoin:'金币兔',inky:'小章鱼',byte:'搭建机器人',wondercube:'魔方',
   cat: '小猫', fox: '狐狸', rabbit: '兔子', panda: '熊猫', penguin: '企鹅', robot: '机器人', cloud: '云朵终端', codex:'Codey',dewey:'Dewey',fireball:'Fireball',rocky:'Rocky',seedy:'Seedy',stacky:'Stacky',bsod:'BSOD','null-signal':'Null Signal'
@@ -92,13 +111,12 @@ export function employeeDirectoryName(title: string): string {
 
 export const OFFICIAL_COLORS:Record<OfficialAvatar,string>={codex:'#638df1',dewey:'#29b6ea',fireball:'#f8a52b',rocky:'#b4a075',seedy:'#9ea652',stacky:'#796887',bsod:'#188ada','null-signal':'#bf382f',hoots:'#a27648'}
 export const SPRITE_COLORS:Record<SpriteAvatar,string>={
-  [GROK_BOT_AVATAR]:'#252a34',
-  ...Object.fromEntries(ENGINEER_AVATAR_IDS.map(id=>[id,ENGINEER_AVATARS[id].color])) as Record<EngineerAvatar,string>,
-  ...OFFICIAL_COLORS,...FATE_COLORS,...TITAN_COLORS,woodi:'#b4753d',marmalade:'#ef9b24',voltcoin:'#f2c63c',inky:'#9274bb',byte:'#c29b6b',wondercube:'#92a3bb',clawd:'#d97757','claude-axolotl':'#d97757','claude-blob':'#d97757','claude-cactus':'#d97757','claude-capybara':'#d97757','claude-cat':'#d97757','claude-chonk':'#d97757','claude-dragon':'#d97757','claude-duck':'#d97757','claude-ghost':'#d97757','claude-goose':'#d97757','claude-mushroom':'#d97757','claude-octopus':'#d97757','claude-owl':'#d97757','claude-penguin':'#d97757','claude-rabbit':'#d97757','claude-robot':'#d97757','claude-snail':'#d97757','claude-turtle':'#d97757'
+  ...Object.fromEntries(Object.entries(ENGINEER_AVATARS).map(([id,avatar])=>[id,avatar.color])) as Record<EngineerAvatar,string>,
+  ...OFFICIAL_COLORS,...FATE_COLORS,...TITAN_COLORS,...HUNTER_COLORS,...DEMON_COLORS,woodi:'#b4753d',marmalade:'#ef9b24',voltcoin:'#f2c63c',inky:'#9274bb',byte:'#c29b6b',wondercube:'#92a3bb',clawd:'#d97757','claude-axolotl':'#d97757','claude-blob':'#d97757','claude-cactus':'#d97757','claude-capybara':'#d97757','claude-cat':'#d97757','claude-chonk':'#d97757','claude-dragon':'#d97757','claude-duck':'#d97757','claude-ghost':'#d97757','claude-goose':'#d97757','claude-mushroom':'#d97757','claude-octopus':'#d97757','claude-owl':'#d97757','claude-penguin':'#d97757','claude-rabbit':'#d97757','claude-robot':'#d97757','claude-snail':'#d97757','claude-turtle':'#d97757'
 }
 /** Rotate the original palette while retaining its shading and transparent edges. */
 export function avatarTint(kind:SpriteAvatar,color?:string):string {
-  if(!color||color.toLowerCase()===SPRITE_COLORS[kind])return 'none'
+  if(isAnimeAvatar(kind)||!color||color.toLowerCase()===SPRITE_COLORS[kind])return 'none'
   const hsv=(hex:string)=>{const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255),max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min;return {h:d===0?0:((max===r?(g-b)/d+(g<b?6:0):max===g?(b-r)/d+2:(r-g)/d+4)*60),s:max===0?0:d/max,v:max}}
   const from=hsv(SPRITE_COLORS[kind]),to=hsv(color)
   return `hue-rotate(${Math.round(to.h-from.h)}deg) saturate(${(to.s/from.s).toFixed(3)}) brightness(${Math.max(.2,to.v/from.v).toFixed(3)})`
