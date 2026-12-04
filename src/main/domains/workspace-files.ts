@@ -1,17 +1,15 @@
 import { basename } from 'node:path'
 import { DIRECT_ATTACHMENT_PREFIX, DIRECT_UPLOAD_PREFIX } from '../../shared/direct-messages'
-import { directoryName } from '../../shared/directory-names'
-import { storageFolderName } from '../../shared/storage-folder'
 import { apiDocumentation, canReadEmployee, requestContext } from '../authorization'
 import { assetInfo } from '../asset-details'
 import { assetNaming } from '../asset-naming'
 import { assetPreview } from '../asset-previews'
 import { assetLocation, assetReference, assetRequest } from '../assets'
-import { cloudHostTarget } from '../cloud-hosts'
 import { sharedFileIO } from '../conversation-workspaces'
 import type { DomainModule } from '../core/dispatch/types'
 import { directFileEndpoint, directUploadEndpoint } from '../direct-messages'
-import { revealWorkspaceFile } from '../file-reveal'
+import { openLocalWorkspaceFile, revealWorkspaceFile } from '../file-reveal'
+import { generateFileThumbnail } from '../file-thumbnails'
 import { workspaceFiles } from '../files'
 import { ensureEmployeeBootstrap, provisionWorkspace } from '../plugins/documents'
 import { assertNotRemoving, listLive, sessionInfo } from '../sessions'
@@ -22,7 +20,7 @@ import { cancelTransfer, getTransfer, listTransfers, startTransfer } from '../tr
 import { remoteFiles } from '../tunnel'
 import { abortUpload, beginUpload, commitUpload, downloadChunk, downloadInfo, saveDownload, uploadChunk } from '../uploads'
 import { workspacePdf } from '../workspace-pdf'
-import { chooseEmployeeWorkspace, cloudDirectory, employeeWorkspace, executionEmployee } from '../workspaces'
+import { employeeWorkspace, executionEmployee, suggestStoragePath } from '../workspaces'
 import { closeForWorkspaceChange, fileEndpoint, workspaceContext } from './shared-helpers'
 
 async function handleAssetQuery(cmd: string, a: Record<string, any>, s: (v: unknown) => string, handleRequest: (req: { cmd: string; args?: Record<string, any> }) => Promise<any>) {
@@ -37,7 +35,7 @@ async function handleAssetQuery(cmd: string, a: Record<string, any>, s: (v: unkn
     }
     const end = fileEndpoint(assetLocation(s(a.id), s(a.path || '.')), false)
     const op = ({ image: 'read-image', info: 'copy-info', chunk: 'copy-read' } as Record<string, string>)[a.operation] ?? a.operation
-    return workspaceFiles(end.root, op, { path: end.path, offset: a.offset ?? 0, length: 262144, hidden: a.hidden })
+    return sharedFileIO(end, op, { path: end.path, offset: a.offset ?? 0, length: 262144, hidden: a.hidden })
   }
   if (cmd === 'assets.file' && ['info', 'chunk'].includes(a.operation)) {
     const end = fileEndpoint(assetLocation(s(a.id), s(a.path || '.')), false)
@@ -93,6 +91,8 @@ export const workspaceFilesDomain: DomainModule = {
     'transfer.upload-chunk': ({ args: a, s }) => uploadChunk(s(a.id), Number(a.offset), s(a.data)),
     'transfer.upload-commit': ({ args: a, s }) => commitUpload(s(a.id)),
     'transfer.upload-abort': ({ args: a, s }) => abortUpload(s(a.id)),
+    'transfer.open-local': ({ args: a }) => openLocalWorkspaceFile(fileEndpoint(a.from, false)),
+    'transfer.file-thumbnail': ({ args: a }) => generateFileThumbnail(fileEndpoint(a.from, false)),
     'transfer.download-info': ({ args: a }) => downloadInfo(fileEndpoint(a.from, false)),
     'transfer.download-chunk': ({ args: a }) => downloadChunk(fileEndpoint(a.from, false), Number(a.offset), a.modifiedAt),
     'transfer.start': ({ args: a }) => startTransfer(a.from, a.to, fileEndpoint(a.from, false), fileEndpoint(a.to, true)),
@@ -127,17 +127,7 @@ export const workspaceFilesDomain: DomainModule = {
     'assets.locate': ({ cmd, args: a, s, handleRequest }) => handleAssetQuery(cmd, a, s, handleRequest),
     'assets.file': ({ cmd, args: a, s, handleRequest }) => handleAssetQuery(cmd, a, s, handleRequest),
     'workspace.reveal': ({ args: a }) => revealWorkspaceFile(fileEndpoint(a.from, false)),
-    'workspace.suggest': ({ args: a, s }) => {
-      if (a.hostId) {
-        const hostId = s(a.hostId)
-        const remoteBase = a.remoteDir ?? a.directory ?? a.path
-        const targetHost = cloudHostTarget(hostId, remoteBase)
-        if (a.directoryMode === 'bind') return { path: a.path ?? a.remoteDir ?? a.directory ?? targetHost.directory }
-        const name = a.folderName?.trim() ? storageFolderName(s(a.folderName)) : directoryName(s(a.title || 'employee'), 'employee')
-        return { path: cloudDirectory({ mode: 'cloud', hostId, directory: targetHost.directory, remote: targetHost }, name) }
-      }
-      return { path: chooseEmployeeWorkspace(readStore(), s(a.title || a.folderName || 'employee'), a.folderName, a.path ?? a.cwd, a.directoryMode, undefined, true) }
-    },
+    'workspace.suggest': ({ args: a }) => suggestStoragePath(readStore(), a),
     'workspace.choose': ({ args: a, askRenderer }) => askRenderer('choose-folder', { path: a.path }),
     'workspace.pdf': ({ args: a }) => workspacePdf(a, fileEndpoint),
     'workspace.image': ({ cmd, args: a }) => handleWorkspaceFileOp(cmd, a),

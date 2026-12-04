@@ -1600,5 +1600,135 @@
     "width": 256,
     "height": 256,
     "bytes": 47786
+  },
+  {
+    "id": "kara-shiki-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 52430
+  },
+  {
+    "id": "kara-mikiya-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 48934
+  },
+  {
+    "id": "kara-touko-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 58238
+  },
+  {
+    "id": "kara-azaka-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 55326
+  },
+  {
+    "id": "kara-fujino-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 51570
+  },
+  {
+    "id": "kara-kirie-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 51134
+  },
+  {
+    "id": "kara-araya-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 47128
+  },
+  {
+    "id": "kara-tomoe-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 56338
+  },
+  {
+    "id": "kara-rio-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 56902
+  },
+  {
+    "id": "kara-mana-chibi",
+    "layout": {
+      "source": "authored head pair"
+    },
+    "frame": {
+      "width": 512,
+      "height": 512
+    },
+    "width": 256,
+    "height": 256,
+    "bytes": 51600
   }
 ]

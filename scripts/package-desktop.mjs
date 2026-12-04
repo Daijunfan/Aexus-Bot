@@ -1,11 +1,57 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import spawn from 'cross-spawn'
 const root=path.resolve(import.meta.dirname,'..'),development=process.argv.includes('--development'),directory=process.argv.includes('--dir')
 const platform=process.argv.includes('--win')?'win':process.argv.includes('--linux')?'linux':process.argv.includes('--mac')?'mac':process.platform==='darwin'?'mac':process.platform==='win32'?'win':'linux'
 function run(command,args,env={}){const result=spawn.sync(command,args,{cwd:root,stdio:'inherit',env:{...process.env,...env}});if(result.error)throw result.error;if(result.status!==0)process.exit(result.status??1)}
+function sleepSync(ms){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms)}
+const MACHO_MAGICS=new Set([0xfeedface,0xcefaedfe,0xfeedfacf,0xcffaedfe,0xcafebabe,0xbebafeca])
+function isMachOFile(filePath){
+  let fd
+  try{
+    fd=fs.openSync(filePath,'r')
+    const buf=Buffer.alloc(4)
+    const n=fs.readSync(fd,buf,0,4,0)
+    if(n<4)return false
+    return MACHO_MAGICS.has(buf.readUInt32BE(0))||MACHO_MAGICS.has(buf.readUInt32LE(0))
+  }catch{return false}finally{if(fd!==undefined)try{fs.closeSync(fd)}catch{}}
+}
+// Surgical Mach-O-only sequential ad-hoc signer: avoids @electron/osx-sign signing 400+ non-Mach-O
+// assets (app.asar, images, .pak) which triggers macOS syspolicyd process storms and desktop freezes.
+function signMacAppSafely(appPath,entitlementsPath){
+  const contentsDir=path.join(appPath,'Contents')
+  const targets=[]
+  const walk=(dir)=>{
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      if(entry.isSymbolicLink())continue
+      const full=path.join(dir,entry.name)
+      if(entry.isDirectory()){
+        walk(full)
+        if(full.endsWith('.framework')||full.endsWith('.app'))targets.push(full)
+      }else if(entry.isFile()&&isMachOFile(full)){
+        targets.push(full)
+      }
+    }
+  }
+  walk(contentsDir)
+  // Sign deepest nested binaries/bundles first, strictly sequentially with gentle pacing for syspolicyd.
+  targets.sort((a,b)=>b.split(path.sep).length-a.split(path.sep).length)
+  for(const target of targets){
+    execFileSync('/usr/bin/codesign',['--force','--sign','-','--timestamp=none',target],{stdio:'pipe'})
+    sleepSync(25)
+  }
+  const appSignArgs=['--force','--sign','-','--timestamp=none']
+  if(entitlementsPath&&fs.existsSync(entitlementsPath))appSignArgs.push('--entitlements',entitlementsPath)
+  appSignArgs.push(appPath)
+  execFileSync('/usr/bin/codesign',appSignArgs,{stdio:'pipe'})
+  execFileSync('/usr/bin/codesign',['--verify',appPath],{stdio:'pipe'})
+  console.log(`Signed ${targets.length + 1} Mach-O binaries/bundles sequentially (0 non-Mach-O assets touched)`)
+}
 const nativePlatform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':'linux'
 if(platform!==nativePlatform)throw Error('Build the desktop package on its target OS so native engine and terminal dependencies match; use the platform CI runner.')
+// Clean any leftover release directory from prior builds before creating fresh artifacts.
+fs.rmSync(path.join(root,'release'),{recursive:true,force:true})
 run(process.execPath,['scripts/release-check.mjs',...(development?['--technical']:[])])
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'))
 const review=JSON.parse(fs.readFileSync(path.join(root,'licenses/release-review.json'),'utf8'))
@@ -33,8 +79,8 @@ if(platform==='win'){
   for(const name of ['agents','aexus-bot','avalon','anexus'])fs.writeFileSync(path.join(cliRoot,name),cli,{mode:0o755})
 }
 const nativeOptions=[]
-// Local macOS candidates need a fresh signature after Electron's bundle is renamed.
-if(platform==='mac'&&development)nativeOptions.push('--config.mac.identity=-')
+// Skip @electron/osx-sign on local macOS dev builds and run our surgical Mach-O-only sequential signer below.
+if(platform==='mac'&&development)nativeOptions.push('--config.mac.identity=null')
 if(platform==='win'){
   // node-pty 1.1 uses N-API prebuilds. Verify the actual Electron runtime before
   // skipping the redundant rebuild; a missing or incompatible module stops packaging.
@@ -43,3 +89,10 @@ if(platform==='win'){
 }
 // Packaging never publishes implicitly when CI is set; publication is a separate action.
 run('npx',['--no-install','electron-builder','--'+platform,'--publish','never',...nativeOptions,...(directory?['--dir']:[])])
+if(platform==='mac'&&development){
+  const appName=pkg.productName+'.app'
+  const builtApp=path.join(root,'release',process.arch==='arm64'?'mac-arm64':'mac',appName)
+  if(fs.existsSync(builtApp)){
+    signMacAppSafely(builtApp,path.join(root,'build/entitlements.mac.plist'))
+  }
+}

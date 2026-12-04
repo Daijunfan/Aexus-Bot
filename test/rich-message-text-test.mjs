@@ -23,28 +23,39 @@ const source=[
  'Malformed $\\frac{1}{$ remains readable.'
 ].join('\n')
 const quoteSource='Lead **precise phrase** before $E=mc^2$. After the formula, **another precise phrase**.\n\nBracket \\(a+b=c\\), then **a bounded final quote**.'
+const chatsMath=[
+ 'Inline $E=mc^2$ and **\\(a^2+b^2=c^2\\)**.','',
+ '$$\\Delta T \\approx 0.004\\ ^\\circ\\text{C}$$ The explanation stays visible.','',
+ '\\[','\\frac{1}{2}','\\]','',
+ 'Cost $5 and $10. '+tick+'literal $x$ and \\(y\\)'+tick
+].join('\n')
+const incompleteFormula='An earlier paragraph.\n\n$$\n\\frac{1}{\n\n'
 const styles=[...fs.readFileSync(path.join(renderer,'main.tsx'),'utf8').matchAll(/import\s+(['"])([^'"]+\.css)\1/g)].map(([,q,file])=>'import '+JSON.stringify(file.startsWith('.')?path.resolve(renderer,file):file)).join('\n')
 let browser
 try{
  const contents=[
   "import React,{useRef,useState} from 'react';import {createRoot} from 'react-dom/client';",
   "import {BlockView} from './chat/Chat';import {RichMessageText,mathMarkdown} from './chat/RichMessageText';",
+  "import {WebAiMarkdown} from './components/chats/WebAiMarkdown';",
   "import {MessageActions} from './chat/MessageActions';import {QuoteSelection} from './chat/QuoteSelection';",
   "import {replyAuthor} from './chat/ReplyPreview';",
   "import {ChannelNewsCard} from './components/ChannelNewsCard';",
   "import {highlightQuote} from './chat/quoteTextRange';import {quoteText,validateQuote} from '../../shared/message-quotes';",
   "import {setInterfaceLanguage} from './i18n';setInterfaceLanguage('en');",styles,
   'const source='+JSON.stringify(source)+',quoteSource='+JSON.stringify(quoteSource)+';',
+  'const chatsMath='+JSON.stringify(chatsMath)+',incompleteFormula='+JSON.stringify(incompleteFormula)+';',
   'const post={id:"news-fixture",channelId:"channel-fixture",sourceId:"source-fixture",externalId:"item",plugin:"x",sourceName:"Fixture author",title:"Scientific article",body:source,url:"https://example.com/article",publishedAt:Date.now(),media:[],saved:false};window.fixturePost=post;',
   'window.quoteProjection=quoteText(quoteSource);window.validate=quote=>validateQuote(quoteSource,quote);',
   'window.highlight=quote=>highlightQuote(document.querySelector(\'[data-chat-item="quote"]\'),quoteSource,quote);window.normalize=mathMarkdown;',
   'window.replyLabels=language=>{setInterfaceLanguage(language);const base={id:"reference",role:"assistant",text:"Original",conversation:"employee:aster"},names={aster:"Aster",secretary:"Kira"},cases=[{...base,author:{kind:"agent",employeeId:"aster"}},{...base,author:{kind:"agent",employeeId:"aster"},authorName:"Recorded original name"},{...base,role:"user",author:{kind:"operator"},authorName:"You"},{...base,author:{kind:"agent",employeeId:"deleted"}},base,{...base,conversation:undefined},{...base,role:"user",author:{kind:"agent",employeeId:"secretary"}}];const labels=cases.map(reply=>replyAuthor(reply,"Aster",names));setInterfaceLanguage("en");return labels};',
-  'function Fixture(){const container=useRef(null),[news,setNews]=useState(post);window.updateNews=patch=>setNews(old=>({...old,...patch}));return <main ref={container} className="fixture" tabIndex={-1}>',
+  'function Fixture(){const container=useRef(null),[news,setNews]=useState(post),[math,setMath]=useState(incompleteFormula);window.updateChatMath=setMath;window.updateNews=patch=>setNews(old=>({...old,...patch}));return <main ref={container} className="fixture" tabIndex={-1}>',
   '<section className="message-conversation"><h2>Private message</h2><div className="turn assistant" data-chat-item="private"><BlockView block={{kind:"text",text:source}} english/><MessageActions text={source}/></div></section>',
   '<section><h2>Group message</h2><div className="group-message" data-chat-item="group"><BlockView block={{kind:"text",text:source}} english/></div></section>',
   '<section id="news"><h2>Channel article</h2><ChannelNewsCard post={news} onAuthor={()=>{}} onChanged={value=>window.newsChanges.push(value)}/></section>',
   '<section data-chat-item="quote"><BlockView block={{kind:"text",text:quoteSource}} english/></section>',
   '<section id="json"><BlockView block={{kind:"text",text:JSON.stringify({answer:42,formula:"$x$"})}} english/></section>',
+  '<section id="chats-math"><WebAiMarkdown text={chatsMath}/></section>',
+  '<section id="chats-math-stream"><WebAiMarkdown text={math} streaming/></section>',
   '<QuoteSelection container={container} messages={[{id:"quote",source:quoteSource}]} onQuote={(id,quote)=>window.quotes.push({id,quote})}/>',
   '</main>}createRoot(document.getElementById("root")).render(<Fixture/>);'
  ].join('\n')
@@ -62,6 +73,16 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.replyLabels('en')),['Aster','Recorded original name','You','Former teammate','Original sender','Aster','Kira'])
  assert.deepEqual(await page.evaluate(()=>window.replyLabels('zh-CN')),['Aster','Recorded original name','我','原成员','原发送者','Aster','Kira'])
  const privateRow=page.locator('[data-chat-item="private"]'),quoteRow=page.locator('[data-chat-item="quote"]')
+ const chats=page.locator('#chats-math'),mathStream=page.locator('#chats-math-stream')
+ await expect(chats.locator('.rich-math-block .katex')).toHaveCount(2)
+ await expect(chats.locator('.rich-math-inline .katex')).toHaveCount(2)
+ await expect(chats).toContainText('The explanation stays visible.')
+ await expect(chats).toContainText('Cost $5 and $10.')
+ await expect(chats.locator('code')).toHaveText('literal $x$ and \\(y\\)')
+ await expect(mathStream.locator('.katex')).toHaveCount(0)
+ await page.evaluate(value=>window.updateChatMath(value),incompleteFormula+'2}\n$$')
+ await expect(mathStream.locator('.rich-math-block .katex')).toHaveCount(1)
+ await expect(mathStream).toContainText('An earlier paragraph.')
  await expect(privateRow.locator('table')).toHaveCount(1)
  await expect(privateRow.locator('blockquote')).toHaveCount(1)
  await expect(privateRow.locator('input[type=checkbox]')).toBeChecked()

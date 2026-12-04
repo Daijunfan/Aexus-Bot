@@ -1341,6 +1341,9 @@
       ]
     ]
   },
+  "chats.connect": {
+    "fields": []
+  },
   "chats.sync": {
     "fields": [
       [
@@ -1407,6 +1410,9 @@
       ]
     ]
   },
+  "chats.claude-accounts": {
+    "fields": []
+  },
   "chats.create": {
     "fields": [
       [
@@ -1421,6 +1427,13 @@
         "provider-id",
         "text",
         true,
+        false
+      ],
+      [
+        "accountId",
+        "account-id",
+        "text",
+        false,
         false
       ],
       [
@@ -1459,9 +1472,44 @@
         false
       ],
       [
+        "effort",
+        "effort",
+        "text",
+        false,
+        false
+      ],
+      [
+        "providerMode",
+        "mode",
+        "text",
+        false,
+        false
+      ],
+      [
         "tools",
         "tools",
         "json",
+        false,
+        false
+      ],
+      [
+        "connectors",
+        "connectors",
+        "json",
+        false,
+        false
+      ],
+      [
+        "pinned",
+        "pinned",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
+        "transport",
+        "transport",
+        "text",
         false,
         false
       ],
@@ -1526,9 +1574,37 @@
         false
       ],
       [
+        "effort",
+        "effort",
+        "text",
+        false,
+        false
+      ],
+      [
+        "providerMode",
+        "mode",
+        "text",
+        false,
+        false
+      ],
+      [
         "tools",
         "tools",
         "json",
+        false,
+        false
+      ],
+      [
+        "connectors",
+        "connectors",
+        "json",
+        false,
+        false
+      ],
+      [
+        "pinned",
+        "pinned",
+        "boolean-value",
         false,
         false
       ],
@@ -1705,6 +1781,17 @@
       ]
     ]
   },
+  "chats.group-delete": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
   "chats.group-send": {
     "fields": [
       [
@@ -1782,8 +1869,29 @@
         false
       ],
       [
+        "effort",
+        "effort",
+        "text",
+        false,
+        false
+      ],
+      [
+        "providerMode",
+        "mode",
+        "text",
+        false,
+        false
+      ],
+      [
         "tools",
         "tools",
+        "json",
+        false,
+        false
+      ],
+      [
+        "connectors",
+        "connectors",
         "json",
         false,
         false
@@ -1979,6 +2087,31 @@
       ]
     ]
   },
+  "chats.reply-document": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "fileId",
+        "file-id",
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
   "chats.request": {
     "fields": [
       [
@@ -2083,6 +2216,24 @@
       ],
       [
         "model",
+        1,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.effort-set": {
+    "fields": [
+      [
+        "characterId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "effort",
         1,
         "text",
         true,
@@ -2287,6 +2438,548 @@
         "path",
         "path",
         "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.attachment-read-stored": {
+    "fields": [
+      [
+        "storedName",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.clipboard-image": {
+    "fields": []
+  },
+  "chats.confirm-research": {
+    "fields": [
+      [
+        "characterId",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.round-action": {
+    "fields": [
+      [
+        "characterId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "actionId",
+        "action-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "label",
+        "label",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.attachment-to-bot": {
+    "fields": [
+      [
+        "attachmentId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "groupId",
+        1,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.auth-status": {
+    "fields": [
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "refresh",
+        "refresh",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.auth-open": {
+    "fields": [
+      [
+        "providerId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.sync-chrome-auth": {
+    "fields": [
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.webview-attach": {
+    "fields": [
+      [
+        "target",
+        "target",
+        "text",
+        true,
+        false
+      ],
+      [
+        "id",
+        "id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "bounds",
+        "bounds",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.webview-bounds": {
+    "fields": [
+      [
+        "x",
+        "x",
+        "number",
+        true,
+        false
+      ],
+      [
+        "y",
+        "y",
+        "number",
+        true,
+        false
+      ],
+      [
+        "width",
+        "width",
+        "number",
+        true,
+        false
+      ],
+      [
+        "height",
+        "height",
+        "number",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.webview-detach": {
+    "fields": [
+      [
+        "key",
+        "key",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.webview-navigate": {
+    "fields": [
+      [
+        "url",
+        "url",
+        "text",
+        true,
+        false
+      ],
+      [
+        "key",
+        "key",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.protocol-status": {
+    "fields": [
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "characterId",
+        "character-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.mode-set": {
+    "fields": [
+      [
+        "characterId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "mode",
+        1,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.connectors": {
+    "fields": [
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "characterId",
+        "character-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "refresh",
+        "refresh",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.connector-toggle": {
+    "fields": [
+      [
+        "characterId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "connector",
+        1,
+        "text",
+        true,
+        false
+      ],
+      [
+        "enabled",
+        "enabled",
+        "boolean-value",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.remote-sessions": {
+    "fields": [
+      [
+        "providerId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "refresh",
+        "refresh",
+        "boolean",
+        false,
+        false
+      ],
+      [
+        "query",
+        "query",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "offset",
+        "offset",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.remote-history": {
+    "fields": [
+      [
+        "providerId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "title",
+        "title",
+        "text",
+        false,
+        false
+      ],
+      [
+        "remoteId",
+        "remote-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "characterId",
+        "character-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "before",
+        "before",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.remote-open": {
+    "fields": [
+      [
+        "providerId",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "url",
+        "url",
+        "text",
+        false,
+        false
+      ],
+      [
+        "title",
+        "title",
+        "text",
+        false,
+        false
+      ],
+      [
+        "remoteId",
+        "remote-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "characterId",
+        "character-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "avatar",
+        "avatar",
+        "text",
+        false,
+        false
+      ],
+      [
+        "character",
+        "character",
+        "text",
+        false,
+        false
+      ],
+      [
+        "avatarStyle",
+        "avatar-style",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.regenerate": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.round-edit": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "roundId",
+        "round-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        true,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.pin": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "pinned",
+        "pinned",
+        "boolean-value",
         false,
         false
       ]
@@ -3049,6 +3742,13 @@
         false
       ],
       [
+        "layout",
+        "layout",
+        "json",
+        false,
+        false
+      ],
+      [
         "mode",
         "mode",
         "text",
@@ -3132,6 +3832,13 @@
       [
         "files",
         "files",
+        "json",
+        false,
+        false
+      ],
+      [
+        "layout",
+        "layout",
         "json",
         false,
         false
@@ -3537,6 +4244,13 @@
         "text",
         false,
         false
+      ],
+      [
+        "background",
+        "background",
+        "boolean",
+        false,
+        false
       ]
     ]
   },
@@ -3625,6 +4339,13 @@
         false
       ],
       [
+        "description",
+        "description",
+        "text",
+        false,
+        false
+      ],
+      [
         "members",
         "members",
         "json",
@@ -3644,7 +4365,7 @@
     "fields": [
       [
         "id",
-        "id",
+        0,
         "text",
         false,
         false
@@ -3661,6 +4382,28 @@
         "expected-revision",
         "number",
         false,
+        false
+      ]
+    ]
+  },
+  "bot.stop": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "bot.follow": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
         false
       ]
     ]
@@ -3787,6 +4530,27 @@
       [
         "description",
         "description",
+        "text",
+        false,
+        false
+      ],
+      [
+        "title",
+        "title",
+        "text",
+        false,
+        false
+      ],
+      [
+        "grokShape",
+        "grok-shape",
+        "text",
+        false,
+        false
+      ],
+      [
+        "grokColor",
+        "grok-color",
         "text",
         false,
         false
@@ -4637,6 +5401,34 @@
         "json",
         false,
         false
+      ],
+      [
+        "storage",
+        "storage",
+        "json",
+        false,
+        false
+      ],
+      [
+        "hostId",
+        "host",
+        "nullable-text",
+        false,
+        false
+      ],
+      [
+        "storageDir",
+        "storage-dir",
+        "text",
+        false,
+        false
+      ],
+      [
+        "folderName",
+        "folder-name",
+        "text",
+        false,
+        false
       ]
     ]
   },
@@ -4685,6 +5477,18 @@
         false
       ]
     ]
+  },
+  "channel.storage-info": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ]
+    ],
+    "rawPositionals": true
   },
   "channel.source-update": {
     "fields": [
@@ -8119,13 +8923,28 @@
     ]
   },
   "chat.list": {
-    "fields": []
+    "fields": [
+      [
+        "kind",
+        "kind",
+        "text",
+        false,
+        false
+      ]
+    ]
   },
   "chat.create": {
     "fields": [
       [
         "name",
         "name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "kind",
+        "kind",
         "text",
         false,
         false
@@ -8148,6 +8967,27 @@
         "storage",
         "storage",
         "json",
+        false,
+        false
+      ],
+      [
+        "hostId",
+        "host",
+        "nullable-text",
+        false,
+        false
+      ],
+      [
+        "storageDir",
+        "storage-dir",
+        "text",
+        false,
+        false
+      ],
+      [
+        "folderName",
+        "folder-name",
+        "text",
         false,
         false
       ],

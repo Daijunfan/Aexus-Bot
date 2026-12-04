@@ -25,6 +25,26 @@ function flushPendingMetadata(memory?:DatabaseSync){
  const target=memory??mem
  if(target&&disk&&metadataDirty.size)flushMetadata(target)
 }
+export function flushChannelMetadataNow(memory?:DatabaseSync){
+ flushPendingMetadata(memory)
+}
+export function compactChannelDatabase(pages=200){
+ schedulePassiveCheckpoint(pages)
+}
+export function clearDiskSourceAvatarBlobs(sourceIds:string[]){
+ if(!disk||!sourceIds.length)return
+ disk.exec('BEGIN IMMEDIATE')
+ try{
+  const stmt=prep(disk,'UPDATE source_avatars SET data=? WHERE source_id=?')
+  const empty=Buffer.alloc(0)
+  for(const id of sourceIds)stmt.run(empty,id)
+  disk.exec('COMMIT')
+ }catch(error){
+  disk.exec('ROLLBACK')
+  throw error
+ }
+ schedulePassiveCheckpoint(200)
+}
 
 /**
  * Coalesced non-blocking PASSIVE WAL checkpoint on idle.

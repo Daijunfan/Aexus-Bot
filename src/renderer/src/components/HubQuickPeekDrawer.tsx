@@ -1,4 +1,5 @@
 import '../styles/hub-bridge.css'
+import '../styles/channels.css'
 import {
   useEffect,
   useMemo,
@@ -11,6 +12,9 @@ import {
 import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
+  Bookmark,
+  BookmarkX,
+  Bot,
   ExternalLink,
   GripVertical,
   Library,
@@ -21,6 +25,7 @@ import {
   Radio,
   X,
 } from 'lucide-react'
+import type { ChannelPost } from '../../../shared/channels'
 import {
   hubEntityDomain,
   hubEntityKey,
@@ -29,9 +34,11 @@ import {
   type HubEntityRef,
 } from '../../../shared/hub-entity'
 import { api } from '../api'
+import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { askBotWithContext } from '../chat/askBotWithContext'
 import { hasVisibleModalDialog } from '../chat/useMessageSurfaceVisible'
-import { interfaceLanguage, useI18n } from '../i18n'
+import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
+import { formatMessageClock, formatMessageDateTime, formatShortMonthDay } from '../message-time'
 import {
   closeHubSplit,
   fetchHubEntityPreview,
@@ -45,6 +52,8 @@ import {
   type HubNavigationOrigin,
 } from '../navigation/hubRouter'
 import { isImeComposing } from '../utils/clientPlatform'
+import { channelPlatform, formatChannelAuthor } from './ChannelAvatar'
+import { postExcerpt } from './channel-post-model'
 import { ProvenancePill } from './ProvenancePill'
 
 const EXIT_DURATION_MS = 165
@@ -224,6 +233,9 @@ export function HubSplitStage() {
   const [loading, setLoading] = useState(false)
   const [resizing, setResizing] = useState(false)
   const [busyAction, setBusyAction] = useState<'ask' | null>(null)
+  const [savedClips, setSavedClips] = useState<ChannelPost[]>([])
+  const [savedClipsLoading, setSavedClipsLoading] = useState(false)
+  const [clipBusy, setClipBusy] = useState<Record<string, 'ask' | 'unsave'>>({})
   const drawerRef = useRef<HTMLElement | null>(null)
   const closeBtnRef = useRef<HTMLButtonElement | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -295,6 +307,38 @@ export function HubSplitStage() {
     }
   }, [activeRef, entityKey])
 
+  const isSavedClips = activeRef?.kind === 'library' && activeRef.section === 'saved-clips'
+
+  useEffect(() => {
+    if (!isSavedClips) {
+      setSavedClips([])
+      setSavedClipsLoading(false)
+      return
+    }
+    let alive = true
+    const loadClips = async (initial = false) => {
+      if (initial) setSavedClipsLoading(true)
+      try {
+        const res = await api.call<{ posts?: ChannelPost[] }>('channel.posts', { saved: true, limit: 24 })
+        if (alive) setSavedClips(Array.isArray(res?.posts) ? res.posts : [])
+      } catch {
+        if (alive && initial) setSavedClips([])
+      } finally {
+        if (alive && initial) setSavedClipsLoading(false)
+      }
+    }
+    void loadClips(true)
+    const off = api.onEvent((event) => {
+      if (event.channel === 'channel:changed' && !['reads', 'messages', 'avatars', 'source-order'].includes(event.payload.kind)) {
+        void loadClips(false)
+      }
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [isSavedClips, entityKey])
+
   // Keyboard Esc closes the split stage only when unpinned.
   useEffect(() => {
     if (!activeRef || splitState.pinned) return
@@ -333,6 +377,72 @@ export function HubSplitStage() {
 
   const ref: HubEntityRef | null = activeRef ?? renderedRef
   const origin = activeRef ? activeOrigin : renderedOrigin
+  const showingSavedClips = ref?.kind === 'library' && ref.section === 'saved-clips'
+
+  const handleOpenSavedClip = (post: ChannelPost) => {
+    const author = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
+    void openHubEntity(
+      {
+        kind: 'chat',
+        conversation: 'channel:' + post.channelId,
+        channelId: post.channelId,
+        sourceId: post.sourceId,
+        messageId: post.id,
+        title: post.title?.trim() || author,
+      },
+      { mode: 'jump', origin },
+    )
+  }
+
+  const handleAskBotSavedClip = async (post: ChannelPost) => {
+    if (clipBusy[post.id]) return
+    const author = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
+    const title = post.title?.trim() || author
+    setClipBusy((prev) => ({ ...prev, [post.id]: 'ask' }))
+    try {
+      await askBotWithContext({
+        title,
+        text: [post.title, post.body].filter(Boolean).join('\n\n').trim() || title,
+        url: post.url || undefined,
+        sourceRef: {
+          kind: 'chat',
+          conversation: 'channel:' + post.channelId,
+          channelId: post.channelId,
+          sourceId: post.sourceId,
+          messageId: post.id,
+          title,
+        },
+        channelPost: post,
+        origin,
+      })
+    } finally {
+      setClipBusy((prev) => {
+        const next = { ...prev }
+        delete next[post.id]
+        return next
+      })
+    }
+  }
+
+  const handleUnsaveClip = async (post: ChannelPost) => {
+    if (clipBusy[post.id]) return
+    setClipBusy((prev) => ({ ...prev, [post.id]: 'unsave' }))
+    try {
+      await api.call('channel.save', { id: post.id, saved: false })
+      setSavedClips((prev) => prev.filter((item) => item.id !== post.id))
+      emitAmbientFeedback({
+        icon: 'bookmark',
+        tone: 'info',
+        label: uiText('Remove from saved'),
+      })
+    } finally {
+      setClipBusy((prev) => {
+        const next = { ...prev }
+        delete next[post.id]
+        return next
+      })
+    }
+  }
 
   const derived = useMemo(() => {
     if (!ref) return null
@@ -344,17 +454,32 @@ export function HubSplitStage() {
           : 'Bots · Chat'
         : domain === 'news'
           ? isZh
-            ? 'News · 情报频道'
-            : 'News · Feeds'
+            ? 'Channels · 频道'
+            : 'Channels · Feeds'
           : isZh
             ? 'Library · 知识馆藏'
             : 'Library · Files & Clips'
-    const viewName = domain === 'bots' ? 'Bots' : domain === 'news' ? 'News' : 'Library'
+    const viewName = uiText(domain === 'bots' ? 'Bots' : domain === 'news' ? 'Channels' : 'Library')
+    const currentPresentation =
+      typeof document !== 'undefined' ? document.documentElement.dataset.presentation : undefined
+    const inSameDomain =
+      (splitState.sourceDomain !== undefined && splitState.sourceDomain === domain) ||
+      (domain === 'news' && currentPresentation === 'news') ||
+      (domain === 'bots' && currentPresentation === 'messages') ||
+      (domain === 'library' && currentPresentation === 'library')
+    const openFullLabel =
+      inSameDomain && domain === 'news'
+        ? isZh
+          ? '在频道中定位'
+          : 'Locate in Channel'
+        : isZh
+          ? `在 ${viewName} 中打开完整视图`
+          : `Open Full View in ${viewName}`
     const title = preview?.title || hubEntitySummaryLabel(ref, isZh)
     const bodyText = preview?.body || preview?.excerpt || ('quote' in ref && ref.quote ? ref.quote : '')
     const contextPills = entityContextPills(ref, isZh)
-    return { domain, domainLabel, viewName, title, bodyText, contextPills }
-  }, [ref, preview, isZh])
+    return { domain, domainLabel, viewName, openFullLabel, inSameDomain, title, bodyText, contextPills }
+  }, [ref, preview, isZh, splitState.sourceDomain])
 
   if (!ref || !derived || typeof document === 'undefined') return null
 
@@ -493,8 +618,8 @@ export function HubSplitStage() {
               type="button"
               className="hub-peek-icon-btn"
               onClick={handleOpenFull}
-              title={isZh ? `在 ${derived.viewName} 中全屏打开` : `Open in ${derived.viewName}`}
-              aria-label={isZh ? `在 ${derived.viewName} 中打开` : `Open in ${derived.viewName}`}
+              title={derived.openFullLabel}
+              aria-label={derived.openFullLabel}
             >
               <ArrowUpRight size={15} strokeWidth={1.9} />
             </button>
@@ -535,10 +660,16 @@ export function HubSplitStage() {
                 </span>
               ))}
               {preview?.subtitle && <span>{preview.subtitle}</span>}
-              {preview?.authorName && preview.authorName !== preview.subtitle && (
-                <span>· {preview.authorName}</span>
+              {preview?.authorName &&
+                preview.authorName !== preview.subtitle &&
+                preview.authorName !== derived.title && (
+                  <span>· {preview.authorName}</span>
+                )}
+              {showingSavedClips ? (
+                <span>· {isZh ? `${savedClips.length} 条收藏情报` : `${savedClips.length} saved clips`}</span>
+              ) : (
+                preview?.meta && <span>· {preview.meta}</span>
               )}
-              {preview?.meta && <span>· {preview.meta}</span>}
               {preview?.url && /^https?:\/\//i.test(preview.url) && (
                 <button
                   type="button"
@@ -558,7 +689,96 @@ export function HubSplitStage() {
             </div>
           )}
 
-          {loading && !derived.bodyText ? (
+          {showingSavedClips ? (
+            savedClipsLoading && savedClips.length === 0 ? (
+              <div className="hub-peek-skeleton" aria-busy="true">
+                <div className="hub-peek-skeleton-line" style={{ width: '92%' }} />
+                <div className="hub-peek-skeleton-line" style={{ width: '84%' }} />
+                <div className="hub-peek-skeleton-line" style={{ width: '68%' }} />
+              </div>
+            ) : savedClips.length > 0 ? (
+              <div className="hub-saved-clips-list" role="list" aria-label={isZh ? '已收藏情报列表' : 'Saved clips'}>
+                {savedClips.map((post) => {
+                  const author = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
+                  const excerpt = postExcerpt(post.body, post.title)
+                  const cardTitle = post.title?.trim() || excerpt.slice(0, 96) || author
+                  const showExcerpt = Boolean(excerpt && excerpt !== cardTitle)
+                  const date = new Date(post.publishedAt)
+                  const timeLabel =
+                    date.toDateString() === new Date().toDateString()
+                      ? formatMessageClock(post.publishedAt)
+                      : formatShortMonthDay(date)
+                  const busy = clipBusy[post.id]
+                  return (
+                    <article key={post.id} className="hub-saved-clip-card" role="listitem" data-saved-clip-id={post.id}>
+                      <button
+                        type="button"
+                        className="hub-saved-clip-open"
+                        onClick={() => handleOpenSavedClip(post)}
+                        title={isZh ? '在频道中打开' : 'Open in Channel'}
+                      >
+                        <div className="hub-saved-clip-meta">
+                          <span className="hub-saved-clip-platform" data-platform={post.plugin}>
+                            {channelPlatform(post.plugin)}
+                          </span>
+                          <span className="hub-saved-clip-author">{author}</span>
+                          <time
+                            className="hub-saved-clip-time"
+                            dateTime={date.toISOString()}
+                            title={formatMessageDateTime(post.publishedAt, true)}
+                          >
+                            {timeLabel}
+                          </time>
+                        </div>
+                        <h3 className="hub-saved-clip-title">{cardTitle}</h3>
+                        {showExcerpt && <p className="hub-saved-clip-excerpt">{excerpt}</p>}
+                      </button>
+                      <div className="hub-saved-clip-actions">
+                        <button
+                          type="button"
+                          className="hub-saved-clip-btn"
+                          disabled={!!busy}
+                          onClick={() => void handleAskBotSavedClip(post)}
+                          title={isZh ? '交由 Bot 解读' : 'Ask Bot'}
+                        >
+                          {busy === 'ask' ? (
+                            <Loader2 size={12} strokeWidth={2} className="spin" />
+                          ) : (
+                            <Bot size={12} strokeWidth={2} />
+                          )}
+                          <span>{isZh ? '问 Bot' : 'Ask Bot'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="hub-saved-clip-btn is-danger"
+                          disabled={!!busy}
+                          onClick={() => void handleUnsaveClip(post)}
+                          title={isZh ? '取消收藏' : 'Unsave'}
+                        >
+                          {busy === 'unsave' ? (
+                            <Loader2 size={12} strokeWidth={2} className="spin" />
+                          ) : (
+                            <BookmarkX size={12} strokeWidth={2} />
+                          )}
+                          <span>{isZh ? '取消收藏' : 'Unsave'}</span>
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="hub-saved-clips-empty">
+                <Bookmark size={22} strokeWidth={1.7} />
+                <strong>{isZh ? '暂无已收藏情报' : 'No saved clips yet'}</strong>
+                <p>
+                  {isZh
+                    ? '在任意频道卡片点击「收藏」即可保存本地副本，随时在此快速查阅。'
+                    : 'Click Save on any channel post to keep a local clip here for quick review.'}
+                </p>
+              </div>
+            )
+          ) : loading && !derived.bodyText ? (
             <div className="hub-peek-skeleton" aria-busy="true">
               <div className="hub-peek-skeleton-line" style={{ width: '92%' }} />
               <div className="hub-peek-skeleton-line" style={{ width: '84%' }} />
@@ -610,9 +830,7 @@ export function HubSplitStage() {
             onClick={handleOpenFull}
           >
             <ArrowUpRight size={14} strokeWidth={2} />
-            <span>
-              {isZh ? `在 ${derived.viewName} 中打开完整视图` : `Open Full View in ${derived.viewName}`}
-            </span>
+            <span>{derived.openFullLabel}</span>
           </button>
         </footer>
       </aside>

@@ -1,19 +1,102 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import type { BotBinding } from '../../../../shared/bot-workers'
 import type { ChatComposerChoice, ChatComposerTrigger } from '../../../../shared/chats'
 import { api } from '../../api'
+import { BotAvatar } from '../BotAvatar'
+import { ConnectedBotsContext, NativeBotDirectoryContext } from '../BotDirectory'
 import { Icon } from '../Icon'
 import '../../styles/native-composer.css'
 
-const choiceKey = (choice: ChatComposerChoice) => `${choice.kind}:${choice.label}`
-const choiceIcon = (choice: ChatComposerChoice) => choice.kind === 'app' ? 'plug' : choice.kind === 'skill' ? 'sparkle' : 'tools'
+export type NativeComposerGroupMember = {
+  id: string
+  name: string
+  grokShape?: string
+  grokColor?: string
+  avatarUrl?: string
+  description?: string
+}
+
+const choiceKey = (choice: ChatComposerChoice) => `${choice.trigger}:${choice.kind}:${choice.label}`
+const choiceIcon = (choice: ChatComposerChoice) => choice.kind === 'app' ? 'plug' : choice.kind === 'skill' ? 'extensions' : 'tools'
 type MenuCache = Partial<Record<ChatComposerTrigger, ChatComposerChoice[]>>
 
-export function useNativeComposerPicker({ target, input, text, selections, update }: {
+function useGrokMemberLookup(groupMembers?: NativeComposerGroupMember[]) {
+  const nativeDirectory = useContext(NativeBotDirectoryContext)
+  const connectedBots = useContext(ConnectedBotsContext)
+
+  return useMemo(() => {
+    const byName = new Map<string, BotBinding>()
+    const register = (name: string | undefined, binding: BotBinding) => {
+      const key = name?.trim().toLowerCase()
+      if (!key || byName.has(key)) return
+      byName.set(key, binding)
+    }
+
+    for (const member of groupMembers ?? []) {
+      register(member.name, {
+        provider: 'grok',
+        remoteId: member.id,
+        nativeId: member.id,
+        kind: 'private',
+        role: 'worker',
+        grokShape: member.grokShape,
+        grokColor: member.grokColor,
+        avatarUrl: member.avatarUrl,
+      })
+    }
+
+    for (const item of nativeDirectory) {
+      if (item.provider === 'grok' && item.kind === 'private') {
+        register(item.name, {
+          provider: 'grok',
+          remoteId: item.nativeId,
+          nativeId: item.nativeId,
+          kind: 'private',
+          role: 'worker',
+          grokShape: item.grokShape,
+          grokColor: item.grokColor,
+          avatarUrl: item.avatarUrl,
+        })
+      }
+    }
+
+    for (const group of connectedBots) {
+      if (group.bot?.provider === 'grok' && group.bot.kind === 'private') {
+        register(group.name, group.bot)
+      }
+    }
+
+    return byName
+  }, [connectedBots, groupMembers, nativeDirectory])
+}
+
+function resolveMemberBinding(
+  choice: ChatComposerChoice,
+  memberLookup: Map<string, BotBinding>,
+): BotBinding | undefined {
+  if (choice.trigger !== '@') return undefined
+  const key = choice.label.trim().toLowerCase()
+  const matched = memberLookup.get(key)
+  if (matched) return matched
+  if (choice.description === 'Grok Bot member' || choice.description === 'Grok Bot 群成员') {
+    return {
+      provider: 'grok',
+      remoteId: choice.label,
+      nativeId: choice.label,
+      kind: 'private',
+      role: 'worker',
+    }
+  }
+  return undefined
+}
+
+export function useNativeComposerPicker({ target, input, text, selections, update, autoRefresh = true }: {
   target?: { id: string; binding?: string | null; command: 'chats.composer-options' | 'bot.composer-options' }
   input: RefObject<HTMLTextAreaElement | null>
   text: string
   selections: ChatComposerChoice[]
   update: (text: string, selections: ChatComposerChoice[]) => void
+  autoRefresh?: boolean
 }) {
   const listId = useId()
   const [cursor, setCursor] = useState<number | null>(null)
@@ -21,6 +104,7 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
   const [catalog, setCatalog] = useState<{ key: string; items: MenuCache }>()
   const [job, setJob] = useState<{ key: string; error?: true }>()
   const [active, setActive] = useState(0)
+  const autoRefreshedKeys = useRef(new Set<string>())
   const id = target?.id
   const command = target?.command
   const catalogKey = id && command ? JSON.stringify([command, id, target?.binding]) : undefined
@@ -34,40 +118,80 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
   const key = menuKey ? JSON.stringify([menuKey, query, startOfQuery]) : undefined
   const open = Boolean(key && key !== dismissed && selections.length < 6)
   const ready = trigger && catalog?.key === catalogKey ? catalog?.items[trigger] : undefined
-  const choices = open ? ready?.filter(item => item.label.toLowerCase().includes(query.toLowerCase()) &&
-    !selections.some(choice => choiceKey(choice) === choiceKey(item))) ?? [] : []
+  const choices = useMemo(
+    () =>
+      open
+        ? ready?.filter(
+            (item) =>
+              (item.label.toLowerCase().includes(query.toLowerCase()) ||
+                (item.description || '').toLowerCase().includes(query.toLowerCase())) &&
+              !selections.some((choice) => choiceKey(choice) === choiceKey(item)),
+          ) ?? []
+        : [],
+    [open, ready, query, selections],
+  )
   const selected = choices[active] ?? choices[0]
   const refreshing = Boolean(menuKey && job?.key === menuKey && !job.error)
 
   useEffect(() => {
     if (!catalogKey || !id || !command) return
     let stale = false
-    for (const trigger of ['@', '/'] as const) {
-      void api.call<ChatComposerChoice[]>(command, { id, trigger }).catch(() => []).then(items => {
+    for (const trig of ['@', '/'] as const) {
+      void api.call<ChatComposerChoice[]>(command, { id, trigger: trig }).catch(() => []).then(items => {
         if (stale) return
         setCatalog(previous => {
           const current = previous?.key === catalogKey ? previous.items : {}
-          return current[trigger] ? previous : { key: catalogKey, items: { ...current, [trigger]: items } }
+          return current[trig] ? previous : { key: catalogKey, items: { ...current, [trig]: items } }
         })
       })
     }
     return () => { stale = true }
   }, [catalogKey, command, id])
 
-  async function refresh() {
-    if (!catalogKey || !menuKey || !id || !command || !trigger || refreshing) return
-    setJob({ key: menuKey })
+  const refreshTrigger = useCallback(async (targetTrigger: ChatComposerTrigger, targetQuery = '') => {
+    if (!catalogKey || !id || !command) return
+    const tKey = JSON.stringify([catalogKey, targetTrigger])
+    setJob((prev) => (prev?.key === tKey && !prev.error ? prev : { key: tKey }))
     try {
-      const refreshed = await api.call<ChatComposerChoice[]>(command, { id, trigger, query, refresh: true })
-      const items = query ? await api.call<ChatComposerChoice[]>(command, { id, trigger }) : refreshed
+      const refreshed = await api.call<ChatComposerChoice[]>(command, {
+        id,
+        trigger: targetTrigger,
+        query: targetQuery,
+        refresh: true,
+      })
+      const items = targetQuery
+        ? await api.call<ChatComposerChoice[]>(command, { id, trigger: targetTrigger })
+        : refreshed
       if (currentCatalog.current === catalogKey) {
-        setCatalog(previous => ({ key: catalogKey, items: { ...(previous?.key === catalogKey ? previous.items : {}), [trigger]: items } }))
+        setCatalog((previous) => ({
+          key: catalogKey,
+          items: { ...(previous?.key === catalogKey ? previous.items : {}), [targetTrigger]: items },
+        }))
       }
-      setJob(previous => previous?.key === menuKey ? undefined : previous)
+      setJob((previous) => (previous?.key === tKey ? undefined : previous))
     } catch {
-      setJob(previous => previous?.key === menuKey ? { key: menuKey, error: true } : previous)
+      setJob((previous) => (previous?.key === tKey ? { key: tKey, error: true } : previous))
     }
-  }
+  }, [catalogKey, command, id])
+
+  const refresh = useCallback(async () => {
+    if (!trigger || refreshing) return
+    await refreshTrigger(trigger, query)
+  }, [trigger, query, refreshing, refreshTrigger])
+
+  // Auto-load live Chrome native options the very first time the user opens @ or / if cache is empty.
+  useEffect(() => {
+    if (!autoRefresh || !open || !menuKey || !trigger || !ready || ready.length > 0 || refreshing) return
+    if (autoRefreshedKeys.current.has(menuKey)) return
+    autoRefreshedKeys.current.add(menuKey)
+    void refreshTrigger(trigger, '')
+  }, [autoRefresh, open, menuKey, trigger, ready, refreshing, refreshTrigger])
+
+  const cachedFor = useCallback(
+    (trig: ChatComposerTrigger): ChatComposerChoice[] =>
+      catalog && catalog.key === catalogKey ? catalog.items[trig] ?? [] : [],
+    [catalog, catalogKey],
+  )
 
   function sync(element: HTMLTextAreaElement) {
     setCursor(element.selectionStart)
@@ -76,16 +200,17 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
   }
 
   function pick(choice: ChatComposerChoice) {
-    const start = startOfQuery - query.length - 1
-    const prefix = text.slice(0, start)
-    const suffix = text.slice(startOfQuery)
+    const start = trigger ? startOfQuery - query.length - 1 : text.length
+    const prefix = trigger ? text.slice(0, start) : text.trim().startsWith('/') ? '' : text
+    const suffix = trigger ? text.slice(startOfQuery) : ''
     const next = prefix + (!prefix || /\s$/.test(prefix) ? suffix.replace(/^ /, '') : suffix)
-    update(next, [...selections, choice])
+    const alreadyPicked = selections.some((item) => choiceKey(item) === choiceKey(choice))
+    update(next, alreadyPicked ? selections : [...selections, choice])
     setDismissed(key)
-    setCursor(start)
+    setCursor(prefix.length)
     requestAnimationFrame(() => {
       input.current?.focus({ preventScroll: true })
-      input.current?.setSelectionRange(start, start)
+      input.current?.setSelectionRange(prefix.length, prefix.length)
     })
   }
 
@@ -122,46 +247,185 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
     return true
   }
 
-  return { open, listId, selected, choices, loading: !ready, refreshing, refresh, error: menuKey && job?.key === menuKey && job.error, pick, sync, openWith, onKeyDown,
-    close: () => setDismissed(key), remove: (choice: ChatComposerChoice) => update(text, selections.filter(item => choiceKey(item) !== choiceKey(choice))) }
+  return {
+    open,
+    trigger,
+    listId,
+    selected,
+    choices,
+    cachedFor,
+    loading: !ready,
+    refreshing,
+    refresh,
+    refreshTrigger,
+    error: menuKey && job?.key === menuKey && job.error,
+    pick,
+    sync,
+    openWith,
+    onKeyDown,
+    close: () => setDismissed(key),
+    remove: (choice: ChatComposerChoice) =>
+      update(text, selections.filter((item) => choiceKey(item) !== choiceKey(choice))),
+  }
 }
 
-export function NativeComposerOptions({ picker, isZh }: { picker: ReturnType<typeof useNativeComposerPicker>; isZh: boolean }) {
+export function NativeComposerOptions({
+  picker,
+  isZh,
+  nativeEngine = false,
+  groupMembers,
+}: {
+  picker: ReturnType<typeof useNativeComposerPicker>
+  isZh: boolean
+  nativeEngine?: boolean
+  groupMembers?: NativeComposerGroupMember[]
+}) {
+  const memberLookup = useGrokMemberLookup(groupMembers)
+
+  const grouped = useMemo(() => {
+    const members: Array<{ item: ChatComposerChoice; binding: BotBinding }> = []
+    const remaining: ChatComposerChoice[] = []
+
+    for (const item of picker.choices) {
+      const memberBinding = resolveMemberBinding(item, memberLookup)
+      if (memberBinding) {
+        members.push({ item, binding: memberBinding })
+      } else {
+        remaining.push(item)
+      }
+    }
+
+    const groups: Array<{
+      kind: 'member' | 'app' | 'skill' | 'tool'
+      title: string
+      items: Array<{ item: ChatComposerChoice; memberBinding?: BotBinding }>
+    }> = []
+
+    if (members.length > 0) {
+      groups.push({
+        kind: 'member',
+        title: isZh ? '群成员 (@)' : 'Group Members (@)',
+        items: members.map(({ item, binding }) => ({ item, memberBinding: binding })),
+      })
+    }
+
+    const order: ('app' | 'skill' | 'tool')[] = ['app', 'skill', 'tool']
+    for (const kind of order) {
+      const items = remaining.filter((item) => item.kind === kind)
+      if (items.length > 0) {
+        groups.push({
+          kind,
+          title:
+            kind === 'app'
+              ? isZh ? '已连接插件与扩展' : 'Connected Plugins'
+              : kind === 'skill'
+                ? isZh ? '技能 (Skills)' : 'Skills'
+                : isZh ? '原生指令' : 'Native Commands',
+          items: items.map((item) => ({ item })),
+        })
+      }
+    }
+
+    return groups
+  }, [picker.choices, memberLookup, isZh])
+
   if (!picker.open) return null
-  const label = isZh ? '应用和技能' : 'Apps and skills'
-  const refreshLabel = isZh ? '从 Chrome 刷新' : 'Refresh from Chrome'
+  const isSlash = picker.trigger === '/'
+  const hasMembers = grouped.some((g) => g.kind === 'member')
+  const label = isSlash
+    ? isZh ? '原生指令 (/)' : 'Native commands (/)'
+    : hasMembers
+      ? grouped.length === 1
+        ? isZh ? '群成员 (@)' : 'Group Members (@)'
+        : isZh ? '群成员与插件 (@)' : 'Group Members & Plugins (@)'
+      : isZh ? '插件、应用与技能 (@)' : 'Plugins, apps & skills (@)'
+  const refreshLabel = nativeEngine ? (isZh ? '刷新列表' : 'Refresh') : (isZh ? '同步列表' : 'Sync')
+
   return <div className="native-composer-options">
     <header className="native-composer-options-header">
       <strong>{label}</strong>
       <button type="button" disabled={picker.refreshing} onMouseDown={event => event.preventDefault()} onClick={() => void picker.refresh()}>
-        <Icon name="refresh" />{picker.refreshing ? (isZh ? '正在刷新…' : 'Refreshing…') : refreshLabel}
+        <Icon name="refresh" />
+        {picker.refreshing ? (isZh ? '正在读取…' : 'Reading…') : refreshLabel}
       </button>
     </header>
-    {picker.error && <p role="status">{isZh ? '刷新失败，请检查 Chrome 连接后重试。' : 'Refresh failed. Check your Chrome connection and try again.'}</p>}
+    {picker.error && <p role="status">{nativeEngine
+      ? (isZh ? '读取失败，请确认已在应用内登录该平台后重试。' : 'Sync failed. Make sure you are signed in to this provider and retry.')
+      : (isZh ? '读取失败，请确认已连接并登录该网页后重试。' : 'Sync failed. Make sure you are connected and signed in.')}</p>}
     <div className="native-composer-options-list" id={picker.listId} role="listbox" aria-label={label}>
-    {picker.choices.map((item, index) => (
-      <button key={choiceKey(item)} id={`${picker.listId}-${index}`} type="button" role="option" aria-selected={picker.selected === item}
-        onMouseDown={event => event.preventDefault()} onClick={() => picker.pick(item)}>
-        <Icon name={choiceIcon(item)} /><strong>{item.label}</strong>
-        <small>{item.kind === 'app' ? (isZh ? '应用' : 'App') : item.kind === 'skill' ? (isZh ? '技能' : 'Skill') : (isZh ? '工具' : 'Tool')}</small>
-      </button>
+    {grouped.map((group) => (
+      <div key={group.kind} className={`native-composer-group${group.kind === 'member' ? ' is-members' : ''}`}>
+        {(grouped.length > 1 || group.kind === 'member') && <div className="native-composer-group-title">{group.title}</div>}
+        {group.items.map(({ item, memberBinding }) => {
+          const flatIndex = picker.choices.indexOf(item)
+          const description =
+            memberBinding && (item.description === 'Grok Bot member' || item.description === 'Grok Bot 群成员')
+              ? (isZh ? 'Grok Bot 群成员' : 'Grok Bot member')
+              : item.description
+          return (
+            <button key={choiceKey(item)} id={`${picker.listId}-${flatIndex}`} type="button" role="option" aria-selected={picker.selected === item}
+              className={memberBinding ? 'is-group-member' : undefined}
+              onMouseDown={event => event.preventDefault()} onClick={() => picker.pick(item)}>
+              {memberBinding ? (
+                <span className="native-composer-member-avatar" aria-hidden="true">
+                  <BotAvatar provider="grok" bot={memberBinding} state="idle" />
+                </span>
+              ) : (
+                <Icon name={choiceIcon(item)} />
+              )}
+              <span className="native-composer-option-copy">
+                <strong>{item.label}</strong>
+                {description && <span className="native-composer-option-desc">{description}</span>}
+              </span>
+              <small>
+                {memberBinding
+                  ? (isZh ? '成员' : 'Bot')
+                  : item.kind === 'app'
+                    ? (isZh ? '插件' : 'Plugin')
+                    : item.kind === 'skill'
+                      ? (isZh ? '技能' : 'Skill')
+                      : (isZh ? '指令' : 'Cmd')}
+              </small>
+            </button>
+          )
+        })}
+      </div>
     ))}
     </div>
     {!picker.choices.length && !picker.error && <p role="status">{picker.refreshing
-      ? (isZh ? '正在读取 Chrome 菜单…' : 'Reading the Chrome menu…')
-      : picker.loading ? (isZh ? '正在读取本地工具…' : 'Loading saved tools…')
-      : (isZh ? '本地没有匹配项，可从 Chrome 刷新。' : 'No saved matches. Refresh from Chrome.')}</p>}
+      ? (isZh ? '正在读取可用插件与技能列表…' : 'Reading live plugins & skills…')
+      : picker.loading ? (isZh ? '正在加载…' : 'Loading…')
+      : (isZh ? '当前没有匹配项，点击右上角刷新按钮同步。' : 'No matching items. Click Refresh above to sync.')}</p>}
   </div>
 }
 
-export function NativeComposerChips({ selections, isZh, onRemove }: {
-  selections: ChatComposerChoice[]; isZh: boolean; onRemove: (choice: ChatComposerChoice) => void
+export function NativeComposerChips({
+  selections,
+  isZh,
+  onRemove,
+  groupMembers,
+}: {
+  selections: ChatComposerChoice[]
+  isZh: boolean
+  onRemove: (choice: ChatComposerChoice) => void
+  groupMembers?: NativeComposerGroupMember[]
 }) {
+  const memberLookup = useGrokMemberLookup(groupMembers)
   if (!selections.length) return null
-  return <div className="native-composer-chips" aria-label={isZh ? '已选应用和技能' : 'Selected apps and skills'}>
-    {selections.map(choice => <span className="native-composer-chip" key={choiceKey(choice)}>
-      <Icon name={choiceIcon(choice)} /><span>{choice.label}</span>
-      <button type="button" aria-label={`${isZh ? '移除' : 'Remove'} ${choice.label}`} onClick={() => onRemove(choice)}><Icon name="close" /></button>
-    </span>)}
+  return <div className="native-composer-chips" aria-label={isZh ? '已选原生技能和应用' : 'Selected native skills and apps'}>
+    {selections.map(choice => {
+      const memberBinding = resolveMemberBinding(choice, memberLookup)
+      return <span className={`native-composer-chip${memberBinding ? ' is-group-member' : ''}`} key={choiceKey(choice)}>
+        {memberBinding ? (
+          <span className="native-composer-chip-avatar" aria-hidden="true">
+            <BotAvatar provider="grok" bot={memberBinding} state="idle" />
+          </span>
+        ) : (
+          <Icon name={choiceIcon(choice)} />
+        )}
+        <span>{choice.trigger}{choice.label}</span>
+        <button type="button" aria-label={`${isZh ? '移除' : 'Remove'} ${choice.label}`} onClick={() => onRemove(choice)}><Icon name="close" /></button>
+      </span>
+    })}
   </div>
 }

@@ -6629,5 +6629,190 @@
         "hidden": true
       }
     }
-  }
+  },
+  {
+    "args": [
+      "channel",
+      "storage-info",
+      "ch_1"
+    ],
+    "expected": {
+      "cmd": "channel.storage-info",
+      "args": {
+        "id": "ch_1"
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
+      "migrate-status",
+      "--channel",
+      "ch_1",
+      "--cancel"
+    ],
+    "expected": {
+      "cmd": "channel.migrate-status",
+      "args": {
+        "channelId": "ch_1",
+        "cancel": true
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
+      "migrate-status",
+      "cmig_12345678",
+      "--cancel"
+    ],
+    "expected": {
+      "cmd": "channel.migrate-status",
+      "args": {
+        "jobId": "cmig_12345678",
+        "cancel": true
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
+      "migrate",
+      "ch_1",
+      "--local",
+      "--dry-run"
+    ],
+    "expected": {
+      "cmd": "channel.migrate",
+      "args": {
+        "id": "ch_1",
+        "hostId": null,
+        "dryRun": true
+      }
+    }
+  },
+  {
+    "args": [
+      "channel",
+      "create",
+      "--name",
+      "News",
+      "--host",
+      "host-1",
+      "--folder-name",
+      "news-feed"
+    ],
+    "expected": {
+      "cmd": "channel.create",
+      "args": {
+        "name": "News",
+        "hostId": "host-1",
+        "folderName": "news-feed"
+      }
+    }
+  },
+  {
+    "args": [
+      "chat",
+      "create",
+      "--name",
+      "Briefing",
+      "--kind",
+      "channel",
+      "--host",
+      "host-1",
+      "--folder-name",
+      "daily-briefing"
+    ],
+    "expected": {
+      "cmd": "chat.create",
+      "args": {
+        "name": "Briefing",
+        "kind": "channel",
+        "hostId": "host-1",
+        "folderName": "daily-briefing"
+      }
+    }
+  },
+  {
+    "args": [
+      "chat",
+      "migrate",
+      "cg_1",
+      "--host",
+      "host-1",
+      "--wait"
+    ],
+    "expected": {
+      "cmd": "chat.migrate",
+      "args": {
+        "id": "cg_1",
+        "hostId": "host-1",
+        "wait": true
+      }
+    }
+  },
+  {
+    "args": [
+      "chat",
+      "migrate-status",
+      "--group",
+      "cg_1"
+    ],
+    "expected": {
+      "cmd": "chat.migrate-status",
+      "args": {
+        "entityId": "cg_1"
+      }
+    }
+  },
+  {
+    "args": [
+      "card",
+      "migrate",
+      "emp_1",
+      "--local",
+      "--dry-run"
+    ],
+    "expected": {
+      "cmd": "card.migrate",
+      "args": {
+        "id": "emp_1",
+        "hostId": null,
+        "dryRun": true
+      }
+    }
+  },
+  {
+    "args": [
+      "card",
+      "migrate-status",
+      "--employee",
+      "emp_1"
+    ],
+    "expected": {
+      "cmd": "card.migrate-status",
+      "args": {
+        "entityId": "emp_1"
+      }
+    }
+  },
+  { "args": ["chats", "auth-status", "--provider-id", "gemini", "--refresh"], "expected": { "cmd": "chats.auth-status", "args": { "providerId": "gemini", "refresh": true } } },
+  { "args": ["chats", "auth-open", "grok", "--url", "https://grok.com/"], "expected": { "cmd": "chats.auth-open", "args": { "providerId": "grok", "url": "https://grok.com/" } } },
+  { "args": ["chats", "sync-chrome-auth", "--provider-id", "chatgpt"], "expected": { "cmd": "chats.sync-chrome-auth", "args": { "providerId": "chatgpt" } } },
+  { "args": ["chats", "webview-attach", "--target", "web", "--id", "cc_1", "--provider-id", "gemini", "--bounds", "{\"x\":0,\"y\":0,\"width\":800,\"height\":600}"], "expected": { "cmd": "chats.webview-attach", "args": { "target": "web", "id": "cc_1", "providerId": "gemini", "bounds": { "x": 0, "y": 0, "width": 800, "height": 600 } } } },
+  { "args": ["chats", "webview-bounds", "--x", "10", "--y", "20", "--width", "800", "--height", "600"], "expected": { "cmd": "chats.webview-bounds", "args": { "x": 10, "y": 20, "width": 800, "height": 600 } } },
+  { "args": ["chats", "webview-detach", "--key", "web:cc_1"], "expected": { "cmd": "chats.webview-detach", "args": { "key": "web:cc_1" } } },
+  { "args": ["chats", "webview-navigate", "--key", "web:cc_1", "--url", "https://gemini.google.com/app"], "expected": { "cmd": "chats.webview-navigate", "args": { "key": "web:cc_1", "url": "https://gemini.google.com/app" } } },
+  { "args": ["chats", "protocol-status", "--provider-id", "grok", "--character-id", "cc_1"], "expected": { "cmd": "chats.protocol-status", "args": { "providerId": "grok", "characterId": "cc_1" } } },
+  { "args": ["chats", "mode-set", "cc_1", "task"], "expected": { "cmd": "chats.mode-set", "args": { "characterId": "cc_1", "mode": "task" } } },
+  { "args": ["chats", "connectors", "--provider-id", "grok", "--character-id", "cc_1", "--refresh"], "expected": { "cmd": "chats.connectors", "args": { "providerId": "grok", "characterId": "cc_1", "refresh": true } } },
+  { "args": ["chats", "connector-toggle", "cc_1", "djf-mac", "--enabled", "true"], "expected": { "cmd": "chats.connector-toggle", "args": { "characterId": "cc_1", "connector": "djf-mac", "enabled": true } } },
+  { "args": ["chats", "remote-sessions", "gemini", "--refresh", "--query", "algo", "--limit", "20", "--offset", "0"], "expected": { "cmd": "chats.remote-sessions", "args": { "providerId": "gemini", "refresh": true, "query": "algo", "limit": 20, "offset": 0 } } },
+  { "args": ["chats", "remote-history", "gemini", "--remote-id", "conv_1", "--limit", "10"], "expected": { "cmd": "chats.remote-history", "args": { "providerId": "gemini", "remoteId": "conv_1", "limit": 10 } } },
+  { "args": ["chats", "remote-open", "grok", "--remote-id", "conv_2", "--name", "Grok Thread"], "expected": { "cmd": "chats.remote-open", "args": { "providerId": "grok", "remoteId": "conv_2", "name": "Grok Thread" } } },
+  { "args": ["chats", "regenerate", "cc_1", "--round-id", "cr_1", "--async"], "expected": { "cmd": "chats.regenerate", "args": { "id": "cc_1", "roundId": "cr_1", "async": true } } },
+  { "args": ["chats", "round-edit", "cc_1", "--round-id", "cr_1", "--prompt", "计算机科学的算法有哪些？", "--async"], "expected": { "cmd": "chats.round-edit", "args": { "id": "cc_1", "roundId": "cr_1", "prompt": "计算机科学的算法有哪些？", "async": true } } },
+  { "args": ["chats", "pin", "cc_1", "--pinned", "true"], "expected": { "cmd": "chats.pin", "args": { "id": "cc_1", "pinned": true } } },
+  { "args": ["bot", "follow", "bot_1"], "expected": { "cmd": "bot.follow", "args": { "id": "bot_1" } } }
 ]

@@ -8,7 +8,7 @@ export const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const UUID_PREFIX_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-(.+)$/i
-const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
 
 export function sanitizeAttachmentName(name: string): string {
   const raw = String(name || 'attachment.bin')
@@ -20,26 +20,48 @@ export function sanitizeAttachmentName(name: string): string {
   return cleaned
 }
 
-function decodeStrictBase64(raw: string): Buffer {
+const MIME_TO_IMAGE_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/bmp': 'bmp',
+  'image/svg+xml': 'svg',
+}
+
+function defaultAttachmentName(mimeType?: string): string {
+  const normalized = String(mimeType || '').split(';')[0].trim().toLowerCase()
+  const ext = MIME_TO_IMAGE_EXT[normalized]
+  if (ext) return `pasted-image.${ext}`
+  if (normalized.startsWith('image/')) return 'pasted-image.png'
+  return 'attachment.bin'
+}
+
+function decodeStrictBase64(raw: string): { buf: Buffer; dataUriMime?: string } {
   let payload = raw.trim()
+  let dataUriMime: string | undefined
   if (/^data:/i.test(payload)) {
-    const match = /^data:[^,\s]*;base64,(.*)$/i.exec(payload)
+    const match = /^data:([^,;\s]*)(?:;[^,\s]*)*;base64,(.*)$/is.exec(payload)
     if (!match) {
       throw Error('Invalid dataBase64: unsupported data URI')
     }
-    payload = match[1].trim()
+    dataUriMime = match[1]?.trim().toLowerCase() || undefined
+    payload = match[2]
   }
+  payload = payload.replace(/\s+/g, '')
   if (!payload) {
     throw Error('Attachment content cannot be empty')
   }
-  if (!STRICT_BASE64_RE.test(payload)) {
+  if (payload.length % 4 !== 0 || !STRICT_BASE64_RE.test(payload)) {
     throw Error('Invalid dataBase64: malformed base64 payload')
   }
   const buf = Buffer.from(payload, 'base64')
   if (buf.length === 0) {
     throw Error('Attachment content cannot be empty')
   }
-  return buf
+  return { buf, dataUriMime }
 }
 
 export function stageAttachment(
@@ -51,12 +73,18 @@ export function stageAttachment(
 
   let buf: Buffer
   let fallbackName = 'attachment.bin'
+  let resolvedMimeHint = input.mimeType || ''
   if (input.dataBase64 !== undefined) {
     if (typeof input.dataBase64 !== 'string') {
       throw Error('Invalid dataBase64: expected base64 string')
     }
-    buf = decodeStrictBase64(input.dataBase64)
-    fallbackName = input.name || 'attachment.bin'
+    const decoded = decodeStrictBase64(input.dataBase64)
+    buf = decoded.buf
+    if (!resolvedMimeHint && decoded.dataUriMime) {
+      resolvedMimeHint = decoded.dataUriMime
+    }
+    const trimmedName = typeof input.name === 'string' ? input.name.trim() : ''
+    fallbackName = trimmedName || defaultAttachmentName(resolvedMimeHint)
   } else if (typeof input.path === 'string' && input.path.trim().length > 0) {
     const resolvedSrc = path.resolve(input.path)
     const stat = fs.statSync(resolvedSrc)
@@ -67,7 +95,8 @@ export function stageAttachment(
       throw Error(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} byte limit`)
     }
     buf = fs.readFileSync(resolvedSrc)
-    fallbackName = input.name || path.basename(resolvedSrc)
+    const trimmedName = typeof input.name === 'string' ? input.name.trim() : ''
+    fallbackName = trimmedName || path.basename(resolvedSrc)
   } else {
     throw Error('Provide name + dataBase64 or path for attachment upload')
   }
@@ -88,7 +117,7 @@ export function stageAttachment(
   }
 
   fs.writeFileSync(fullPath, buf, { mode: 0o600 })
-  const mimeType = guessMimeType(fullPath, input.mimeType || '')
+  const mimeType = guessMimeType(fullPath, resolvedMimeHint)
   const isImage = mimeType.startsWith('image/')
 
   return {

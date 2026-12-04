@@ -14,5 +14,6 @@ export function botBrowserUrl(provider: BotProvider, value: string): string {
   if (url.origin !== home.origin || url.protocol !== 'https:' || url.username || url.password || privateRoute || hasCredential) {
     throw Error('Use an official Dot or Grok webpage URL from the Chrome address bar.')
   }
+  if (provider === 'dots' && url.pathname.startsWith('/dots/') && /^#(?:_r_|main(?:-content)?$|content$)/i.test(url.hash)) url.hash = ''
   return url.href
 }

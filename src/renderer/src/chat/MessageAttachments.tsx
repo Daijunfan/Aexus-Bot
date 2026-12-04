@@ -8,7 +8,8 @@ import {MotionStrip} from './MotionStrip'
 import {motionAllowed,playMessageMotion,springEase} from './surfaceMotion'
 import {translate as uiText,useI18n} from '../i18n'
 import {attachmentSize,fileMime,type MessageAttachment} from '../../../shared/message-attachments'
-import {downloadBrowserFile} from '../web/files'
+import {STORAGE_MIGRATION_EVENT} from '../../../shared/storage-migration'
+import {downloadFile,openLocalFile,revealFile} from '../file-actions'
 import {bytesToBase64 as base64} from '../utils/base64'
 import {onPluginFlush} from '../plugins'
 
@@ -54,31 +55,103 @@ export function AttachmentTransfers({uploads}:{uploads:ReturnType<typeof useAtta
  if(!uploads.jobs.length)return null
  return <MotionStrip className="attachment-transfers" aria-label={uiText('Attachment transfers')}>{uploads.jobs.map(job=><div className={'attachment-transfer '+job.state} key={job.id}><span className="attachment-file-icon"><Icon name="file"/></span><span className="attachment-transfer-info"><strong>{job.file.name}</strong><small role={job.state==='failed'?'alert':'status'}>{job.state==='failed'?job.error:job.state==='queued'?uiText('Queued'):uiText('Uploading {0} · {1}%',[attachmentSize(job.file.size),Math.round(job.progress*100)])}</small><progress max={1} value={job.progress} aria-label={uiText('Upload progress for {0}',[job.file.name])}/></span>{job.state==='failed'&&<button aria-label={uiText('Retry upload {0}',[job.file.name])} onClick={()=>uploads.retry(job)}><Icon name="refresh"/></button>}<button aria-label={uiText('Cancel upload {0}',[job.file.name])} onClick={()=>uploads.cancel(job)}><Icon name="close"/></button></div>)}</MotionStrip>
 }
-type PublishedFileInfo={exists?:boolean;regular?:boolean;directory?:boolean;symlink?:boolean;bytes?:number}
+type PublishedFileInfo={exists?:boolean;regular?:boolean;directory?:boolean;symlink?:boolean;bytes?:number;remote?:boolean}
 const groupFileReads=new Map<string,Promise<PublishedFileInfo>>()
 function readGroupFileInfo(conversation:string,path:string){
  const key=conversation+'\0'+path,pending=groupFileReads.get(key);if(pending)return pending
  const request=api.call<PublishedFileInfo>('chat.file',{id:conversation.slice(6),path,operation:'info'});groupFileReads.set(key,request)
  void request.finally(()=>groupFileReads.delete(key)).catch(()=>{});return request
 }
+const THUMB_EXT_RE=/\.(pptx|ppt|key|pdf)$/i
+const fileThumbCache=new Map<string,string|null>()
+const fileThumbPending=new Map<string,Promise<string|null>>()
+export function isPreviewableDocument(pathOrName:string){return THUMB_EXT_RE.test(pathOrName)}
+export function useAttachmentThumbnail(conversation:string,filePath:string|undefined,enabled:boolean){
+ const key=enabled&&filePath?conversation+'\0'+filePath:''
+ const [src,setSrc]=useState<string|null>(()=>(key&&fileThumbCache.has(key)?fileThumbCache.get(key)!:null))
+ useEffect(()=>{
+  if(!key||!filePath){setSrc(null);return}
+  if(fileThumbCache.has(key)){setSrc(fileThumbCache.get(key)!);return}
+  let alive=true
+  let req=fileThumbPending.get(key)
+  if(!req){
+   req=api.call<{supported?:boolean;mimeType?:string;data?:string}>('transfer.file-thumbnail',{from:{...scope(conversation),path:filePath}})
+    .then(res=>{
+     const url=res?.supported&&res.data?`data:${res.mimeType||'image/png'};base64,${res.data}`:null
+     fileThumbCache.set(key,url)
+     if(fileThumbCache.size>180){const oldest=fileThumbCache.keys().next().value;if(oldest)fileThumbCache.delete(oldest)}
+     return url
+    })
+    .catch(()=>{fileThumbCache.set(key,null);return null})
+    .finally(()=>{fileThumbPending.delete(key)})
+   fileThumbPending.set(key,req)
+  }
+  void req.then(url=>{if(alive)setSrc(url)})
+  return()=>{alive=false}
+ },[key,conversation,filePath])
+ return src
+}
 export function MessageFile({conversation,file,onRemove,messageId}:{messageId?:string;conversation:string;file:MessageAttachment|{path:string};onRemove?:()=>void}){
  useI18n()
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),name='name' in file?file.name:file.path.split(/[\\/]/).at(-1)!,extension=name.split('.').at(-1)?.toUpperCase()??'FILE'
  const [unavailable,setUnavailable]=useState(false)
+ const [remote,setRemote]=useState(false)
  const [size,setSize]=useState<number|undefined>('bytes' in file?file.bytes:undefined)
  const groupFile=conversation.startsWith('group:')&&!file.path.startsWith('@bot/')
  const sharedWorkspace=file.path.startsWith('@workspace/')&&(conversation.startsWith('group:')||conversation.startsWith('channel:'))
  useEffect(()=>{
   let alive=true
-  const read=()=>{void (groupFile?readGroupFileInfo(conversation,file.path):api.call<PublishedFileInfo>('transfer.download-info',{from:{...scope(conversation),path:file.path}})).then(info=>{if(alive){setUnavailable(info.exists===false||info.regular===false||!!info.directory||!!info.symlink);if(info.bytes!==undefined)setSize(info.bytes)}}).catch(()=>{})}
-  if('bytes' in file){setSize(file.bytes);if(!sharedWorkspace&&!groupFile)return}
-  read()
-  const off=sharedWorkspace||groupFile?api.onEvent(event=>{if(event.channel==='client:connected'||event.channel==='conversation:files-changed'&&event.payload?.conversation===conversation)read()}):undefined
+  const read=()=>{void (groupFile?readGroupFileInfo(conversation,file.path):api.call<PublishedFileInfo>('transfer.download-info',{from:{...scope(conversation),path:file.path}})).then(info=>{if(alive){setUnavailable(info.exists===false||info.regular===false||!!info.directory||!!info.symlink);setRemote(Boolean(info.remote));if(info.bytes!==undefined)setSize(info.bytes)}}).catch(()=>{})}
+  if('bytes' in file)setSize(file.bytes)
+  if(!onRemove)read()
+  const off=sharedWorkspace||groupFile||conversation.startsWith('channel:')||conversation.startsWith('employee:')?api.onEvent(event=>{
+   if(event.channel==='client:connected'||event.channel==='conversation:files-changed'&&event.payload?.conversation===conversation){read();return}
+   if(event.channel==='chat:changed'&&conversation.startsWith('group:')&&event.payload.id===conversation.slice(6)){read();return}
+   if(event.channel==='channel:changed'&&conversation.startsWith('channel:')&&event.payload.kind==='channels'){read();return}
+   if(event.channel===STORAGE_MIGRATION_EVENT&&event.payload?.status==='completed'){
+    fileThumbCache.delete(conversation+'\0'+file.path)
+    read()
+   }
+  }):undefined
   return()=>{alive=false;off?.()}
- },[conversation,file.path,'bytes' in file?file.bytes:undefined,groupFile])
+ },[conversation,file.path,'bytes' in file?file.bytes:undefined,groupFile,sharedWorkspace,onRemove])
  const kind=mediaKind('mimeType' in file?file.mimeType:fileMime(file.path))
- const download=async()=>{setBusy(true);setError('');try{const from={...scope(conversation),path:file.path};if(api.mode==='web')downloadBrowserFile(from);else await api.call('transfer.download-save',{from})}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
- return <div className={'message-file-wrap'+(kind?' has-media':'')+(unavailable?' is-unavailable':'')}>{kind&&!unavailable&&!conversation.startsWith('worker:')&&<MessageMedia key={conversation+'/'+file.path} conversation={conversation} messageId={messageId} path={file.path} name={name} kind={kind}/>}<div className="message-file" data-file-kind={extension.toLowerCase()}><span className="attachment-file-icon"><Icon name="file"/><small>{extension.slice(0,5)}</small></span><span className="message-file-info"><strong title={name}>{name}</strong><small>{unavailable?uiText('Removed from shared files'):<>{size!==undefined?attachmentSize(size)+' · ':''}{extension}</>}</small></span><button disabled={busy||unavailable} aria-label={onRemove?uiText('Remove attachment {0}',[name]):uiText('Download {0}',[name])} title={onRemove?uiText('Remove attachment'):uiText('Download file')} onClick={onRemove??(()=>void download())}>{busy?<span className="spinner"/>:<Icon name={onRemove?'close':'cloud-download'}/>}</button></div>{error&&<small className="message-file-error" role="alert">{error}</small>}</div>
+ const isVirtualBot=file.path.startsWith('@bot/')
+ const canOpenLocally=api.mode!=='web'&&!remote&&!unavailable&&!onRemove&&!isVirtualBot
+ const canPreviewThumb=!kind&&!remote&&!unavailable&&!onRemove&&!isVirtualBot&&!conversation.startsWith('worker:')&&isPreviewableDocument(name)
+ const thumbSrc=useAttachmentThumbnail(conversation,file.path,canPreviewThumb)
+ const download=async()=>{setBusy(true);setError('');try{await downloadFile({...scope(conversation),path:file.path})}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
+ const openDirect=async()=>{setBusy(true);setError('');try{await openLocalFile({...scope(conversation),path:file.path})}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
+ const revealInFinder=async()=>{setBusy(true);setError('');try{await revealFile({...scope(conversation),path:file.path})}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}}
+ const primaryAction=onRemove??(canOpenLocally?()=>void openDirect():()=>void download())
+ return <div className={'message-file-wrap'+(kind?' has-media':'')+(thumbSrc?' has-thumb':'')+(unavailable?' is-unavailable':'')}>
+  {kind&&!unavailable&&!conversation.startsWith('worker:')&&<MessageMedia key={conversation+'/'+file.path} conversation={conversation} messageId={messageId} path={file.path} name={name} kind={kind}/>}
+  {thumbSrc&&<button type="button" className="message-file-thumb" disabled={busy||unavailable} title={canOpenLocally?uiText('Open {0}',[name]):uiText('Download {0}',[name])} onClick={primaryAction}>
+   <img src={thumbSrc} alt={name} loading="lazy"/>
+   <span className="message-file-thumb-badge">{extension.slice(0,5)}</span>
+   <span className="message-file-thumb-cta"><Icon name={canOpenLocally?'link-external':'cloud-download'}/><span>{canOpenLocally?uiText('Open'):uiText('Download')}</span></span>
+  </button>}
+  <div className={'message-file'+(canOpenLocally?' is-openable':'')} data-file-kind={extension.toLowerCase()}>
+   {canOpenLocally
+    ?<button type="button" className="message-file-main" disabled={busy||unavailable} title={uiText('Open {0}',[name])} onClick={()=>void openDirect()}>
+      <span className="attachment-file-icon"><Icon name="file"/><small>{extension.slice(0,5)}</small></span>
+      <span className="message-file-info"><strong title={name}>{name}</strong><small>{unavailable?uiText('Removed from shared files'):<>{size!==undefined?attachmentSize(size)+' · ':''}{extension}</>}</small></span>
+     </button>
+    :<><span className="attachment-file-icon"><Icon name="file"/><small>{extension.slice(0,5)}</small></span><span className="message-file-info"><strong title={name}>{name}</strong><small>{unavailable?uiText('Removed from shared files'):<>{size!==undefined?attachmentSize(size)+' · ':''}{remote?uiText('Cloud host')+' · ':''}{extension}</>}</small></span></>}
+   <span className="message-file-actions">
+    {onRemove
+     ?<button type="button" className="message-file-action" disabled={busy||unavailable} aria-label={uiText('Remove attachment {0}',[name])} title={uiText('Remove attachment')} onClick={onRemove}><Icon name="close"/></button>
+     :canOpenLocally
+      ?<>
+        <button type="button" className="message-file-action" data-file-action="open" disabled={busy||unavailable} aria-label={uiText('Open {0}',[name])} title={uiText('Open directly')} onClick={()=>void openDirect()}>{busy?<span className="spinner"/>:<Icon name="link-external"/>}</button>
+        <button type="button" className="message-file-action is-secondary" data-file-action="reveal" disabled={busy||unavailable} aria-label={uiText('Show {0} in Finder',[name])} title={uiText('Show in Finder')} onClick={()=>void revealInFinder()}><Icon name="folder-opened"/></button>
+        <button type="button" className="message-file-action is-secondary" data-file-action="download" disabled={busy||unavailable} aria-label={uiText('Download {0}',[name])} title={uiText('Save a copy')} onClick={()=>void download()}><Icon name="cloud-download"/></button>
+       </>
+      :<button type="button" className="message-file-action" data-file-action="download" disabled={busy||unavailable} aria-label={uiText('Download {0}',[name])} title={uiText('Download file')} onClick={()=>void download()}>{busy?<span className="spinner"/>:<Icon name="cloud-download"/>}</button>}
+   </span>
+  </div>
+  {error&&<small className="message-file-error" role="alert">{error}</small>}
+ </div>
 }
 function animateChipExit(target:HTMLElement|null){
  if(!target||!motionAllowed())return

@@ -14,7 +14,7 @@ import threading
 import time
 
 _SEARCH_SKIP_DIRS = {
-    ".git", "node_modules", ".aexus-bot", ".margin-reader", ".mininotion",
+    ".git", "node_modules", ".aexus-bot", ".aexus-channel", ".margin-reader", ".mininotion",
     "dist", "build", "out", "release", ".venv", "venv", "__pycache__",
     "target", ".next", ".cache", "Pods", "backups",
 }
@@ -241,7 +241,7 @@ def asset_inventory(root, args):
                 except OSError as error:
                     errors.append(str(error)); entries = []
                 for entry in entries:
-                    if entry.is_symlink() or entry.name == ".aexus-bot" or entry.name.startswith(".agents-transfer-"): continue
+                    if entry.is_symlink() or entry.name in (".aexus-bot", ".aexus-channel") or entry.name.startswith(".agents-transfer-"): continue
                     hidden = private or entry.name.startswith(".")
                     if entry.is_dir(follow_symlinks=False):
                         count, count_visible = walk(Path(entry.path), hidden)
@@ -276,26 +276,73 @@ def asset_inventory(root, args):
 
 
 
+def _sha256_file(file_path):
+    h = hashlib.sha256()
+    with file_path.open('rb') as stream:
+        while True:
+            chunk = stream.read(262144)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sniff_image_mime(data):
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if data.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if data[:6] in (b'GIF87a', b'GIF89a'):
+        return 'image/gif'
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+
+def _check_no_symlinks(root, rel_value):
+    current = root
+    for part in Path(rel_value).parts:
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            raise ValueError('文件路径或软链接超出工作目录')
+        current = current / part
+        if current.is_symlink():
+            raise ValueError('Shared files cannot follow symbolic links')
+
+
+def _atomic_write_bytes(target, data, mode=0o600):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.parent / ('.' + target.name + '.' + str(uuid.uuid4()) + '.part')
+    try:
+        with partial.open('xb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name != 'nt':
+            partial.chmod(mode)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def workspace_files(root, operation, args):
     original_root = Path(root)
     if args.get('strictLinks') and original_root.is_symlink(): raise ValueError('Shared storage root was replaced by a link')
     root = original_root.resolve()
-    def locate(value='.', write=False):
-        if args.get('strictLinks'):
-            current = root
-            for part in Path(value).parts:
-                current = current / part
-                if current.is_symlink(): raise ValueError('Shared files cannot follow symbolic links')
+    def locate(value='.', write=False, allow_managed_channel=False):
+        if args.get('strictLinks') or allow_managed_channel:
+            _check_no_symlinks(root, value)
         file = (root / value).resolve()
         try:
             relative = file.relative_to(root)
         except ValueError:
             raise ValueError('文件路径或软链接超出工作目录')
-        if write and (file == root or '.aexus-bot' in relative.parts):
+        if write and (file == root or '.aexus-bot' in relative.parts or ('.aexus-channel' in relative.parts and not allow_managed_channel)):
             raise ValueError('不能修改工作目录本身或宿主管理文件')
         return file
     def digest(file):
-        return hashlib.sha256(file.read_bytes()).hexdigest()
+        return _sha256_file(file)
     def version(file):
         st=file.stat()
         return hashlib.sha256(f'{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}'.encode()).hexdigest()[:24]
@@ -317,15 +364,454 @@ def workspace_files(root, operation, args):
             item=json.loads(manifest.read_text(encoding='utf-8'));locate(item['path'])
             st=blob.stat();result.append(dict(item,id=manifest.stem,directory=item.get('directory',blob.is_dir()),bytes=item.get('bytes',st.st_size),deletedAt=item.get('deletedAt',manifest.stat().st_mtime*1000)))
         return result
+
+    if operation == 'disk-free':
+        target_rel = args.get('path') or '.'
+        candidate = (root / target_rel).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            raise ValueError('文件路径或软链接超出工作目录')
+        probe = candidate
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        usage = shutil.disk_usage(probe)
+        return dict(totalBytes=usage.total, usedBytes=usage.used, freeBytes=usage.free, path=str(probe))
+
+    if operation == 'mkdir-parents':
+        rel_val = args.get('path')
+        if not isinstance(rel_val, str) or not rel_val.strip() or rel_val.strip() == '.':
+            raise ValueError('Invalid directory path')
+        allow_ch = bool(args.get('allowManagedChannel'))
+        target = locate(rel_val, write=True, allow_managed_channel=allow_ch)
+        if target.exists():
+            if target.is_symlink() or not target.is_dir():
+                raise ValueError('Target exists and is not a directory')
+        else:
+            target.mkdir(parents=True, exist_ok=True)
+        return dict(path=rel_val, created=True, fullPath=str(target))
+
+    if operation == 'rename-dir':
+        src_val = args.get('path')
+        dst_val = args.get('to')
+        if not isinstance(src_val, str) or not src_val.strip() or not isinstance(dst_val, str) or not dst_val.strip():
+            raise ValueError('Invalid rename-dir arguments')
+        allow_ch = bool(args.get('allowManagedChannel'))
+        src_dir = locate(src_val, write=True, allow_managed_channel=allow_ch)
+        dst_dir = locate(dst_val, write=True, allow_managed_channel=allow_ch)
+        if (root / src_val).is_symlink() or not src_dir.is_dir():
+            raise ValueError('Source directory does not exist')
+        if dst_dir.exists() or (root / dst_val).is_symlink():
+            raise ValueError('目标路径已存在')
+        if args.get('mkdirParents'):
+            dst_dir.parent.mkdir(parents=True, exist_ok=True)
+        src_dir.rename(dst_dir)
+        return dict(path=dst_val, fromPath=src_val, fullPath=str(dst_dir), renamed=True)
+
+    if operation == 'same-host-copy':
+        src_abs_raw = args.get('sourceAbsolutePath')
+        dst_rel = args.get('to')
+        if not isinstance(src_abs_raw, str) or not src_abs_raw.strip() or not isinstance(dst_rel, str) or not dst_rel.strip():
+            raise ValueError('same-host-copy requires sourceAbsolutePath and to')
+        src_orig = Path(src_abs_raw)
+        if not src_orig.is_absolute():
+            raise ValueError('sourceAbsolutePath must be absolute')
+        if src_orig.is_symlink() or not src_orig.is_file():
+            raise ValueError('Source file does not exist or is not a regular file')
+        src_abs = src_orig.resolve()
+        allow_ch = bool(args.get('allowManagedChannel'))
+        dst_file = locate(dst_rel, write=True, allow_managed_channel=allow_ch)
+        if dst_file.exists() and not args.get('overwrite'):
+            raise ValueError('目标已有同名文件，未覆盖')
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        mode = int(args.get('mode') or 0o600)
+        partial = dst_file.parent / ('.' + dst_file.name + '.' + str(uuid.uuid4()) + '.part')
+        copied = 0
+        h = hashlib.sha256()
+        try:
+            with src_abs.open('rb') as inp, partial.open('xb') as out:
+                while True:
+                    chunk = inp.read(262144)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    h.update(chunk)
+                    copied += len(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            actual_sha = h.hexdigest()
+            expected_bytes = args.get('expectedBytes')
+            expected_sha = args.get('expectedSha256')
+            if expected_bytes is not None and copied != int(expected_bytes):
+                raise ValueError('Same-host copy size mismatch')
+            if expected_sha is not None and actual_sha != str(expected_sha).lower():
+                raise ValueError('Same-host copy SHA-256 mismatch')
+            if os.name != 'nt':
+                partial.chmod(mode)
+            if args.get('overwrite'):
+                partial.replace(dst_file)
+            else:
+                os.link(partial, dst_file)
+                partial.unlink()
+        finally:
+            partial.unlink(missing_ok=True)
+        return dict(path=dst_rel, bytes=copied, sha256=actual_sha)
+
+    if operation == 'channel-asset-put':
+        rel_val = args.get('path')
+        encoded = args.get('data')
+        if not isinstance(rel_val, str) or not rel_val.strip() or not isinstance(encoded, str):
+            raise ValueError('Invalid channel-asset-put arguments')
+        if len(encoded) > 22 * 1024 * 1024:
+            raise ValueError('Channel asset exceeds maximum size')
+        data = base64.b64decode(encoded, validate=True)
+        if len(data) > 16 * 1024 * 1024:
+            raise ValueError('Channel asset exceeds 16 MiB')
+        actual_sha = hashlib.sha256(data).hexdigest()
+        expected_sha = args.get('sha256')
+        if expected_sha and actual_sha != str(expected_sha).lower():
+            raise ValueError('Channel asset SHA-256 mismatch')
+        target = locate(rel_val, write=True, allow_managed_channel=True)
+        _atomic_write_bytes(target, data, int(args.get('mode') or 0o600))
+        return dict(path=rel_val, bytes=len(data), sha256=actual_sha)
+
+    if operation == 'channel-batch-put':
+        items = args.get('items')
+        if not isinstance(items, list) or not items or len(items) > 32:
+            raise ValueError('channel-batch-put requires 1 to 32 items')
+        written = []
+        total_bytes = 0
+        for item in items:
+            rel_val = item.get('path')
+            encoded = item.get('data')
+            if not isinstance(rel_val, str) or not rel_val.strip() or not isinstance(encoded, str):
+                raise ValueError('Invalid batch item')
+            data = base64.b64decode(encoded, validate=True)
+            total_bytes += len(data)
+            if total_bytes > 8 * 1024 * 1024:
+                raise ValueError('Batch exceeds 8 MiB payload limit')
+            actual_sha = hashlib.sha256(data).hexdigest()
+            expected_sha = item.get('sha256')
+            if expected_sha and actual_sha != str(expected_sha).lower():
+                raise ValueError('Batch item SHA-256 mismatch: ' + rel_val)
+            target = locate(rel_val, write=True, allow_managed_channel=True)
+            _atomic_write_bytes(target, data, int(item.get('mode') or 0o600))
+            written.append(dict(path=rel_val, bytes=len(data), sha256=actual_sha))
+        return dict(written=len(written), items=written)
+
+    if operation == 'channel-asset-read':
+        rel_val = args.get('path')
+        if not isinstance(rel_val, str) or not rel_val.strip():
+            raise ValueError('Invalid channel-asset-read path')
+        target = locate(rel_val, write=False, allow_managed_channel=True)
+        if not target.is_file():
+            raise ValueError('Channel asset is unavailable')
+        st = target.lstat()
+        if st.st_size > 16 * 1024 * 1024:
+            raise ValueError('Channel asset exceeds 16 MiB read limit')
+        max_edge = args.get('maxEdge')
+        if isinstance(max_edge, int) and not isinstance(max_edge, bool) and 32 <= max_edge <= 2048:
+            preview_dir_rel = args.get('previewDir') or '.aexus-channel/previews'
+            try:
+                preview_dir = locate(preview_dir_rel, write=True, allow_managed_channel=True)
+                key_seed = f'{rel_val}:{st.st_size}:{st.st_mtime_ns}:{args.get("sha256") or ""}'
+                preview_name = hashlib.sha256(key_seed.encode()).hexdigest()[:32] + '-' + str(max_edge) + '.webp'
+                preview_file = preview_dir / preview_name
+                if preview_file.is_file() and not preview_file.is_symlink():
+                    pdata = preview_file.read_bytes()
+                    if pdata:
+                        return dict(path=rel_val, mimeType='image/webp', data=base64.b64encode(pdata).decode(), bytes=len(pdata), preview=True)
+                from PIL import Image, ImageOps
+                preview_dir.mkdir(parents=True, exist_ok=True)
+                partial = preview_dir / ('.' + preview_name + '.' + str(uuid.uuid4()) + '.part')
+                try:
+                    with Image.open(target) as original:
+                        img = ImageOps.exif_transpose(original)
+                        img.thumbnail((int(max_edge), int(max_edge)))
+                        img.convert('RGBA' if 'A' in img.getbands() else 'RGB').save(partial, 'WEBP', quality=80)
+                    if os.name != 'nt':
+                        partial.chmod(0o600)
+                    partial.replace(preview_file)
+                    pdata = preview_file.read_bytes()
+                    if pdata:
+                        return dict(path=rel_val, mimeType='image/webp', data=base64.b64encode(pdata).decode(), bytes=len(pdata), preview=True)
+                finally:
+                    partial.unlink(missing_ok=True)
+            except Exception:
+                pass
+        data = target.read_bytes()
+        mime = _sniff_image_mime(data) or args.get('mimeType') or 'application/octet-stream'
+        return dict(path=rel_val, mimeType=mime, data=base64.b64encode(data).decode(), bytes=len(data), preview=False)
+
+    if operation == 'channel-asset-import':
+        src_abs_raw = args.get('sourcePath')
+        dst_rel = args.get('to')
+        expected_sha = str(args.get('sha256') or '').lower()
+        expected_bytes = int(args.get('bytes') or 0)
+        if not isinstance(src_abs_raw, str) or not src_abs_raw.strip() or not isinstance(dst_rel, str) or not dst_rel.strip():
+            raise ValueError('channel-asset-import requires sourcePath and to')
+        if not re.fullmatch(r'[a-f0-9]{64}', expected_sha) or expected_bytes < 1:
+            raise ValueError('Invalid channel-asset-import digest or size')
+        src_orig = Path(src_abs_raw)
+        if not src_orig.is_absolute() or src_orig.is_symlink() or not src_orig.is_file():
+            return dict(imported=False, reason='missing')
+        src_abs = src_orig.resolve()
+        if src_abs.stat().st_size != expected_bytes:
+            return dict(imported=False, reason='size-mismatch')
+        if _sha256_file(src_abs) != expected_sha:
+            return dict(imported=False, reason='sha256-mismatch')
+        if args.get('verifyImage') and args.get('mimeType'):
+            header = src_abs.read_bytes()[:16]
+            if _sniff_image_mime(header) != args['mimeType']:
+                return dict(imported=False, reason='mime-mismatch')
+        target = locate(dst_rel, write=True, allow_managed_channel=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        linked = False
+        if not target.exists():
+            try:
+                os.link(src_abs, target)
+                linked = True
+            except OSError:
+                partial = target.parent / ('.' + target.name + '.' + str(uuid.uuid4()) + '.part')
+                try:
+                    shutil.copyfile(src_abs, partial)
+                    if os.name != 'nt':
+                        partial.chmod(0o600)
+                    partial.replace(target)
+                finally:
+                    partial.unlink(missing_ok=True)
+        return dict(imported=True, path=dst_rel, bytes=expected_bytes, sha256=expected_sha, linked=linked)
+
+    if operation == 'channel-verify-manifest':
+        prefix_rel = args.get('prefix') or '.'
+        entries = args.get('entries')
+        if not isinstance(entries, list) or len(entries) > 500:
+            raise ValueError('channel-verify-manifest requires up to 500 entries')
+        base = locate(prefix_rel, write=False, allow_managed_channel=True)
+        failed = []
+        verified = 0
+        for item in entries:
+            rel_item = item.get('path')
+            exp_bytes = int(item.get('bytes', -1))
+            exp_sha = str(item.get('sha256') or '').lower()
+            if not isinstance(rel_item, str) or not rel_item:
+                failed.append(dict(path=str(rel_item), reason='invalid-path'))
+                continue
+            full_rel = f'{prefix_rel.rstrip("/")}/{rel_item}' if prefix_rel not in ('', '.') else rel_item
+            try:
+                target = locate(full_rel, write=False, allow_managed_channel=True)
+                if not target.is_file():
+                    failed.append(dict(path=rel_item, reason='missing'))
+                    continue
+                st = target.lstat()
+                if st.st_size != exp_bytes:
+                    failed.append(dict(path=rel_item, reason=f'size-mismatch:{st.st_size}!={exp_bytes}'))
+                    continue
+                if exp_sha and _sha256_file(target) != exp_sha:
+                    failed.append(dict(path=rel_item, reason='sha256-mismatch'))
+                    continue
+                verified += 1
+            except Exception as err:
+                failed.append(dict(path=rel_item, reason=str(err)))
+        result = dict(ok=len(failed) == 0, verified=verified, failed=failed)
+        if args.get('exactCount') is not None:
+            actual_count = 0
+            if base.is_dir():
+                for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+                    dp = Path(dirpath)
+                    rel_dir = dp.relative_to(base).as_posix()
+                    dirnames[:] = [
+                        d for d in dirnames
+                        if not (dp / d).is_symlink()
+                        and d != '.aexus-bot'
+                        and not d.startswith('.agents-transfer-')
+                        and not (rel_dir == '.aexus-channel' and d == 'previews')
+                    ]
+                    for fname in filenames:
+                        fp = dp / fname
+                        if fp.is_symlink() or fname == '.DS_Store' or fname.startswith('.agents-transfer-'):
+                            continue
+                        if rel_dir == '.aexus-channel' and fname == 'manifest.json':
+                            continue
+                        actual_count += 1
+            result['actualCount'] = actual_count
+            expected_count = int(args['expectedTotal']) if isinstance(args['exactCount'], bool) and args.get('expectedTotal') is not None else int(args['exactCount'])
+            if actual_count != expected_count:
+                result['ok'] = False
+                result['failed'].append(dict(path='.', reason=f'count-mismatch:{actual_count}!={expected_count}'))
+        return result
+
+    if operation == 'channel-tree-inventory':
+        rel_val = args.get('path') or '.'
+        include_managed = bool(args.get('includeManaged', True))
+        skip_previews = bool(args.get('skipPreviews', True))
+        compute_sha = bool(args.get('computeSha256', True))
+        base = locate(rel_val, write=False, allow_managed_channel=True)
+        if not base.exists():
+            return dict(root=str(base), exists=False, entries=[], totalBytes=0, totalFiles=0, skippedSymlinks=0)
+        if not base.is_dir():
+            raise ValueError('Inventory target is not a directory')
+        entries = []
+        total_bytes = 0
+        skipped_symlinks = 0
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            dp = Path(dirpath)
+            rel_dir = dp.relative_to(base).as_posix()
+            kept_dirs = []
+            for d in sorted(dirnames):
+                child = dp / d
+                if child.is_symlink():
+                    skipped_symlinks += 1
+                    continue
+                if d == '.aexus-bot' or d.startswith('.agents-transfer-') or d.startswith('.aexus-channel-migrate-'):
+                    continue
+                if d == '.aexus-channel' and not include_managed:
+                    continue
+                if skip_previews and rel_dir == '.aexus-channel' and d == 'previews':
+                    continue
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
+            for fname in sorted(filenames):
+                fp = dp / fname
+                if fp.is_symlink():
+                    skipped_symlinks += 1
+                    continue
+                if fname == '.DS_Store' or fname.startswith('.agents-transfer-'):
+                    continue
+                if skip_previews and rel_dir == '.aexus-channel' and fname == 'manifest.json':
+                    continue
+                try:
+                    st = fp.lstat()
+                except OSError:
+                    continue
+                rel_file = fp.relative_to(base).as_posix()
+                item = dict(path=rel_file, bytes=st.st_size, modifiedAt=st.st_mtime * 1000, mode=st.st_mode & 0o777)
+                if compute_sha:
+                    item['sha256'] = _sha256_file(fp)
+                entries.append(item)
+                total_bytes += st.st_size
+        return dict(root=str(base), exists=True, entries=entries, totalBytes=total_bytes, totalFiles=len(entries), skippedSymlinks=skipped_symlinks)
+
+    if operation == 'channel-promote-stage':
+        stage_rel = args.get('stagePath')
+        target_rel = args.get('targetPath')
+        mode = args.get('mode') or 'create'
+        if not isinstance(stage_rel, str) or not stage_rel.strip() or not isinstance(target_rel, str) or not target_rel.strip():
+            raise ValueError('Invalid channel-promote-stage arguments')
+        stage_dir = locate(stage_rel, write=True, allow_managed_channel=True)
+        target_dir = locate(target_rel, write=(target_rel not in ('.', '')), allow_managed_channel=True)
+        if not stage_dir.is_dir() or (root / stage_rel).is_symlink():
+            raise ValueError('Migration staging directory is unavailable')
+        if mode == 'create':
+            if target_dir.exists() or (root / target_rel).is_symlink():
+                raise ValueError('Migration destination already exists')
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+            stage_dir.rename(target_dir)
+            return dict(path=str(target_dir), promoted=True)
+        if mode == 'bind':
+            if not target_dir.is_dir():
+                raise ValueError('Bound destination directory does not exist')
+            staged_managed = stage_dir / '.aexus-channel'
+            if staged_managed.is_dir():
+                dst_managed = target_dir / '.aexus-channel'
+                backup_managed = target_dir / ('.aexus-channel.old-' + str(uuid.uuid4())) if dst_managed.exists() else None
+                if backup_managed is not None:
+                    dst_managed.rename(backup_managed)
+                try:
+                    staged_managed.rename(dst_managed)
+                except Exception:
+                    if backup_managed is not None and backup_managed.exists():
+                        backup_managed.rename(dst_managed)
+                    raise
+                if backup_managed is not None and backup_managed.exists():
+                    shutil.rmtree(backup_managed, ignore_errors=True)
+            for dirpath, dirnames, filenames in os.walk(stage_dir, followlinks=False):
+                dp = Path(dirpath)
+                rel_d = dp.relative_to(stage_dir)
+                if '.aexus-channel' in rel_d.parts:
+                    continue
+                dirnames[:] = [d for d in dirnames if d != '.aexus-channel' and not (dp / d).is_symlink()]
+                dst_parent = target_dir / rel_d
+                dst_parent.mkdir(parents=True, exist_ok=True)
+                for fname in filenames:
+                    src_f = dp / fname
+                    if src_f.is_symlink():
+                        continue
+                    dst_f = dst_parent / fname
+                    if dst_f.exists():
+                        if args.get('overwrite'):
+                            src_f.replace(dst_f)
+                        else:
+                            continue
+                    else:
+                        src_f.rename(dst_f)
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return dict(path=str(target_dir), promoted=True)
+        raise ValueError('Unknown channel-promote-stage mode')
+
+    if operation == 'channel-delete-files':
+        paths_list = args.get('paths')
+        if not isinstance(paths_list, list) or len(paths_list) > 1000:
+            raise ValueError('channel-delete-files requires up to 1000 relative paths')
+        removed = 0
+        reclaimed = 0
+        for rel_item in paths_list:
+            if not isinstance(rel_item, str) or not rel_item.strip():
+                continue
+            target = locate(rel_item, write=True, allow_managed_channel=True)
+            if not target.exists():
+                continue
+            if target.is_dir():
+                for dp, _, fns in os.walk(target, followlinks=False):
+                    for fn in fns:
+                        fp = Path(dp) / fn
+                        if not fp.is_symlink():
+                            try:
+                                reclaimed += fp.lstat().st_size
+                                removed += 1
+                            except OSError:
+                                pass
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.is_file():
+                try:
+                    reclaimed += target.lstat().st_size
+                except OSError:
+                    pass
+                target.unlink(missing_ok=True)
+                removed += 1
+        root_removed = False
+        if args.get('removeEmptyRoot'):
+            previews_dir = root / '.aexus-channel' / 'previews'
+            if previews_dir.is_dir() and not previews_dir.is_symlink():
+                for dp, _, fns in os.walk(previews_dir, followlinks=False):
+                    for fn in fns:
+                        fp = Path(dp) / fn
+                        if not fp.is_symlink():
+                            try:
+                                reclaimed += fp.lstat().st_size
+                                fp.unlink(missing_ok=True)
+                                removed += 1
+                            except OSError:
+                                pass
+            for dirpath, _, _ in os.walk(root, topdown=False, followlinks=False):
+                dp = Path(dirpath)
+                try:
+                    dp.rmdir()
+                    if dp == root:
+                        root_removed = True
+                except OSError:
+                    pass
+        return dict(removed=removed, reclaimedBytes=reclaimed, rootRemoved=root_removed)
+
     value = args.get('path') or '.'
-    file = locate(value, operation in ['write', 'mkdir', 'move', 'trash'])
+    file = locate(value, operation in ['write', 'mkdir', 'move', 'trash'], allow_managed_channel=bool(args.get('allowManagedChannel')))
     if operation == 'directory-plan':
         rows = []
         def walk(folder):
             stat = folder.stat()
             rows.append(dict(fromPath=str(folder), name=folder.name, parent=str(folder.parent), siblings=os.listdir(folder.parent), inode=stat.st_ino, device=stat.st_dev))
             for entry in os.scandir(folder):
-                if entry.is_dir(follow_symlinks=False) and entry.name != '.aexus-bot' and not entry.name.startswith('.agents-transfer-'): walk(Path(entry.path))
+                if entry.is_dir(follow_symlinks=False) and entry.name not in ('.aexus-bot', '.aexus-channel') and not entry.name.startswith('.agents-transfer-') and not entry.name.startswith('.aexus-channel-migrate-'): walk(Path(entry.path))
         walk(root)
         metadata = root / '.aexus-bot' / 'directory-renames.json'
         return dict(root=str(root), directories=rows, aliasesBefore=metadata.read_text(encoding='utf-8') if metadata.exists() else None)
@@ -402,7 +888,10 @@ def workspace_files(root, operation, args):
             removed=next((item for item in removed_files() if item['path']==value),None)
             return dict(exists=False,**(dict(trashed=True,trashId=removed['id'],deletedAt=removed['deletedAt']) if removed else {}))
         stat = original.lstat()
-        return dict(exists=True, version=version(original) if not original.is_symlink() else None, directory=original.is_dir(), regular=original.is_file(), symlink=original.is_symlink(), bytes=stat.st_size, modifiedAt=stat.st_mtime*1000, mode=stat.st_mode & 0o777)
+        info = dict(exists=True, version=version(original) if not original.is_symlink() else None, directory=original.is_dir(), regular=original.is_file(), symlink=original.is_symlink(), bytes=stat.st_size, modifiedAt=stat.st_mtime*1000, mode=stat.st_mode & 0o777)
+        if args.get('sha256') and not original.is_symlink() and original.is_file():
+            info['sha256'] = _sha256_file(original)
+        return info
     if operation == 'copy-read':
         offset, length = args['offset'], args['length']
         if type(offset) is not int or offset < 0 or type(length) is not int or not 0 < length <= 262144:
@@ -414,16 +903,20 @@ def workspace_files(root, operation, args):
             data = stream.read(length)
         return dict(data=base64.b64encode(data).decode(), bytes=len(data))
     if operation in ['copy-write', 'copy-commit', 'copy-replace', 'copy-remove']:
-        locate(value, True)
-        if not any(re.fullmatch(r'\.agents-transfer-[a-f0-9-]{36}', p) for p in file.relative_to(root).parts):
+        allow_ch = bool(args.get('allowManagedChannel'))
+        locate(value, True, allow_managed_channel=allow_ch)
+        if not any(re.fullmatch(r'(?:\.agents-transfer-[a-f0-9-]{36}|\.aexus-channel-migrate-(?:cmig_)?[a-f0-9-]{36})', p) for p in file.relative_to(root).parts):
             raise ValueError('Invalid transfer staging path')
         if operation == 'copy-remove':
             if file.is_dir(): shutil.rmtree(file)
             elif file.exists(): file.unlink()
             return dict(removed=True)
         if operation in ['copy-commit','copy-replace']:
-            target = locate(args['to'], True)
+            target = locate(args['to'], True, allow_managed_channel=allow_ch)
             if operation=='copy-replace':
+                if allow_ch and args.get('force'):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    file.replace(target);return dict(path=args['to'])
                 if not target.exists() or version(target)!=args.get('expectedVersion'): raise ValueError('Shared file changed while uploading')
                 file.replace(target);return dict(path=args['to'])
             if target.exists(): raise ValueError('目标已有同名文件，未覆盖')
@@ -436,6 +929,8 @@ def workspace_files(root, operation, args):
         if type(offset) is not int or offset < 0 or not isinstance(encoded, str) or len(encoded) > 349528:
             raise ValueError('Invalid transfer chunk')
         data = base64.b64decode(encoded, validate=True)
+        if offset == 0:
+            file.parent.mkdir(parents=True, exist_ok=True)
         with file.open('xb' if offset == 0 else 'r+b') as stream:
             if os.fstat(stream.fileno()).st_size != offset: raise ValueError('Transfer offset mismatch')
             stream.seek(offset)

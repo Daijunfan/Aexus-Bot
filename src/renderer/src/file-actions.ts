@@ -7,6 +7,10 @@ export async function revealFile(from?:FileLocation){
  if(!from)throw Error(uiText('This is a view folder or a cloud-only document. Choose a physical workspace, or download the document first.'))
  try{return await api.call('workspace.reveal',{from})}catch(error){throw Error(uiText((error as Error).message))}
 }
+export async function openLocalFile(from?:FileLocation){
+ if(!from)throw Error(uiText('Choose a local file to open.'))
+ try{return await api.call('transfer.open-local',{from})}catch(error){throw Error(uiText((error as Error).message))}
+}
 export async function downloadFile(from:FileLocation){
  if(api.mode==='web'){
   // Check availability first so a failed request is visible inside the workspace.

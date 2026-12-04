@@ -1,5 +1,5 @@
 import { memo, useCallback, useState } from 'react'
-import { Bot, ChevronDown, ChevronUp, MessageSquarePlus, Sparkles, X } from 'lucide-react'
+import { Bot, ChevronDown, ChevronUp, Cpu, MessageSquarePlus, X } from 'lucide-react'
 import type { ChannelPost } from '../../../shared/channels'
 import type { HubAgentPresetId, HubPostSynthesis } from '../../../shared/hub-agent'
 import { interfaceLanguage, useI18n } from '../i18n'
@@ -69,7 +69,7 @@ export const BotSummaryStrip = memo(function BotSummaryStrip({
         cursor: 'pointer',
       }}
     >
-      <Sparkles size={13} style={{ flex: 'none', color: 'var(--accent, #3b82f6)' }} />
+      <Cpu size={13} style={{ flex: 'none', color: 'var(--accent, #3b82f6)' }} />
       <strong style={{ flex: 'none', fontWeight: 600 }}>
         {synthesis.employeeName || (isZh ? 'Bot 摘要' : 'Bot Summary')}
       </strong>

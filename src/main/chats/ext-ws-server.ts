@@ -3,7 +3,7 @@ import http from 'node:http'
 import type net from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { DEFAULT_EXT_HOST, DEFAULT_EXT_PORT } from './config'
-import { ChromeRelayError, relayProtocol, type RelayBotOperation, type RelayCapability, type RelayMethod, type RelayNotice, type RelayParams, type RelayTabOperation } from './relay-protocol'
+import { ChromeRelayError, relayProtocol, type RelayBotOperation, type RelayCapability, type RelayCookie, type RelayMethod, type RelayNotice, type RelayParams, type RelayTabOperation } from './relay-protocol'
 import type { ChatsLogger, ExtensionBridgeLike } from './types'
 
 type PendingRpc = {
@@ -22,7 +22,8 @@ export class ExtensionBridgeServer extends EventEmitter implements ExtensionBrid
   private nextId = 1
   private pending = new Map<number, PendingRpc>()
   private server: http.Server | null = null
-  private ws = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024, perMessageDeflate: false })
+  private listenRetry?: ReturnType<typeof setTimeout>
+  private ws = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024, perMessageDeflate: false })
   private detachUpgrade?: () => void
   private bound = 0
   private readonly reloaded = new Set<string>()
@@ -72,18 +73,32 @@ export class ExtensionBridgeServer extends EventEmitter implements ExtensionBrid
     const server = http.createServer((_req, res) => {
       res.writeHead(404).end()
     })
+    this.server = server
     this.attach(server, pathName)
     return await new Promise<number>((resolve) => {
-      server.once('error', (error) => {
+      const bind = () => {
+        if (this.server === server) server.listen(port, host === 'localhost' ? '127.0.0.1' : host)
+      }
+      server.on('error', (error: NodeJS.ErrnoException) => {
+        if (this.server !== server) return
+        if (this.listenError !== error.message) this.logger.log(`[chats] Chrome relay listener: ${error.message}`)
         this.listenError = error.message
-        this.logger.log(`[chats] Chrome relay listener: ${error.message}`)
+        if (error.code === 'EADDRINUSE' && !this.bound) {
+          this.listenRetry = setTimeout(bind, 3000)
+          this.listenRetry.unref()
+        } else if (!this.bound) {
+          this.server = null
+          this.detachUpgrade?.()
+        }
         resolve(0)
       })
-      server.listen(port, host === 'localhost' ? '127.0.0.1' : host, () => {
-        this.server = server
+      server.once('listening', () => {
+        if (this.server !== server) { server.close(); resolve(0); return }
+        this.listenError = null
         this.bound = (server.address() as net.AddressInfo).port
         resolve(this.bound)
       })
+      bind()
     })
   }
 
@@ -228,8 +243,18 @@ export class ExtensionBridgeServer extends EventEmitter implements ExtensionBrid
     if (res?.ok === false) throw new ChromeRelayError('CHROME_RELAY_OPERATION_FAILED', res.error || `Chrome tab operation failed: ${op}`, 409)
     return res?.data as T
   }
+  fetchImageDataUrl(url: string, tabId?: number): Promise<{ ok: boolean; dataUrl?: string; mimeType?: string; error?: string }> {
+    return this.rpc('fetchImageDataUrl', { url, ...(typeof tabId === 'number' ? { tabId } : {}) })
+  }
+  confirmResearch(tabId: number, providerId?: string): Promise<{ ok: boolean; confirmed: boolean; label?: string; error?: string }> {
+    return this.rpc('confirmResearch', { tabId, ...(providerId ? { providerId } : {}) })
+  }
+  getCookies(domains: string[]): Promise<{ cookies: RelayCookie[]; count: number; localStorage?: Record<string, string> }> {
+    return this.rpc('getCookies', { domains })
+  }
 
   close() {
+    clearTimeout(this.listenRetry)
     if (this.peer) this.disconnect()
     this.detachUpgrade?.()
     for (const client of this.ws.clients) client.terminate()

@@ -29,18 +29,92 @@ agents workspace pdf magazine.pdf --employee EMPLOYEE_ID --operation render --pa
 
 页码从 **1** 开始。width 控制导出清晰度，默认 1600；页面比例始终保留。expectedVersion 可绑定 info 返回的 sourceVersion。需要密码的 PDF 可在单次请求提供 password，不保存密码。处理复用已安装的 Margin Reader 渲染器，不会注册到用户书库或改变阅读位置。原件处理上限 512 MiB；超出、加密或损坏会明确报错。PDF 处理在受限并发的独立 Worker 中执行。
 
-## 在同一条消息中交替排列文字与图片
+## 在同一条消息中排版文字与图片（私聊 / 群组 / 频道通用）
 
-沿用现有 text/images 字段，images 保持附件顺序。正文使用 `attachment:1`、`attachment:2` 引用去重后第 1、2 张图片，同一编号可重复引用；这些只是已发布附件的编号，不能访问未授权路径。原来的“正文 + 底部相册”消息继续可用；未在正文引用的图片仍显示在相册中。
+`direct.post`、`direct.send`（私聊）与 `chat.post`、`chat.send`（群组与 Bots 频道）全部支持统一的**单条消息图文排版能力**。既可通过结构化 `layout` 参数精确控制布局，也可在 Markdown 正文中直接用增强的 `attachment:` 语法混排；即使不传任何 `layout`，系统也会自动读取图片真实像素宽高并按纵横比克制展示（绝不把单张方图/竖图拉成占满全屏的大图）。
+
+- **私聊（`direct.post`）**：`images` 直接传员工工作区相对路径即可。
+- **群组与 Bots 频道（`chat.post`）**：先用 `conversation.upload` 上传图片并轮询 `conversation.upload-status` 取得 `@workspace/...` 路径，再传给 `chat.post` 的 `images` 数组。
+- 所有图片编号均从 **1** 开始（对应 `images` 去重后的顺序），单消息无固定图片数量上限；无效编号会被 Core 明确拒绝。
+
+### 1. 控制图片在文字之前还是之后（`layout.placement`）
+
+- `"before"`：图片显示在文字上方（适合先给封面图、对比图或九宫格，下方配来源说明与点评）。
+- `"after"`（默认）：图片显示在文字下方。
 
 ```json
 {
-  "text": "## 本期重点\n先看第 3 页的论点。\n\n![原刊第 3 页](attachment:1)\n\n这里解释图表与正文的关系。\n\n![原刊第 5 页](attachment:2)\n\n最后是要点与需要继续核实的问题。",
-  "images": ["page-3.png", "page-5.png"],
+  "text": "来源：Telegram 摄影频道，点击图片可放大查看原图。",
+  "images": ["owl.jpg"],
+  "layout": {
+    "placement": "before",
+    "gallery": { "size": "sm", "align": "left" }
+  },
+  "clientMessageId": "owl-before-1"
+}
+```
+
+### 2. 结构化图文交替（`layout.blocks`）
+
+在一条消息里自由穿插任意多段文字与不同排版的图片组（例如：文字 → 单图 → 文字 → 一排 3 张图 → 文字 → 四宫格）。若传了 `layout.blocks` 且省略 `text`，Core 会自动合并文本块用于列表预览、全文搜索与引用。
+
+```json
+{
+  "images": ["cover.jpg", "detail-1.jpg", "detail-2.jpg", "detail-3.jpg", "g1.jpg", "g2.jpg", "g3.jpg", "g4.jpg"],
+  "layout": {
+    "blocks": [
+      { "kind": "text", "text": "### 第一部分：核心画面" },
+      { "kind": "media", "images": [1], "size": "md", "maxHeight": 320, "caption": "图 1 · 现场全景" },
+      { "kind": "text", "text": "下面一排 3 张展示局部细节：" },
+      { "kind": "media", "images": [2, 3, 4], "preset": "row", "columns": 3, "aspect": "4:3", "captions": ["细节 A", "细节 B", "细节 C"] },
+      { "kind": "text", "text": "四宫格对比：" },
+      { "kind": "media", "images": [5, 6, 7, 8], "preset": "grid-2x2", "caption": "四宫格汇总" }
+    ]
+  },
+  "clientMessageId": "rich-report-1"
+}
+```
+
+### 3. 画廊预设与尺寸参数（`layout.gallery` / `blocks[i]` / `layout.groups`）
+
+| 字段 | 可选值 | 作用 |
+| --- | --- | --- |
+| `preset` | `auto` / `single` / `row` / `grid` / `grid-2x2` / `grid-3x3` / `hero` / `compare` / `masonry` / `strip` / `stack` | 画廊排版：`row` 一排横排（如一排 3 个）、`grid-2x2` 四宫格、`grid-3x3` 九宫格、`hero` 1 大图+辅图、`compare` 并排对比、`masonry` 瀑布流（保留原比例不裁剪）、`strip` 横向滑动胶片条、`stack` 纵向精排 |
+| `columns` | 整数 `1`–`6` | 指定每行图片数量（例如 `preset:"row", columns:3` 即一排 3 个；`preset:"grid", columns:4` 即 4 列网格） |
+| `size` | `auto` / `xs` / `sm` / `md` / `lg` / `full` | 视觉尺寸档位（单图：`xs` 180px、`sm` 260px、`md` 380px、`lg` 540px、`full` 680px；`auto` 按原图长宽比自动克制适配且不放大过小图片） |
+| `maxWidth` / `maxHeight` | `120`–`840` / `80`–`720`（像素） | 精确限制图片或画廊容器的最大宽高 |
+| `aspect` | `auto` / `original` / `1:1` / `4:3` / `3:2` / `16:9` / `3:4` / `2:3` / `9:16` | 统一裁切画幅比例，或 `original` 保留原比例 |
+| `fit` | `cover` / `contain` | 填充裁切或完整展示不裁切 |
+| `align` | `left` / `center` / `right` | 在气泡内的水平对齐 |
+| `gap` | `tight` / `normal` / `relaxed` | 图片间距 |
+| `radius` | `none` / `sm` / `md` / `lg` | 圆角大小 |
+| `caption` / `captions` | 字符串 / 字符串数组 | 整组图注与逐张图注 |
+
+### 4. Markdown 增强内联语法（适合正文与图片快速交替）
+
+除了经典的 `![说明](attachment:1)`，正文现在还支持：
+- **单图控尺寸**：`![猫头鹰](attachment:1?size=sm&maxHeight=280&align=left)`
+- **正文中间直接插一排 3 张 / 四宫格 / 九宫格**：
+  - `![三连拍](attachment:2,3,4?preset=row&columns=3&aspect=4:3)`
+  - `![四宫格](attachment:1-4?preset=grid-2x2)`
+  - `![九宫格](attachment:1-9?preset=grid-3x3)`
+- **引用 `layout.groups` 具名图组**：`![封面对比](attachment:group:hero)`
+
+```json
+{
+  "text": "## 本期重点\n先看第 3 页的核心图表。\n\n![原刊第 3 页](attachment:1?size=md)\n\n以下三张是配套细节：\n\n![细节一排三张](attachment:2,3,4?preset=row&columns=3&aspect=4:3)\n\n最后是要点与需要继续核实的问题。",
+  "images": ["page-3.png", "d1.png", "d2.png", "d3.png"],
   "clientMessageId": "magazine-reading-brief-1"
 }
 ```
 
-将上例参数传给 `direct.post`；群聊将 images 换成已完成上传的群共享路径，并补充 id。要拆成多条消息，每条使用不同 clientMessageId；同一内容的不确定重试复用原 ID。
+### 5. 典型场景速查
+- **发 1 张方图/竖图且不想太大**：`layout: { gallery: { size: "sm" } }` 或直接用默认 `auto`（系统已自动限宽限高并紧贴原图比例）。
+- **先放图再配文**：`layout: { placement: "before", gallery: { size: "sm" } }`。
+- **一排发 3 张**：`layout: { gallery: { preset: "row", columns: 3, aspect: "4:3" } }`。
+- **四宫格 / 九宫格**：`layout: { gallery: { preset: "grid-2x2" } }` / `layout: { gallery: { preset: "grid-3x3" } }`。
+- **多图横向滑动不占屏**：`layout: { gallery: { preset: "strip", maxHeight: 180 } }`。
 
-消息发布、草稿和转发不再有固定的 16 张图片/附件数量限制。文件大小、请求体、模型及外部服务仍遵守各自的实际资源边界。图像按可见区域读取，单条长图文不一次性加载全部像素。转发多条图文时重新映射附件编号；纯文本转发保留图片说明。私聊、群聊、讨论串和图片查看器继续使用当前会话的权限与历史。
+将上述参数传给 `direct.post`（私聊）或 `chat.post`（群组/频道，补充 `id` 且 `images` 使用上传后的 `@workspace/...` 路径）。要拆成多条消息，每条使用不同 `clientMessageId`；同一内容的不确定重试复用原 ID。
+
+消息发布、草稿和转发无固定 16 张图片/附件数量限制。图像按可见区域懒加载，单条长图文不一次性解码全部像素。转发时保留布局并自动重映射附件编号；纯文本转发保留图片说明。私聊、群组、频道、讨论串与全屏图片查看器均遵循同一权限与展示规范。

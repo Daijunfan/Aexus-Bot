@@ -2,15 +2,55 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 
 import { motionAllowed } from './surfaceMotion';
 
-const FADE_IN_DURATION_MS = 85;
-const MIN_EXPAND_BEFORE_FADE_MS = 125;
-const FADE_OUT_DURATION_MS = 350;
+const FADE_IN_DURATION_MS = 75;
+const MIN_EXPAND_BEFORE_FADE_MS = 120;
+const FADE_OUT_DURATION_MS = 320;
 const DRAG_FADE_DURATION_MS = 130;
 const KEYBOARD_HOLD_MS = 150;
-const FAILSAFE_CLEANUP_MS = 10000;
+const MAX_HOLD_BEFORE_FADE_MS = 650;
+const FAILSAFE_CLEANUP_MS = 4000;
 const MAX_ACTIVE_WAVES = 3;
-const EXPAND_EASING = 'cubic-bezier(0.16, 0.84, 0.44, 1)';
+const MIN_RIPPLE_HOST_PX = 12;
+const EXPAND_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const FADE_EASING = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+
+const GLOBAL_RIPPLE_SELECTOR = [
+  'button',
+  '[role="button"]',
+  '[role="menuitem"]',
+  '[role="tab"]',
+  '[role="option"]',
+  'summary',
+  '.message-contact',
+  '.message-archive-entry',
+  '.library-nav-row',
+  '.library-file-card',
+  '.library-folder-card',
+  '.settings-nav-item',
+  '.channel-source-chip',
+  '.message-folder',
+].join(', ');
+
+const SKIP_HOST_SELECTOR =
+  ':disabled, [aria-disabled="true"], [data-no-ripple], .no-ripple, input, textarea, select, [contenteditable="true"]';
+
+const SKIP_ORIGIN_SELECTOR = 'input, textarea, select, [contenteditable="true"], [data-no-ripple="true"], .no-ripple';
+
+const ACCENT_SURFACE_SELECTOR = [
+  '.selected',
+  '.primary',
+  '[data-variant="primary"]',
+  '.send-btn.send',
+  '.group-send',
+  '.channel-source-chip.active',
+  '.channel-source-chip[data-selected="true"]',
+  '.channel-all-sources[aria-pressed="true"]',
+  '.is-primary',
+  '.btn-primary',
+].join(', ');
+
+/** Tracks native events already handled by an explicit component ripple handler to prevent duplicates. */
+const handledRippleEvents = new WeakSet<Event>();
 
 /** Analytical evaluation of CSS `ease-out` (cubic-bezier(0, 0, 0.58, 1)) to avoid forced style recalc. */
 function easeOutProgress(t: number): number {
@@ -27,38 +67,61 @@ function easeOutProgress(t: number): number {
   return 3 * u * u - 2 * u * u * u;
 }
 
+function resolveRippleTone(target: HTMLElement): string | undefined {
+  const explicit = target.dataset.rippleTone;
+  if (explicit) return explicit;
+  if (target.matches(ACCENT_SURFACE_SELECTOR)) return 'accent';
+  return undefined;
+}
+
 function ensureRippleLayer(target: HTMLElement): HTMLSpanElement {
   let layer = target.querySelector<HTMLSpanElement>(':scope > .tg-ripple-layer');
   if (!layer) {
+    if (getComputedStyle(target).position === 'static') {
+      target.dataset.tgRipplePositioned = 'true';
+    }
     layer = document.createElement('span');
     layer.className = 'tg-ripple-layer';
     layer.setAttribute('aria-hidden', 'true');
     target.prepend(layer);
   }
+  const tone = resolveRippleTone(target);
+  if (tone) layer.dataset.rippleTone = tone;
+  else delete layer.dataset.rippleTone;
   return layer;
 }
 
 function pruneRippleLayer(layer: HTMLSpanElement) {
   if (layer.isConnected && layer.childElementCount === 0) {
+    const host = layer.parentElement;
     layer.remove();
+    if (host && host.dataset.tgRipplePositioned === 'true') {
+      delete host.dataset.tgRipplePositioned;
+    }
   }
+}
+
+function isRippleEligible(target: HTMLElement | null): target is HTMLElement {
+  if (!target || !target.isConnected) return false;
+  if (target.matches(SKIP_HOST_SELECTOR)) return false;
+  if (target.closest('[data-no-ripple="true"], .no-ripple')) return false;
+  return true;
 }
 
 /**
  * Authentic Telegram-style whisper-soft water ripple:
- * 1) Gently blooms from the exact pointer coordinates with a feathered neutral veil.
+ * 1) Gently blooms from the exact pointer coordinates with a feathered neutral or accent veil.
  * 2) Scales expansion duration smoothly to element size so small chips feel crisp and wide rows flow gracefully.
- * 3) Dissolves from its exact current opacity while still gliding outward — zero hard ring, zero pop.
+ * 3) Holds briefly while pressed and dissolves from its exact current opacity while still gliding outward — zero hard ring, zero pop.
  */
 export function spawnTelegramRipple(
   target: HTMLElement | null,
   origin?: { clientX: number; clientY: number; pointerId?: number },
 ): void {
-  if (!target || !target.isConnected || !motionAllowed()) return;
-  if (target.matches(':disabled') || target.getAttribute('aria-disabled') === 'true') return;
+  if (!isRippleEligible(target) || !motionAllowed()) return;
 
   const rect = target.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
+  if (rect.width < MIN_RIPPLE_HOST_PX || rect.height < MIN_RIPPLE_HOST_PX) return;
 
   const width = target.offsetWidth || rect.width;
   const height = target.offsetHeight || rect.height;
@@ -68,7 +131,7 @@ export function spawnTelegramRipple(
   const y = origin ? Math.max(0, Math.min(height, (origin.clientY - rect.top) / scaleY)) : height / 2;
   // Slightly wider radius keeps the feathered 82%..100% halo softly washing over corners
   const radius = Math.hypot(Math.max(x, width - x), Math.max(y, height - y)) * 1.18;
-  const expandDuration = Math.round(Math.min(460, Math.max(290, radius * 1.45)));
+  const expandDuration = Math.round(Math.min(440, Math.max(340, radius * 1.4)));
 
   const layer = ensureRippleLayer(target);
   while (layer.childElementCount >= MAX_ACTIVE_WAVES) {
@@ -84,6 +147,12 @@ export function spawnTelegramRipple(
   wave.style.height = `${radius * 2}px`;
   layer.append(wave);
 
+  if (typeof wave.animate !== 'function') {
+    wave.remove();
+    pruneRippleLayer(layer);
+    return;
+  }
+
   const startedAt = performance.now();
   const expandAnim = wave.animate(
     [{ transform: 'scale(0.14)' }, { transform: 'scale(1)' }],
@@ -97,6 +166,7 @@ export function spawnTelegramRipple(
   let released = false;
   let destroyed = false;
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  let holdCapTimer: ReturnType<typeof setTimeout> | undefined;
   let failsafeTimer: ReturnType<typeof setTimeout> | undefined;
   let fadeOutAnim: Animation | undefined;
   let sortObserver: MutationObserver | undefined;
@@ -106,6 +176,10 @@ export function spawnTelegramRipple(
     window.removeEventListener('pointercancel', onPointerEnd, true);
     window.removeEventListener('blur', onBlur);
     target.removeEventListener('pointerleave', onPointerLeave);
+    if (holdCapTimer !== undefined) {
+      clearTimeout(holdCapTimer);
+      holdCapTimer = undefined;
+    }
     sortObserver?.disconnect();
     sortObserver = undefined;
   };
@@ -186,6 +260,10 @@ export function spawnTelegramRipple(
     window.addEventListener('pointercancel', onPointerEnd, true);
     window.addEventListener('blur', onBlur);
     target.addEventListener('pointerleave', onPointerLeave);
+    holdCapTimer = setTimeout(() => {
+      holdCapTimer = undefined;
+      release(false);
+    }, MAX_HOLD_BEFORE_FADE_MS);
     const sortRow = target.closest<HTMLElement>('[data-sort-key]');
     if (sortRow) {
       sortObserver = new MutationObserver(() => {
@@ -206,8 +284,10 @@ export function handleTelegramRipplePointerDown(
   selector: string,
 ): void {
   if (event.button !== 0 || !event.isPrimary) return;
+  if (handledRippleEvents.has(event.nativeEvent)) return;
   const host = (event.target as Element | null)?.closest<HTMLElement>(selector);
   if (!host || !event.currentTarget.contains(host)) return;
+  handledRippleEvents.add(event.nativeEvent);
   spawnTelegramRipple(host, {
     clientX: event.clientX,
     clientY: event.clientY,
@@ -221,7 +301,60 @@ export function handleTelegramRippleClick(
 ): void {
   // Pointer clicks already started their ripple on pointerdown; spawn centered ripple for keyboard activation.
   if (event.detail !== 0) return;
+  if (handledRippleEvents.has(event.nativeEvent)) return;
   const host = (event.target as Element | null)?.closest<HTMLElement>(selector);
   if (!host || !event.currentTarget.contains(host)) return;
+  handledRippleEvents.add(event.nativeEvent);
   spawnTelegramRipple(host);
+}
+
+const GLOBAL_RIPPLE_INSTALLED = Symbol.for('aexus.globalTelegramRippleInstalled');
+
+/**
+ * Installs a single delegated document-level Telegram water-ripple listener so every interactive
+ * button, tab, menu item, chip, and sidebar row across the app gets tactile 60fps pointer-centered ripples.
+ */
+export function installGlobalTelegramRipple(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const win = window as unknown as Record<symbol, boolean | undefined>;
+  if (win[GLOBAL_RIPPLE_INSTALLED]) return;
+  win[GLOBAL_RIPPLE_INSTALLED] = true;
+
+  const findHost = (rawTarget: EventTarget | null): HTMLElement | null => {
+    if (!(rawTarget instanceof Element)) return null;
+    if (rawTarget.closest(SKIP_ORIGIN_SELECTOR)) return null;
+    const host = rawTarget.closest<HTMLElement>(GLOBAL_RIPPLE_SELECTOR);
+    if (!isRippleEligible(host)) return null;
+    return host;
+  };
+
+  document.addEventListener(
+    'pointerdown',
+    (event: PointerEvent) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (handledRippleEvents.has(event)) return;
+      const host = findHost(event.target);
+      if (!host) return;
+      handledRippleEvents.add(event);
+      spawnTelegramRipple(host, {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        pointerId: event.pointerId,
+      });
+    },
+    false,
+  );
+
+  document.addEventListener(
+    'click',
+    (event: MouseEvent) => {
+      if (event.detail !== 0) return;
+      if (handledRippleEvents.has(event)) return;
+      const host = findHost(event.target);
+      if (!host) return;
+      handledRippleEvents.add(event);
+      spawnTelegramRipple(host);
+    },
+    false,
+  );
 }

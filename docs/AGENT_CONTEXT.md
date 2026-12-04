@@ -4,6 +4,7 @@
 
 - 原生会话首次建立时提供一份简短路由，初始化只读取真实身份 `identity` 和文档目录 `index`。
 - 固定规则不再附在每条用户消息后。Core 按实际原生会话 ID 保存已送达版本；关闭窗口、重开员工、应用重启和消息排队都不构成重新发送整套规则的理由。
+- 跨引擎、跨主机或便携上下文克隆（`card.clone`）的新员工在首条正式工作轮次中仅注入一次定长脱敏的 `[Aexus Cloned Memory Context]` 交接摘要（完整归档保存在目标工作区 `.aexus-cloned-context/context.md` 与 `transcript.json`）；该待注入标记仅在首轮成功结束后清除（首轮失败或中断时保留以便重试，`/new`、`/clear` 或 `conversation_reset` 时清除，不重复注入到第 2 轮及后续会话，也不改变当前轮次的回复目的地规则）。
 - 职位或规则版本变化时，只补发一次更新。身份以只读身份工具的实时结果为准，权限始终由 Core 检查，缓存只用于避免重复文本。
 - 当前消息保留来源、回复方式、群组/消息 ID、引用与附件等动态信息；这些事实不能从上一次任务继承。
 - API 参数和具体操作流程按任务查询 `describe` 或对应文档，禁止初始化时加载整套手册。执行成功后按需回读真实结果。
@@ -43,7 +44,7 @@
 | --- | --- |
 | 真实身份与职位范围 | 文档工具 `identity` |
 | 私聊、群组、引用与投递 | `core/message-collaboration`、`core/group-collaboration` |
-| 外刊、PDF 原页和同一条消息图文交替 | `core/magazine-reading` |
+| 私聊/群组/频道单消息图文排版（`layout`、四/九宫格、一排多图、文前/文后、图文交替）与外刊 PDF | `core/magazine-reading` |
 | 工作区、共享附件和本地/云端下载 | `core/conversation-workspaces` |
 | Dot/Grok 委派与后台连接 | `core/bot-workers` |
 | 权限、原生批准与执行主机 | `core/permissions` |

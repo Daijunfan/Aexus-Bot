@@ -60,7 +60,14 @@ Secretary 是用户的软件执行助手，拥有全局 **Agent 应用管理权�
 | 签发 Agent 身份凭据 | 不允许 | 不允许 | 不允许 | 不允许冒用其他身份 | 仅用户 |
 | 阅读频道新闻 | 逐频道授权 | 同左 | 同左 | 自动访问全部频道 | 允许 |
 
-Governor 仍不能创建、删除、升降级自己或其他 Governor，不能管理 Secretary。任何 Agent 都不能任免 Secretary，包括自己。批量删除员工、角色变更和克隆入口均在副作用前检查；克隆始终为 Employee，不复制管理授权。
+Governor 仍不能创建、删除、升降级自己或其他 Governor，不能管理 Secretary。任何 Agent 都不能任免 Secretary，包括自己。批量删除员工、角色变更和克隆入口均在副作用前检查；克隆始终为 Employee，不复制管理授权、`remoteAdmin` 或源员工原生会话所有权。`card.clone-preview` 为只读预检接口（`employee.read` 权限），不产生副作用。跨主机克隆到云主机时，非应用管理者（如 Governor）必须具备目标云主机的写授权（`hostRights.write`）；显式启用 `includeWorkspaceMemory` 或 `copyWorkspaceFiles` 从云端源工作区读取/复制文件时须具备源云主机读授权（`hostRights.read`）。不支持严格隔离的目标引擎或云主机对 `isolated` 模式执行失败关闭（fail closed），不会静默降级为 `trusted`。克隆不会修改源员工或触发推理，失败时自动回滚所有新建目录、复制文件与原生 seeded 会话。
+
+## 跨主机存储与无损迁移权限
+
+- **员工迁移（`card.migrate` / `card.migrate-status`）**：遵循 `operator` 权限（允许用户、Secretary，以及对目标员工拥有控制权的 Governor；普通 Employee 与 Manager 不可调用）。目标为 Secretary 时仅限真实用户操作且 Secretary 必须保持 Core 本机执行与本机目录，禁止迁往云主机。非应用管理者（Governor）迁出云主机需具备源主机 `hostRights.read`，迁入云主机需具备目标主机 `hostRights.write`，迁回本机时目标目录必须位于统一工作区根目录下。不支持严格外层隔离的目标引擎或云主机对 `isolated` 员工执行 fail-closed，绝不静默降级为 `trusted`。迁移在提交前不删除源目录，失败或取消时自动回滚并清理临时目录。
+- **群组 / Bot 频道存储绑定与迁移（`chat.create` 自定义存储、`chat.migrate` / `chat.migrate-status`）**：仅限用户与 Secretary 调用；普通员工创建默认群组仍使用受控默认本地桶 `<workspacesRoot>/<groups|bot-channels>/<slug>`，不能借此自授云主机或任意路径权限。迁移期间拒绝同群并发文件写入与上传，原子提交后才清理旧目录。
+- **News 频道存储绑定、查询与迁移（`channel.create` 自定义存储、`channel.storage-info` / `channel.migrate` / `channel.migrate-status`）**：仅限用户与 Secretary 调用；不改变频道阅读/写入授权或外部采集令牌范围。
+- **定时任务（Scheduler）与跨主机协作边界**：Scheduler 始终运行在本地 Mac Core 上，保留原始委派与成员校验；云端员工向本机 Bot 频道/群组（或本机员工向云端群组）发布工作区附件时，仍须经认证的 `conversation.upload` 传输后使用返回的 `@workspace/...` 路径调用 `chat.post`，不能绕过 Core 直接读写对方宿主路径。
 
 职位定义集中于 `src/shared/roles.ts`，包含控制/创建/删除/赋予的目标角色、执行位置与 `appAdministrator`。`userManaged` 仅标记只能由用户任免的最高职位 Secretary；Governor 的生命周期由各角色的目标列表保护。更名、工作目录、群组角色和视图都不会授予职位。旧名为 Secretary 的员工不会自动升级。
 
@@ -357,9 +364,19 @@ Web AI 会话通过 `chats.access` 逐会话授权，由用户或 Secretary 设�
 
 Chats 群组的列表、成员管理和发送限用户与 Secretary。Core 给每个成员建立专属网页会话，每次只向当前成员发送用户的消息及附件，成员之间没有回复转发。群组会话不出现在普通角色目录中。
 
+Board 附件复制操作 `chats.attachment-to-bot` 仅用户与 Secretary 可调用。来源必须是 Chats 暂存附件的 UUID，目标必须是已连接的 Cloud Bot 会话。复制仍走目标会话原有的上传和访问校验。
+
+回复文档保存操作 `chats.reply-document` 仅用户和 Secretary 可调用，来源必须是指定 Chats 回合对应网页原回复的文档。已保存文件沿用 `chats.attachment-read`，读取权限来自该回合所属的会话授权。
+
+工作台 Claude 账号目录 `chats.claude-accounts` 仅用户和 Secretary 可读，返回账号 ID、显示名称及工作台公布的图片连接状态。选择绑定账号沿用 `chats.create` 的权限；已获会话发送授权的员工只能沿用该会话绑定。
+
+用户和 Secretary 可用 `chats.connect` 在 Core 主机后台启动已启用中继的 Chrome 资料并等待连接。该操作沿用现有浏览器资料和权限。
+
 Chrome 原生目录和网页历史由 `chats.chrome-sessions`、`chats.chrome-history` 读取，限用户和 Secretary。检查网页历史不会授予员工访问权限，也不会关联或覆盖 Aexus 会话。普通员工继续通过已授权的 Aexus 会话读取历史及发送消息。
 
 Mac 无障碍通道由用户或 Secretary 为单个 ChatGPT 会话选择，使用前需在 macOS 授予辅助功能权限。原生助手只读取选中的 Chrome 网页，核对会话及原生发送控件后发送文本。员工委托、群聊、附件和原生工具使用 Chrome 扩展通道。
+
+原生协议引擎与内嵌网页视图命令（`chats.auth-status`、`chats.auth-open`、`chats.sync-chrome-auth`、`chats.webview-attach`、`chats.webview-bounds`、`chats.webview-detach`、`chats.webview-navigate`、`chats.protocol-status`、`chats.mode-set`、`chats.connectors`、`chats.connector-toggle`、`chats.remote-sessions`、`chats.remote-history`、`chats.remote-open`、`chats.regenerate`、`chats.round-edit`、`chats.pin` 及 `bot.follow`）均仅限用户与 Secretary（应用管理权限）。内嵌视图使用受 `AEXUS_BOT_HOME` 隔离的 Electron 分区保存用户自主登录态，协议诊断仅返回脱敏状态与耗时，不暴露 Cookie、令牌或第三方凭据。
 
 通过 `@` 或 `/` 浏览本地工具目录、从 Chrome 刷新目录及选择提供方原生应用、技能或工具，需要用户或 Secretary 的应用管理权限。实际发送时，Aexus 在该会话核验原生选择，并使用 Chrome 中现有的提供方授权。普通会话读写授权不包含浏览或选择这些应用的权限。
 

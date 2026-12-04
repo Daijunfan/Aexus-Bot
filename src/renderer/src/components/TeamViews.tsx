@@ -3,7 +3,7 @@ import { translate as uiText, useI18n } from '../i18n'
 import type { Store } from '../../../shared/types'
 import type { ViewState } from '../../../shared/view'
 import { APP_VIEWS } from '../../../shared/app-views'
-import { presentationForView } from '../../../shared/preferences'
+import { isDarkThemeId, presentationForView } from '../../../shared/preferences'
 import { Icon } from './Icon'
 import { useCatalog } from './useCatalog'
 import { affectsInbox } from '../../../shared/store-changes'
@@ -96,6 +96,56 @@ export const TeamViews = memo(function TeamViews({
     void act('view.select', { id })
   }
 
+  // Sync `.company-header` dark appearance whenever active view/shell theme (including Chats dark theme) is dark.
+  useLayoutEffect(() => {
+    const header = navRef.current?.closest<HTMLElement>('.company-header')
+    if (!header) return
+    const syncHeaderTheme = () => {
+      const root = document.documentElement
+      const shellPref = store.preferences?.shellTheme
+      const activeViewTheme = store.preferences?.viewAppearance?.[activeMode as 'chats' | 'messages' | 'news']?.theme
+      const chatsSection =
+        activeMode === 'chats'
+          ? document.querySelector<HTMLElement>('.chats-view:not([hidden])')
+          : null
+      const chatsDark = chatsSection?.dataset.theme === 'dark'
+      const rootDark =
+        root.dataset.shellTheme === 'dark' ||
+        root.dataset.theme === 'dark' ||
+        isDarkThemeId(root.dataset.theme ?? '')
+      const prefDark =
+        shellPref === 'dark' ||
+        (shellPref !== 'system' && isDarkThemeId(activeViewTheme ?? ''))
+      const isDark = Boolean(chatsDark || rootDark || prefDark)
+      if (isDark) header.dataset.headerTheme = 'dark'
+      else delete header.dataset.headerTheme
+    }
+    syncHeaderTheme()
+    const observer = new MutationObserver(syncHeaderTheme)
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-shell-theme', 'data-presentation'],
+    })
+    const chatsEl = document.querySelector<HTMLElement>('.chats-view')
+    if (chatsEl) {
+      observer.observe(chatsEl, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'hidden'],
+      })
+    } else if (activeMode === 'chats') {
+      const layoutEl = header.closest('.office-home')?.querySelector('.office-layout')
+      if (layoutEl) {
+        observer.observe(layoutEl, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-theme', 'hidden'],
+        })
+      }
+    }
+    return () => observer.disconnect()
+  }, [activeMode, store.preferences?.shellTheme, store.preferences?.viewAppearance])
+
   // Persistent GPU-composited sliding `.nav-active-pill` driven by ResizeObserver + translate3d.
   useLayoutEffect(() => {
     const nav = navRef.current
@@ -174,7 +224,7 @@ export const TeamViews = memo(function TeamViews({
     >
       <span ref={pillRef} className="nav-active-pill" aria-hidden="true" />
       {APP_VIEWS.map((mode, index) => {
-        const text = mode.label
+        const text = uiText(mode.label)
         const pulse = mode.id === 'news' ? domainPulse.news : null
         return (
           <button

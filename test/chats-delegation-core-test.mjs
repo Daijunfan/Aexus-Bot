@@ -30,6 +30,7 @@ try {
   await deny(readToken, 'get', { id: 'unknown' }, /authorization required/)
   await deny(readToken, 'access', { id: chat.id }, /Secretary/i)
   await deny(readToken, 'follow', { characterId: chat.id }, /Secretary/i)
+  await deny(sendToken, 'attachment-to-bot', {attachmentId:attachment.id,groupId:'cg_unlinked'}, /Secretary|administrator|only the user/i)
   const acl = [{ employeeId: reader.id, level: 'read' }, { employeeId: sender.id, level: 'send' }, { employeeId: secondSender.id, level: 'send' }]
   const current = await admin('access', chat.id)
   assert.equal(current.revision, 0)

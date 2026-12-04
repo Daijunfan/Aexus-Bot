@@ -6,14 +6,50 @@ import type {FileLocation,TransferJob} from '../shared/transfers'
 import {workspaceFiles} from './files'
 import {remoteFiles,closeRemote} from './tunnel'
 
-export type FileEndpoint={root:string;path:string;remote?:RemoteTarget;name?:string;referencePrefix?:string;replace?:boolean;read?:(operation:string,args:Record<string,any>)=>any|Promise<any>;commit?:(args:Record<string,unknown>)=>unknown|Promise<unknown>;changed?:()=>void;validate?:(operation:string,args:Record<string,unknown>)=>void|Promise<void>}
+export type FileEndpoint={root:string;path:string;remote?:RemoteTarget;name?:string;referencePrefix?:string;replace?:boolean;createParents?:boolean;expectedBytes?:number;expectedSha256?:string;allowManagedChannel?:boolean;read?:(operation:string,args:Record<string,any>)=>any|Promise<any>;commit?:(args:Record<string,unknown>)=>unknown|Promise<unknown>;changed?:()=>void;validate?:(operation:string,args:Record<string,unknown>)=>void|Promise<void>}
 type Task={job:TransferJob;source:FileEndpoint;target:FileEndpoint;cancelled:boolean;done?:Promise<void>}
 const tasks=new Map<string,Task>(),CHUNK=256*1024
 let stopping=false
 const join=(a:string,b:string)=>[a==='.'?'':a,b].filter(Boolean).join('/')
+function sameRemoteHost(a?:RemoteTarget,b?:RemoteTarget):boolean{
+  if(!a||!b)return false
+  return JSON.stringify({...a,directory:undefined})===JSON.stringify({...b,directory:undefined})
+}
+async function ensureTargetDirectory(
+  call:(end:FileEndpoint,side:string,op:string,args:Record<string,unknown>)=>Promise<any>,
+  target:FileEndpoint,
+  allowCreate:boolean,
+){
+  let targetInfo=await call(target,'to','copy-info',{path:target.path})
+  if(!targetInfo.exists&&allowCreate&&target.path&&target.path!=='.'){
+    if(target.remote){
+      await call(target,'to','mkdir-parents',{path:target.path,...(target.allowManagedChannel?{allowManagedChannel:true}:{})})
+    }else{
+      const parts=target.path.replaceAll('\\','/').split('/').filter(p=>p&&p!=='.')
+      let prefix=''
+      for(const part of parts){
+        prefix=prefix?`${prefix}/${part}`:part
+        const info=await call(target,'to','copy-info',{path:prefix})
+        if(!info.exists){
+          try{await call(target,'to','mkdir',{path:prefix})}
+          catch(err){
+            const after=await call(target,'to','copy-info',{path:prefix})
+            if(!after.exists||!after.directory||after.symlink)throw err
+          }
+        }else if(!info.directory||info.symlink){
+          throw Error('目标必须是已有文件夹')
+        }
+      }
+    }
+    targetInfo=await call(target,'to','copy-info',{path:target.path})
+  }
+  if(!targetInfo.directory||targetInfo.symlink)throw Error('目标必须是已有文件夹')
+  return targetInfo
+}
 async function request(task:Task,end:FileEndpoint,side:string,op:string,args:Record<string,unknown>){
   await end.validate?.(op,args)
-  const result=op==='copy-commit'&&end.commit?await end.commit(args):end.read?await end.read(op,args):end.remote?await remoteFiles(`transfer-${task.job.id}-${side}`,end.remote,op,args):workspaceFiles(end.root,op,args)
+  const payload=end.allowManagedChannel&&end.remote?{...args,allowManagedChannel:true}:args
+  const result=op==='copy-commit'&&end.commit?await end.commit(payload):end.read?await end.read(op,payload):end.remote?await remoteFiles(`transfer-${task.job.id}-${side}`,end.remote,op,payload):workspaceFiles(end.root,op,payload)
   if(op==='copy-commit')end.changed?.();return result
 }
 export const listTransfers=()=>[...tasks.values()].map(t=>({...t.job})).reverse()
@@ -42,18 +78,45 @@ async function copy(task:Task){
   let staged=false
   try{
     check()
-    const targetInfo=await call(target,'to','copy-info',{path:target.path})
-    if(!targetInfo.directory||targetInfo.symlink)throw Error('目标必须是已有文件夹')
+    await ensureTargetDirectory(call,target,Boolean(target.createParents||job.to.conversation))
     const sourceInfo=await call(source,'from','copy-info',{path:source.path})
     if(!sourceInfo.exists)throw Error('源文件不存在')
     if(sourceInfo.directory&&needsDirectoryName(job.name,source.path)){job.name=directoryName(job.name);destination=join(target.path,job.name)}
     if((await call(target,'to','copy-info',{path:destination})).exists&&!target.replace)throw Error('目标已有同名文件，请先重命名；源文件未移动')
 
     const pathApi=source.remote?(source.remote.os==='windows'?path.win32:path.posix):path
-    if(JSON.stringify(source.remote?{...source.remote,directory:undefined}:null)===JSON.stringify(target.remote?{...target.remote,directory:undefined}:null)){
+    const sameHost=JSON.stringify(source.remote?{...source.remote,directory:undefined}:null)===JSON.stringify(target.remote?{...target.remote,directory:undefined}:null)
+    if(sameHost){
       const a=pathApi.resolve(source.root,source.path),b=pathApi.resolve(target.root,destination),relative=pathApi.relative(a,b)
       if(!relative||(sourceInfo.directory&&!relative.startsWith('..'+pathApi.sep)&&relative!=='..'&&!pathApi.isAbsolute(relative)))throw Error('不能复制到源目录本身或其子目录')
     }
+
+    // Same-remote-host single-file fast-path: copy directly on the remote host without hairpinning through Mac Core.
+    if(sameRemoteHost(source.remote,target.remote)&&!source.read&&!sourceInfo.directory&&!sourceInfo.symlink&&sourceInfo.regular!==false){
+      const mode=source.remote?.os==='windows'?(sourceInfo.mode&0o222?0o644:0o444):sourceInfo.mode
+      job.totalBytes=sourceInfo.bytes
+      job.totalFiles=1
+      await call(target,'to','mkdir',{path:stage});staged=true
+      check()
+      const sourceAbsolutePath=pathApi.resolve(source.root,source.path)
+      const copied=await call(target,'to','same-host-copy',{
+        sourceAbsolutePath,
+        to:payload,
+        mode,
+        expectedBytes:target.expectedBytes??sourceInfo.bytes,
+        ...(target.expectedSha256?{expectedSha256:target.expectedSha256}:{}),
+        ...(target.allowManagedChannel?{allowManagedChannel:true}:{}),
+      })
+      const after=await call(source,'from','copy-info',{path:source.path})
+      if(after.bytes!==sourceInfo.bytes||after.modifiedAt!==sourceInfo.modifiedAt)throw Error('源文件在传输过程中发生变化，请重试')
+      job.bytes=Number(copied.bytes??sourceInfo.bytes)
+      job.files=1
+      check()
+      await call(target,'to','copy-commit',{path:payload,to:destination,bytes:job.bytes,sha256:copied.sha256,sameHostCopied:true})
+      job.destination=destination;job.state='completed'
+      return
+    }
+
     const files:{path:string;relative:string;bytes:number;modifiedAt:number;mode:number}[]=[],directories:string[]=[]
     const walk=async(value:string,relative:string,info:any)=>{
       await new Promise<void>(resolve=>setImmediate(resolve))

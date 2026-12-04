@@ -13,6 +13,7 @@
 .message-conversation .transcript,.group-transcript{padding:24px max(30px,calc((100% - var(--thread-width))/2)) 26px;gap:0;overscroll-behavior:contain;overflow-x:hidden;scrollbar-gutter:stable}
 .group-transcript{display:flex;flex-direction:column;align-items:flex-start}
 .message-conversation .transcript::before,.group-transcript::before{content:'';flex:1 0 0;min-height:4px}
+.group-transcript:has(>.group-empty,>.group-filter-empty,>.channel-feed-empty)::before{display:none!important}
 .message-conversation .turn,.group-message{margin:0 0 12px;flex-shrink:0}
 .message-conversation .turn:last-child,.group-message:last-child{margin-bottom:0}
 .message-conversation .turn.user{width:100%}
@@ -39,7 +40,7 @@
 .message-conversation .turn .markdown ul,.message-conversation .turn .markdown ol,.group-message .markdown ul,.group-message .markdown ol{padding-left:1.45em;margin:.4em 0 .7em}
 .message-conversation .turn .markdown li,.group-message .markdown li{margin:.18em 0}
 .message-conversation .turn .markdown li>p,.group-message .markdown li>p{margin:0}
-.message-conversation .turn .markdown a:not(.hub-provenance-pill):not(.aexus-provenance-link),.group-message .markdown a:not(.hub-provenance-pill):not(.aexus-provenance-link){color:var(--message-accent);text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--message-accent) 40%,transparent)}
+.message-conversation .turn .markdown a:not(.hub-provenance-pill):not(.aexus-provenance-link):not(.aexus-inline-link),.group-message .markdown a:not(.hub-provenance-pill):not(.aexus-provenance-link):not(.aexus-inline-link){color:var(--link-external-color,#0d9488);text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 55%,transparent)}
 .message-conversation .turn .markdown blockquote,.group-message .markdown blockquote{margin:.65em 0;padding:8px 12px;border:0;border-left:3px solid var(--message-accent);border-radius:3px 9px 9px 3px;background:color-mix(in srgb,var(--message-accent) 6%,transparent);color:var(--fg-dim)}
 .message-conversation .turn .markdown code,.group-message .markdown code{padding:2px 4px;border-radius:4px;background:color-mix(in srgb,var(--message-accent) 7%,transparent);font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace}
 .message-conversation .turn .markdown pre code,.group-message .markdown pre code{padding:0;background:none}
@@ -331,10 +332,10 @@ html[data-window-hidden="true"] .message-reaction,html[data-window-hidden="true"
 @media (max-width:600px) {
   .message-image-dialog .message-gallery-arrow{width:44px;height:48px}
 }
-.message-conversation .turn.user .bubble:has(.message-album),.group-message:has(.message-album){width:456px;max-width:90%}
-.message-conversation .turn.user .bubble:has(.message-single-photo),.group-message:has(.message-single-photo){width:356px;max-width:90%}
-.message-conversation .turn.user .message-single-photo>.message-photo,.group-message .message-single-photo>.message-photo{width:100%}
-.message-conversation .turn.user .message-single-photo img,.group-message .message-single-photo img{max-height:400px;object-fit:contain}
+.message-conversation .turn.user .bubble:has(.message-album:not(.message-media-grid)),.message-conversation .turn.assistant:has(.message-album:not(.message-media-grid)),.group-message:has(.message-album:not(.message-media-grid)){width:456px;max-width:90%}
+.message-conversation .turn.user .bubble:has(.message-single-photo:not(.message-media-block)),.message-conversation .turn.assistant:has(.message-single-photo:not(.message-media-block)),.group-message:has(.message-single-photo:not(.message-media-block)){width:356px;max-width:90%}
+.message-conversation .turn.user .message-single-photo:not(.message-media-block)>.message-photo,.message-conversation .turn.assistant .message-single-photo:not(.message-media-block)>.message-photo,.group-message .message-single-photo:not(.message-media-block)>.message-photo{width:100%}
+.message-conversation .turn.user .message-single-photo:not(.message-media-block) img,.message-conversation .turn.assistant .message-single-photo:not(.message-media-block) img,.group-message .message-single-photo:not(.message-media-block) img{max-height:380px;object-fit:contain}
 @media (max-width:600px) {
   .message-image-dialog>footer .message-image-zoom button{width:44px;height:44px}
 }

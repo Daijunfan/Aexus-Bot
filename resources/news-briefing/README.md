@@ -26,9 +26,11 @@ For Aexus News images, use `channel.image` with the actual channel, post, and me
 ## Review the deliverable
 
 ```sh
-python /path/to/Aexus/resources/news-briefing/render.py brief.json brief.pptx --ppt-master /path/to/ppt-master
+python /path/to/news-briefing/render.py brief.json brief.pptx --ppt-master /path/to/ppt-master --preview-dir preview
 ```
 
-Open `brief.pptx` in a presentation viewer and advance through every slide at reading size. Compare the visual emphasis, story order, and density with the previous edition. Check each slide for readability, appropriate layout, intact source images and figures, and links beside the corresponding story. Adjust the brief, generate again, and reopen the revised file to see the result.
+The exporter automatically selects the platform CJK typeface (`PingFang SC` on macOS, `Noto Sans CJK SC` / `Source Han Sans SC` on Linux, overridable via `--font` or `AEXUS_BRIEFING_FONT`). Passing `--preview-dir` converts `brief.pptx` to PDF and PNG slide images (`slide-*.png`) using LibreOffice with an isolated user profile (safe for concurrent runs) and `pdftoppm`.
+
+Open `brief.pptx` (or inspect every rendered `preview/slide-*.png`) at reading size. Compare the visual emphasis, story order, and density with the previous edition. Check each slide for readability, appropriate layout, intact source images and figures, and links beside the corresponding story. Adjust the brief, generate again, and reopen the revised file to see the result.
 
 Upload only the deck you have opened and reviewed. If visual review is unavailable, deliver the text briefing and keep the presentation as a draft.

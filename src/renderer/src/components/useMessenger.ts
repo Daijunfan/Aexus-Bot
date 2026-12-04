@@ -3,6 +3,7 @@ import type {MessageQuote} from '../../../shared/message-quotes'
 import {createContext,createElement,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {onPluginFlush} from '../plugins'
 import {api} from '../api'
+import {consumeHubRouteTarget,useHubRouteTarget} from '../navigation/hubActivityStore'
 import {createRefreshQueue,retainEqual} from '../snapshot'
 import {DraftExternalStore,type LocalDraft} from '../state/draftStore'
 import {mergeOrder,sameOrder,pinnedFirst} from '../../../shared/messenger-order'
@@ -54,11 +55,11 @@ function sameNonDraftMeta(a:MessengerState,b:MessengerState):boolean{
  )
 }
 
-type RememberedChannelView={view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number;viewScales?:Partial<Record<'conversation'|'board'|'posts',number>>;version?:3}
+type RememberedChannelView={view:'conversation'|'board'|'posts';sourceIds:string[];previousSourceIds?:string[];postsScale?:number;viewScales?:Partial<Record<'conversation'|'board'|'posts',number>>;boardColumns?:number|null;version?:3}
 
 function useMessengerInternal(enabled:boolean){
  const [attachmentRequest,setAttachmentRequest]=useState<{id:string;conversation:string;files:File[]}|null>(null)
- const [channelViews,setChannelViews]=useState<Record<string,RememberedChannelView>>(()=>{try{const saved=JSON.parse(localStorage.getItem(directoryKey()+'-feeds')??'{}')??{};return Object.fromEntries(Object.entries(saved).map(([key,value])=>{const entry=value as RememberedChannelView&{source?:string};return [key,{view:entry.view==='posts'&&!entry.version?'board':entry.view,sourceIds:entry.sourceIds??(entry.source?[entry.source.slice(entry.source.indexOf(':')+1)]:[]),previousSourceIds:entry.previousSourceIds??[],postsScale:entry.postsScale,viewScales:entry.viewScales,version:3}]}))}catch{return {}}})
+ const [channelViews,setChannelViews]=useState<Record<string,RememberedChannelView>>(()=>{try{const saved=JSON.parse(localStorage.getItem(directoryKey()+'-feeds')??'{}')??{};return Object.fromEntries(Object.entries(saved).map(([key,value])=>{const entry=value as RememberedChannelView&{source?:string};const cols=typeof entry.boardColumns==='number'&&Number.isInteger(entry.boardColumns)&&entry.boardColumns>=1&&entry.boardColumns<=8?entry.boardColumns:null;return [key,{view:entry.view==='posts'&&!entry.version?'board':entry.view,sourceIds:entry.sourceIds??(entry.source?[entry.source.slice(entry.source.indexOf(':')+1)]:[]),previousSourceIds:entry.previousSourceIds??[],postsScale:entry.postsScale,viewScales:entry.viewScales,boardColumns:cols,version:3}]}))}catch{return {}}})
  useEffect(()=>{
   const timer=setTimeout(()=>{try{localStorage.setItem(directoryKey()+'-feeds',JSON.stringify(channelViews))}catch{}},160)
   return()=>clearTimeout(timer)
@@ -153,9 +154,26 @@ function useMessengerInternal(enabled:boolean){
   if(getDraft(conversation)?.clientMessageId!==value.clientMessageId)throw Object.assign(Error('Draft changed before sending. Review it and try again.'),{code:'DRAFT_CHANGED'})
  },[draft,getDraft])
  const navigate=useCallback(async(target:MessageTarget,from?:MessageTarget,current=from?.conversation)=>{try{
-  if(target.conversation!==current){const [kind,id]=target.conversation.split(':');await api.call('view.open',{kind:'messages',...(kind==='group'?{chatId:id}:kind==='channel'?{channelId:id}:{employee:id})})}
+  if(target.conversation!==current){const [kind,id]=target.conversation.split(':');await api.call('view.open',kind==='channel'?{kind:'news',channelId:id}:{kind:'messages',...(kind==='group'?{chatId:id}:{employee:id})})}
   setNavigationReturn(from?{from,viewing:target.conversation}:null);setJump(target)
  }catch(cause){setError((cause as Error).message)}},[])
+
+ // Bridge cross-view hub deep-links (`aexus://news/<channelId>/<postId>` and `aexus://chat/...`) into messenger jump state.
+ const pendingNewsRoute=useHubRouteTarget('news')
+ const pendingBotsRoute=useHubRouteTarget('bots')
+ useEffect(()=>{
+  const intent=pendingNewsRoute??pendingBotsRoute
+  if(!intent||intent.openSplit)return
+  const ref=intent.entityRef
+  if(ref.kind!=='chat'||!ref.messageId||ref.conversation==='channel:__resolve__')return
+  const quoteText=intent.highlightQuote??ref.quote
+  setJump({
+   conversation:ref.conversation,
+   id:ref.messageId,
+   ...(quoteText?{quote:{text:quoteText,offset:ref.quoteOffset??0}}:{}),
+  })
+  consumeHubRouteTarget(intent.domain,intent.intentId)
+ },[pendingNewsRoute,pendingBotsRoute])
  const prepareReply=useCallback(async(to:string,source:MessageTarget,textOnly?:boolean)=>{
   await flushDrafts()
   const reply=await api.call<MessageReply>('messenger.reference',{conversation:source.conversation,id:source.id,quote:source.quote,textOnly})

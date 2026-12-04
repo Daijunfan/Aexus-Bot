@@ -1,6 +1,6 @@
 import { AvatarPicker } from '../components/AvatarPicker'
 import { useEnabledAvatars } from '../components/AvatarCatalog'
-import { directoryName } from '../../../shared/directory-names'
+import { employeeFolderSlug } from '../../../shared/directory-names'
 import { displayAvatar, randomAvatar } from '../../../shared/avatars'
 import { translate as uiText, useI18n } from '../i18n'
 import { ENGINE_DEFINITIONS, assertEngineWorkspace } from '../../../shared/engines'
@@ -8,18 +8,36 @@ import { managementRoles, rolePolicy, type ManagementRole } from '../../../share
 import { Icon } from '../components/Icon'
 import { ModelSelect } from '../components/ModelSelect'
 import { AppSelect } from '../components/AppSelect'
+import { StorageHostBadge } from '../components/StorageHostBadge'
 import { EmployeeFolderPicker } from './EmployeeFolderPicker'
 import { RemoteConnectionFields } from './RemoteConnectionFields'
-import { useEffect, useState, useRef } from 'react'
+import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { EmployeePortrait } from '../components/EmployeePortrait'
 import { api } from '../api'
 import { currentAvatar, SPRITE_COLORS } from '../../../shared/office'
-import { ENGINES, canBindNativeSession, type Engine, type EmployeeKind, type StoredSession } from '../../../shared/types'
+import { ENGINES, canBindNativeSession, employeeReady, type Engine, type EmployeeKind, type StoredSession } from '../../../shared/types'
 import type { CloudHost } from '../../../shared/remote'
 import { useCatalog } from '../components/useCatalog'
 import { Mascot } from './Mascot'
 import { EngineMark } from '../components/EngineMark'
 import '../styles/creation-forms.css'
+import '../styles/storage-migration.css'
+
+const StorageMigrationModal = lazy(() =>
+  import('../components/StorageMigrationModal').then((m) => ({ default: m.StorageMigrationModal })),
+)
+
+function formatDisplayPath(raw: string): string {
+  if (!raw) return ''
+  const trimmed = raw.trim()
+  if (trimmed.length <= 52 && !trimmed.startsWith('/private/var/folders/')) return trimmed
+  const parts = trimmed.split('/').filter(Boolean)
+  if (parts.length <= 3) return trimmed
+  if (trimmed.startsWith('/private/var/folders/')) {
+    return `…/${parts.slice(-2).join('/')}`
+  }
+  return `/${parts[0]}/…/${parts.slice(-2).join('/')}`
+}
 
 export type EmployeeFields = Partial<StoredSession> & {
   title: string
@@ -40,11 +58,15 @@ export function EmployeeForm({
   onSavingChange,
   onConfigure,
   onCancel,
+  onMigrate,
+  onClone,
   inert = false,
 }: {
   inert?: boolean
   onCancel?: () => void
   onConfigure?: () => void
+  onMigrate?: () => void
+  onClone?: () => void
   appearanceInitiallyOpen?: boolean
   onDirtyChange?: (dirty: boolean) => void
   onSavingChange?: (saving: boolean) => void
@@ -53,7 +75,7 @@ export function EmployeeForm({
   onSave: (fields: EmployeeFields) => Promise<boolean>
   onBound?: (card: StoredSession) => Promise<void> | void
 }) {
-  useI18n()
+  const { language } = useI18n()
 
   const availableAvatars = useEnabledAvatars()
   const [templateAvatar] = useState(() => randomAvatar(availableAvatars))
@@ -68,7 +90,7 @@ export function EmployeeForm({
     role: template?.role ?? '',
     model: template?.model,
     effort: template?.effort,
-    permissionMode: template?.permissionMode,
+    permissionMode: template?.permissionMode ?? 'bypassPermissions',
     thinking: template?.thinking,
     planMode: template?.planMode,
     fastMode: template?.fastMode,
@@ -107,11 +129,16 @@ export function EmployeeForm({
   const [nativeSessions, setNativeSessions] = useState<{ id: string; cwd: string; preview: string }[]>([])
   const [nativeId, setNativeId] = useState('')
   const [nativeBusy, setNativeBusy] = useState(false)
+  const [migrateOpen, setMigrateOpen] = useState(false)
   const creationTouched = useRef(false)
   const submitActive = useRef(false)
 
-  const { value: hosts } = useCatalog<CloudHost>('host.list', !employee && cloudSelected, (e) => e.channel === 'store:changed')
-  const selectedHost = hosts.find((host) => host.id === fields.hostId)
+  const { value: hosts } = useCatalog<CloudHost>(
+    'host.list',
+    cloudSelected || Boolean(employee?.hostId),
+    (e) => e.channel === 'store:changed' || e.channel === 'hosts:changed',
+  )
+  const selectedHost = hosts.find((host) => host.id === (employee ? employee.hostId : fields.hostId))
 
   useEffect(() => {
     onDirtyChange?.(
@@ -150,6 +177,7 @@ export function EmployeeForm({
     void api
       .call<{ path: string }>('workspace.suggest', {
         title: fields.title.trim() || 'employee',
+        entityKind: 'employee',
         ...(fields.folderName?.trim() ? { folderName: fields.folderName.trim() } : {}),
         ...(cloudSelected && fields.hostId
           ? {
@@ -172,6 +200,26 @@ export function EmployeeForm({
   useEffect(() => {
     setPickerOpen(false)
   }, [fields.hostId, workspaceLocation])
+
+  useEffect(() => {
+    if (!onCancel || inert || saving || appearanceOpen || pickerOpen || migrateOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229
+      ) {
+        return
+      }
+      if (document.querySelector('.app-select-menu,.messenger-menu')) return
+      event.preventDefault()
+      event.stopPropagation()
+      onCancel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onCancel, inert, saving, appearanceOpen, pickerOpen, migrateOpen])
 
   useEffect(() => {
     if (fields.kind !== 'cloud-native-worker' || (employee && fields.engine === employee.engine)) {
@@ -197,7 +245,16 @@ export function EmployeeForm({
         engine: fields.engine,
       })
       .then((result) => {
-        if (active) setEngineCheck({ state: 'ready', message: `${result.version} · ${uiText('Auth')} ${result.authentication}` })
+        if (!active) return
+        const authLabel =
+          result.authentication === 'configured'
+            ? uiText('Authenticated')
+            : result.authentication === 'not-signed-in'
+              ? uiText('Not signed in')
+              : result.authentication === 'unknown'
+                ? uiText('Unknown')
+                : uiText(result.authentication)
+        setEngineCheck({ state: 'ready', message: `${result.version} · ${uiText('Auth')} ${authLabel}` })
       })
       .catch((cause) => {
         if (active) setEngineCheck({ state: 'error', message: (cause as Error).message })
@@ -205,7 +262,7 @@ export function EmployeeForm({
     return () => {
       active = false
     }
-  }, [fields.kind, fields.hostId, fields.remoteDir, fields.engine, employee?.engine])
+  }, [fields.kind, fields.hostId, fields.remoteDir, fields.engine, employee?.engine, language])
 
   const patch = (next: Partial<EmployeeFields>) => {
     creationTouched.current = true
@@ -240,7 +297,7 @@ export function EmployeeForm({
     }
   }
 
-  const defaultFolderPlaceholder = directoryName(fields.title.trim() || 'employee', 'employee')
+  const defaultFolderPlaceholder = employeeFolderSlug(fields.title.trim() || 'employee')
 
   const nameField = (
     <label>
@@ -364,6 +421,18 @@ export function EmployeeForm({
         />
       )}
       {employee && nameField}
+      {employee && (
+        <label className="employee-role-field">
+          {uiText('Role / Description')}
+          <textarea
+            name="role"
+            rows={3}
+            value={fields.role ?? ''}
+            onChange={(e) => patch({ role: e.target.value })}
+            placeholder={uiText('Describe this employee’s responsibilities or specialty…')}
+          />
+        </label>
+      )}
       {!employee ? (
         <div className="form-row">
           <label>
@@ -481,10 +550,43 @@ export function EmployeeForm({
         </h3>
         {employee ? (
           <div className="workspace-contract">
-            <span>{uiText(cloudSelected ? 'Cloud workspace' : 'Local workspace')}</span>
-            {employee.remote && <small>{employee.remote.host}</small>}
-            <label>
-              {uiText('Fixed working directory')}
+            <div className="storage-summary-head">
+              <StorageHostBadge
+                location={cloudSelected ? 'remote' : 'local'}
+                hostId={employee.hostId}
+                hostName={selectedHost?.name ?? employee.remote?.host}
+                os={selectedHost?.os}
+                distribution={selectedHost?.distribution}
+                executionKind={employee.kind ?? 'worker'}
+                path={employee.cwd}
+              />
+              <div className="storage-summary-actions">
+                <button
+                  type="button"
+                  className="storage-migrate-trigger"
+                  data-employee-form-migrate="true"
+                  disabled={saving || !employeeReady(employee)}
+                  onClick={() => (onMigrate ? onMigrate() : setMigrateOpen(true))}
+                >
+                  <Icon name="arrow-swap" />
+                  <span>{uiText('Migrate workspace…')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="storage-migrate-trigger"
+                  data-employee-form-clone="true"
+                  disabled={saving || !employeeReady(employee)}
+                  onClick={() =>
+                    onClone ? onClone() : void api.call('view.open', { kind: 'clone', employee: employee.id })
+                  }
+                >
+                  <Icon name="git-branch" />
+                  <span>{uiText('Clone employee…')}</span>
+                </button>
+              </div>
+            </div>
+            <label style={{ marginTop: 8, marginBottom: 0 }}>
+              {uiText('Current storage')}
               <code className="default-employee-path">{employee.cwd}</code>
             </label>
           </div>
@@ -524,9 +626,9 @@ export function EmployeeForm({
             </div>
 
             {!cloudSelected && unifiedRoot && (
-              <div className="workspace-unified-root">
+              <div className="workspace-unified-root" title={unifiedRoot}>
                 <small>{uiText('Unified workspaces root')}</small>
-                <code>{unifiedRoot}</code>
+                <code title={unifiedRoot}>{formatDisplayPath(unifiedRoot)}</code>
               </div>
             )}
 
@@ -583,11 +685,22 @@ export function EmployeeForm({
                 </label>
                 <label>
                   {uiText('Default working directory')}
-                  <code className="default-employee-path" data-default-cwd>
-                    {suggested ||
+                  <code
+                    className="default-employee-path"
+                    data-default-cwd
+                    title={
+                      suggested ||
                       (unifiedRoot
                         ? `${unifiedRoot}/${fields.folderName?.trim() || defaultFolderPlaceholder}`
-                        : uiText('Choose a cloud host first'))}
+                        : undefined)
+                    }
+                  >
+                    {formatDisplayPath(
+                      suggested ||
+                        (unifiedRoot
+                          ? `${unifiedRoot}/${fields.folderName?.trim() || defaultFolderPlaceholder}`
+                          : ''),
+                    ) || uiText('Choose a cloud host first')}
                   </code>
                 </label>
               </>
@@ -654,7 +767,7 @@ export function EmployeeForm({
             {uiText('Execution permissions')}
             <AppSelect
               name="permissionMode"
-              value={fields.permissionMode ?? 'default'}
+              value={fields.permissionMode ?? 'bypassPermissions'}
               onChange={(e) => patch({ permissionMode: e.target.value as StoredSession['permissionMode'] })}
             >
               <option value="default">
@@ -779,6 +892,29 @@ export function EmployeeForm({
           {saving ? uiText('Saving…') : employee ? uiText('Save changes') : uiText('Create employee')}
         </button>
       </div>
+      {employee && migrateOpen && (
+        <Suspense fallback={null}>
+          <StorageMigrationModal
+            entityKind="employee"
+            entityId={employee.id}
+            entityName={employee.title}
+            employee={employee}
+            current={{
+              kind: cloudSelected ? 'remote' : 'local',
+              hostId: employee.hostId,
+              hostName: selectedHost?.name ?? employee.remote?.host,
+              os: selectedHost?.os,
+              directory: employee.cwd,
+              executionKind: employee.kind ?? 'worker',
+            }}
+            onClose={() => setMigrateOpen(false)}
+            onMigrated={() => {
+              setMigrateOpen(false)
+              void onBound?.(employee)
+            }}
+          />
+        </Suspense>
+      )}
     </form>
   )
 }

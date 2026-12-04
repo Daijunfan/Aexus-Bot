@@ -142,7 +142,7 @@ export const PrivateTranscript = memo(function PrivateTranscript({
             {liveActive
               ? messageMode
                 ? uiText('{0} is ready. What would you like to work on?', [active.title])
-                : `${active.title} 已就绪，说说接下来要做什么。`
+                : wording(`${active.title} is ready — tell them what to do next.`, `${active.title} 已就绪，说说接下来要做什么。`)
               : opening
                 ? wording('Connecting to the workspace…', '正在连接工作环境…')
                 : wording('Check the workspace to begin.', '检查工作目录后，就可以开始对话。')}

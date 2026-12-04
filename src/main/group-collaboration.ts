@@ -15,7 +15,7 @@ import {SingleFlight} from './single-flight'
 import {GROUP_COLORS,groupDetails,groupMessagePolicy,type GroupTopic,type GroupPoll,type GroupChecklist,type ChecklistItem} from '../shared/group-collaboration'
 import {canReadGroupMessage,projectGroupQuote,visibleGroupMessages} from './group-visibility'
 import {isAppAdministrator,requireAppAdministrator} from './application-authority'
-import {effectiveChatMute,type ChatGroup,type ChatMessage} from '../shared/chat-groups'
+import {effectiveChatMute,isBotChannel,type ChatGroup,type ChatMessage} from '../shared/chat-groups'
 import type {PrincipalRef} from '../shared/management'
 
 type Vote={options:string[];at:number;by:PrincipalRef}
@@ -117,7 +117,7 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
   const parents=new Set<string>();while(root.replyTo&&byId.has(root.replyTo)&&!parents.has(root.id)){parents.add(root.id);root=byId.get(root.replyTo)!}
   const included=new Set([root.id]),replies=all.filter(message=>{if(message.id===root!.id)return false;if(message.replyTo&&included.has(message.replyTo)){included.add(message.id);return true}return false}),selected=replies.filter(message=>args.before===undefined||message.sequence<args.before),limit=args.limit??40,page=selected.slice(-limit)
   const topic=state.topics.find(topic=>topic.id===(root!.topicId??'general'));let admin=true;try{current(id,true)}catch{admin=false}
-  return {root:projectGroupQuote(id,root),replies:page.map(message=>projectGroupQuote(id,message)),total:replies.length,canReply:!!topic&&!topic.archived&&(!topic.closed||admin),topicArchived:!!topic?.archived,nextBefore:selected.length>page.length?page[0].sequence:null}
+  return {root:projectGroupQuote(id,root),replies:page.map(message=>projectGroupQuote(id,message)),total:replies.length,canReply:!isBotChannel(group)&&!!topic&&!topic.archived&&(!topic.closed||admin),topicArchived:!!topic?.archived,nextBefore:selected.length>page.length?page[0].sequence:null}
  }
  if(op==='details-update'){
   current(id,true);revision(args.expectedRevision,details.revision);const patch={...args.patch};if(patch.permissions)patch.permissions={...details.permissions,...patch.permissions};if(patch.slowModeSeconds>0&&patch.slowModeSeconds<1||patch.autoDeleteSeconds>0&&patch.autoDeleteSeconds<60)throw Error('Auto-delete must be at least one minute')
@@ -145,6 +145,7 @@ export async function groupCollaborationRequest(command:string,args:Record<strin
   const fresh=data(group),type=op==='poll-create'?'poll':'checklist',list=type==='poll'?fresh.polls:fresh.checklists,requestKey=key([actor(),args.clientRequestId]),spec=type==='poll'?args.spec:{title:args.title,items:args.items,allowAdd:args.allowAdd??true,allowComplete:args.allowComplete??true},previous=list.find(o=>o.requestKey===requestKey),fingerprint=hash([spec,args.topicId??null]);let object=previous
   if(object&&object.fingerprint!==fingerprint)throw Error('Request ID already used with different content')
   if(object?.messageId){published(id,object.messageId);return type==='poll'?pollView(object as Poll):checklistView(object as Checklist)}
+  if(isBotChannel(group)&&actor().kind==='operator')throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
   mayCreate(id,'polls')
   if(!object){
    const base={id:type+'_'+randomUUID(),groupId:id,createdAt:Date.now(),createdBy:actor(),revision:1,requestKey,fingerprint}

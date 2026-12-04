@@ -11,11 +11,12 @@ import { assetIndex } from '../asset-index'
 import { assetLocation } from '../assets'
 import { authorize, requestContext, withCaller } from '../authorization'
 import { botFileEndpoint, botGroup } from '../bot-workers'
+import { canonicalChannelId } from '../channel-store'
 import { channelFileEndpoint } from '../channels'
 import { groupMediaRoot } from '../chat-groups'
 import { cloudHostTarget } from '../cloud-hosts'
 import { conversationFileEndpoint } from '../conversation-workspaces'
-import { directFileEndpoint, directUploadEndpoint } from '../direct-messages'
+import { deleteDirectHistory, directFileEndpoint, directUploadEndpoint } from '../direct-messages'
 import { removeEmployeeWorkspace } from '../employee-workspace-removal'
 import { workspaceFiles } from '../files'
 import { cancelEmployeeInitialization } from '../initialization'
@@ -38,6 +39,7 @@ import {
 import { sharedDirectory } from '../shared-directory'
 import { readStore, removeSession, updateStore } from '../store'
 import { closeEmployeeTerminals } from '../terminals'
+import { deleteClonedContext } from '../clone-context'
 import { deleteTranscript } from '../transcripts'
 import type { FileEndpoint } from '../transfers'
 import { closeRemote, remoteFiles } from '../tunnel'
@@ -198,6 +200,12 @@ export function fileEndpoint(ref: FileLocation, destination: boolean): FileEndpo
   if (ref.channel) {
     if (destination) throw Error('Channel files are read-only')
     if (!isAppAdministrator()) throw Error('Only the user or Secretary may download channel files')
+    const parts = ref.path.split('/')
+    const isPublishedMedia = parts.length === 2 && (parts[0].startsWith('np_') || parts[1].startsWith('nm_'))
+    const isPublishedDoc = parts.length === 3 && parts[0].startsWith('np_') && parts[1] === 'doc'
+    if (!isPublishedMedia && !isPublishedDoc) {
+      return conversationFileEndpoint('channel:' + canonicalChannelId(ref.channel), ref.path, false)
+    }
     return channelFileEndpoint({ channelId: ref.channel, path: ref.path })
   }
   if (ref.group) {
@@ -299,6 +307,8 @@ export async function removeEmployees(ids: string[], deleteWorkspace = false) {
     invalidateWorkspacePathCache()
     for (const id of wanted) {
       deleteTranscript(id)
+      deleteDirectHistory(id)
+      deleteClonedContext(id)
       removeAgentAccessData(id)
     }
     const store = removeSession([...wanted])

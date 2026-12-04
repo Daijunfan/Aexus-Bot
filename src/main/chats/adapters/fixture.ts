@@ -26,6 +26,11 @@ export const FIXTURE_PROVIDER: ProviderAdapter = {
 }
 
 const DEFAULT_FIXTURE_MODELS: Record<string, ChatProviderModelOption[]> = {
+  claude_code: [
+    { id: 'Claude Opus 5.5', name: 'Claude Opus 5.5', description: 'Claude · 深度分析与创作', selected: true },
+    { id: 'GPT-6.1 Sol', name: 'GPT-6.1 Sol', description: 'ChatGPT · 推理、写作与代码', selected: false },
+    { id: 'Copilot 自动', name: 'Copilot 自动', description: '由 Office Copilot 选择回答方式', selected: false },
+  ],
   default: [
     { id: 'fixture-fast', name: 'fixture-fast', description: 'Fast deterministic fixture model', selected: true },
     { id: 'fixture-pro', name: 'fixture-pro', description: 'Pro deterministic fixture model', selected: false },
@@ -58,8 +63,9 @@ export class FixtureRelayDriver {
 
   getModels(providerId: ChatProviderId, characterId?: string): ChatProviderModelOption[] {
     const scope = this.scopeKey(providerId, characterId)
-    const active = this.currentModelByScope.get(scope) || `${providerId}-fast`
-    const base = this.modelsByProvider.get(providerId) ?? [
+    const preset = DEFAULT_FIXTURE_MODELS[providerId]
+    const active = this.currentModelByScope.get(scope) || preset?.[0]?.name || `${providerId}-fast`
+    const base = this.modelsByProvider.get(providerId) ?? preset ?? [
       { id: `${providerId}-fast`, name: `${providerId}-fast`, description: 'Fast model', selected: true },
       { id: `${providerId}-pro`, name: `${providerId}-pro`, description: 'Pro model', selected: false },
       ...DEFAULT_FIXTURE_MODELS.default,
@@ -72,7 +78,7 @@ export class FixtureRelayDriver {
 
   getCurrentModel(providerId: ChatProviderId, characterId?: string): string {
     const scope = this.scopeKey(providerId, characterId)
-    return this.currentModelByScope.get(scope) || `${providerId}-fast`
+    return this.currentModelByScope.get(scope) || DEFAULT_FIXTURE_MODELS[providerId]?.[0]?.name || `${providerId}-fast`
   }
 
   getTools(providerId: ChatProviderId, characterId?: string, enabledIds?: string[]): ChatToolState[] {

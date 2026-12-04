@@ -6,7 +6,7 @@ import {
   Circle,
   ExternalLink,
   Radio,
-  Sparkles,
+  Layers,
   Tag,
 } from 'lucide-react';
 import type { AssetNode } from '../../../shared/asset-schema';
@@ -490,7 +490,7 @@ export const LibraryShelfStage = memo(function LibraryShelfStage({
                         data-clip-ask-bot={clip.id}
                         onClick={() => onAskBotSavedClip(clip)}
                       >
-                        <Sparkles size={13} aria-hidden="true" />
+                        <Layers size={13} aria-hidden="true" />
                         <span>{lt('Ask Bot', '问 Bot')}</span>
                       </button>
                     )}

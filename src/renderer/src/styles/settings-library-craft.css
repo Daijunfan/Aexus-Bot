@@ -1,0 +1,398 @@
+/* Flagship Studio Aesthetic for Settings -> Library (and refined Library surfaces) */
+
+/* 1. Shell sizing & header chrome are locked and unified in settings-studio.css (zero tab size jumps). */
+.settings-library-host .library-view aside.library-explorer-sidebar {
+  --lib-sidebar-resolved-w: clamp(210px, var(--library-sidebar-width, 224px), 310px);
+}
+
+/* 2. Seamless Embedded Library Canvas */
+.settings-library-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid color-mix(in srgb, var(--border-soft) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 97%, var(--bg-alt));
+}
+
+.settings-library-host .library-view {
+  background: transparent;
+}
+
+/* 3. Finder-Grade Frosted Sidebar */
+.settings-library-host .library-view aside.library-explorer-sidebar {
+  --lib-sidebar-resolved-w: clamp(206px, var(--library-sidebar-width, 228px), 310px);
+  padding: 12px 10px 10px;
+  gap: 6px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-alt) 78%, var(--bg-elev)) 0%,
+    color-mix(in srgb, var(--bg-alt) 62%, var(--bg)) 100%
+  );
+  border-right: 1px solid color-mix(in srgb, var(--border-soft) 84%, transparent);
+}
+
+.settings-library-host .library-view .library-explorer-tree {
+  gap: 10px;
+  padding: 2px 0 8px;
+}
+
+.settings-library-host .library-view .library-section-heading {
+  padding: 4px 8px 3px;
+}
+
+.settings-library-host .library-view .library-section-toggle {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.065em;
+  color: var(--fg-faint);
+}
+
+.settings-library-host .library-view .library-nav-row {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--fg) 76%, var(--fg-dim));
+}
+
+.settings-library-host .library-view .library-nav-row:hover {
+  background: color-mix(in srgb, var(--fg) 5.5%, transparent);
+  color: var(--fg);
+}
+
+.settings-library-host .library-view .library-nav-row.is-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 13%, var(--bg-elev)) 0%,
+    color-mix(in srgb, var(--accent) 9%, var(--bg-elev)) 100%
+  );
+  color: var(--accent);
+  font-weight: 620;
+  box-shadow:
+    0 2px 8px -4px color-mix(in srgb, var(--accent) 28%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.settings-library-host .library-view .library-nav-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  font-size: 10px;
+  font-weight: 620;
+}
+
+.settings-library-host .library-view .library-nav-row.is-active .library-nav-count {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+/* Minimalist Apple-Grade Storage Card */
+.settings-library-host .library-view .library-storage-meter {
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border-soft) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  box-shadow: 0 2px 10px -6px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='black'], [data-theme='space'], [data-theme='midnight'], [data-theme='sage'])
+  .settings-library-host .library-view .library-storage-meter {
+  box-shadow: 0 4px 14px -6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.settings-library-host .library-view .library-storage-meter:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border-soft));
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.16);
+}
+
+.settings-library-host .library-view .library-storage-meter-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  overflow: hidden;
+  gap: 1.5px;
+}
+
+.settings-library-host .library-view .library-storage-meter-bar > span {
+  border-radius: 999px;
+  opacity: 0.86;
+}
+
+/* 4. Serene Translucent Topbar */
+.settings-library-host .library-view .library-content {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 58%, var(--bg)) 0%,
+    var(--bg) 160px
+  );
+}
+
+.settings-library-host .library-view .library-shelf-topbar {
+  min-height: 46px;
+  padding: 7px 18px;
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 80%, transparent);
+}
+
+.settings-library-host .library-view .library-omnibox {
+  height: 31px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border-soft) 90%, transparent);
+  background: color-mix(in srgb, var(--bg-alt) 82%, var(--bg));
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.settings-library-host .library-view .library-omnibox:focus-within {
+  background: var(--bg-elev);
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.settings-library-host .library-view .library-view-toggle {
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--border-soft) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-alt) 85%, transparent);
+}
+
+.settings-library-host .library-view .library-view-toggle > button {
+  width: 26px;
+  height: 25px;
+  border-radius: 7px;
+}
+
+/* Calm Tonal Primary Action (replaces loud solid blue block) */
+.settings-library-host .library-view .library-topbar-action.is-primary {
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  border-radius: 9px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.settings-library-host .library-view .library-topbar-action.is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+/* 5. Editorial Stage Header & Section Dividers */
+.settings-library-host .library-view .library-shelf-scroll {
+  padding: 18px 22px 32px;
+  gap: 20px;
+}
+
+.settings-library-host .library-view .library-page-header-row {
+  padding-bottom: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 72%, transparent);
+}
+
+.settings-library-host .library-view .library-page-header-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin-bottom: 3px;
+}
+
+.settings-library-host .library-view .library-page-header-subtitle {
+  font-size: 12.5px;
+  color: var(--fg-dim);
+}
+
+.settings-library-host .library-view .library-shelf-section-heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  margin-bottom: 10px;
+}
+
+/* 6. Flagship Sculpted Horizontal Bento Space Cards (Eliminates bulky empty gray boxes!) */
+.settings-library-host .library-view .library-shelf-grid:has(.library-folder-card:not(.is-subfolder-entry)) {
+  grid-template-columns: repeat(auto-fill, minmax(262px, 1fr));
+  gap: 12px;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 14px;
+  row-gap: 3px;
+  align-items: center;
+  min-height: 92px;
+  contain-intrinsic-size: auto 92px;
+  padding: 13px 14px;
+  border-radius: 15px;
+  border: 1px solid color-mix(in srgb, var(--border-soft) 92%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 98%, #fff) 0%,
+    color-mix(in srgb, var(--bg-elev) 92%, var(--bg-alt)) 100%
+  );
+  box-shadow:
+    0 2px 8px -4px rgba(15, 23, 42, 0.07),
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    border-color 150ms ease,
+    box-shadow 180ms ease,
+    background-color 150ms ease;
+}
+
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='black'], [data-theme='space'], [data-theme='midnight'], [data-theme='sage']) .settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 96%, rgba(255, 255, 255, 0.04)) 0%,
+    color-mix(in srgb, var(--bg-elev) 90%, var(--bg)) 100%
+  );
+  box-shadow:
+    0 4px 14px -6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry):hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--kind, var(--accent)) 44%, var(--border-soft));
+  box-shadow:
+    0 12px 26px -14px color-mix(in srgb, var(--kind, var(--accent)) 36%, rgba(15, 23, 42, 0.24)),
+    0 3px 8px -4px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='black'], [data-theme='space'], [data-theme='midnight'], [data-theme='sage'])
+  .settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry):hover {
+  box-shadow:
+    0 14px 28px -12px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-folder-stage {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  width: 70px;
+  height: 64px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--kind, var(--accent)) 18%, var(--border-soft));
+  background: radial-gradient(
+    circle at 30% 20%,
+    color-mix(in srgb, var(--kind, var(--accent)) 14%, var(--bg-elev)) 0%,
+    color-mix(in srgb, var(--kind, var(--accent)) 6%, var(--bg-alt)) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='black'], [data-theme='space'], [data-theme='midnight'], [data-theme='sage']) .settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-folder-stage {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) .library-sculpted-folder {
+  width: 56px;
+  height: 44px;
+  filter: drop-shadow(0 4px 9px color-mix(in srgb, var(--kind, #3b82f6) 22%, rgba(15, 23, 42, 0.14)));
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) .library-folder-embedded-badge {
+  left: 50%;
+  top: 61.5%;
+  transform: translate(-50%, -50%) scale(0.56);
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) .library-folder-embedded-badge .group-channel-badge {
+  width: 15px;
+  height: 15px;
+  right: -3px;
+  bottom: -3px;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) .library-folder-embedded-badge .group-channel-badge > .codicon {
+  font-size: 8.5px;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-card-title {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.28;
+  -webkit-line-clamp: 1;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-card-subtitle {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-card-meta {
+  grid-column: 2;
+  grid-row: 3;
+  margin-top: 4px;
+  gap: 6px;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-card-meta > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--kind, var(--accent)) 10%, transparent);
+  color: color-mix(in srgb, var(--kind, var(--accent)) 78%, var(--fg));
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-card-meta > .library-card-count {
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  color: var(--fg-dim);
+  font-size: 10.5px;
+  font-weight: 640;
+}
+
+.settings-library-host .library-view .library-folder-card:not(.is-subfolder-entry) > .library-host-dot {
+  top: 11px;
+  right: 11px;
+  bottom: auto;
+}
+
+/* 7. Subfolder File Cards & List Table Polish */
+.settings-library-host .library-view .library-file-card,
+.settings-library-host .library-view .library-folder-card.is-subfolder-entry {
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--border-soft) 90%, transparent);
+  box-shadow: 0 2px 8px -5px rgba(15, 23, 42, 0.08);
+}
+
+.settings-library-host .library-view .library-list-table thead th {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.settings-library-host .library-view .library-list-table tbody td {
+  height: 40px;
+}
+
+/* 8. Refined Saved Clips & Empty States */
+.settings-library-host .library-view .library-saved-clip-card {
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--border-soft) 90%, transparent);
+  box-shadow: 0 2px 8px -5px rgba(15, 23, 42, 0.08);
+}

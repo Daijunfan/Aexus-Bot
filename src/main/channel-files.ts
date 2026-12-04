@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import type {ChannelDocument,ChannelFileStatus} from '../shared/channels'
 import {one,run,liveChannelPost,changed,projectChannelDocuments,type Row} from './channel-store'
 import {channelEngine} from './channel-engines'
+import {channelRemoteOp,getAssetLocation,getChannelStorage,setAssetLocation} from './channel-storage'
 import {cloudHostTarget} from './cloud-hosts'
 import {conversationFileEndpoint} from './conversation-workspaces'
 import {requestContext,withCaller} from './authorization'
@@ -49,10 +50,16 @@ export function cloudDocumentSource(post:Row,file:ChannelDocument):FileEndpoint{
 }
 export function channelFileStatus(postId:string,fileId:string):ChannelFileStatus{
  const downloaded=one('SELECT path FROM channel_file_imports WHERE post_id=? AND file_id=?',postId,fileId)
- if(downloaded&&fs.existsSync(downloaded.path)){const file=fs.statSync(downloaded.path);if(file.isFile())return {postId,fileId,state:'completed',bytes:file.size,totalBytes:file.size,path:path.basename(downloaded.path)}}
+ if(downloaded&&path.isAbsolute(String(downloaded.path))&&fs.existsSync(downloaded.path)){const file=fs.statSync(downloaded.path);if(file.isFile())return {postId,fileId,state:'completed',bytes:file.size,totalBytes:file.size,path:path.basename(downloaded.path)}}
  const post=liveChannelPost(postId),file=projectChannelDocuments(post).find(value=>value.id===fileId)
  if(!file)throw Error('Unknown channel document')
  if(file.savedPath)return {postId,fileId,state:'completed',bytes:file.bytes,totalBytes:file.bytes,path:file.savedPath}
+ const chStorage=getChannelStorage(post.channel_id)
+ if(chStorage?.kind==='remote'&&downloaded){
+  const loc=getAssetLocation('file_import',`${postId}:${fileId}`)
+  const rel=loc?.storageRel??(path.isAbsolute(String(downloaded.path))?path.basename(String(downloaded.path)):String(downloaded.path))
+  return {postId,fileId,state:'completed',bytes:loc?.bytes??file.bytes,totalBytes:file.bytes,path:rel}
+ }
  const status=imports.get(key(postId,fileId))
  if(!status)return {postId,fileId,state:'not-downloaded',bytes:0,totalBytes:file.bytes}
  if(status.id&&['queued','running'].includes(status.state)){const job=getTransfer(status.id);if(job.state==='queued'||job.state==='running')return {...status,state:job.state,bytes:job.bytes}}
@@ -89,11 +96,37 @@ export async function downloadChannelFile(postId:string,fileId:string):Promise<C
   return {...status}
  }
  const post=liveChannelPost(postId),file=projectChannelDocuments(post).find(value=>value.id===fileId)!,context=requestContext(),target=conversationFileEndpoint('channel:'+post.channel_id,'.',true),originalValidate=target.validate
+ const chStorage=getChannelStorage(post.channel_id)
+ target.createParents=true
+ target.expectedBytes=file.bytes
+ target.expectedSha256=file.sha256
  let name=file.name
- if(fs.existsSync(path.join(target.root,name))){const extension=path.extname(name),stem=name.slice(0,name.length-extension.length);let index=1;do{name=stem+' ('+file.sha256!.slice(0,8)+(index>1?'-'+index:'')+')'+extension;index++}while(fs.existsSync(path.join(target.root,name)))}
+ if(target.remote&&chStorage?.kind==='remote'&&chStorage.hostId){
+  const extension=path.extname(name),stem=name.slice(0,name.length-extension.length)
+  let index=0
+  while(index<500){
+   const candidate=index===0?name:`${stem} (${file.sha256!.slice(0,8)}${index>1?'-'+index:''})${extension}`
+   const info=await channelRemoteOp<{exists?:boolean}>(chStorage.hostId,target.remote,'copy-info',{path:candidate})
+   if(!info?.exists){name=candidate;break}
+   index++
+  }
+ }else if(fs.existsSync(path.join(target.root,name))){const extension=path.extname(name),stem=name.slice(0,name.length-extension.length);let index=1;do{name=stem+' ('+file.sha256!.slice(0,8)+(index>1?'-'+index:'')+')'+extension;index++}while(fs.existsSync(path.join(target.root,name)))}
  target.validate=async(operation,args)=>{
   await originalValidate?.(operation,args)
-  if(operation==='copy-commit'){const staged=path.resolve(target.root,String(args.path));if(fs.statSync(staged).size!==file.bytes||await digest(staged)!==file.sha256)throw Error('The cloud document did not match its size or SHA-256; no local file was saved')}
+  if(operation==='copy-commit'){
+   if(target.remote){
+    if(args.sameHostCopied===true){
+     if(Number(args.bytes)!==file.bytes||(file.sha256&&args.sha256!==file.sha256))throw Error('The cloud document did not match its size or SHA-256; no file was saved')
+     return
+    }
+    if(chStorage?.hostId){
+     const info=await channelRemoteOp<{bytes?:number;sha256?:string}>(chStorage.hostId,target.remote,'copy-info',{path:String(args.path),sha256:true})
+     if(Number(info?.bytes)!==file.bytes||(file.sha256&&info?.sha256!==file.sha256))throw Error('The cloud document did not match its size or SHA-256; no remote file was saved')
+    }
+    return
+   }
+   const staged=path.resolve(target.root,String(args.path));if(fs.statSync(staged).size!==file.bytes||await digest(staged)!==file.sha256)throw Error('The cloud document did not match its size or SHA-256; no local file was saved')
+  }
  }
  const endpoint=cloudDocumentSource(post,file);endpoint.name=name
  const job=startTransfer({channel:post.channel_id,path:postId+'/'+fileId},{conversation:'channel:'+post.channel_id,path:'.'},endpoint,target),status:ChannelFileStatus={postId,fileId,id:job.id,phase:'transfer',state:job.state==='queued'?'queued':'running',bytes:0,totalBytes:file.bytes}
@@ -101,7 +134,15 @@ export async function downloadChannelFile(postId:string,fileId:string):Promise<C
  void withCaller(context,async()=>{
   try{
    for(;;){const current=getTransfer(job.id);if(['failed','cancelled'].includes(current.state)){status.state='failed';status.error=current.error??'Download cancelled';break}
-    if(current.state==='completed'){const saved=path.join(target.root,current.destination!);run('INSERT INTO channel_file_imports(post_id,file_id,sha256,path,saved_at) VALUES(?,?,?,?,?) ON CONFLICT(post_id,file_id) DO UPDATE SET sha256=excluded.sha256,path=excluded.path,saved_at=excluded.saved_at',postId,fileId,file.sha256!,saved,Date.now());status.state='completed';status.bytes=file.bytes;status.path=path.basename(saved);assetIndex.invalidate();invalidateLibraryOverview();break}
+    if(current.state==='completed'){
+     const destRel=String(current.destination!)
+     const saved=target.remote?destRel:path.join(target.root,destRel)
+     run('INSERT INTO channel_file_imports(post_id,file_id,sha256,path,saved_at) VALUES(?,?,?,?,?) ON CONFLICT(post_id,file_id) DO UPDATE SET sha256=excluded.sha256,path=excluded.path,saved_at=excluded.saved_at',postId,fileId,file.sha256!,saved,Date.now())
+     if(chStorage){
+      setAssetLocation({kind:'file_import',assetId:`${postId}:${fileId}`,channelId:post.channel_id,storageRel:destRel,sha256:file.sha256!,bytes:file.bytes,mimeType:file.mimeType,name:file.name})
+     }
+     status.state='completed';status.bytes=file.bytes;status.path=target.remote?destRel:path.basename(saved);assetIndex.invalidate();invalidateLibraryOverview();break
+    }
     await new Promise(resolve=>setTimeout(resolve,200))
    }
    changed('posts',{channelIds:[post.channel_id],postIds:[postId]})

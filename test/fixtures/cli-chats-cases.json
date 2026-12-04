@@ -1,4 +1,7 @@
 [
+  { "args": ["chats", "reply-document", "character", "--round-id", "round", "--file-id", "Story.docx"], "expected": { "cmd": "chats.reply-document", "args": { "id": "character", "roundId": "round", "fileId": "Story.docx" } } },
+  { "args": ["chats", "claude-accounts"], "expected": { "cmd": "chats.claude-accounts", "args": {} } },
+  { "args": ["chats", "create", "--name", "Claude", "--provider-id", "claude_code", "--account-id", "bac"], "expected": { "cmd": "chats.create", "args": { "name": "Claude", "providerId": "claude_code", "accountId": "bac" } } },
   {
     "args": ["chats", "status"],
     "expected": { "cmd": "chats.status", "args": {} }

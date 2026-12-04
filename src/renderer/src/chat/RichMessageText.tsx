@@ -1,39 +1,20 @@
 import {remarkMessageInline} from '../../../shared/message-inline-format'
 import {hubEntityDomain,isHubEntityUri,parseHubEntityUri} from '../../../shared/hub-entity'
 import {translate as t} from '../i18n'
-import {createContext,memo,useContext,useEffect,useMemo,useState,type ComponentProps,type ReactNode} from 'react'
+import {createContext,memo,useContext,useMemo,useState,type ComponentProps,type ReactNode} from 'react'
 import Markdown,{defaultUrlTransform,type ExtraProps} from 'react-markdown'
-import {messageImageIndex} from '../../../shared/message-inline-images'
+import {isMessageImageUrl} from '../../../shared/message-inline-images'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import {unified} from 'unified'
 import {api} from '../api'
+import {Icon} from '../components/Icon'
 import {openHubQuickPeek} from '../navigation/hubActivityStore'
-import {isPrimaryModEvent} from '../utils/clientPlatform'
 import {MessageCodeBlock} from './MessageCodeBlock'
+import {MathFormula} from './MathFormula'
+import {BoundedLru} from '../utils/boundedLru'
 import '../styles/rich-message-text.css'
-
-class BoundedLru<K,V>{
-  private readonly map=new Map<K,V>()
-  constructor(private readonly capacity:number){}
-  get(key:K):V|undefined{
-    const value=this.map.get(key)
-    if(value!==undefined){
-      this.map.delete(key)
-      this.map.set(key,value)
-    }
-    return value
-  }
-  set(key:K,value:V):void{
-    if(this.map.has(key))this.map.delete(key)
-    else if(this.map.size>=this.capacity){
-      const oldest=this.map.keys().next().value
-      if(oldest!==undefined)this.map.delete(oldest)
-    }
-    this.map.set(key,value)
-  }
-}
 
 const REMARK_PLUGINS=[remarkGfm,remarkMath,remarkMessageInline]
 const PLAIN_PROSE_UNSAFE=/[*_`~[\]()<>\\$#|!&\n\t+]/
@@ -45,25 +26,6 @@ const REF_DEFINITION_OR_FOOTNOTE_RE=/^\s*\[[^\]]+\]:\s+|\[\^/m
 
 const mathDelimiterCache=new BoundedLru<string,string>(1500)
 const richMarkdownTreeCache=new BoundedLru<string,ReactNode>(1500)
-const katexHtmlCache=new BoundedLru<string,string>(500)
-
-type KatexApi = typeof import('katex').default
-let loadedKatex: KatexApi | null = null
-let loadingKatexPromise: Promise<KatexApi> | null = null
-
-function ensureKatex(): Promise<KatexApi> {
-  if (loadedKatex) return Promise.resolve(loadedKatex)
-  if (!loadingKatexPromise) {
-    loadingKatexPromise = Promise.all([
-      import('katex'),
-      import('katex/dist/katex.min.css'),
-    ]).then(([mod]) => {
-      loadedKatex = (mod as any).default ?? mod
-      return loadedKatex!
-    })
-  }
-  return loadingKatexPromise
-}
 
 type MarkdownNode={type:string;position?:{start:{offset?:number};end:{offset?:number}};children?:MarkdownNode[]}
 const delimiterParser=unified().use(remarkParse).use(remarkGfm).use(remarkMath)
@@ -172,29 +134,6 @@ export function splitStreamingMarkdown(text:string):StreamSegment[]{
   return segments
 }
 
-const MathFormula=memo(function MathFormula({text,display=false}:{text:string;display?:boolean}){
-  const [ready,setReady]=useState(()=>loadedKatex!==null)
-  useEffect(()=>{
-    if(loadedKatex){if(!ready)setReady(true);return}
-    let active=true
-    void ensureKatex().then(()=>{if(active)setReady(true)})
-    return()=>{active=false}
-  },[ready])
-  const html=useMemo(()=>{
-    if(!ready||!loadedKatex)return null
-    const cacheKey=(display?'1:':'0:')+text
-    const cached=katexHtmlCache.get(cacheKey)
-    if(cached!==undefined)return cached
-    const rendered=loadedKatex.renderToString(text,{displayMode:display,throwOnError:false,trust:false,strict:'ignore',maxSize:20,maxExpand:1000,macros:{}})
-    if(text.length<=12_000)katexHtmlCache.set(cacheKey,rendered)
-    return rendered
-  },[ready,text,display])
-  if(html===null){
-    return <code className={'rich-math '+(display?'rich-math-block':'rich-math-inline')} data-quote-atomic>{text}</code>
-  }
-  return <span className={'rich-math '+(display?'rich-math-block':'rich-math-inline')} data-quote-atomic dangerouslySetInnerHTML={{__html:html}}/>
-})
-
 type RichRenderEnv={
   stateKey:string
   baseOffset:number
@@ -206,7 +145,7 @@ type RichRenderEnv={
 const RichRenderContext=createContext<RichRenderEnv>({stateKey:'body',baseOffset:0,images:true,markdown:''})
 
 // Stable module-level components allow parsed Markdown element trees to be cached across virtualized remounts.
-function MessageAnchor({href,children}:ComponentProps<'a'>){
+function MessageAnchor({href,title,children}:ComponentProps<'a'>){
   const {onOpenLink}=useContext(RichRenderContext)
   if(href&&isHubEntityUri(href)){
     const parsed=parseHubEntityUri(href)
@@ -215,8 +154,10 @@ function MessageAnchor({href,children}:ComponentProps<'a'>){
       return (
         <a
           href={href}
-          className="aexus-provenance-link hub-provenance-pill"
+          title={title}
+          className="aexus-provenance-link aexus-inline-link is-inapp"
           data-source-view={domain}
+          data-link-kind="inapp"
           data-aexus-uri={href}
           onClick={event=>{
             event.preventDefault()
@@ -225,17 +166,19 @@ function MessageAnchor({href,children}:ComponentProps<'a'>){
               onOpenLink(href)
               return
             }
-            const mode=isPrimaryModEvent(event)?'jump':'peek'
+            const mode=event.altKey?'peek':'jump'
             if(mode==='peek')openHubQuickPeek({ref:parsed})
             void import('../navigation/hubRouter').then(mod=>mode==='jump'?mod.openHubEntity(parsed,{mode:'jump'}):mod.prefetchHubEntityPreview(parsed)).catch(()=>{})
           }}
           onKeyDown={event=>{
             if(event.defaultPrevented)return
-            if((event.key==='Enter'||event.key===' ')&&isPrimaryModEvent(event)){
+            if(event.key==='Enter'||event.key===' '){
               event.preventDefault()
               event.stopPropagation()
               if(onOpenLink){onOpenLink(href);return}
-              void import('../navigation/hubRouter').then(mod=>mod.openHubEntity(parsed,{mode:'jump'})).catch(()=>{})
+              const mode=event.altKey?'peek':'jump'
+              if(mode==='peek')openHubQuickPeek({ref:parsed})
+              void import('../navigation/hubRouter').then(mod=>mode==='jump'?mod.openHubEntity(parsed,{mode:'jump'}):mod.prefetchHubEntityPreview(parsed)).catch(()=>{})
             }
           }}
         >
@@ -244,20 +187,24 @@ function MessageAnchor({href,children}:ComponentProps<'a'>){
       )
     }
   }
-  return href&&/^https?:\/\//i.test(href)?(
-    <a
-      href={href}
-      onClick={event=>{
-        event.preventDefault()
-        if(onOpenLink)onOpenLink(href)
-        else void api.call('external.open',{url:href})
-      }}
-    >
-      {children}
-    </a>
-  ):(
-    <span>{children}</span>
-  )
+  if(href&&/^https?:\/\//i.test(href)){
+    return (
+      <a
+        href={href}
+        title={title}
+        className="aexus-inline-link is-external"
+        data-link-kind="external"
+        onClick={event=>{
+          event.preventDefault()
+          if(onOpenLink)onOpenLink(href)
+          else void api.call('external.open',{url:href})
+        }}
+      >
+        {children}
+      </a>
+    )
+  }
+  return <span>{children}</span>
 }
 
 function MessageInlineImage({src,alt}:ComponentProps<'img'>){
@@ -298,7 +245,7 @@ const STATIC_COMPONENTS={
   span:MessageSpan,
 }
 const transformUrlDefault=(url:string,key:string)=>key==='href'&&isHubEntityUri(url)?url.trim():defaultUrlTransform(url)
-const transformUrlWithInlineImages=(url:string,key:string)=>key==='src'&&messageImageIndex(url)!==undefined?url:key==='href'&&isHubEntityUri(url)?url.trim():defaultUrlTransform(url)
+const transformUrlWithInlineImages=(url:string,key:string)=>key==='src'&&isMessageImageUrl(url)?url:key==='href'&&isHubEntityUri(url)?url.trim():defaultUrlTransform(url)
 
 const StreamingSegmentView=memo(function StreamingSegmentView({raw,offset,frozen,stateKey,images,onOpenLink,renderImage}:{raw:string;offset:number;frozen:boolean;stateKey:string;images:boolean;onOpenLink?:(url:string)=>void;renderImage?:(url:string,alt:string)=>ReactNode}){
   const markdown=useMemo(()=>mathMarkdown(raw),[raw])

@@ -1,5 +1,6 @@
 import type { ChatAttachmentDescriptor } from '../../shared/chats'
 import { resolveStagedAttachment, stageAttachment } from './attachments'
+import { wakeChromeRelay } from './chrome-launcher'
 import { getChatsConfig } from './config'
 import { ExtensionBridgeServer } from './ext-ws-server'
 import { RelayEngine } from './relay-engine'
@@ -11,6 +12,7 @@ export type ChatsRuntime = {
   store: ChatCharacterStore
   extBridge: ExtensionBridgeServer
   engine: RelayEngine
+  pendingConnect?: Promise<boolean>
   boundExtPort: number
 }
 
@@ -57,6 +59,29 @@ export async function ensureChatsRuntime(): Promise<ChatsRuntime> {
   if (startupPromise) return await startupPromise
   if (activeRuntime) return activeRuntime
   throw Error('Chats runtime is not started')
+}
+
+export async function connectChatsChrome(): Promise<boolean> {
+  const rt = await ensureChatsRuntime()
+  const bridge = rt.extBridge
+  if (bridge.connected) return true
+  if (!bridge.boundPort || rt.config.fixtureMode) return false
+  if (!rt.pendingConnect) {
+    rt.pendingConnect = (async () => {
+      if (!await wakeChromeRelay(rt.config)) return false
+      if (bridge.connected) return true
+      return new Promise<boolean>(resolve => {
+        const done = () => {
+          clearTimeout(timer)
+          bridge.off('connected', done)
+          resolve(bridge.connected)
+        }
+        const timer = setTimeout(done, 8000)
+        bridge.once('connected', done)
+      })
+    })().finally(() => { rt.pendingConnect = undefined })
+  }
+  return rt.pendingConnect
 }
 
 export async function stopChatsRuntime(): Promise<void> {

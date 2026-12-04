@@ -1,4 +1,4 @@
-export type GrokAvatarState='idle'|'thinking'|'working'|'streaming'|'finished'|'failed'
+export type GrokAvatarState='idle'|'thinking'|'searching'|'working'|'streaming'|'finished'|'failed'
 export function grokBody(shape:string):string
 export function grokColor(color:string):string
 export function grokViewportScale(fill:number):number

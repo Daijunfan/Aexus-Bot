@@ -9,6 +9,7 @@ import { useHubActivities, type HubLiveActivity } from '../navigation/hubActivit
 import { openHubEntity } from '../navigation/hubRouter';
 import { useSessionSummaries } from '../state/sessionStore';
 import { isImeComposing } from '../utils/clientPlatform';
+import { OPEN_STORAGE_MIGRATION_EVENT } from './StorageMigrationModal';
 import { Icon } from './Icon';
 import { PortraitImage } from './PortraitImage';
 import { hasVisibleModalDialog } from './TeamViews';
@@ -91,9 +92,19 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
           : view.employee
             ? `employee:${view.employee}`
             : undefined
-      : view.kind === 'conversation' && view.employee
+      : (view.kind === 'conversation' || view.kind === 'clone' || view.kind === 'initialization') && view.employee
         ? `employee:${view.employee}`
         : undefined;
+
+  const isViewingTarget = (employeeId: string, groupId?: string): boolean => {
+    const target = groupId ? `group:${groupId}` : `employee:${employeeId}`;
+    if (activeConversation === target) return true;
+    if (groupId) {
+      return view.kind === 'messages' && view.chatId === groupId;
+    }
+    if (view.employee === employeeId && !view.chatId && !view.channelId) return true;
+    return false;
+  };
 
   useEffect(() => {
     if (activeConversation) dismissAmbientFeedbackForConversation(activeConversation);
@@ -105,12 +116,14 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
     const prev = prevBusyRef.current;
     prevBusyRef.current = current;
 
+    const modalOpen = hasVisibleModalDialog();
+
     for (const entry of entries) {
       const hadApproval = prevApprovalRef.current.get(entry.id) ?? false;
       prevApprovalRef.current.set(entry.id, entry.needsApproval);
       if (!hadApproval && entry.needsApproval && prev) {
         const targetConversation = entry.groupId ? `group:${entry.groupId}` : `employee:${entry.id}`;
-        if (activeConversation !== targetConversation) {
+        if (!isViewingTarget(entry.id, entry.groupId) && !modalOpen) {
           emitAmbientFeedback({
             icon: 'warning',
             tone: 'warning',
@@ -141,7 +154,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
       const stillExists = store.sessions.some((c) => c.id === id && !c.deleting);
       if (!stillExists) continue;
       const targetConversation = prevEntry.groupId ? `group:${prevEntry.groupId}` : `employee:${id}`;
-      if (activeConversation === targetConversation) continue;
+      if (isViewingTarget(id, prevEntry.groupId) || modalOpen) continue;
       emitAmbientFeedback({
         icon: 'check',
         tone: 'success',
@@ -160,7 +173,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
         },
       });
     }
-  }, [entries, store.sessions, activeConversation, act]);
+  }, [entries, store.sessions, activeConversation, view.kind, view.employee, view.chatId, view.channelId, act]);
 
   const totalActiveCount = entries.length + activeHubItems.length;
 
@@ -231,6 +244,14 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
 
   const jumpToHubActivity = (item: HubLiveActivity) => {
     setOpen(false);
+    if (item.id.startsWith('migration:')) {
+      window.dispatchEvent(
+        new CustomEvent(OPEN_STORAGE_MIGRATION_EVENT, {
+          detail: { jobId: item.id.slice('migration:'.length) },
+        }),
+      );
+      return;
+    }
     if (item.target) {
       void openHubEntity(item.target, { mode: 'jump' });
       return;
@@ -302,12 +323,12 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
           id={popoverId}
           className="global-activity-popover"
           role="dialog"
-          aria-label={uiText('Active employees')}
+          aria-label={uiText(entries.length === 0 && activeHubItems.length > 0 ? 'Active tasks' : 'Active employees')}
           onPointerDownCapture={(e) => handleTelegramRipplePointerDown(e, '.global-activity-row')}
           onClickCapture={(e) => handleTelegramRippleClick(e, '.global-activity-row')}
         >
           <header className="global-activity-popover-head">
-            <strong>{uiText('Active employees')}</strong>
+            <strong>{uiText(entries.length === 0 && activeHubItems.length > 0 ? 'Active tasks' : 'Active employees')}</strong>
             <span>{totalActiveCount}</span>
           </header>
           <div className="global-activity-list">
@@ -342,7 +363,7 @@ export const GlobalActivityPill = memo(function GlobalActivityPill({
                 </span>
                 <span className="global-activity-row-copy">
                   <strong>{item.title}</strong>
-                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : item.domain === 'news' ? 'News' : 'Bots')}</small>
+                  <small>{item.subtitle ?? (item.domain === 'library' ? uiText('Library') : item.domain === 'news' ? uiText('Channels') : uiText('Bots'))}</small>
                 </span>
                 <Icon name="chevron-right" />
               </button>

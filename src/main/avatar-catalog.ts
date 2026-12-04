@@ -1,5 +1,6 @@
 import {DEMON_AVATARS} from '../shared/demon-slayer-avatars'
-import {ANIME_COLLECTION,AVATAR_CATALOG,displayAvatar,distributePortraits,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
+import {KARA_AVATARS} from '../shared/garden-of-sinners-avatars'
+import {ANIME_COLLECTION,ANIME_COLLECTION_EDITION,AVATAR_CATALOG,displayAvatar,distributePortraits,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
 import {AVATARS,DEFAULT_AVATAR,SELECTABLE_AVATARS,isAnimeAvatar,currentAvatar,type AvatarKind} from '../shared/office'
 import {readStore,transactStore,STORE_NO_WRITE} from './store'
 import {ARCHIVED_ENGINEER_AVATAR_IDS} from '../shared/engineer-avatars'
@@ -9,8 +10,9 @@ export function migrateAvatarCollection(){
  transactStore(store=>{
   const catalog=store.avatarCatalog
   if(catalog?.collection===ANIME_COLLECTION){
-   if(catalog.edition===2)return STORE_NO_WRITE
-   store.avatarCatalog={...catalog,enabled:[...new Set([...catalog.enabled,...DEMON_AVATARS])],edition:2,revision:catalog.revision+1}
+   if(catalog.edition===ANIME_COLLECTION_EDITION)return STORE_NO_WRITE
+   const added=catalog.edition===2?KARA_AVATARS:[...DEMON_AVATARS,...KARA_AVATARS]
+   store.avatarCatalog={...catalog,enabled:[...new Set([...catalog.enabled,...added])],edition:ANIME_COLLECTION_EDITION,revision:catalog.revision+1}
    return true
   }
   const enabled=[...SELECTABLE_AVATARS]
@@ -20,7 +22,7 @@ export function migrateAvatarCollection(){
   }
   const template=store.lastEmployeeTemplate
   if(template?.avatar&&!isAnimeAvatar(template.avatar))template.avatar=DEFAULT_AVATAR
-  store.avatarCatalog={enabled,revision:(catalog?.revision??0)+1,collection:ANIME_COLLECTION,edition:2}
+  store.avatarCatalog={enabled,revision:(catalog?.revision??0)+1,collection:ANIME_COLLECTION,edition:ANIME_COLLECTION_EDITION}
   return true
  })
 }
@@ -53,7 +55,7 @@ export function updateAvatar(args:{id:string;enabled:boolean;expectedRevision?:n
   if(before.includes(item.id)===args.enabled)return STORE_NO_WRITE
   const enabled=args.enabled?[...before,item.id]:before.filter(id=>id!==item.id)
   if(!enabled.length)throw Error('Keep at least one enabled character; enable its replacement before archiving this one')
-  store.avatarCatalog={revision:revision+1,enabled,collection:ANIME_COLLECTION,edition:2} satisfies AvatarCatalogState
+  store.avatarCatalog={revision:revision+1,enabled,collection:ANIME_COLLECTION,edition:ANIME_COLLECTION_EDITION} satisfies AvatarCatalogState
   return true
  })
  return getAvatar(item.id)

@@ -1,9 +1,8 @@
 import { lazy, memo, Suspense, type ReactNode } from 'react'
-import { ENGINE_DEFINITIONS } from '../../../shared/engines'
 import type { Session, Store, StoredSession } from '../../../shared/types'
 import type { ViewState } from '../../../shared/view'
 import { api } from '../api'
-import { translate as uiText, useI18n } from '../i18n'
+import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { AgentLivePeekDrawer } from '../chat/AgentLivePeekDrawer'
 import { BackButton } from './BackButton'
 import { EngineMark } from './EngineMark'
@@ -29,6 +28,7 @@ export type AgentWorkbenchToolbarProps = {
   onEditEmployee: () => void
   onOpenTools: () => void
   onClone: () => void
+  onMigrate?: () => void
   onDelete: () => void
 }
 
@@ -42,9 +42,12 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
   onEditEmployee,
   onOpenTools,
   onClone,
+  onMigrate,
   onDelete,
 }: AgentWorkbenchToolbarProps) {
   useI18n()
+  const isZh = interfaceLanguage() === 'zh-CN'
+  const cloneBusy = active.busy || !!active.approvals?.length || !!active.pendingMessages?.length
   return (
     <header className="toolbar employee-details-toolbar">
       <BackButton
@@ -53,7 +56,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
           view.returnTo?.kind === 'library'
             ? 'Back to Library'
             : view.returnTo?.kind === 'news'
-              ? 'Back to News'
+              ? 'Back to Channels'
               : 'Back to conversation'
         }
         ariaLabel="Close conversation"
@@ -62,8 +65,16 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
       <span className="session-heading">
         <EngineMark engine={active.engine} size={20} />
         <SessionTitle title={employee.title ?? active.title} />
-        <small className="execution-badge" title={employee.remote?.host}>
-          {employee.kind === 'cloud-native-worker' ? uiText('Cloud Native Worker') : uiText('Local Worker')}
+        <small className="execution-badge" title={[employee.remote?.host, employee.cwd].filter(Boolean).join(' · ')}>
+          {employee.workspaceMode === 'cloud' || employee.hostId || employee.kind === 'cloud-native-worker'
+            ? employee.remote?.host
+              ? `${isZh ? '云端' : 'Cloud'} · ${employee.remote.host}`
+              : isZh
+                ? '云端'
+                : 'Cloud'
+            : isZh
+              ? '本机'
+              : 'This device'}
         </small>
       </span>
       <button
@@ -102,16 +113,32 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
           <Icon name="ellipsis" />
         </summary>
         <div>
+          {onMigrate && (
+            <button
+              className="employee-migrate"
+              disabled={cloneBusy}
+              title={
+                cloneBusy
+                  ? uiText('Wait for the active turn to finish before migrating.')
+                  : uiText('Migrate host / storage…')
+              }
+              onClick={onMigrate}
+            >
+              <Icon name="arrow-swap" />
+              {uiText('Migrate host / storage…')}
+            </button>
+          )}
           <button
             className="employee-clone"
-            disabled={
-              !ENGINE_DEFINITIONS[active.engine].capabilities.clone ||
-              active.busy ||
-              !!active.approvals?.length ||
-              !!active.pendingMessages?.length
+            disabled={cloneBusy}
+            title={
+              cloneBusy
+                ? uiText('Wait for the current turn and pending approvals to finish before cloning')
+                : uiText('Clone employee')
             }
             onClick={onClone}
           >
+            <Icon name="git-branch" />
             {uiText('Clone employee')}
           </button>
           <button
@@ -119,7 +146,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
             onClick={onDelete}
             title={uiText('Delete employee and conversation')}
           >
-            {uiText('Delete conversation')}
+            {isZh ? '删除员工…' : 'Delete employee…'}
           </button>
         </div>
       </details>

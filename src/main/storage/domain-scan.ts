@@ -1,17 +1,19 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
+import { isBotChannel } from '../../shared/chat-groups'
 import type { LibraryDomainId } from '../../shared/library-api'
 import { APP_HOME } from '../../shared/protocol'
 import type { MessageVisualCard } from '../../shared/visual-cards'
 import { authorize } from '../authorization'
+import { all as queryChannels } from '../channel-store'
+import { listAllChannelStorage } from '../channel-storage'
 import { catalog as chatCatalog } from '../chat-group-store'
-import { groupMediaRoot } from '../chat-groups'
 import { cloudHostTarget, listCloudHosts } from '../cloud-hosts'
 import { sharedDirectory } from '../shared-directory'
 import { readStore } from '../store'
 import { executeRemote } from '../tunnel'
 import { deliverVisualToConversation } from '../visual-capture'
-import { formatBytes, localEmployeeWorkspace } from './guard'
+import { formatBytes, localEmployeeWorkspace, localGroupStorageRoot } from './guard'
 import { readHistory, saveHistory, walkStorageTree } from './scanner'
 
 export async function storageScan(args: {
@@ -77,21 +79,107 @@ export async function storageScan(args: {
 
   if (selected.has('privateChats')) {
     const root = path.join(APP_HOME, 'direct')
+    const workspaceRoot = path.join(APP_HOME, 'conversation-workspaces', 'direct')
     const report = walkStorageTree(root, { top, staleCutoffMs, includeDuplicates: args.includeDuplicates !== false })
-    domainReports.privateChats = { domain: 'privateChats', ...report }
-    grandBytes += report.totalBytes
-    grandFiles += report.fileCount
+    const workspaceReport = walkStorageTree(workspaceRoot, { top, staleCutoffMs, includeDuplicates: args.includeDuplicates !== false })
+    const totalBytes = report.totalBytes + workspaceReport.totalBytes
+    const totalFiles = report.fileCount + workspaceReport.fileCount
+    domainReports.privateChats = {
+      domain: 'privateChats',
+      ...report,
+      totalBytes,
+      fileCount: totalFiles,
+      workspaceAttachments: workspaceReport,
+    }
+    grandBytes += totalBytes
+    grandFiles += totalFiles
   }
 
   if (selected.has('groupsAndChannels')) {
     const chatMedia = walkStorageTree(path.join(APP_HOME, 'chats', 'media'), { top, staleCutoffMs, includeDuplicates: args.includeDuplicates !== false })
     const channelMedia = walkStorageTree(path.join(APP_HOME, 'channels'), { top, staleCutoffMs, includeDuplicates: false })
-    const bytes = chatMedia.totalBytes + channelMedia.totalBytes
-    const files = chatMedia.fileCount + channelMedia.fileCount
+    const botChannels: Array<{ id: string; name: string; kind: 'channel'; root: string; bytes: number; files: number; staleBytes: number; largestFiles: any[] }> = []
+    const groups: Array<{ id: string; name: string; kind: 'group'; root: string; bytes: number; files: number; staleBytes: number; largestFiles: any[] }> = []
+    const seenRoots = new Set<string>()
+    let workspaceGroupBytes = 0
+    let workspaceGroupFiles = 0
+
+    for (const grp of chatCatalog().groups) {
+      if (grp.bot) continue
+      const root = localGroupStorageRoot(grp)
+      if (!root) continue
+      const norm = path.resolve(root)
+      if (seenRoots.has(norm)) continue
+      seenRoots.add(norm)
+      const report = walkStorageTree(root, { top: 8, staleCutoffMs, includeDuplicates: false })
+      workspaceGroupBytes += report.totalBytes
+      workspaceGroupFiles += report.fileCount
+      const entry = {
+        id: grp.id,
+        name: grp.name,
+        root,
+        bytes: report.totalBytes,
+        files: report.fileCount,
+        staleBytes: report.staleBytes,
+        largestFiles: report.largestFiles.slice(0, 5),
+      }
+      if (isBotChannel(grp)) {
+        botChannels.push({ ...entry, kind: 'channel' })
+      } else {
+        groups.push({ ...entry, kind: 'group' })
+      }
+      if (report.staleBytes > 0) {
+        recommendations.push({
+          domain: 'groupsAndChannels',
+          targetPath: root,
+          reason: `${isBotChannel(grp) ? '频道' : '群组'}「${grp.name}」存在超过 ${args.staleDays ?? 14} 天的历史文件/图片`,
+          reclaimableBytes: report.staleBytes,
+          suggestedAction: '可调用 storage.request-clean 发起用户授权清理（移入可恢复回收区）',
+        })
+      }
+    }
+    botChannels.sort((a, b) => b.bytes - a.bytes)
+    groups.sort((a, b) => b.bytes - a.bytes)
+
+    const newsChannels: Array<{ id: string; name: string; kind: 'news-channel'; root: string; bytes: number; files: number; staleBytes: number; largestFiles: any[] }> = []
+    let newsChannelLocalBytes = 0
+    let newsChannelLocalFiles = 0
+    try {
+      const storageMap = listAllChannelStorage()
+      const nameById = new Map<string, string>(queryChannels('SELECT id,name FROM channels').map((r) => [String(r.id), String(r.name)]))
+      for (const [cid, st] of storageMap) {
+        if (st.kind !== 'local' || !st.directory) continue
+        const norm = path.resolve(st.directory)
+        if (seenRoots.has(norm)) continue
+        seenRoots.add(norm)
+        const report = walkStorageTree(st.directory, { top: 8, staleCutoffMs, includeDuplicates: false })
+        newsChannelLocalBytes += report.totalBytes
+        newsChannelLocalFiles += report.fileCount
+        newsChannels.push({
+          id: cid,
+          name: nameById.get(cid) ?? cid,
+          kind: 'news-channel',
+          root: st.directory,
+          bytes: report.totalBytes,
+          files: report.fileCount,
+          staleBytes: report.staleBytes,
+          largestFiles: report.largestFiles.slice(0, 5),
+        })
+      }
+      newsChannels.sort((a, b) => b.bytes - a.bytes)
+    } catch {
+      /* Ignore channel store scan failures when uninitialized. */
+    }
+
+    const bytes = chatMedia.totalBytes + channelMedia.totalBytes + workspaceGroupBytes + newsChannelLocalBytes
+    const files = chatMedia.fileCount + channelMedia.fileCount + workspaceGroupFiles + newsChannelLocalFiles
     domainReports.groupsAndChannels = {
       domain: 'groupsAndChannels',
       totalBytes: bytes,
       totalFiles: files,
+      botChannels,
+      groups,
+      newsChannels,
       groupMedia: chatMedia,
       channelCache: channelMedia,
     }

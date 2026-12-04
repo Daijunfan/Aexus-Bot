@@ -3,9 +3,24 @@ import { createPortal } from 'react-dom'
 import type { MessageReply } from '../../../shared/types'
 import { plainMessagePreview } from '../../../shared/messenger'
 import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
+import { stripDuplicateLeadingHeading } from '../components/channel-post-model'
 import { Icon } from '../components/Icon'
 import { MotionStrip } from './MotionStrip'
 import { sliceUtf16Safe } from './utf16Safe'
+
+/** Removes a duplicated leading Markdown `# Heading` right after a matching title line (e.g. channel post quotes). */
+function dedupeLeadingHeadingInExcerpt(raw: string): string {
+  const normalized = raw.replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return ''
+  const firstBreak = normalized.indexOf('\n')
+  if (firstBreak < 0) return normalized
+  const firstLine = normalized.slice(0, firstBreak).trim()
+  const rest = normalized.slice(firstBreak + 1).replace(/^\n+/, '')
+  if (!firstLine || !rest) return normalized
+  const stripped = stripDuplicateLeadingHeading(rest, firstLine)
+  if (stripped === rest) return normalized
+  return stripped.trim() ? `${firstLine}\n\n${stripped.trim()}` : firstLine
+}
 
 export function replyAuthor(reply: MessageReply, employeeName: string, names: Record<string, string>) {
   if (reply.conversation)
@@ -59,17 +74,18 @@ export function ReplyPreview({
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null)
 
   const isCrossConversation = Boolean(reply?.conversationTitle && reply.conversationTitle !== author)
-  const rawFullExcerpt = (reply?.quote?.text || reply?.text || '').replace(/\r\n/g, '\n').trim()
+  const rawFullExcerpt = dedupeLeadingHeadingInExcerpt(reply?.quote?.text || reply?.text || '')
   const isLongQuote = !unavailable && rawFullExcerpt.length > 84
   const canNavigate = Boolean(onNavigate)
   const canShowHoverCard = isLongQuote && canNavigate
   const compactSnippet =
     unavailable ??
     (reply
-      ? (reply.quote?.text ||
-          plainMessagePreview(reply.text) ||
-          reply.files?.map((file) => file.name).join(', ') ||
-          uiText('Photo')) + (reply.truncated ? '…' : '')
+      ? (reply.quote?.text
+          ? dedupeLeadingHeadingInExcerpt(reply.quote.text)
+          : plainMessagePreview(dedupeLeadingHeadingInExcerpt(reply.text || '')) ||
+            reply.files?.map((file) => file.name).join(', ') ||
+            uiText('Photo')) + (reply.truncated ? '…' : '')
       : uiText('Original message unavailable'))
 
   const clearHover = useCallback(() => {
@@ -348,9 +364,25 @@ function ReplyHoverCard({
     const visualLeft = Math.max(10, Math.min(maxVisualLeft, anchor.left))
     const gap = 8 * cssZoom
     const placeAbove = anchor.top - cardVisualH - gap >= 10
-    const visualTop = placeAbove
+    let visualTop = placeAbove
       ? anchor.top - cardVisualH - gap
       : Math.max(10, Math.min(visualH - cardVisualH - 10, anchor.bottom + gap))
+    // Avoid colliding with any active ambient feedback pill/toast sitting near the composer.
+    const toast = document.querySelector<HTMLElement>(
+      '.ambient-feedback-pill, .ambient-feedback-host .ambient-feedback-pill, .ambient-feedback-toast, .hub-ambient-toast, [data-ambient-feedback]',
+    )
+    if (toast) {
+      const tr = toast.getBoundingClientRect()
+      if (tr.width > 0 && tr.height > 0 && visualTop + cardVisualH > tr.top - gap && visualTop < tr.bottom + gap) {
+        const lifted = tr.top - cardVisualH - gap
+        if (lifted >= 10) {
+          visualTop = lifted
+        } else {
+          const lowered = tr.bottom + gap
+          if (lowered + cardVisualH <= visualH - 10) visualTop = lowered
+        }
+      }
+    }
     setPos({ left: visualLeft / cssZoom, top: visualTop / cssZoom })
   }, [anchor])
 

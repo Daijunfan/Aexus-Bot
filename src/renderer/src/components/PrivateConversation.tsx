@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -17,6 +19,7 @@ import { useDirectMessages } from '../chat/useDirectMessages'
 import { SOURCE_VIEW_LABELS } from '../../../shared/message-source'
 import { MessageGalleryContext, messageGalleryItems } from '../chat/MessageImage'
 import { type MessageViewportHandle } from '../chat/MessageViewport'
+import { motionAllowed } from '../chat/surfaceMotion'
 import { QuoteSelection } from '../chat/QuoteSelection'
 import { highlightQuote } from '../chat/quoteTextRange'
 import type { MessageQuote } from '../../../shared/message-quotes'
@@ -31,21 +34,22 @@ import { ConversationBody } from './ConversationBody'
 import { ConversationSearch } from '../chat/ConversationSearch'
 import { FloatingScrollDate } from '../chat/FloatingScrollDate'
 import { ChatDropOverlay, useChatFileDrop } from '../chat/ChatDropOverlay'
+import '../styles/creation-forms.css'
 import { messageTime, messageReply } from '../../../shared/messages'
 import { messageGroups, useMessageMotion } from '../chat/messagePresentation'
 import { ENGINE_DEFINITIONS } from '../../../shared/engines'
-import { employeeInitializing, employeeReady, employeeSettings, type Item, type Session, type Store, type StoredSession } from '../../../shared/types'
+import { employeeInitializing, employeeReady, employeeSettings, type Item, type ModelInfo, type Session, type Store, type StoredSession } from '../../../shared/types'
 import { activeModel, modelEfforts, supportsFast, fastTier, enginePermissionModes } from '../../../shared/engine-commands'
 import { useReplyRead, useVisibleReceipt, useReadAtBottom } from '../chat/useReplyRead'
 import { Icon } from './Icon'
 import { AgentApproval } from './AgentApproval'
 import { api } from '../api'
+import { sessionStore } from '../state/sessionStore'
 import { EngineMark } from './EngineMark'
 import { Dropdown } from './Dropdown'
 import { useChatTargetJump } from '../chat/Chat'
 import { hasVisibleFloatingMenu, hasVisibleModalDialog, isSurfaceNodeActive, useMessageSurfaceState } from '../chat/useMessageSurfaceVisible'
 import { useDialogFocus } from '../office/useDialogFocus'
-import { openHubQuickPeek } from '../navigation/hubActivityStore'
 import type { ViewState } from '../../../shared/view'
 import { PrivateTranscriptStage } from './PrivateTranscriptStage'
 import {
@@ -59,10 +63,26 @@ import {
   AgentWorkbenchOverlays,
   AgentWorkbenchToolbar,
 } from './AgentWorkbenchHost'
+import { StorageHostBadge } from './StorageHostBadge'
+import { useCatalog } from './useCatalog'
+import type { CloudHost } from '../../../shared/remote'
+
+const StorageMigrationModal = lazy(() =>
+  import('./StorageMigrationModal').then((m) => ({ default: m.StorageMigrationModal })),
+)
+const LazyMessageLibrary = lazy(() =>
+  import('./MessageLibrary').then((m) => ({ default: m.MessageLibrary })),
+)
 
 export { composerDraftCache, type ComposerDraftCache, type PrivateComposerHandle }
 
 const wording = (english: string, chinese: string) => (interfaceLanguage() === 'en' ? english : chinese)
+const formatEffortLabel = (value?: string) => {
+  if (!value) return uiText('Default')
+  const translated = uiText(value)
+  if (translated !== value) return translated
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
 
 export type PrivateConversationProps = {
   employee: StoredSession
@@ -117,7 +137,19 @@ export const PrivateConversation = memo(function PrivateConversation({
   const [messageProfile, setMessageProfile] = useState(false)
   const [livePeekOpen, setLivePeekOpen] = useState(false)
   const [clearingPrivate, setClearingPrivate] = useState<StoredSession | null>(null)
+  const [migratingEmployee, setMigratingEmployee] = useState(false)
   const [messageSearch, setMessageSearch] = useState(false)
+  const { value: hosts } = useCatalog<CloudHost>(
+    'host.list',
+    Boolean(employee.hostId || messageSettings || migratingEmployee),
+    (event) => event.channel === 'store:changed' || event.channel === 'hosts:changed',
+  )
+  const employeeHost = useMemo(
+    () => (employee.hostId ? hosts.find((h) => h.id === employee.hostId) : undefined),
+    [hosts, employee.hostId],
+  )
+  const employeeIsCloud =
+    employee.workspaceMode === 'cloud' || Boolean(employee.hostId) || employee.kind === 'cloud-native-worker'
   const [awayFromLatest, setAwayFromLatest] = useState(false)
   const [unseenBelow, setUnseenBelow] = useState(0)
   const unseenAnchor = useRef<{ key?: string; lastId?: string }>({})
@@ -146,6 +178,7 @@ export const PrivateConversation = memo(function PrivateConversation({
         setMessageSettings(false)
         setClearingPrivate(null)
         setDeletingEmployee(null)
+        setMigratingEmployee(false)
       }
     }
   }, [surfaceVisible, messageMode, messengerActions.setJump])
@@ -229,6 +262,7 @@ export const PrivateConversation = memo(function PrivateConversation({
     setMessageProfile(false)
     setLivePeekOpen(false)
     setClearingPrivate(null)
+    setMigratingEmployee(false)
     setMessageSearch(false)
     setAwayFromLatest(false)
     setUnseenBelow(0)
@@ -242,15 +276,25 @@ export const PrivateConversation = memo(function PrivateConversation({
   const editingEmployee = !!view.details
   const setEditingEmployee = useCallback((enabled: boolean) => void act('view.details', { enabled }), [act])
 
-  const scrollToLatest = useCallback(() => {
-    if (messageMode) privateMessages.loadLatest()
-    const el = transcript.current
-    if (el) {
-      if (messageViewport.current?.managed) messageViewport.current.scrollToEnd()
-      else el.scrollTop = el.scrollHeight
-      transcriptScroll.current.targetTop = el.scrollTop
-    }
-  }, [messageMode, privateMessages.loadLatest])
+  const scrollToLatest = useCallback(
+    (smooth = false) => {
+      if (messageMode) privateMessages.loadLatest()
+      const el = transcript.current
+      if (el) {
+        const useSmooth = smooth && motionAllowed()
+        if (messageViewport.current?.managed) {
+          messageViewport.current.scrollToEnd(useSmooth ? { behavior: 'smooth' } : undefined)
+        } else if (useSmooth) {
+          el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+        } else {
+          el.scrollTop = el.scrollHeight
+        }
+        transcriptScroll.current.targetTop = useSmooth ? el.scrollHeight : el.scrollTop
+      }
+    },
+    [messageMode, privateMessages.loadLatest],
+  )
+  const scrollToLatestSmooth = useCallback(() => scrollToLatest(true), [scrollToLatest])
 
   const revealMessage = useCallback((id: string, signal?: AbortSignal) => {
     transcriptScroll.current.follow = false
@@ -366,7 +410,7 @@ export const PrivateConversation = memo(function PrivateConversation({
     createdAt: employee.createdAt,
     model: employee.model,
     effort: employee.effort,
-    permissionMode: employee.permissionMode ?? 'default',
+    permissionMode: employee.permissionMode ?? 'bypassPermissions',
     thinking: employee.thinking ?? false,
     thinkingSupported: employee.engine === 'claude',
     busy: false,
@@ -555,7 +599,21 @@ export const PrivateConversation = memo(function PrivateConversation({
       : undefined
   const privateEntryReady = !!visibleItems.length && (!privateUnread || visibleItems.some((item) => item.id === privateUnread))
 
-  const displayItems = visibleItems
+  const employeeConversationKey = conversationKey('employee', employee.id)
+  const displayItems = useMemo(
+    () =>
+      visibleItems.map((item) => {
+        if (item.role !== 'user' || !item.reply) return item
+        const reply = item.reply
+        const sameConversation =
+          !reply.conversation ||
+          reply.conversation === employeeConversationKey ||
+          (reply.conversationTitle && reply.conversationTitle === employee.title)
+        if (!sameConversation || !reply.conversationTitle) return item
+        return { ...item, reply: { ...reply, conversationTitle: undefined } }
+      }),
+    [visibleItems, employeeConversationKey, employee.title],
+  )
   useMessageChrome(
     transcript,
     active.id,
@@ -650,6 +708,7 @@ export const PrivateConversation = memo(function PrivateConversation({
               item.images ?? [],
               item.role === 'user' ? item.text : item.blocks.filter((b) => b.kind === 'text').map((b) => b.text).join('\n'),
               item.imageNames,
+              item.layout,
             )
           : [],
       ),
@@ -826,12 +885,93 @@ export const PrivateConversation = memo(function PrivateConversation({
     return () => window.removeEventListener('keydown', key)
   }, [active.id, active.busy, act, view.kind, view.employee, messageMode, inMessageView, onClose])
 
+  const [fallbackModels, setFallbackModels] = useState<ModelInfo[]>([])
+  const [modelsLoadError, setModelsLoadError] = useState('')
+  const [modelsRetryTick, setModelsRetryTick] = useState(0)
+
+  useEffect(() => {
+    setFallbackModels([])
+    setModelsLoadError('')
+    setModelsRetryTick(0)
+  }, [employee.id, employee.engine, employee.kind, employee.hostId])
+
+  useEffect(() => {
+    if (active.models.length > 0) {
+      setFallbackModels((previous) => (previous.length ? [] : previous))
+      setModelsLoadError('')
+      return
+    }
+    if (!liveActive || (!messageSettings && menu !== 'model')) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    setModelsLoadError('')
+
+    const fetchEngineFallback = () => {
+      void api
+        .call<{ models: ModelInfo[] }>('engine.models', {
+          engine: employee.engine,
+          kind: employee.kind ?? 'worker',
+          ...(employee.hostId ? { hostId: employee.hostId } : {}),
+        })
+        .then((result) => {
+          if (cancelled) return
+          if (result?.models?.length) {
+            setFallbackModels(result.models)
+            setModelsLoadError('')
+          } else {
+            setModelsLoadError(uiText('Unable to load models. Check the engine’s installation and configuration.'))
+          }
+        })
+        .catch((error) => {
+          if (cancelled) return
+          setModelsLoadError(
+            (error as Error)?.message || uiText('Unable to load models. Check the engine’s installation and configuration.'),
+          )
+        })
+    }
+
+    void api
+      .call<Session>('session.snapshot', { id: liveActive.id, summary: true })
+      .then((snapshot) => {
+        if (cancelled) return
+        if (snapshot?.models?.length) {
+          sessionStore.applySummaryPatch({
+            sessionId: snapshot.id,
+            cardId: snapshot.cardId ?? employee.id,
+            summary: snapshot,
+          })
+          return
+        }
+        timer = setTimeout(fetchEngineFallback, modelsRetryTick > 0 ? 0 : 1800)
+      })
+      .catch(() => {
+        if (cancelled) return
+        timer = setTimeout(fetchEngineFallback, modelsRetryTick > 0 ? 0 : 1200)
+      })
+
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [
+    active.models.length,
+    liveActive?.id,
+    messageSettings,
+    menu,
+    employee.id,
+    employee.engine,
+    employee.kind,
+    employee.hostId,
+    modelsRetryTick,
+  ])
+
+  const availableModels = active.models.length ? active.models : fallbackModels
   const permissions = enginePermissionModes(active.engine)
-  const model = activeModel(active.models, active.model)
+  const model = activeModel(availableModels, active.model)
   const efforts = modelEfforts(active.engine, model)
   const fastAvailable = supportsFast(active.engine, model)
   const modelLabel =
-    active.models.find((m) => m.value === active.model)?.displayName ?? active.model ?? 'Configured model'
+    availableModels.find((m) => m.value === active.model)?.displayName ?? active.model ?? uiText('Configured model')
   const work = employeeSettings(store, employee).mode === 'work'
 
   useReplyRead(
@@ -909,7 +1049,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                 onPeek={toggleLivePeek}
                 onSearch={() => setMessageSearch(!messageSearch)}
                 onFiles={() =>
-                  openHubQuickPeek({ ref: { kind: 'library', section: 'files', title: employee.title } })
+                  messengerActions.setLibrary({ conversation: conversationKey('employee', employee.id), filter: 'files' })
                 }
                 onSettings={() => {
                   setMenu(null)
@@ -929,6 +1069,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                 onEditEmployee={() => setEditingEmployee(true)}
                 onOpenTools={() => void act('view.tools', { section: 'skills' })}
                 onClone={() => void act('view.open', { kind: 'clone', employee: employee.id })}
+                onMigrate={() => setMigratingEmployee(true)}
                 onDelete={() => setDeletingEmployee(employee.id)}
               />
             )}
@@ -943,6 +1084,13 @@ export const PrivateConversation = memo(function PrivateConversation({
                     english={messageMode}
                     compact={messageMode}
                     approval={p}
+                    onEnableFullAccess={
+                      active.permissionMode !== 'bypassPermissions'
+                        ? async () => {
+                            await api.call('config.permission', { id: active.id, permissionMode: 'bypassPermissions' })
+                          }
+                        : undefined
+                    }
                     respond={async (decision, answers, form) => {
                       await api.call('approval.respond', { id: active.id, requestId: p.id, decision, answers, form })
                       await refresh()
@@ -985,10 +1133,21 @@ export const PrivateConversation = memo(function PrivateConversation({
                 {openError && (
                   <div className="conversation-repair" role="alert">
                     <span>{openError}</span>
-                    <button onClick={() => setEditingEmployee(true)}>{wording('Workspace settings', '配置工作目录')}</button>
+                    <button type="button" onClick={() => setEditingEmployee(true)}>
+                      {wording('Workspace settings', '配置工作目录')}
+                    </button>
                     {!employee.workspaceError && (
-                      <button onClick={() => void openCard(employee, true)}>{wording('Reconnect', '重试连接')}</button>
+                      <button type="button" onClick={() => void openCard(employee, true)}>
+                        {wording('Reconnect', '重试连接')}
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      data-repair-clone="true"
+                      onClick={() => void act('view.open', { kind: 'clone', employee: employee.id })}
+                    >
+                      {uiText('Clone employee')}
+                    </button>
                   </div>
                 )}
                 {liveActive ? (
@@ -1002,13 +1161,35 @@ export const PrivateConversation = memo(function PrivateConversation({
                     }}
                   >
                     <div className="session-settings controls" data-permission={active.permissionMode}>
-                      <span
-                        className="engine-readonly"
-                        data-control="engine"
-                        title={wording('The engine is fixed for this employee', '引擎创建后固定；如需更换，请删除员工后重新添加')}
-                      >
-                        <EngineMark engine={active.engine} size={15} />
-                        {ENGINE_DEFINITIONS[active.engine].label}
+                      <span className="engine-readonly-group" data-control="engine">
+                        <span
+                          className="engine-readonly"
+                          title={wording(
+                            'The engine is fixed for this employee. Clone to migrate with full memory context.',
+                            '引擎创建后固定；如需更换，可克隆到其他引擎并保留完整记忆',
+                          )}
+                        >
+                          <EngineMark engine={active.engine} size={15} />
+                          {ENGINE_DEFINITIONS[active.engine].label}
+                        </span>
+                        <button
+                          type="button"
+                          className="engine-clone-link"
+                          disabled={active.busy || !!active.approvals?.length || !!active.pendingMessages?.length}
+                          title={
+                            active.busy || !!active.approvals?.length || !!active.pendingMessages?.length
+                              ? uiText('Wait for the current turn and pending approvals to finish before cloning')
+                              : uiText('Clone to another engine…')
+                          }
+                          onClick={() => {
+                            setMenu(null)
+                            setMessageSettings(false)
+                            void act('view.open', { kind: 'clone', employee: employee.id })
+                          }}
+                        >
+                          <Icon name="git-branch" />
+                          <span>{wording('Clone engine', '切换引擎')}</span>
+                        </button>
                       </span>
                       <Dropdown
                         control="model"
@@ -1019,7 +1200,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                         label={modelLabel}
                         width={330}
                       >
-                        {active.models.map((m) => (
+                        {availableModels.map((m) => (
                           <button
                             className={`menu-item col ${m.value === active.model ? 'sel' : ''}`}
                             key={m.value}
@@ -1036,14 +1217,26 @@ export const PrivateConversation = memo(function PrivateConversation({
                             <span className="menu-desc">{m.description || m.value}</span>
                           </button>
                         ))}
-                        {!active.models.length && <div className="menu-item">{uiText('Loading models…')}</div>}
+                        {!availableModels.length &&
+                          (modelsLoadError ? (
+                            <button
+                              className="menu-item col"
+                              type="button"
+                              onClick={() => setModelsRetryTick((tick) => tick + 1)}
+                            >
+                              <span className="menu-name">{uiText('Reload')}</span>
+                              <span className="menu-desc">{modelsLoadError}</span>
+                            </button>
+                          ) : (
+                            <div className="menu-item">{uiText('Loading models…')}</div>
+                          ))}
                       </Dropdown>
                       {work || (employee.remote && employee.kind !== 'cloud-native-worker') ? (
                         <span className="work-permission" data-control="workspace" title={active.cwd}>
                           <Icon name={employee.remote ? 'remote' : 'folder'} />
                           {employee.remote
                             ? uiText('SSH · {0}', [employee.remote.host])
-                            : wording('Work · Current workspace', 'Work · 当前目录及子目录')}
+                            : wording('Current workspace', '当前工作目录')}
                         </span>
                       ) : (
                         <Dropdown
@@ -1052,7 +1245,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                           open={menu === 'perm'}
                           onToggle={() => setMenu(menu === 'perm' ? null : 'perm')}
                           onClose={() => setMenu(null)}
-                          label={permissions.find((p) => p.value === active.permissionMode)?.label ?? active.permissionMode}
+                          label={uiText(permissions.find((p) => p.value === active.permissionMode)?.label ?? active.permissionMode)}
                           width={310}
                         >
                           {permissions.map((p) => (
@@ -1077,7 +1270,11 @@ export const PrivateConversation = memo(function PrivateConversation({
                           open={menu === 'effort'}
                           onToggle={() => setMenu(menu === 'effort' ? null : 'effort')}
                           onClose={() => setMenu(null)}
-                          label={`${wording('Reasoning', '思考')} · ${uiText(active.effort ?? 'Default')}`}
+                          label={
+                            messageMode
+                              ? formatEffortLabel(active.effort)
+                              : `${wording('Reasoning', '思考')} · ${formatEffortLabel(active.effort)}`
+                          }
                           width={190}
                         >
                           <button
@@ -1098,14 +1295,18 @@ export const PrivateConversation = memo(function PrivateConversation({
                                 void configure('config.effort', { effort: value })
                               }}
                             >
-                              {uiText(value)}
+                              {formatEffortLabel(value)}
                             </button>
                           ))}
                         </Dropdown>
                       )}
                       {(['cline', 'opencode', 'kilo'].includes(active.engine) || active.engine === 'pi') &&
-                        !active.thinkingManaged && <span className="work-permission">{uiText('Thinking off')}</span>}
-                      {active.thinkingManaged && <span className="ctl-label">{uiText('Provider-controlled reasoning')}</span>}
+                        !active.thinkingManaged && (
+                          <span className="work-permission">{wording('Standard mode', '标准模式')}</span>
+                        )}
+                      {active.thinkingManaged && (
+                        <span className="ctl-label">{wording('Managed by model', '由模型自动控制')}</span>
+                      )}
                       {active.engine === 'claude' && (
                         <button
                           className={`toggle ${active.thinking ? 'on' : ''}`}
@@ -1114,7 +1315,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                           disabled={active.busy || !active.thinkingSupported}
                           onClick={() => void configure('config.thinking', { enabled: !active.thinking })}
                         >
-                          <Icon name="sparkle" />
+                          <Icon name="lightbulb" />
                           {uiText('Thinking')} {active.thinking ? uiText('on') : uiText('off')}
                         </button>
                       )}
@@ -1172,10 +1373,42 @@ export const PrivateConversation = memo(function PrivateConversation({
                           {active.fastModeState === 'cooldown' ? wording(' · Cooling down', ' · 冷却中') : ''}
                         </button>
                       )}
-                      <span className="cwd" title={active.cwd}>
-                        <Icon name="folder-opened" />
-                        <span>{active.cwd}</span>
-                      </span>
+                      <div className="cwd session-directory-wrap" data-control="directory" title={active.cwd}>
+                        <div className="session-directory-top">
+                          {messageMode && (
+                            <StorageHostBadge
+                              location={employeeIsCloud ? 'remote' : 'local'}
+                              hostId={employee.hostId}
+                              hostName={employeeHost?.name ?? employee.remote?.host}
+                              os={employeeHost?.os}
+                              distribution={employeeHost?.distribution}
+                              executionKind={employee.kind ?? 'worker'}
+                              path={active.cwd}
+                              compact
+                            />
+                          )}
+                          <button
+                            type="button"
+                            className="storage-migrate-trigger"
+                            data-session-migrate-trigger="true"
+                            disabled={active.busy || !!active.approvals?.length || !!active.pendingMessages?.length}
+                            title={
+                              active.busy || !!active.approvals?.length || !!active.pendingMessages?.length
+                                ? uiText('Wait for the active turn to finish before migrating.')
+                                : uiText('Migrate host / storage…')
+                            }
+                            onClick={() => {
+                              setMenu(null)
+                              setMessageSettings(false)
+                              setMigratingEmployee(true)
+                            }}
+                          >
+                            <Icon name="arrow-swap" />
+                            <span>{uiText('Migrate host / storage…')}</span>
+                          </button>
+                        </div>
+                        <code className="storage-summary-path">{active.cwd}</code>
+                      </div>
                       {messageMode && (
                         <div data-control="private-storage" className="private-storage-control">
                           <button
@@ -1183,7 +1416,10 @@ export const PrivateConversation = memo(function PrivateConversation({
                             className="toggle"
                             onClick={() => {
                               setMessageSettings(false)
-                              openHubQuickPeek({ ref: { kind: 'library', section: 'files', title: employee.title } })
+                              messengerActions.setLibrary({
+                                conversation: conversationKey('employee', employee.id),
+                                filter: 'files',
+                              })
                             }}
                           >
                             <Icon name="file-text" />
@@ -1205,14 +1441,96 @@ export const PrivateConversation = memo(function PrivateConversation({
                     </div>
                   </MessageSessionSettings>
                 ) : (
-                  <div className="session-opening">
-                    {opening
-                      ? wording('Connecting…', '正在连接员工…')
-                      : wording(
-                          'Conversation opened. Check the workspace to start messaging.',
-                          '会话已打开，配置有效工作目录后即可开始。',
-                        )}
-                  </div>
+                  <>
+                    <div className="session-opening">
+                      <span>
+                        {opening
+                          ? wording('Connecting…', '正在连接员工…')
+                          : wording(
+                              'Conversation opened. Check the workspace to start messaging.',
+                              '会话已打开，配置有效工作目录后即可开始。',
+                            )}
+                      </span>
+                      {!opening && (
+                        <button
+                          type="button"
+                          className="engine-clone-link"
+                          data-offline-clone-trigger="true"
+                          onClick={() => void act('view.open', { kind: 'clone', employee: employee.id })}
+                        >
+                          <Icon name="git-branch" />
+                          <span>{wording('Clone engine', '切换引擎')}</span>
+                        </button>
+                      )}
+                    </div>
+                    {messageMode && (
+                      <MessageSessionSettings
+                        messages={messageMode}
+                        open={messageSettings}
+                        title={employee.title ?? active.title}
+                        onClose={() => {
+                          setMenu(null)
+                          setMessageSettings(false)
+                        }}
+                      >
+                        <div className="session-settings controls">
+                          <span className="engine-readonly-group" data-control="engine">
+                            <span
+                              className="engine-readonly"
+                              title={wording(
+                                'The engine is fixed for this employee. Clone to migrate with full memory context.',
+                                '引擎创建后固定；如需更换，可克隆到其他引擎并保留完整记忆',
+                              )}
+                            >
+                              <EngineMark engine={employee.engine} size={15} />
+                              {ENGINE_DEFINITIONS[employee.engine].label}
+                            </span>
+                            <button
+                              type="button"
+                              className="engine-clone-link"
+                              data-offline-settings-clone="true"
+                              onClick={() => {
+                                setMenu(null)
+                                setMessageSettings(false)
+                                void act('view.open', { kind: 'clone', employee: employee.id })
+                              }}
+                            >
+                              <Icon name="git-branch" />
+                              <span>{wording('Clone engine', '切换引擎')}</span>
+                            </button>
+                          </span>
+                          <div className="cwd session-directory-wrap" data-control="directory" title={employee.cwd}>
+                            <div className="session-directory-top">
+                              <StorageHostBadge
+                                location={employeeIsCloud ? 'remote' : 'local'}
+                                hostId={employee.hostId}
+                                hostName={employeeHost?.name ?? employee.remote?.host}
+                                os={employeeHost?.os}
+                                distribution={employeeHost?.distribution}
+                                executionKind={employee.kind ?? 'worker'}
+                                path={employee.cwd}
+                                compact
+                              />
+                              <button
+                                type="button"
+                                className="storage-migrate-trigger"
+                                data-session-migrate-trigger="true"
+                                onClick={() => {
+                                  setMenu(null)
+                                  setMessageSettings(false)
+                                  setMigratingEmployee(true)
+                                }}
+                              >
+                                <Icon name="arrow-swap" />
+                                <span>{uiText('Migrate host / storage…')}</span>
+                              </button>
+                            </div>
+                            <code className="storage-summary-path">{employee.cwd}</code>
+                          </div>
+                        </div>
+                      </MessageSessionSettings>
+                    )}
+                  </>
                 )}
                 {!messageMode && active.busy && active.currentTask && (
                   <div
@@ -1220,9 +1538,9 @@ export const PrivateConversation = memo(function PrivateConversation({
                     data-message-id={active.currentTask.messageId}
                     data-source-view={active.currentTask.sourceView}
                   >
-                    {wording('Task', '任务')} {active.currentTask.messageId.slice(-6)} · {wording('From', '来自')}{' '}
+                    {wording('Current task · From ', '当前任务 · 来自')}
                     {active.currentTask.delegation.requestedBy.kind === 'operator'
-                      ? wording('You', '用户')
+                      ? wording('You', '你')
                       : store.sessions.find(
                           (card) =>
                             active.currentTask!.delegation.requestedBy.kind === 'agent' &&
@@ -1348,7 +1666,7 @@ export const PrivateConversation = memo(function PrivateConversation({
                   onAwayFromLatest={setAwayFromLatest}
                   onUnseenBelow={setUnseenBelow}
                   onInterruptEntry={interruptPrivateEntry}
-                  onScrollToLatest={scrollToLatest}
+                  onScrollToLatest={scrollToLatestSmooth}
                   onOpenWorkspace={openWorkspace}
                   onPeekEmployee={openLivePeek}
                   onSlashMenu={setMenu}
@@ -1376,6 +1694,38 @@ export const PrivateConversation = memo(function PrivateConversation({
         onCloseMessageProfile={() => setMessageProfile(false)}
         onCloseClearingPrivate={() => setClearingPrivate(null)}
       />
+      {surfaceVisible && messengerUI.library?.conversation === conversationKey('employee', employee.id) && (
+        <Suspense fallback={null}>
+          <LazyMessageLibrary key={JSON.stringify(messengerUI.library)} store={store} />
+        </Suspense>
+      )}
+      {surfaceVisible && migratingEmployee && (
+        <Suspense fallback={null}>
+          <StorageMigrationModal
+            entityKind="employee"
+            entityId={employee.id}
+            entityName={employee.title}
+            employee={employee}
+            busyReason={
+              active.busy || !!active.approvals?.length || !!active.pendingMessages?.length
+                ? 'Wait for the active turn to finish before migrating.'
+                : undefined
+            }
+            current={{
+              kind: employeeIsCloud ? 'remote' : 'local',
+              hostId: employee.hostId,
+              hostName: employeeHost?.name ?? employee.remote?.host,
+              os: employeeHost?.os,
+              directory: employee.cwd,
+              executionKind: employee.kind ?? 'worker',
+            }}
+            onClose={() => setMigratingEmployee(false)}
+            onMigrated={() => {
+              void refresh(true, false, true)
+            }}
+          />
+        </Suspense>
+      )}
     </>
   )
 })

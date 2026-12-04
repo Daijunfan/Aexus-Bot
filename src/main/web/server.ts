@@ -201,7 +201,7 @@ export async function startWebServer(options:Options={}){
         const pluginView=request.cmd==='plugin.call'&&request.args?.viewId?grants.get(String(request.args.viewId)):undefined
         if(request.cmd==='plugin.call'&&request.args?.viewId&&(!pluginView||pluginView.session!==current.session||pluginView.clientId!==current.context.clientId||pluginView.plugin!==request.args.id||pluginView.workspace!==request.args.workspace||!pluginWindows().some(view=>view.id===request.args!.viewId)))throw failure('Plugin view does not belong to this authenticated client',403)
         if(url.pathname==='/api/follow'){
-          if(!['session.follow','chats.follow'].includes(request.cmd))throw failure('Only session.follow or chats.follow is allowed here')
+          if(!['session.follow','chats.follow','bot.follow'].includes(request.cmd))throw failure('Only session.follow, chats.follow or bot.follow is allowed here')
           const token=req.headers.authorization?.replace(/^Bearer /,'')??fs.readFileSync(path.join(APP_HOME,'control.token'),'utf8').trim()
           const upstream=net.connect(SOCKET_PATH)
           const valid=()=>{try{if(current.session)return auth.valid(current.session);authenticate(token);return true}catch{return false}}

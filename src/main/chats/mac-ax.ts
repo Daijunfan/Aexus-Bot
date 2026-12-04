@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ChatTransportTrace } from '../../shared/chats'
 import { applicationRoot } from '../resources'
+import { withProviderSend } from './provider-send'
 import { computeDelta } from './adapters/base'
 
 type NativePage = {
@@ -39,7 +40,13 @@ export class MacAxRelay {
     child.stderr.resume()
     const input = createInterface({ input: child.stdout })
     input.on('line', (line) => {
-      const message = JSON.parse(line) as { id: number; error?: string; result: unknown }
+      if (!line.trim()) return
+      let message: { id: number; error?: string; result: unknown }
+      try {
+        message = JSON.parse(line) as { id: number; error?: string; result: unknown }
+      } catch {
+        return
+      }
       const waiter = this.pending.get(message.id)
       if (!waiter) return
       this.pending.delete(message.id)
@@ -114,8 +121,10 @@ export class MacAxRelay {
       }
       if (before.isGenerating) throw Error('Wait for the current ChatGPT reply before sending.')
       tick('target-ready')
-      pressed = true
-      await this.call('send', { token, url: before.url, text })
+      await withProviderSend('chatgpt', () => {
+        pressed = true
+        return this.call('send', { token, url: before.url, text })
+      }, signal)
       onStatus('waiting_reply')
       let accepted = false
       let lastText = ''

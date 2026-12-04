@@ -184,15 +184,38 @@ async function loadHubEntityPreviewUncached(ref: HubEntityRef): Promise<HubEntit
       const post = await api.call<ChannelPost>('channel.post', { id: ref.messageId }).catch(() => null)
       if (post) {
         const body = trimText(post.body, 8000)
-        const title = trimText(post.title, 240) || summarizeExcerpt(body, 96) || fallbackTitle
-        const subtitleParts = [post.sourceName, post.plugin ? post.plugin.toUpperCase() : ''].filter(Boolean)
+        const rawTitle = trimText(post.title, 240)
+        const isPlaceholderTitle =
+          Boolean(rawTitle && body) &&
+          /^(?:new\s+(?:article|post|tweet)|untitled|新新闻)$/i.test(rawTitle)
+        const author = trimText(post.authorName || post.sourceName, 120)
+        const title = (rawTitle && !isPlaceholderTitle) ? rawTitle : (author || fallbackTitle)
+        const platformLabel = post.plugin
+          ? post.plugin === 'x'
+            ? 'X'
+            : post.plugin === 'youtube'
+              ? 'YouTube'
+              : post.plugin === 'reddit'
+                ? 'Reddit'
+                : post.plugin === 'linkedin'
+                  ? 'LinkedIn'
+                  : post.plugin === 'telegram'
+                    ? 'Telegram'
+                    : post.plugin === 'zhihu'
+                      ? (isZh ? '知乎' : 'Zhihu')
+                      : post.plugin.toUpperCase()
+          : ''
+        const sourceDiffersFromAuthor =
+          Boolean(post.sourceName?.trim()) &&
+          post.sourceName.trim().toLowerCase() !== author.toLowerCase()
+        const subtitleParts = [sourceDiffersFromAuthor ? post.sourceName.trim() : '', platformLabel].filter(Boolean)
         return {
           title,
           subtitle: subtitleParts.join(' · ') || (isZh ? '情报频道原帖' : 'Channel Post'),
           excerpt: summarizeExcerpt(body || title, 420),
           body: body || title,
           url: post.url,
-          authorName: post.authorName || post.sourceName,
+          authorName: author || undefined,
           publishedAt: post.publishedAt,
           saved: Boolean(post.saved),
           channelPost: post,
@@ -381,28 +404,48 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
     closeHubSplit()
   }
 
+  let resolvedRef = ref
+  if (
+    resolvedRef.kind === 'chat' &&
+    resolvedRef.messageId &&
+    (resolvedRef.channelId === '__resolve__' || resolvedRef.conversation === 'channel:__resolve__')
+  ) {
+    try {
+      const post = await api.call<{ id: string; channelId?: string }>('channel.post', { id: resolvedRef.messageId })
+      if (post?.channelId) {
+        resolvedRef = {
+          ...resolvedRef,
+          channelId: post.channelId,
+          conversation: `channel:${post.channelId}`,
+        }
+      }
+    } catch {
+      return
+    }
+  }
+
   const isZh = interfaceLanguage() === 'zh-CN'
-  const domain = hubEntityDomain(ref)
+  const domain = hubEntityDomain(resolvedRef)
 
   // Publish deterministic reactive route intent before switching views so target views consume it
   // either immediately (if already mounted) or on mount without sessionStorage or window event races.
-  dispatchHubRouteIntent(ref, {
+  dispatchHubRouteIntent(resolvedRef, {
     domain,
     highlightQuote: options?.highlightQuote,
     openSplit: false,
   })
 
-  if (ref.kind === 'chat') {
-    const isInbox = ref.conversation === 'inbox'
-    const sep = ref.conversation.indexOf(':')
-    const prefix = sep > 0 ? ref.conversation.slice(0, sep) : 'employee'
-    const rawId = sep > 0 ? ref.conversation.slice(sep + 1) : ref.conversation
+  if (resolvedRef.kind === 'chat') {
+    const isInbox = resolvedRef.conversation === 'inbox'
+    const sep = resolvedRef.conversation.indexOf(':')
+    const prefix = sep > 0 ? resolvedRef.conversation.slice(0, sep) : 'employee'
+    const rawId = sep > 0 ? resolvedRef.conversation.slice(sep + 1) : resolvedRef.conversation
     if (!isInbox && prefix === 'channel') {
       await api
         .call('view.open', {
           kind: 'news',
           channelId: rawId,
-          ...(ref.sourceId ? { sourceId: ref.sourceId } : {}),
+          ...(resolvedRef.sourceId ? { sourceId: resolvedRef.sourceId } : {}),
         })
         .catch(() => {})
     } else {
@@ -417,27 +460,27 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
         })
         .catch(() => {})
     }
-  } else if (ref.kind === 'library') {
+  } else if (resolvedRef.kind === 'library') {
     const viewSection =
-      ref.section === 'hosts'
+      resolvedRef.section === 'hosts'
         ? 'hosts'
-        : ref.section === 'search' || ref.query
+        : resolvedRef.section === 'search' || resolvedRef.query
           ? 'search'
-          : ref.section === 'overview'
+          : resolvedRef.section === 'overview'
             ? 'overview'
             : 'files'
     await api
       .call('view.open', {
         kind: 'library',
         librarySection: viewSection,
-        ...(ref.hostId ? { libraryHostId: ref.hostId } : {}),
-        ...(ref.query ? { libraryQuery: ref.query } : {}),
+        ...(resolvedRef.hostId ? { libraryHostId: resolvedRef.hostId } : {}),
+        ...(resolvedRef.query ? { libraryQuery: resolvedRef.query } : {}),
       })
       .catch(() => {})
   }
 
   if (options?.recordHistory !== false) {
-    recordHubHistoryLocation(ref)
+    recordHubHistoryLocation(resolvedRef, { crossJump: true })
   }
 
   if (options?.origin?.onReturn) {
@@ -446,7 +489,7 @@ export async function openHubEntity(ref: HubEntityRef, options?: OpenHubEntityOp
       icon: 'arrow-left',
       tone: 'info',
       dedupeKey: 'hub-origin-return',
-      label: hubEntitySummaryLabel(ref, isZh),
+      label: hubEntitySummaryLabel(resolvedRef, isZh),
       durationMs: 6500,
       action: {
         label: isZh ? `← 返回 ${options.origin.label}` : `← Back to ${options.origin.label}`,

@@ -76,7 +76,7 @@ async function pumpCodex(s:Live,sessionId:string,host:EngineHost,discussionUrl:(
         serviceTier:s.fastMode?fastTier(activeModel(sessionInfo(sessionId)?.models??[],s.model))?.id:undefined,
         signal: abort.signal,
         approvalPolicy:s.workRoot||s.remote&&!s.nativeRemote||['dontAsk','bypassPermissions'].includes(s.permissionMode)?'never':'on-request',
-        onRequest:async(...args)=>{if(isPrivateTurn(sessionId)){emit('session:error',{sessionId,message:'初始化不能申请额外权限或等待用户回答，请检查配置后重试。'});throw Error('Interactive requests are unavailable during initialization')};return nativeRequestHandler(sessionId,()=>emit('session:changed',{sessionId}),!s.workRoot&&(!s.remote||!!s.nativeRemote)&&!s.planMode)(...args)},
+        onRequest:async(...args)=>{if(isPrivateTurn(sessionId)){emit('session:error',{sessionId,message:'初始化不能申请额外权限或等待用户回答，请检查配置后重试。'});throw Error('Interactive requests are unavailable during initialization')};return nativeRequestHandler(sessionId,()=>emit('session:changed',{sessionId}),!s.workRoot&&(!s.remote||!!s.nativeRemote)&&!s.planMode,s.permissionMode==='bypassPermissions'&&!s.planMode)(...args)},
         onEvent: (ev) => {
           if(ev.kind==='input-receipt'){if(taskId)emit('session:receipt',{sessionId,taskId,stage:ev.stage});return}
           if(ev.kind==='notice'&&ev.level==='error')failure=ev.text

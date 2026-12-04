@@ -9,6 +9,7 @@ import {APP_HOME} from '../shared/protocol'
 import {authorize,requestContext,visibleEmployees} from './authorization'
 import {atomicJson,readJson} from './atomic-file'
 import {getChatGroup,readChatMessages} from './chat-groups'
+import {isBotChannel} from '../shared/chat-groups'
 import {directSendKey} from './direct-messages'
 import {lookupPrivateSendReceipt} from './private-send-receipts'
 import {privateSendQueued} from './sessions'
@@ -53,6 +54,7 @@ export async function forwardMessages(args:Record<string,any>,call:(command:stri
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Forwarding request ID already used for different content');const pending=active.get(key);if(pending)return pending;const known=forwardStatus({clientMessageId:args.clientMessageId});if(known.status==='sent')return known.result;if(!known.retryable)throw Error(known.status==='interrupted'?'The queued forward was interrupted. It will not be sent again automatically.':'The earlier forwarding result is uncertain. Check the destination before creating a new request.');if(!args.retry)throw Error(previous.error??'The earlier forwarding failed. Retry the same request.')}
  const [kind,id]=args.to.split(':')
  const targetGroup=kind==='group'?getChatGroup(id):undefined
+ if(targetGroup&&isBotChannel(targetGroup))throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
  if(kind!=='group'){const card=visibleEmployees().find(card=>card.id===id);if(!card||!employeeReady(card))throw Error('Destination employee is not ready')}
  const targetGrantees=kind==='group'?(targetGroup?.memberIds??[]):[id]
  const selected:MessengerMessage[]=[],histories=new Map<string,MessengerMessage[]>()
@@ -71,7 +73,15 @@ export async function forwardMessages(args:Record<string,any>,call:(command:stri
  }
  const attachments=args.textOnly?[]:selected.flatMap(message=>[...message.images.map(path=>({path,kind:'image' as const})),...(message.files??[])].map(file=>({...file,from:{...(message.conversation.startsWith('employee:')?{employee:message.conversation.slice(9)}:message.conversation.startsWith('channel:')?{channel:message.conversation.slice(8)}:{group:message.conversation.slice(6)}),path:file.path}})))
  let imageOffset=0
- const text=[args.comment?.trim(),...selected.map(message=>{const body=remapMessageImages(message.text,args.textOnly?null:imageOffset);imageOffset+=message.images.length;return `Forwarded from ${message.author} · ${message.conversationTitle}\n${body||(message.files?.length?message.files.map(file=>file.name).join(', '):'Photo')}`})].filter(Boolean).join('\n\n——\n\n')
+ const text=[args.comment?.trim(),...selected.map(message=>{const body=remapMessageImages(message.text,args.textOnly?null:imageOffset,message.layout);imageOffset+=message.images.length;return `Forwarded from ${message.author} · ${message.conversationTitle}\n${body||(message.files?.length?message.files.map(file=>file.name).join(', '):'Photo')}`})].filter(Boolean).join('\n\n——\n\n')
+ const forwardedLayout=!args.textOnly&&selected.length===1&&selected[0].layout?(()=>{
+  const src=selected[0],base=src.layout!
+  if(base.blocks?.length){
+   const header=[args.comment?.trim(),`Forwarded from ${src.author} · ${src.conversationTitle}`].filter(Boolean).join('\n\n')
+   return {...base,blocks:[{kind:'text' as const,text:header},...base.blocks]}
+  }
+  return base
+ })():undefined
  if(kind==='group'&&text.length>64000)throw Error('The forwarded group message exceeds 64000 characters. Select fewer messages.')
  const receipt:Receipt={author:requestContext().principal,fingerprint,status:'preparing',stage:'copying',to:args.to,count:selected.length,downstreamKey:'forward:'+createHash('sha256').update(args.clientMessageId).digest('hex'),createdAt:Date.now()};save(key,receipt)
  let accepted=false
@@ -86,7 +96,7 @@ export async function forwardMessages(args:Record<string,any>,call:(command:stri
     }catch(error){await call('transfer.upload-abort',{id:upload.id}).catch(()=>{});throw error}
   }
   receipt.stage='dispatch';save(key,receipt)
-  const sent=kind==='group'?await call('chat.send',{id,text,images,files,mentions:[],clientMessageId:receipt.downstreamKey}):await call('direct.send',{employee:id,text,images,files,mode:'enqueue',clientMessageId:receipt.downstreamKey})
+  const sent=kind==='group'?await call('chat.send',{id,text,images,files,...(forwardedLayout?{layout:forwardedLayout}:{}),mentions:[],clientMessageId:receipt.downstreamKey}):await call('direct.send',{employee:id,text,images,files,...(forwardedLayout?{layout:forwardedLayout}:{}),mode:'enqueue',clientMessageId:receipt.downstreamKey})
   accepted=true
   const result:ForwardResult={to:args.to,count:selected.length,status:kind==='group'?'posted':'queued',messageId:sent.messageId??sent.id??null}
   save(key,{...receipt,status:'sent',result});return result

@@ -152,27 +152,17 @@ export function StorageBreakdownModal({
             <small>{lt('Library', '资料库')}</small>
             <h2>{lt('Storage Overview', '存储空间总览')}</h2>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              disabled={loading}
-              aria-label={lt('Refresh', '刷新')}
-              onClick={onRefresh}
-            >
-              <Icon name={loading ? 'loading' : 'refresh'} />
-            </button>
-            <button
-              type="button"
-              className="library-icon-btn"
-              aria-label={lt('Close', '关闭')}
-              onClick={onClose}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="library-icon-btn"
+            aria-label={lt('Close', '关闭')}
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </button>
         </header>
 
+        <div className="library-storage-body">
         <div className="library-storage-stats">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <small style={{ color: 'var(--fg-faint)', fontSize: 11 }}>
@@ -317,6 +307,16 @@ export function StorageBreakdownModal({
             )}
           </>
         )}
+        </div>
+        <footer className="library-access-footer library-storage-footer">
+          <button type="button" className="btn" disabled={loading} aria-label={lt('Refresh', '刷新')} onClick={onRefresh}>
+            <Icon name={loading ? 'loading' : 'refresh'} />
+            <span>{lt('Refresh', '刷新')}</span>
+          </button>
+          <button type="button" className="btn primary" onClick={onClose}>
+            {lt('Done', '完成')}
+          </button>
+        </footer>
       </section>
     </div>,
     libraryPortalRoot(),

@@ -59,11 +59,11 @@ export const tests = [
       await h.start({ withExt: false, web: true })
       const { page } = await h.launchWeb()
       await page.keyboard.press(`${MOD_KEY}+1`)
-      await expect.poll(async () => (await h.cli('view', 'get')).kind, { timeout: 4_000 }).toBe('chats')
+      await expect(page.locator('.company-navigation [data-view-id="chats"]')).toHaveAttribute('aria-pressed','true')
       await page.keyboard.press(`${MOD_KEY}+2`)
-      await expect.poll(async () => (await h.cli('view', 'get')).kind, { timeout: 4_000 }).toBe('messages')
+      await expect(page.locator('.company-navigation [data-view-id="messages"]')).toHaveAttribute('aria-pressed','true')
       await page.keyboard.press(`${MOD_KEY}+3`)
-      await expect.poll(async () => (await h.cli('view', 'get')).kind, { timeout: 4_000 }).toBe('news')
+      await expect(page.locator('.company-navigation [data-view-id="news"]')).toHaveAttribute('aria-pressed','true')
       assert.deepEqual(h.pageErrors, [])
     },
   },
@@ -77,10 +77,9 @@ export const tests = [
       const { page } = await h.launchWeb()
       await assertTopNavChatsLeftmost(page)
       await page.locator('.application-settings-trigger').click()
-      const menu = page.locator('.application-menu')
-      await menu.waitFor({ state: 'visible', timeout: 4_000 })
-      const openLibTop = menu.locator('button[role="menuitem"]').filter({ hasText: /^Open Library$/i })
-      assert.equal(await openLibTop.count(), 0, 'Open Library must not remain a top-level launcher view')
+      const settingsPanel = page.locator('.view-preferences-panel')
+      await settingsPanel.waitFor({ state: 'visible', timeout: 4_000 })
+      assert.equal(await page.locator('.application-menu').count(), 0, 'Settings trigger must open Settings directly with no intermediate dropdown')
       await h.browser.close()
       h.browser = null
 
@@ -143,10 +142,8 @@ export const tests = [
       assert.equal(fetched.viewAppearance.chats.theme, 'midnight')
 
       const { page } = await h.launchWeb()
+      await h.openNavView(page, 'chats')
       const panel = await h.openSettings(page)
-      const chatsTab = panel.locator('#settings-tab-chats, [role="tab"]').filter({ hasText: /^Chats$/i }).first()
-      await chatsTab.waitFor({ state: 'visible', timeout: 4_000 })
-      await chatsTab.click()
       await expect(panel.locator('[data-preview-view="chats"]')).toHaveClass(/sample-midnight/, { timeout: 4_000 })
     },
   },
@@ -167,7 +164,7 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await page.keyboard.press(`${MOD_KEY}+3`)
-      await expect.poll(async () => (await h.cli('view', 'get')).kind, { timeout: 4_000 }).toBe('news')
+      await expect(page.locator('.company-navigation [data-view-id="news"]')).toHaveAttribute('aria-pressed','true')
       const newsView = page.locator('.news-view')
       await expect(newsView).toBeVisible({ timeout: 4_000 })
 
@@ -224,7 +221,7 @@ export const tests = [
   {
     id: 'T1-A2-02',
     area: 'A2',
-    title: 'All 10 providers + fixture readiness via chats.sync & chats.providers',
+    title: 'Active provider readiness via chats.sync & chats.providers',
     surfaces: ['cli'],
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true })
@@ -235,7 +232,7 @@ export const tests = [
       for (const id of EXPECTED_PROVIDERS) {
         const row = list.find((p) => p.id === id)
         assert.ok(row, `Missing provider ${id}`)
-        assert.equal(row.status, 'ready', `Provider ${id} expected ready, got ${row.status}`)
+        assert.equal(row.status, id === 'deepseek' ? 'unchecked' : 'ready', `Unexpected readiness for ${id}`)
       }
     },
   },
@@ -320,7 +317,7 @@ export const tests = [
       await h.openNavView(page, 'chats')
 
       // 1. Create character in Chats UI
-      const newBtn = page.locator('[data-chats-new-character], button').filter({ hasText: /New Character|新建角色|新对话/i }).first()
+      const newBtn = page.locator('[data-chats-new-character]')
       await newBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await newBtn.click()
       const nameInput = page.locator('[data-chats-character-dialog] input[name="name"], input[placeholder*="角色"], input[aria-label*="Name" i]').first()
@@ -335,14 +332,9 @@ export const tests = [
 
       // 2. Inline rename character in Chats UI
       const row = sidebar.locator('[data-character-id], .chats-character-item, [role="listitem"], li').filter({ hasText: 'WebChar' }).first()
-      await row.hover().catch(() => {})
-      const renameBtn = row.locator('[data-chats-rename], button[aria-label*="Rename" i], button[aria-label*="重命名"], button').filter({ hasText: /Rename|重命名|编辑/i }).first()
-      if (await renameBtn.count()) {
-        await renameBtn.click()
-      } else {
-        await row.dblclick()
-      }
-      const renameInput = sidebar.locator('[data-chats-rename-input], input[type="text"], input:not([type="search"])').first()
+      await row.getByRole('button', {name:/Conversation actions|会话操作/}).click()
+      await page.getByRole('menuitem',{name:/^Rename$|重命名/}).click()
+      const renameInput = sidebar.locator('[data-chats-rename-input]')
       await renameInput.waitFor({ state: 'visible', timeout: 4_000 })
       await renameInput.fill('WebCharRenamed')
       await renameInput.press('Enter')
@@ -358,10 +350,8 @@ export const tests = [
 
       // 3. Delete character in Chats UI
       const renamedRow = page.locator('.chats-sidebar, [data-chats-sidebar]').locator('[data-character-id], .chats-character-item, [role="listitem"], li').filter({ hasText: 'WebCharRenamed' }).first()
-      await renamedRow.hover().catch(() => {})
-      const deleteBtn = renamedRow.locator('[data-chats-delete], button[aria-label*="Delete" i], button[aria-label*="删除"], button').filter({ hasText: /Delete|删除|移除/i }).first()
-      await deleteBtn.waitFor({ state: 'visible', timeout: 4_000 })
-      await deleteBtn.click()
+      await renamedRow.getByRole('button', {name:/Conversation actions|会话操作/}).click()
+      await page.getByRole('menuitem',{name:/^Delete$|删除/}).click()
       const deleteConfirm = page.locator('[role="dialog"] button, .chats-confirm-delete').filter({ hasText: /^(Delete|Confirm|删除|确定)$/i }).first()
       if (await deleteConfirm.count()) {
         await deleteConfirm.click()
@@ -451,8 +441,9 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
-      await page.locator('.chats-sidebar').getByText('UiForkSrc').first().click()
-      const forkBtn = page.locator('[data-chats-fork], button').filter({ hasText: /Fork|分叉|克隆/i }).first()
+      await page.locator('.chats-sidebar').getByRole('button',{name:'UiForkSrc',exact:true}).click()
+      await page.getByRole('button',{name:/More chat actions|更多对话操作/}).click()
+      const forkBtn = page.getByRole('menuitem',{name:/Fork conversation|分支/})
       await forkBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await forkBtn.click()
       await expect.poll(async () => {
@@ -475,7 +466,7 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
-      await page.locator('.chats-sidebar').getByText('RoundForkSrc').first().click()
+      await page.locator('.chats-sidebar').getByRole('button',{name:'RoundForkSrc',exact:true}).click()
       const perRoundFork = page.locator('[data-round-index="0"] [data-round-fork], .round-card [data-round-fork]').first()
       await perRoundFork.waitFor({ state: 'visible', timeout: 4_000 })
       await perRoundFork.click()
@@ -484,7 +475,7 @@ export const tests = [
         const res = await h.cli('chats', 'list')
         const arr = Array.isArray(res) ? res : res.characters
         const clone = arr.find((c) => c.forkedFromId === c1.id)
-        return clone ? clone.rounds.length : -1
+        return clone ? (await h.apiCall(null,'chats.get',{id:clone.id})).rounds.length : -1
       }, { timeout: 5_000 }).toBe(1)
     },
   },
@@ -615,7 +606,7 @@ export const tests = [
   {
     id: 'T1-A4-04',
     area: 'A4',
-    title: 'All 15 slash commands available & functional in Chats composer',
+    title: 'Verified provider commands and session commands in Chats composer',
     surfaces: ['web'],
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true, web: true })
@@ -627,10 +618,10 @@ export const tests = [
       await input.fill('/')
       const palette = page.locator('.slash-palette, [data-chats-slash-palette]').first()
       await palette.waitFor({ state: 'visible', timeout: 4_000 })
-      const text = await palette.textContent()
-      for (const cmd of EXPECTED_SLASH_COMMANDS) {
-        assert.ok(text.includes(cmd), `Slash palette missing command ${cmd}`)
+      for (const cmd of ['/new','/model','/sync','/clear','/stop','/search']) {
+        await expect(palette.locator('[role=option]').filter({hasText:cmd}).first()).toBeVisible()
       }
+      await expect(palette).not.toContainText('/temp')
       await input.fill('/translate Hello world')
       await input.press('Enter')
       await expect.poll(
@@ -688,7 +679,7 @@ export const tests = [
       await codeCopyBtn.click()
 
       // 2. Reader Modal open & Esc close
-      const expandBtn = page.locator('[data-chats-expand], [data-reader-open], .reply-card button[aria-label*="Expand" i], .reply-card button[aria-label*="全屏"], .reply-card button').filter({ hasText: /Expand|Reader|全屏|阅读|放大/i }).first()
+      const expandBtn=page.locator('[data-chats-expand]').first()
       await expandBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await expandBtn.click()
       const readerModal = page.locator('.reader-modal, [data-chats-reader-modal], [role="dialog"]').first()
@@ -698,7 +689,7 @@ export const tests = [
       await expect(readerModal).toBeHidden({ timeout: 4_000 })
 
       // 3. Image Lightbox open & Esc close
-      const thumb = page.locator('.chats-view img[src*="preview"], .reply-card img, [data-chats-image-preview]').first()
+      const thumb=page.locator('[data-chats-sent-image]').first()
       await thumb.waitFor({ state: 'visible', timeout: 4_000 })
       await thumb.click()
       const lightbox = page.locator('.lightbox-modal, [data-chats-lightbox], [role="dialog"]:has(img)').first()
@@ -707,7 +698,8 @@ export const tests = [
       await expect(lightbox).toBeHidden({ timeout: 4_000 })
 
       // 4. Copy All button
-      const copyAllBtn = page.locator('[data-chats-copy-all], #btn-copy-all, button').filter({ hasText: /Copy All|复制全部/i }).first()
+      await page.getByRole('button',{name:/More chat actions|更多对话操作/}).click()
+      const copyAllBtn=page.getByRole('menuitem',{name:/Copy latest reply|复制最新回复/})
       await copyAllBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await copyAllBtn.click()
       const copiedList = await page.evaluate(() => window.__copiedTexts || [])
@@ -725,23 +717,28 @@ export const tests = [
   {
     id: 'T1-A4-06',
     area: 'A4',
-    title: 'Focus mode switch & Zero Group Chat invariant in Chats',
-    surfaces: ['web', 'cli'],
-    fn: async (h) => {
-      await h.start({ withExt: true, strictExt: true, web: true })
-      await h.apiCall(null, 'chats.create', { name: 'F1', providerId: 'gemini' })
-      await h.apiCall(null, 'chats.create', { name: 'F2', providerId: 'claude' })
-
-      const cmds = await h.cli('api', 'list', '--prefix', 'chats.')
-      const list = Array.isArray(cmds) ? cmds : cmds.commands || []
-      const { page } = await h.launchWeb()
-      await h.openNavView(page, 'chats')
-      await assertNoGroupChatInChats(page, list)
-
+    title: 'Focus, grid and independent Web AI group sessions',
+    surfaces:['web','cli'],
+    fn: async h=>{
+      await h.start({withExt:true,strictExt:true,web:true})
+      const a=await h.apiCall(null,'chats.create',{name:'Group A',providerId:'gemini'})
+      const b=await h.apiCall(null,'chats.create',{name:'Group B',providerId:'chatgpt'})
+      const {page}=await h.launchWeb()
+      await h.openNavView(page,'chats')
+      await page.getByRole('button',{name:/New Chats group|新建 Chats 群组/}).click()
+      const group=page.getByRole('dialog')
+      await group.locator('input[type=text]').fill('Two members')
+      await group.getByRole('checkbox').nth(0).check();await group.getByRole('checkbox').nth(1).check()
+      await group.locator('button[type=submit]').click();await expect(group).toBeHidden()
+      await page.locator('#prompt-input').fill('Group greeting')
+      await page.locator('#prompt-input').press('Enter')
+      await expect(page.locator('.chats-group-turn [data-round-status=done]')).toHaveCount(2,{timeout:15000})
+      for (const c of [a,b]) assert.equal((await h.apiCall(null,'chats.get',{id:c.id})).rounds.length,0)
+      await page.locator('[data-character-id="'+a.id+'"] .chats-character-open').click()
       const focusBtn = page.locator('[data-chats-mode="focus"], #btn-mode-focus, button').filter({ hasText: /^Focus|单聊|专注$/i }).first()
       await focusBtn.waitFor({ state: 'visible', timeout: 4_000 })
       await focusBtn.click()
-      await expect(page.locator('.focus-bar, [data-chats-focus-bar]').first()).toBeVisible({ timeout: 4_000 })
+      await expect(focusBtn).toHaveAttribute('aria-pressed','true')
     },
   },
 
@@ -783,13 +780,13 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
-      await page.locator('.chats-sidebar').getByText('ToolChar').first().click()
+      await page.locator('.chats-sidebar').getByRole('button',{name:'ToolChar',exact:true}).click()
       const focusBtn = page.locator('[data-chats-mode="focus"], #btn-mode-focus, button').filter({ hasText: /^Focus|单聊|专注$/i }).first()
       if (await focusBtn.count()) {
         await focusBtn.click()
       }
 
-      const thinkPill = page.locator('.chats-view [data-tool-id="think"], .chats-view [data-chats-tool="think"], .chats-view button').filter({ hasText: /think|深度思考/i }).first()
+      const thinkPill = page.locator('.chats-view [data-tool-id="think"]:visible').first()
       await thinkPill.waitFor({ state: 'visible', timeout: 4_000 })
       const thinkPressed =
         (await thinkPill.getAttribute('aria-pressed')) === 'true' ||
@@ -797,9 +794,15 @@ export const tests = [
         /\bactive\b/.test(String(await thinkPill.getAttribute('class')))
       assert.equal(thinkPressed, true, 'think tool pill must show active state in Chats UI')
 
-      const searchPill = page.locator('.chats-view [data-tool-id="web_search"], .chats-view [data-chats-tool="web_search"], .chats-view button').filter({ hasText: /web_search|联网搜索/i }).first()
-      await searchPill.waitFor({ state: 'visible', timeout: 4_000 })
-      await searchPill.click()
+      const searchPill = page.locator('.chats-cap-inline-strip [data-tool-id="web_search"]')
+      if (await searchPill.count()) {
+        await searchPill.first().click()
+      } else {
+        await page.locator('[data-chats-tools-trigger="true"]').click()
+        const menuSearch = page.locator('#chats-tools-options [data-tool-id="web_search"]')
+        await menuSearch.waitFor({ state: 'visible', timeout: 10_000 })
+        await menuSearch.click()
+      }
 
       await expect.poll(async () => {
         const ch = await h.apiCall(null, 'chats.get', { id: c1.id })
@@ -830,7 +833,7 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
-      const chromeTab = page.locator('[data-chats-sidebar-tab="web"], #tab-web, button').filter({ hasText: /Chrome 会话|Chrome History/i }).first()
+      const chromeTab = page.locator('[data-chats-sidebar-tab="web"]')
       await chromeTab.waitFor({ state: 'visible', timeout: 4_000 })
       await chromeTab.click()
       await expect(page.locator('#panel-web, [data-chats-chrome-list]').first()).toBeVisible({ timeout: 4_000 })
@@ -874,11 +877,12 @@ export const tests = [
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
 
+      await page.locator('#prompt-input').waitFor()
       // 1. Drag-drop spec.md via DragEvent + DataTransfer
       await page.evaluate(() => {
         const dt = new DataTransfer()
         dt.items.add(new File(['# Spec\n\nDetails'], 'spec.md', { type: 'text/markdown' }))
-        const target = document.querySelector('.chats-view, .chats-composer, main') || document.body
+        const target = document.querySelector('.chats-stage')
         target.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }))
         target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
       })
@@ -950,7 +954,7 @@ export const tests = [
     title: 'Bots (MessageView) excludes all Dot & Grok rows & management UI',
     surfaces: ['web', 'electron'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
+      await h.start({ withExt: true, withBots: true, web: true })
       await h.core.create('CoderOne', 'employee')
       await h.cli('bot', 'sync')
       await h.cli('bot', 'connect', '--provider', 'dots', '--native-id', 'dot-profile-one')
@@ -990,7 +994,7 @@ export const tests = [
     title: 'Send & receive in Dot & Grok subpage via direct.send / bot.*',
     surfaces: ['web', 'cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
+      await h.start({ withExt: true, withBots: true, web: true })
       await h.cli('bot', 'sync')
       const connected = await h.cli('bot', 'connect', '--provider', 'dots', '--native-id', 'dot-profile-one')
       const sent = await h.cli('direct', 'send', '--employee', connected.id, '--text', 'Hello decoupled Dot')
@@ -1006,23 +1010,20 @@ export const tests = [
   {
     id: 'T1-A6-04',
     area: 'A6',
-    title: 'Native Bot management (catalog, native-create, configure, native-delete) inside Chats',
+    title: 'Chrome Bot catalog, supported actions, local rename and reconnect',
     surfaces: ['web', 'cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
-      const cat = await h.cli('bot', 'catalog')
-      assert.ok(cat.items.length >= 5)
-      const created = await h.cli('bot', 'native-create', '--provider', 'grok', '--name', 'ChatsGrok', '--description', 'Test')
-      assert.equal(created.name, 'ChatsGrok')
-      const prof = await h.cli('bot', 'profile', '--provider', 'grok', '--native-id', created.nativeId)
-      await h.cli('bot', 'configure', '--provider', 'grok', '--native-id', created.nativeId, '--expected-version', String(prof.version), '--patch', JSON.stringify({ name: 'ChatsGrok2' }))
-      const prof2 = await h.cli('bot', 'profile', '--provider', 'grok', '--native-id', created.nativeId)
-      await h.cli('bot', 'native-delete', '--provider', 'grok', '--native-id', created.nativeId, '--expected-version', String(prof2.version), '--confirm-native-id', created.nativeId)
-
-      const { page } = await h.launchWeb()
-      await h.openNavView(page, 'chats')
-      await h.switchChatsSubpage(page, 'dot-grok')
-      await expect(page.locator('.native-bot-manager, [data-native-id="grok-one"]').first()).toBeVisible({ timeout: 4_000 })
+      await h.start({ withExt:true,strictExt:true,withBots:true,web:true })
+      const catalog=await h.cli('bot','catalog')
+      assert.ok(catalog.items.length>=5)
+      const unsupported=await h.raw(null,'bot','native-create','--provider','grok','--name','ChatsGrok','--description','Test')
+      assert.equal(unsupported.ok,false)
+      const linked=await h.cli('bot','connect','--provider','grok','--native-id','grok-one')
+      await h.rpc('bot.update',{id:linked.id,name:'ChatsGrok',expectedRevision:linked.bot.profileRevision??1}).then(r=>assert.ok(r.ok,r.error))
+      const {page}=await h.launchWeb()
+      await h.openNavView(page,'chats')
+      await h.switchChatsSubpage(page,'dot-grok')
+      await expect(page.locator('[data-chat="'+linked.id+'"]')).toContainText('ChatsGrok')
     },
   },
   {
@@ -1031,7 +1032,7 @@ export const tests = [
     title: 'bot.sync & bot.access employee delegation preserved after decoupling',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const emp = await h.core.create('DelegatedEmp', 'employee')
       const empToken = await h.core.token(emp.id)
       await h.cli('bot', 'sync')
@@ -1049,7 +1050,7 @@ export const tests = [
     title: 'messenger.directory outsource filter backward compatibility',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       await h.cli('bot', 'sync')
       const dot = await h.cli('bot', 'connect', '--provider', 'dots', '--native-id', 'dot-profile-one')
       const outDir = await h.cli('messenger', 'directory', '--type', 'outsource')
@@ -1132,7 +1133,7 @@ export const tests = [
     title: 'Secretary supremacy across settings.*, view.*, library.*, bot.*, host.*, channel.*, chat.*',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const { employee, tokens, group } = await h.createRoles({ withGroup: true })
       const ts = tokens.secretary
       const ch = await h.cli(
@@ -1150,7 +1151,7 @@ export const tests = [
       await h.apiCall(ts, 'library.search', { query: 'test' })
       await h.apiCall(ts, 'bot.sync', {})
       await h.apiCall(ts, 'host.list', {})
-      await h.apiCall(ts, 'channel.access', { id: ch.id, employeeIds: [employee.id] })
+      await h.apiCall(ts, 'channel.access', { id: ch.id, employeeIds: [employee.id], expectedRevision: (await h.apiCall(ts, 'channel.access', { id: ch.id })).revision })
       await h.apiCall(ts, 'chat.update', { id: group.id, name: 'Sec Renamed Group' })
       await h.apiCall(ts, 'direct.send', { employee: employee.id, text: 'Secretary direct directive' })
     },

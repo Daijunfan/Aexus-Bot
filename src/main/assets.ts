@@ -1,6 +1,7 @@
 import {requireAppAdministrator} from './application-authority'
 import {assetHost,localAssetHost} from './asset-hosts'
 import {channelEngine} from './channel-engines'
+import {getChannelStorage} from './channel-storage'
 import fs from 'node:fs'
 import path from 'node:path'
 import {APP_HOME} from '../shared/core-paths'
@@ -129,7 +130,13 @@ function cloudDocuments(root?:string,query=''):AssetNode[]{
   if(root&&root!=='channel:'+row.channel_id)continue
   for(const file of projectChannelDocuments(row))if(!file.savedPath&&(!query||(file.name+' '+row.source_name).toLocaleLowerCase().includes(query.toLocaleLowerCase())))result.push({id:'cloud:'+row.id+':'+file.id,name:file.name,directory:false,locked:true,storage:'cloud',kind:assetFileKind(file.name),host:documentHost(row.channel_id),bytes:file.bytes,modifiedAt:row.published_at,owner:{view:'Messages',label:row.source_name,conversation:'channel:'+row.channel_id},document:{postId:row.id,fileId:file.id}})
  }
- for(const row of all("SELECT m.*,s.channel_id,s.name AS source_name FROM media m JOIN posts p ON p.id=m.post_id JOIN sources s ON s.id=p.source_id WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND EXISTS(SELECT 1 FROM json_each(p.media_ids) WHERE value=m.id)",Date.now()))if((!root||root==='channel:'+row.channel_id)&&(!query||(row.name+' '+row.source_name).toLocaleLowerCase().includes(query.toLocaleLowerCase())))result.push({id:'published-media:'+row.id,name:row.name,directory:false,locked:true,readOnly:true,storage:'local',host:localAssetHost(),kind:assetFileKind(row.name),bytes:row.bytes,owner:{view:'Messages',label:row.source_name,conversation:'channel:'+row.channel_id},location:{asset:'published:channel:'+row.channel_id,path:row.post_id+'/'+row.id}})
+ for(const row of all("SELECT m.*,s.channel_id,s.name AS source_name FROM media m JOIN posts p ON p.id=m.post_id JOIN sources s ON s.id=p.source_id WHERE p.state='active' AND (p.saved_at IS NOT NULL OR p.expires_at>?) AND EXISTS(SELECT 1 FROM json_each(p.media_ids) WHERE value=m.id)",Date.now())){
+  if((!root||root==='channel:'+row.channel_id)&&(!query||(row.name+' '+row.source_name).toLocaleLowerCase().includes(query.toLocaleLowerCase()))){
+   const chSt=getChannelStorage(String(row.channel_id))
+   const isRemote=chSt?.kind==='remote'&&!!chSt.hostId
+   result.push({id:'published-media:'+row.id,name:row.name,directory:false,locked:true,readOnly:true,storage:isRemote?'remote':'local',host:isRemote?assetHost({mode:'cloud',hostId:chSt!.hostId}):localAssetHost(),kind:assetFileKind(row.name),bytes:row.bytes,owner:{view:'Messages',label:row.source_name,conversation:'channel:'+row.channel_id},location:{asset:'published:channel:'+row.channel_id,path:row.post_id+'/'+row.id}})
+  }
+ }
  return result
 }
 
@@ -152,7 +159,11 @@ function owns(owner:AssetOwner|undefined,scope:QueryScope){
  return true
 }
 function memberNodes(mount:AssetMount):AssetNode[]{return Object.entries(mount.memberOwners??{}).map(([directory,owner])=>({id:assetNodeId(mount.id,directory),name:directory,label:owner.employeeName,kind:'member',host:mount.host,storage:mount.remote?'remote':'local',directory:true,locked:true,owner,location:{asset:mount.id,path:directory}}))}
-const publishedWorkspace=(channelId:string,name:string):AssetNode=>({id:'published:channel:'+channelId,name:'Published',label:'Published attachments',kind:'published',directory:true,locked:true,readOnly:true,storage:'local',host:localAssetHost(),owner:{view:'Messages',label:name,conversation:'channel:'+channelId,conversationName:name},location:{asset:'published:channel:'+channelId,path:'.'}})
+const publishedWorkspace=(channelId:string,name:string):AssetNode=>{
+ const chSt=getChannelStorage(channelId)
+ const isRemote=chSt?.kind==='remote'&&!!chSt.hostId
+ return {id:'published:channel:'+channelId,name:'Published',label:'Published attachments',kind:'published',directory:true,locked:true,readOnly:true,storage:isRemote?'remote':'local',host:isRemote?assetHost({mode:'cloud',hostId:chSt!.hostId}):localAssetHost(),owner:{view:'Messages',label:name,conversation:'channel:'+channelId,conversationName:name},location:{asset:'published:channel:'+channelId,path:'.'}}
+}
 const unfilteredTreeCache=new WeakMap<Catalog,AssetNode>()
 const mountIndexCache=new WeakMap<Catalog,Map<string,AssetMount>>()
 function mountById(catalog:Catalog):Map<string,AssetMount>{

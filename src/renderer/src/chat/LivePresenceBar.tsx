@@ -229,11 +229,18 @@ export function LivePresenceBar({
 
   if (!count) return null
 
-  const label = summaryText(entries, mode)
-  const singleDetail = count === 1 ? entries[0].detail : undefined
+  const primary = entries[0]
+  const rawSingleDetail = count === 1 ? primary.detail?.trim() : undefined
+  const isGenericBotDetail =
+    mode === 'bot' &&
+    !!rawSingleDetail &&
+    /^(?:thinking|working|streaming|searching|正在思考[….]?)$/i.test(rawSingleDetail)
+  const singleDetail = isGenericBotDetail ? undefined : rawSingleDetail
+  const botHasInlineClause = mode === 'bot' && Boolean(singleDetail)
+  const detailStartsWithVerb = Boolean(singleDetail && /^(?:is|are)\s+/i.test(singleDetail))
+  const label = botHasInlineClause ? primary.title : summaryText(entries, mode)
   const visibleAvatars = entries.slice(0, 4)
   const overflowCount = Math.max(0, count - visibleAvatars.length)
-  const primary = entries[0]
   const interactive = mode !== 'bot'
 
   const togglePopover = () => {
@@ -373,6 +380,8 @@ export function LivePresenceBar({
           type="button"
           className={`live-presence-pill${expanded ? ' is-open' : ''}${mode === 'bot' ? ' is-static' : ''}`}
           data-phase={primary.phase}
+          data-presence-bot={mode === 'bot' ? primary.bot?.provider : undefined}
+          data-has-detail={singleDetail ? 'true' : undefined}
           aria-expanded={interactive ? expanded : undefined}
           aria-controls={interactive ? popoverId : undefined}
           title={interactive ? uiText('Inspect live details') : undefined}
@@ -393,7 +402,12 @@ export function LivePresenceBar({
                     continuous
                   />
                 ) : entry.bot ? (
-                  <BotAvatar provider={entry.bot.provider} bot={entry.bot} state="working" />
+                  <BotAvatar
+                    provider={entry.bot.provider}
+                    bot={entry.bot}
+                    state="working"
+                    fill={entry.bot.provider === 'grok' ? 0.72 : undefined}
+                  />
                 ) : null}
               </span>
             ))}
@@ -401,7 +415,11 @@ export function LivePresenceBar({
           </span>
           <span className="live-presence-copy">
             <span className="live-presence-label">{label}</span>
-            {singleDetail && <span className="live-presence-detail">· {singleDetail}</span>}
+            {singleDetail && (
+              <span className="live-presence-detail">
+                {detailStartsWithVerb ? singleDetail : `· ${singleDetail}`}
+              </span>
+            )}
           </span>
           <span className="group-typing-dots live-presence-dots" aria-hidden="true">
             <i />
@@ -419,10 +437,14 @@ export function LivePresenceBar({
   )
 }
 
-export function botPresenceEntry(bot: NonNullable<ChatGroupView['bot']>): LivePresenceEntry {
+export function botPresenceEntry(
+  bot: NonNullable<ChatGroupView['bot']>,
+  opts?: { title?: string; detail?: string },
+): LivePresenceEntry {
   return {
-    id: `bot:${bot.provider}`,
-    title: uiText(botProviderLabel(bot.provider) + ' Bot'),
+    id: `bot:${bot.provider}:${bot.nativeId || bot.remoteId}`,
+    title: opts?.title?.trim() || uiText(botProviderLabel(bot.provider) + ' Bot'),
+    detail: opts?.detail,
     bot,
     phase: 'waiting',
   }

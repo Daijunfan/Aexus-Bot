@@ -314,6 +314,21 @@ export const LibraryShelfGrid = memo(
             ? { opacity: 0.58, transition: 'opacity 120ms ease' }
             : undefined
         }
+        onClickCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (!target || target.closest('.library-card-actions')) return;
+          const fileCard = target.closest<HTMLElement>('.library-file-card[data-nav-id]');
+          if (!fileCard) return;
+          const entryId = fileCard.dataset.navId;
+          if (!entryId) return;
+          // Single-click selects and focuses the file card so Space triggers Quick Look immediately;
+          // double-click (dblclick) and Enter open the full LibraryFileInspector.
+          e.stopPropagation();
+          props.onSelectId(entryId);
+          if (document.activeElement !== fileCard) {
+            fileCard.focus({ preventScroll: true });
+          }
+        }}
       >
         <div
           className="library-grid-spacer"

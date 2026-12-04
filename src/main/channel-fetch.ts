@@ -5,6 +5,7 @@ import {all,one,postSelect,projectChannelPost,canonicalChannelId,type Row} from 
 import {channelStorageSettings} from './channel-storage-transport'
 import {channelArchivePage,loadChannelAsset} from './channel-content'
 import {readableChannelSources} from './channel-access'
+import {formatNewsPostUri} from '../shared/hub-entity'
 import type {ChannelFetchPage,ChannelFetchedMessage} from '../shared/channel-fetch'
 
 const encode=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -45,7 +46,7 @@ export async function fetchChannelMessages(command:string,args:Record<string,any
  }
  const messages:ChannelFetchedMessage[]=[];let imageBytes=0,imageCount=0,textBytes=0
  for(const row of rows){
-  const post=projectChannelPost(row),message:ChannelFetchedMessage={id:post.id,sourceId:post.sourceId,sourceName:post.sourceName,platform:post.plugin,authorName:post.authorName??post.sourceName,title:post.title,text:post.body,publishedAt:post.publishedAt,receivedAt:post.receivedAt,...(post.url?{url:post.url}:{}),...(post.files?.length?{files:post.files.map(({savedPath,serverPath,...file})=>file)}:{})}
+  const post=projectChannelPost(row),message:ChannelFetchedMessage={id:post.id,channelId:post.channelId,appLink:formatNewsPostUri(post.channelId,post.id),mediaCount:post.media.length,...(post.media.length?{mediaIds:post.media.map(media=>media.id)}:{}),sourceId:post.sourceId,sourceName:post.sourceName,platform:post.plugin,authorName:post.authorName??post.sourceName,title:post.title,text:post.body,publishedAt:post.publishedAt,receivedAt:post.receivedAt,...(post.url?{url:post.url}:{}),...(post.files?.length?{files:post.files.map(({savedPath,serverPath,...file})=>file)}:{})}
   const size=Buffer.byteLength(JSON.stringify(message))
   if(textBytes+size>2*1024*1024||images&&imageCount+post.media.length>32){if(messages.length)break;fail('This message exceeds the response budget')}
   if(images){

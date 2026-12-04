@@ -11,7 +11,8 @@ import { piClient } from './pi-client'
 import type { EngineStart,EngineDriver } from './contract'
 import type { Live } from '../sessions'
 import { sandboxFor } from './session-support'
-import { patchSession } from '../store'
+import { patchSession,readStore } from '../store'
+import { activateClonedContextFallback } from '../employee-context'
 import { APP_HOME } from '../../shared/protocol'
 import { approvalHandler,cancelApprovals } from '../approvals'
 import { engineEnvironment,processProvider } from './configuration'
@@ -53,7 +54,7 @@ export async function openPi(context:EngineStart){
     if(state.privateInitialization)return false
     if(state.permissionMode==='bypassPermissions'||readOnly||state.permissionMode==='acceptEdits'&&(context.remote?['write_file','edit_file'].includes(remoteTool??''):['edit','write'].includes(request.toolName)))return allow()
     if(state.permissionMode==='dontAsk')return false
-    return (await approve(request.toolName,request.input,{signal:state.abort!.signal,toolUseID:request.toolCallId,requestId:request.toolCallId,title:'Pi: '+request.toolName}))?.behavior==='allow'?allow():false
+    return (await approve(request.toolName,request.input,{signal:state.abort?.signal??new AbortController().signal,toolUseID:request.toolCallId,requestId:request.toolCallId,title:'Pi: '+request.toolName}))?.behavior==='allow'?allow():false
   },onEvent:event=>{
     if(!state.running||!isOpen(sessionId))return
     const send=(e:unknown)=>emit('session:agent',{sessionId,event:e})
@@ -102,5 +103,11 @@ export async function openPi(context:EngineStart){
     } satisfies EngineDriver
     register(sessionId,state);rememberMeta(sessionId,{engine:'pi',cwd,model:state.model,permissionMode,thinking:(provider.thinkingLevel??current.thinkingLevel??'off')!=='off',thinkingSupported:false,thinkingManaged:client.managedReasoning,planMode:false,fastMode:false,commands:[],models:modelsFrom(catalog.models,client),piSessionId:state.sessionId!,busy:false})
     return {sessionId,cwd,engine:'pi' as const}
-  }catch(error){tunnel?.close();await client.close();throw error}
+  }catch(error){
+    tunnel?.close();await client.close()
+    if(card?.piSessionFile&&activateClonedContextFallback(cardId)){
+      return openPi({...context,card:readStore().sessions.find(c=>c.id===cardId)})
+    }
+    throw error
+  }
 }

@@ -53,7 +53,12 @@ export default defineConfig({
     build: {
       minify: true,
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/preload/index.ts'), plugin: resolve(__dirname, 'src/preload/plugin.ts'), web: resolve(__dirname, 'src/preload/web.ts') }
+        input: {
+          index: resolve(__dirname, 'src/preload/index.ts'),
+          plugin: resolve(__dirname, 'src/preload/plugin.ts'),
+          web: resolve(__dirname, 'src/preload/web.ts'),
+          'native-webview': resolve(__dirname, 'src/preload/native-webview.ts'),
+        }
       }
     }
   },

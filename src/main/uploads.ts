@@ -13,7 +13,7 @@ type Upload={id:string;owner:string;target:FileEndpoint;to:FileLocation;name:str
 const uploads=new Map<string,Upload>(),reservations=new Set<string>()
 const join=(a:string,b:string)=>[a==='.'?'':a,b].filter(Boolean).join('/')
 const uploadRemoteKey=(id:string,end:FileEndpoint)=>'upload-'+id+'-'+createHash('sha256').update(JSON.stringify(end.remote??null)).digest('hex').slice(0,16)
-const call=async(id:string,end:FileEndpoint,operation:string,args:Record<string,unknown>)=>{await end.validate?.(operation,args);const result=operation==='copy-commit'&&end.commit?await end.commit(args):end.read?await end.read(operation,args):end.remote?await remoteFiles(uploadRemoteKey(id,end),end.remote,operation,args):workspaceFiles(end.root,operation,args);if(operation==='copy-commit')end.changed?.();return result}
+const call=async(id:string,end:FileEndpoint,operation:string,args:Record<string,unknown>)=>{await end.validate?.(operation,args);const payload=end.allowManagedChannel&&end.remote?{...args,allowManagedChannel:true}:args;const result=operation==='copy-commit'&&end.commit?await end.commit(payload):end.read?await end.read(operation,payload):end.remote?await remoteFiles(uploadRemoteKey(id,end),end.remote,operation,payload):workspaceFiles(end.root,operation,payload);if(operation==='copy-commit')end.changed?.();return result}
 const get=(id:string)=>{const value=uploads.get(id);if(!value||value.owner!==owner())throw Error('Unknown upload');return value}
 async function pruneStaleUploads(){
   const cutoff=Date.now()-UPLOAD_IDLE_TTL_MS
@@ -85,7 +85,7 @@ export async function abortUpload(id:string){
 export async function downloadInfo(target:FileEndpoint){
   const result=await call('download',target,'copy-info',{path:target.path})
   if(!result.exists||result.directory||result.symlink||result.regular===false)throw Error('Choose a regular file to download')
-  return {bytes:result.bytes,modifiedAt:result.modifiedAt,...(result.version?{version:result.version}:{}),...(target.name?{name:target.name}:{})}
+  return {bytes:result.bytes,modifiedAt:result.modifiedAt,remote:Boolean(target.remote),...(result.version?{version:result.version}:{}),...(target.name?{name:target.name}:{})}
 }
 export async function downloadChunk(target:FileEndpoint,offset:number,modifiedAt?:number){
   const info=await downloadInfo(target)

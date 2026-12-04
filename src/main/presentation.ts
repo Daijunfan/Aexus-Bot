@@ -7,7 +7,7 @@ import { currentClientId } from './request-context'
 
 type ChatsLocation = Pick<ViewState, 'chatsSubpage' | 'chatId'> & { kind: 'chats' }
 type MessageLocation = Pick<ViewState, 'employee' | 'chatId'> & { kind: 'messages' }
-type NewsLocation = Pick<ViewState, 'channelId' | 'sourceId'> & { kind: 'news' }
+type NewsLocation = Pick<ViewState, 'channelId' | 'sourceId' | 'chatId'> & { kind: 'news' }
 type LibraryLocation = Pick<ViewState, 'librarySection' | 'libraryHostId'>
 
 const views = new Map<string, ViewState>()
@@ -91,7 +91,7 @@ const isNewsMap = (value: unknown): value is Record<string, NewsLocation> =>
   Object.values(value).every(
     (view: any) =>
       view?.kind === 'news' &&
-      ['channelId', 'sourceId'].every(
+      ['channelId', 'sourceId', 'chatId'].every(
         (key) => view[key] === undefined || typeof view[key] === 'string',
       ),
   )
@@ -191,12 +191,14 @@ export function setView(next: Omit<ViewState, 'revision'>): ViewState {
       !prev ||
       prev.kind !== 'news' ||
       prev.channelId !== value.channelId ||
-      prev.sourceId !== value.sourceId
+      prev.sourceId !== value.sourceId ||
+      prev.chatId !== value.chatId
     ) {
       saved[id] = {
         kind: 'news',
         channelId: value.channelId,
         sourceId: value.sourceId,
+        chatId: value.chatId,
       }
       writeCachedMap(newsFile, saved)
     }

@@ -7,9 +7,12 @@ export const COLOR_THEMES = ['violet','blue','mint','teal','cyan','rose','coral'
 export const THEMES = [...COLOR_THEMES,'white','light','space','black','midnight','sage'] as const
 export const SHELL_THEMES = ['light', 'dark', 'system'] as const
 export type ShellTheme = typeof SHELL_THEMES[number]
-const LEGACY_DARK_THEMES = new Set<string>(['black', 'midnight', 'space', 'graphite'])
+const LEGACY_DARK_THEMES = new Set<string>(['black', 'midnight', 'space', 'sage'])
+export function isDarkThemeId(theme: string): boolean {
+  return LEGACY_DARK_THEMES.has(theme)
+}
 function deriveShellTheme(theme: unknown): ShellTheme {
-  return typeof theme === 'string' && LEGACY_DARK_THEMES.has(theme) ? 'dark' : 'light'
+  return typeof theme === 'string' && isDarkThemeId(theme) ? 'dark' : 'light'
 }
 export const PRESENTATION_VIEWS=['chats','messages','news'] as const
 export type PresentationView=typeof PRESENTATION_VIEWS[number]
@@ -19,13 +22,19 @@ export const DEFAULT_VIEW_APPEARANCE:ViewAppearanceMap={chats:{theme:'white',the
 export const LIBRARY_ORDER_SECTIONS=['workspaces','messages'] as const
 export type LibraryOrderSection=typeof LIBRARY_ORDER_SECTIONS[number]
 export type LibraryItemOrder=Partial<Record<LibraryOrderSection,string[]>>
-export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;keepBackgroundTasksRunning:boolean;theme:typeof THEMES[number];themeColor:string;shellTheme:ShellTheme;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;libraryItemOrder:LibraryItemOrder;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
+export const DEFAULT_IN_APP_LINK_COLOR = '#5b5ce6'
+export const DEFAULT_EXTERNAL_LINK_COLOR = '#0d9488'
+export const IN_APP_LINK_PRESETS = ['#5b5ce6', '#2563eb', '#7c3aed', '#e11d48', '#d97706', '#0d9488'] as const
+export const EXTERNAL_LINK_PRESETS = ['#0d9488', '#059669', '#0284c7', '#ea580c', '#475569', '#7c3aed'] as const
+export type Preferences = {messageWallpaper:MessageWallpaperSettings;language:InterfaceLanguage;defaultPermissionMode:'default'|'acceptEdits'|'bypassPermissions';employeeWorkspacesRoot:string;keepBackgroundTasksRunning:boolean;theme:typeof THEMES[number];themeColor:string;inAppLinkColor:string;externalLinkColor:string;shellTheme:ShellTheme;viewAppearance:ViewAppearanceMap;sidebarWidth:number;pageZoom:number;explorerWidth:number;explorerCollapsed:boolean;explorerTreeCollapsed:boolean;assetDrawerWidth:number;terminalHeight:number;libraryItemOrder:LibraryItemOrder;defaultCodexModel:string;defaultClaudeModel:string;defaultClineModel:string;defaultPiModel:string}
 export type PreferencesPatch=Omit<Partial<Preferences>,'viewAppearance'|'messageWallpaper'|'libraryItemOrder'>&{messageWallpaper?:Partial<MessageWallpaperSettings>;viewAppearance?:Partial<Record<PresentationView,Partial<ViewAppearance>>>;libraryItemOrder?:LibraryItemOrder}
 export const UI_PREFERENCE_KEYS = [
   'messageWallpaper',
   'language',
   'theme',
   'themeColor',
+  'inAppLinkColor',
+  'externalLinkColor',
   'shellTheme',
   'viewAppearance',
   'sidebarWidth',
@@ -78,6 +87,8 @@ export function pickUiPreferences(preferences: Partial<Preferences> = {}): UiPre
     language: merged.language,
     theme: merged.theme,
     themeColor: merged.themeColor,
+    inAppLinkColor: merged.inAppLinkColor,
+    externalLinkColor: merged.externalLinkColor,
     shellTheme: merged.shellTheme,
     viewAppearance: merged.viewAppearance,
     sidebarWidth: normalizedSidebarWidth(merged.sidebarWidth),
@@ -104,7 +115,7 @@ export function pickCorePreferences(preferences: Partial<Preferences> = {}): Cor
   }
 }
 
-export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'default',employeeWorkspacesRoot:'',keepBackgroundTasksRunning:false,theme:'white',themeColor:'#526dc3',shellTheme:'light',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,libraryItemOrder:{},defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
+export const DEFAULT_PREFERENCES:Preferences = {messageWallpaper:DEFAULT_MESSAGE_WALLPAPER,language:'en',defaultPermissionMode:'bypassPermissions',employeeWorkspacesRoot:'',keepBackgroundTasksRunning:true,theme:'white',themeColor:'#526dc3',inAppLinkColor:DEFAULT_IN_APP_LINK_COLOR,externalLinkColor:DEFAULT_EXTERNAL_LINK_COLOR,shellTheme:'light',viewAppearance:DEFAULT_VIEW_APPEARANCE,sidebarWidth:64,pageZoom:1,explorerWidth:230,explorerCollapsed:false,explorerTreeCollapsed:false,assetDrawerWidth:320,terminalHeight:220,libraryItemOrder:{},defaultCodexModel:'',defaultClaudeModel:'',defaultClineModel:'deepseek-flash',defaultPiModel:'deepseek-flash'}
 export const THEME_LABELS:Record<Preferences['theme'],string> = {violet:'Violet',blue:'Blue',mint:'Green',teal:'Teal',cyan:'Cyan',rose:'Rose',coral:'Coral',amber:'Amber',indigo:'Indigo',graphite:'Graphite',custom:'Custom color',white:'White',light:'Light',space:'Space gray',black:'Black',midnight:'Midnight blue',sage:'Sage'}
 
 /** Legacy color fields remain Messages aliases; a partial edit never recolors another view. */
@@ -142,6 +153,8 @@ export const PREFERENCES_PATCH_SCHEMA={type:'object',additionalProperties:false,
   language:{enum:LANGUAGES},defaultPermissionMode:{enum:['default','acceptEdits','bypassPermissions']},
   keepBackgroundTasksRunning:{type:'boolean'}, employeeWorkspacesRoot:{type:'string',maxLength:1000},
   theme:{enum:THEMES,description:'Legacy alias for Messages appearance only'},themeColor:appearanceSchema.properties.themeColor,
+  inAppLinkColor:{type:'string',pattern:'^#[0-9a-fA-F]{6}$',description:'Hex color for in-app aexus:// links'},
+  externalLinkColor:{type:'string',pattern:'^#[0-9a-fA-F]{6}$',description:'Hex color for external http(s):// links'},
   shellTheme:{enum:SHELL_THEMES},
   viewAppearance:{type:'object',additionalProperties:false,properties:Object.fromEntries(PRESENTATION_VIEWS.map(view=>[view,appearanceSchema])),description:'Partial per-view changes; omitted views and fields are retained'},
   sidebarWidth:{type:'number',minimum:SIDEBAR_MIN,maximum:SIDEBAR_MAX},
@@ -158,6 +171,40 @@ export function readableThemeAccent(color:string){
   let low=0,high=1
   for(let i=0;i<12;i++){const middle=(low+high)/2;if(luminance(middle)>limit)high=middle;else low=middle}
   return '#'+channels.map(value=>Math.floor(value*low).toString(16).padStart(2,'0')).join('')
+}
+
+/** Preserve the user's chosen link hue while guaranteeing crisp readability on both light and dark cards. */
+export function readableLinkColor(color: string, dark: boolean): string {
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) {
+    return dark ? '#9399ff' : DEFAULT_IN_APP_LINK_COLOR
+  }
+  const channels = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16))
+  const lum = (rgb: number[]) =>
+    rgb.reduce((sum, value, index) => {
+      const c = value / 255
+      return sum + (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][index]
+    }, 0)
+  if (!dark) {
+    const limit = 1.05 / 4.2 - 0.05
+    if (lum(channels) <= limit) return color
+    let low = 0, high = 1
+    for (let i = 0; i < 12; i++) {
+      const mid = (low + high) / 2
+      if (lum(channels.map((v) => v * mid)) > limit) high = mid
+      else low = mid
+    }
+    return '#' + channels.map((v) => Math.floor(v * low).toString(16).padStart(2, '0')).join('')
+  }
+  const minDarkLum = 0.285
+  if (lum(channels) >= minDarkLum) return color
+  let low = 0, high = 1
+  for (let i = 0; i < 12; i++) {
+    const mid = (low + high) / 2
+    const lifted = channels.map((v) => v + (255 - v) * mid)
+    if (lum(lifted) < minDarkLum) low = mid
+    else high = mid
+  }
+  return '#' + channels.map((v) => Math.min(255, Math.round(v + (255 - v) * high)).toString(16).padStart(2, '0')).join('')
 }
 
 export function normalizedSidebarWidth(value: number | undefined) { return value !== undefined && Number.isFinite(value) && value >= SIDEBAR_MIN && value <= SIDEBAR_MAX ? value : DEFAULT_PREFERENCES.sidebarWidth }

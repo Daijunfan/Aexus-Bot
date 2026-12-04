@@ -86,12 +86,16 @@ const following = new Map<Socket, string>()
 const followerContexts = new Map<Socket, RequestContext>()
 const followerActivity = new Map<Socket, () => void>()
 const chatsFollowers = new Map<Socket, { runId?: string; activeRunId?: string; characterId?: string; context: RequestContext }>()
+const botFollowers = new Map<Socket, { botId: string; context: RequestContext }>()
 
 /** Followers that want every engine event, not just the rendered transcript. */
 const rawFollowers = new Set<Socket>()
 let desktopEvent: (channel: string, payload: unknown) => void = () => {}
 export function setDesktopEvent(handler: typeof desktopEvent) { desktopEvent = handler }
-onCoreEvent((event) => { if (!event.clientId || event.clientId === 'desktop') desktopEvent(event.channel, event.payload) })
+onCoreEvent((event) => {
+  if (!event.clientId || event.clientId === 'desktop') desktopEvent(event.channel, event.payload)
+  if (event.channel === 'bot:stream') publishFollowerEvent('bot:stream', event.payload)
+})
 
 /** Deliver an event exclusively to CLI `session.follow` and `chats.follow` socket subscribers. */
 export function publishFollowerEvent(channel: string, payload: unknown): void {
@@ -124,6 +128,25 @@ export function publishFollowerEvent(channel: string, payload: unknown): void {
       if (finishedRun || finishedChar) {
         sock.end(protocolJson({ type: 'done' }) + '\n')
         chatsFollowers.delete(sock)
+      }
+    }
+  }
+  if (channel === 'bot:stream' && botFollowers.size > 0) {
+    const p = payload as { botId?: string; kind?: string }
+    for (const [sock, sub] of botFollowers) {
+      if (!sock.writable) continue
+      try {
+        authorize('bot.follow', { id: sub.botId }, undefined, sub.context)
+      } catch {
+        sock.end(protocolJson({ type: 'done', error: 'Access revoked' }) + '\n')
+        botFollowers.delete(sock)
+        continue
+      }
+      if (!p?.botId || p.botId !== sub.botId) continue
+      sock.write(protocolJson({ type: 'event', channel, payload }) + '\n')
+      if (p?.kind === 'done' || p?.kind === 'error') {
+        sock.end(protocolJson({ type: 'done' }) + '\n')
+        botFollowers.delete(sock)
       }
     }
   }
@@ -195,7 +218,7 @@ export async function handleRequest(req: Request, context?: RequestContext & { s
 setRequestDispatcher(handleRequest)
 
 const VALIDATED_PREFIXES = ['worker.', 'question.', 'capture.', 'visual.', 'notion.', 'storage.', 'team.', 'governance.', 'chats.'] as const
-const VALIDATED_EXACT = new Set(['workspace.health', 'channel.archive-media'])
+const VALIDATED_EXACT = new Set(['workspace.health', 'channel.archive-media', 'bot.follow'])
 
 async function handleCurrentRequest(req: Request): Promise<any> {
   const caller = requestContext()
@@ -212,7 +235,7 @@ async function handleCurrentRequest(req: Request): Promise<any> {
   if (['card.', 'session.', 'config.'].some((prefix) => req.cmd.startsWith(prefix)) && new Set([a.employee, a.cardId, a.id].filter((v) => v !== undefined).map(employeeId).filter(Boolean)).size > 1) {
     throw Error('Forbidden: conflicting employee identifiers')
   }
-  if (req.cmd.startsWith('card.')) target = employeeId(req.cmd === 'card.rename' ? a.cardId : a.id)
+  if (req.cmd.startsWith('card.')) target = req.cmd === 'card.migrate-status' ? undefined : employeeId(req.cmd === 'card.rename' ? a.cardId : a.id)
   if (req.cmd.startsWith('config.') || req.cmd.startsWith('commands.') || req.cmd.startsWith('approval.') || ['engine.inspect', 'engine.skill'].includes(req.cmd)) target = employeeId(a.id)
   if (req.cmd.startsWith('worker.')) target = undefined
   if (req.cmd.startsWith('chats.')) target = undefined
@@ -275,7 +298,7 @@ function grantChannelReplySnapshot(replyConversation: string | undefined, replyT
 
 async function handleDirectSend(a: Record<string, any>, target: string | undefined, caller: RequestContext) {
   for (const key of Object.keys(a)) {
-    if (!['employee', 'text', 'images', 'files', 'mode', 'clientMessageId', 'replyTo', 'replyQuote', 'replyConversation', 'replyTextOnly', 'viewId'].includes(key)) {
+    if (!['employee', 'text', 'images', 'files', 'layout', 'mode', 'clientMessageId', 'replyTo', 'replyQuote', 'replyConversation', 'replyTextOnly', 'viewId'].includes(key)) {
       throw Error('Unknown direct.send field: ' + key)
     }
   }
@@ -476,6 +499,7 @@ export function startServer(onListening: () => void = () => {}): void {
       followerContexts.delete(sock)
       rawFollowers.delete(sock)
       chatsFollowers.delete(sock)
+      botFollowers.delete(sock)
     }
     sock.on('close', drop)
     sock.on('error', drop)
@@ -565,6 +589,26 @@ export function startServer(onListening: () => void = () => {}): void {
             characterId: typeof followArgs.characterId === 'string' ? followArgs.characterId : undefined,
             context: caller,
           })
+        } catch (error) {
+          sock.end(protocolJson({ ok: false, error: (error as Error).message, ...((error as { code?: string }).code ? { code: (error as { code: string }).code } : {}) }) + '\n')
+        }
+        return
+      }
+      if (req.cmd === 'bot.follow') {
+        const followArgs = { ...(req.args ?? {}) } as Record<string, any>
+        try {
+          authorize('bot.follow', followArgs, undefined, caller)
+          validateApiArguments('bot.follow', followArgs)
+        } catch (error) {
+          sock.end(protocolJson({ ok: false, error: (error as Error).message, ...((error as { code?: string }).code ? { code: (error as { code: string }).code } : {}) }) + '\n')
+          return
+        }
+        try {
+          const snapshot = await withCaller(caller, () => botRequest('bot.follow', followArgs))
+          if (!sock.writable) return
+          const botId = String(snapshot?.botId ?? followArgs.id)
+          sock.write(protocolJson({ ok: true, data: { ...snapshot, botId, active: true, status: 'following' } }) + '\n')
+          botFollowers.set(sock, { botId, context: caller })
         } catch (error) {
           sock.end(protocolJson({ ok: false, error: (error as Error).message, ...((error as { code?: string }).code ? { code: (error as { code: string }).code } : {}) }) + '\n')
         }

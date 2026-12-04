@@ -19,5 +19,5 @@ export type ViewState = {
   details?: boolean
   shared?: boolean
   /** Return from an existing workbench or editor to its originating view. */
-  returnTo?: {kind:'chats';chatsSubpage?:ChatsSubpage;chatId?:string}|{kind:'library';librarySection?:ViewState['librarySection']}|{kind:'messages';employee?:string;chatId?:string}|{kind:'news';channelId?:string;sourceId?:string}
+  returnTo?: {kind:'chats';chatsSubpage?:ChatsSubpage;chatId?:string}|{kind:'library';librarySection?:ViewState['librarySection']}|{kind:'messages';employee?:string;chatId?:string}|{kind:'news';channelId?:string;sourceId?:string;chatId?:string}
 }

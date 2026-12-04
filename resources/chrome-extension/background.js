@@ -2,14 +2,20 @@
  * Aexus Bot Chats Relay MV3 Service Worker — Zero-Allow Forever Chrome Transport.
  * Connects to Aexus Bot's local WebSocket bridge (default ws://127.0.0.1:19528/ext-ws,
  * configurable via chrome.storage.local wsPort/wsUrl) and manages all AI tabs inside
- * a single minimized background window (0 focus steals, 0 Allow popups!).
+ * minimized background windows.
  */
 
 const DEFAULT_WS_PORT = 19528;
 const DEFAULT_WS_PATH = '/ext-ws';
 const KEEPALIVE_ALARM = 'aexus-chats-relay-keepalive';
 const protocol = fetch(chrome.runtime.getURL('relay-protocol.json')).then(response => response.json());
-const providerOrigins = new Set(chrome.runtime.getManifest().host_permissions.map(pattern => new URL(pattern).origin));
+const providerOrigins = new Set(
+  (chrome.runtime.getManifest().content_scripts?.[0]?.matches || [])
+    .map((pattern) => {
+      try { return new URL(pattern).origin; } catch { return ''; }
+    })
+    .filter(Boolean)
+);
 
 let ws = null;
 let connecting = false;
@@ -24,6 +30,64 @@ const restoreRelayTabs = chrome.storage.session.get('relayTabIds').then(({ relay
 }).catch(() => {});
 const botTabs = new Map();
 const responseWatches = new Map();
+const overflowWindows = new Map();
+const interactiveTabs = new Map();
+const pendingSubmissions = new Map();
+let relayPlacement = Promise.resolve();
+
+function placeRelayTab(action) {
+  const task = relayPlacement.then(action);
+  relayPlacement = task.then(() => {}, () => {});
+  return task;
+}
+
+const relayIsBusy = () => interactiveTabs.size > 0 || responseWatches.size > 0;
+
+// Serialize only Chrome's tab placement. Preparing an upload or waiting for a
+// submit receipt leaves other tabs free to operate in their own minimized window.
+function activateRelayTab(tabId) {
+  return placeRelayTab(async () => {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.active) return false;
+    const [active] = await chrome.tabs.query({ windowId: tab.windowId, active: true });
+    if (tab.windowId === relayWindowId && active?.id != null && active.id !== tabId &&
+        (interactiveTabs.has(active.id) || responseWatches.has(active.id))) {
+      const window = await chrome.windows.create({ tabId, type: 'normal', state: 'minimized' });
+      overflowWindows.set(tabId, window.id);
+    } else {
+      await chrome.tabs.update(tabId, { active: true });
+    }
+    return true;
+  });
+}
+
+async function withRelayTabActivity(tabId, action, settleMs = 0) {
+  interactiveTabs.set(tabId, (interactiveTabs.get(tabId) || 0) + 1);
+  try {
+    if (await activateRelayTab(tabId) && settleMs) await sleep(settleMs);
+    return await action();
+  } finally {
+    const count = interactiveTabs.get(tabId) || 0;
+    if (count > 1) interactiveTabs.set(tabId, count - 1);
+    else interactiveTabs.delete(tabId);
+    if (!relayIsBusy() && overflowWindows.size) void foldIdleRelayWindows().catch(() => {});
+  }
+}
+
+function foldIdleRelayWindows() {
+  return placeRelayTab(async () => {
+    if (relayIsBusy() || relayWindowId == null) return;
+    for (const [tabId, windowId] of overflowWindows) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (relayIsBusy()) break;
+      if (tab?.windowId === windowId && managedTabIds.has(tabId)) {
+        await chrome.tabs.move(tabId, { windowId: relayWindowId, index: -1 }).catch(() => {});
+      }
+      overflowWindows.delete(tabId);
+    }
+  });
+}
+
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -115,7 +179,9 @@ async function createRelayTab(url = 'about:blank') {
   url = relayPageUrl(url);
   await restoreRelayTabs;
   const windowId = await ensureRelayWindow();
-  const tab = await chrome.tabs.create({ windowId, url, active: false });
+  // Activate inside the already-minimized relay window when no other tab is actively streaming,
+  // avoiding Chrome's aggressive background-tab timer/hydration throttling with zero focus steal.
+  const tab = await placeRelayTab(() => chrome.tabs.create({ windowId, url, active: !relayIsBusy() }));
   managedTabIds.add(tab.id);
   await rememberRelayTabs();
   return { tabId: tab.id, windowId };
@@ -158,11 +224,12 @@ async function waitForTabComplete(tabId, maxWaitMs = 5000) {
   });
 }
 
-async function navigateRelayTab(tabId, url, { waitMs = 900, maxLoadWaitMs = 5000 } = {}) {
+async function navigateRelayTab(tabId, url, { waitMs = 900, maxLoadWaitMs } = {}) {
   await restoreRelayTabs;
   if (!managedTabIds.has(tabId)) throw Error('The relay tab is no longer available.');
   await chrome.tabs.update(tabId, { url: relayPageUrl(url) });
-  await waitForTabComplete(tabId, maxLoadWaitMs);
+  const loadCap = typeof maxLoadWaitMs === 'number' ? maxLoadWaitMs : (waitMs === 0 ? 2200 : 5000);
+  await waitForTabComplete(tabId, loadCap);
   if (waitMs > 0) await sleep(waitMs);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   return { ok: true, url: tab?.url || url };
@@ -259,28 +326,42 @@ async function onBotPage({ provider, url: value, operation, args = {} }) {
     return await nativeComposerOptions(tabId, { ...args, adapter: { inputSelectors: [target.selector] }, expectedPageUrl: url });
   }
   if (operation !== 'send') return await perform(operation, args);
-  await chrome.tabs.update(tabId, { active: true });
-  const target = await perform('prepareSend');
-  const submitted = await sendTabOp(tabId, 'injectAndSubmit', {
-    adapter: {
-      inputSelectors: ['[data-aexus-bot-input]'],
-      sendSelectors: ['[data-aexus-bot-send]'],
-      submitMode: 'button_only',
+  return withRelayTabActivity(tabId, async () => {
+    const target = await perform('prepareSend');
+    const sendSelectors = target.hasSendButton !== false
+      ? ['[data-aexus-bot-send]']
+      : provider === 'grok'
+        ? [
+            'button[type="submit"]:not([disabled])',
+            'button[data-composer-action="submit"]:not([disabled])',
+            'button[data-composer-action="send"]:not([disabled])',
+            'button[aria-label*="Submit" i]:not([disabled])',
+            'button[aria-label*="Send" i]:not([disabled])',
+            'button[aria-label*="发送"]:not([disabled])',
+            'button[aria-label*="提交"]:not([disabled])',
+          ]
+        : ['[data-aexus-bot-send]'];
+    const submitted = await sendTabOp(tabId, 'injectAndSubmit', {
+      adapter: {
+        inputSelectors: ['[data-aexus-bot-input]'],
+        sendSelectors,
+        submitMode: provider === 'grok' && !target.hasSendButton ? 'button_or_enter' : 'button_only',
+        expectedPageUrl: url,
+      },
+      prompt: args.text,
+      files: args.files,
       expectedPageUrl: url,
-    },
-    prompt: args.text,
-    files: args.files,
-    expectedPageUrl: url,
-    singleSubmit: true,
-    selections: args.selections,
+      singleSubmit: true,
+      selections: args.selections,
+    });
+    if (!submitted?.ok) throw Error(submitted?.error || 'Chrome could not submit the message.');
+    for (let index = 0; index < 12; index++) {
+      const receipt = await perform('findSent', { before: target.before, text: args.text, hasFiles: Boolean(args.files?.length) });
+      if (receipt) return receipt;
+      await sleep(350);
+    }
+    throw Error('Chrome did not confirm delivery. Check the official conversation before sending again.');
   });
-  if (!submitted?.ok) throw Error(submitted?.error || 'Chrome could not submit the message.');
-  for (let index = 0; index < 12; index++) {
-    const receipt = await perform('findSent', { before: target.before, text: args.text, hasFiles: Boolean(args.files?.length) });
-    if (receipt) return receipt;
-    await sleep(350);
-  }
-  throw Error('Chrome did not confirm delivery. Check the official conversation before sending again.');
 }
 
 /**
@@ -288,10 +369,54 @@ async function onBotPage({ provider, url: value, operation, args = {} }) {
  * Quill, ProseMirror, TipTap, Slate, Lexical — 100% CSP-safe, zero eval, zero ISOLATED->MAIN stripping!).
  */
 async function mainWorldInjectAndSubmit(params) {
+  let submission;
   try {
     const { adapter, prompt = '', files = [], expectedPageUrl, singleSubmit = false, selections = [], nativeReceipt = false } = params || {};
+    const gemini = adapter.id === 'gemini';
     if (expectedPageUrl && location.href !== expectedPageUrl) throw Error('The Bot page changed before sending.');
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const id = params?.submissionId;
+    if (id && globalThis.aexusStoppedSubmissionId === id) throw Error('发送已停止');
+    submission = { id, controller: new AbortController(), dispatched: false };
+    if (id) globalThis.aexusCurrentSubmission = submission;
+    const signal = submission.controller.signal;
+    const sleep = (ms) => new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', cancelled);
+        resolve();
+      }, ms);
+      const cancelled = () => { clearTimeout(timer); reject(signal.reason); };
+      signal.addEventListener('abort', cancelled, { once: true });
+    });
+    const waitUntil = (check, maxMs = 450) => {
+      signal.throwIfAborted();
+      try {
+        if (check()) return Promise.resolve(true);
+      } catch {}
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          observer.disconnect();
+          clearTimeout(timer);
+          signal.removeEventListener('abort', cancelled);
+          if (signal.aborted) reject(signal.reason);
+          else resolve(ok);
+        };
+        const observer = new MutationObserver(() => {
+          try {
+            if (check()) finish(true);
+          } catch {}
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+        const timer = setTimeout(() => {
+          try { finish(Boolean(check())); } catch { finish(false); }
+        }, maxMs);
+        const cancelled = () => finish(false);
+        signal.addEventListener('abort', cancelled, { once: true });
+      });
+    };
 
     const isVisible = (el) => {
       if (!el) return false;
@@ -301,11 +426,13 @@ async function mainWorldInjectAndSubmit(params) {
       return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
     };
 
+    const geminiControlVisible = el => !el.closest('[aria-hidden="true"], [hidden], [inert]') &&
+      el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
     const findFirstVisible = (selectors = []) => {
       for (const sel of selectors) {
         try {
           for (const el of document.querySelectorAll(sel)) {
-            if (isVisible(el)) return { el, selector: sel };
+            if (isVisible(el) && (!gemini || geminiControlVisible(el))) return { el, selector: sel };
           }
         } catch {}
       }
@@ -341,16 +468,18 @@ async function mainWorldInjectAndSubmit(params) {
     };
 
     const findEnabledSendBtn = () => {
-      const selectors = selections.length && adapter.id === 'gemini'
-        ? ['button.send-button','.send-button-container button','button[aria-label="Send message" i]','button[aria-label="Send prompt" i]','button[aria-label="Submit" i]','button[aria-label="发送消息"]','button[aria-label="发送"]','button[aria-label="提交"]']
-        : adapter.sendSelectors || [];
+      const editor = gemini ? findFirstVisible(adapter.inputSelectors)?.el : null;
+      const scope = editor?.closest('input-container') || editor?.closest('form') || document;
+      const selectors = adapter.sendSelectors || [];
       for (const sel of selectors) {
         try {
-          for (const btn of document.querySelectorAll(sel)) {
+          for (const btn of scope.querySelectorAll(sel)) {
             const disabled =
               Boolean(btn.disabled) ||
               btn.getAttribute('aria-disabled') === 'true' ||
               /ds-button--disabled|\bdisabled\b/i.test(String(btn.className || ''));
+            if (gemini && (!geminiControlVisible(btn) ||
+                /stop|microphone|voice|dictat|停止|话筒|麦克风|语音/i.test(btn.getAttribute('aria-label') || ''))) continue;
             if (isVisible(btn) && !disabled) return btn;
           }
         } catch {}
@@ -370,6 +499,11 @@ async function mainWorldInjectAndSubmit(params) {
       } catch {}
     }
 
+    const verifyAccount = params.accountId
+      ? await globalThis.aexusBindClaudeAccount(params.accountId, !params.explicitModel)
+      : null;
+    signal.throwIfAborted();
+
     // 1. Attach files/images directly in MAIN world (ClipboardEvent.clipboardData & input.files work 100% natively!)
     if (Array.isArray(files) && files.length > 0) {
       const dt = new DataTransfer();
@@ -384,15 +518,20 @@ async function mainWorldInjectAndSubmit(params) {
       }
 
       const foundInput = findFirstVisible(adapter.inputSelectors);
-      const composerForm = foundInput?.el?.closest('form, [class*="composer"], [class*="input"], footer');
+      const composerForm = foundInput?.el?.closest('form') || foundInput?.el?.closest('input-container, [class*="composer"], footer') || foundInput?.el?.parentElement;
       const getComposerText = () => {
         const form = composerForm || document.body;
         return (form?.innerText || '').slice(0, 1500);
       };
-      const countAttachments = () =>
-        document.querySelectorAll(
-          'img, ms-image-chunk, ms-media-chunk, ms-file-chunk, [data-testid*="attachment"], [data-testid*="file-tile"], [class*="attachment"], [class*="upload-item"], [class*="file-card"], button[aria-label*="Remove file" i], button[aria-label*="移除"], button[aria-label*="删除图片"], button[aria-label*="Remove image" i]'
-        ).length;
+      const COMPOSER_ATTACH_SEL =
+        'img, ms-image-chunk, ms-media-chunk, ms-file-chunk, [data-testid*="attachment"], [data-testid*="file-tile"], [class*="attachment"], [class*="upload-item"], [class*="file-card"], [class*="upload" i] img, [class*="preview" i] img, button[aria-label*="Remove file" i], button[aria-label*="移除"], button[aria-label*="删除图片"], button[aria-label*="Remove image" i]';
+      const DOC_ATTACH_SEL =
+        'img[src^="blob:"], img[src^="data:image"], [data-testid*="attachment"], [data-testid*="file-tile"], [class*="upload" i] img, [class*="preview" i] img, ms-image-chunk, ms-media-chunk, ms-file-chunk';
+      const countAttachments = () => {
+        const composerCount = (composerForm || document).querySelectorAll(COMPOSER_ATTACH_SEL).length;
+        const docCount = document.querySelectorAll(DOC_ATTACH_SEL).length;
+        return composerCount + docCount;
+      };
       const prevAttachCount = countAttachments();
       const firstFileName = (files[0]?.name || '').slice(0, 14);
       const hasAttached = () =>
@@ -410,6 +549,7 @@ async function mainWorldInjectAndSubmit(params) {
       let attached = false;
 
       const tryPasteFiles = async () => {
+        signal.throwIfAborted();
         if (!foundInput?.el) return false;
         foundInput.el.focus();
         const pasteEvent = new ClipboardEvent('paste', {
@@ -418,13 +558,57 @@ async function mainWorldInjectAndSubmit(params) {
           clipboardData: dt,
         });
         foundInput.el.dispatchEvent(pasteEvent);
-        await sleep(1300);
+        await waitUntil(hasAttached, 1500);
         const quotaErr = checkQuotaAlert();
         if (quotaErr) throw new Error(`${adapter.name} 附件上传受限：${quotaErr}`);
         return hasAttached();
       };
 
+      const mountLazyFileInput = async () => {
+        if (document.querySelector('input[type="file"]')) return;
+        const triggers = adapter.uploadTriggerSelectors || [];
+        if (!triggers.length) return;
+        const origClick = HTMLInputElement.prototype.click;
+        let intercepted = false;
+        // Intercept native file-picker click so lazily mounted <input type="file"> never opens OS dialog!
+        HTMLInputElement.prototype.click = function () {
+          if (this && this.type === 'file') {
+            intercepted = true;
+            return;
+          }
+          return origClick.apply(this, arguments);
+        };
+        try {
+          const trig = findFirstVisible(triggers)?.el;
+          if (!trig) return;
+          realisticClick(trig);
+          const mounted = await waitUntil(() => Boolean(document.querySelector('input[type="file"]')) || intercepted, 480);
+          if (!mounted && Array.isArray(adapter.uploadMenuItemNames) && adapter.uploadMenuItemNames.length > 0) {
+            const menuNames = adapter.uploadMenuItemNames.map((n) => n.toLowerCase());
+            const item = Array.from(
+              document.querySelectorAll('[role="menuitem"], [role="option"], .cdk-overlay-pane button, [data-radix-popper-content-wrapper] button, button')
+            ).find((el) => {
+              if (!isVisible(el)) return false;
+              const txt = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim().toLowerCase();
+              return menuNames.some((n) => txt === n || txt.includes(n));
+            });
+            if (item) {
+              realisticClick(item);
+              await waitUntil(() => Boolean(document.querySelector('input[type="file"]')) || intercepted, 520);
+            }
+          }
+          // Dismiss any menu left open without disturbing newly mounted <input type="file">
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+          await sleep(60);
+        } catch {} finally {
+          HTMLInputElement.prototype.click = origClick;
+        }
+      };
+
       const tryFileInput = async () => {
+        if (!document.querySelector('input[type="file"]')) {
+          await mountLazyFileInput();
+        }
         const formInputs = Array.from(document.querySelectorAll('form input[type="file"]'));
         const allInputs = formInputs.length > 0 ? formInputs : Array.from(document.querySelectorAll('input[type="file"]'));
         if (!allInputs.length) return false;
@@ -441,11 +625,12 @@ async function mainWorldInjectAndSubmit(params) {
           .sort((a, b) => b.score - a.score || b.idx - a.idx);
 
         for (const { inp } of scored) {
+          signal.throwIfAborted();
           try {
             inp.files = dt.files;
             inp.dispatchEvent(new Event('input', { bubbles: true }));
             inp.dispatchEvent(new Event('change', { bubbles: true }));
-            await sleep(1200);
+            await waitUntil(hasAttached, 1800);
             const quotaErr = checkQuotaAlert();
             if (quotaErr) throw new Error(`${adapter.name} 附件上传受限：${quotaErr}`);
             if (hasAttached()) return true;
@@ -456,50 +641,144 @@ async function mainWorldInjectAndSubmit(params) {
         return false;
       };
 
-      if (singleSubmit) {
+      const portalChips = adapter.id === 'claude_code' && document.getElementById('attachment-chips');
+      const portalFiles = portalChips && document.querySelector('#composer input[type="file"]');
+      if (portalFiles) {
+        // This portal renders selected files beside the form. One change event uploads the batch.
+        const previousCount = portalChips.childElementCount;
+        portalFiles.files = dt.files;
+        portalFiles.dispatchEvent(new Event('change', { bubbles: true }));
+        attached = await waitUntil(() => portalChips.childElementCount >= previousCount + files.length &&
+          files.every(file => [...portalChips.children].some(chip => chip.textContent.includes(file.name))), 15000);
+        if (!attached) throw Error(`${adapter.name} 网页未确认接收附件，请检查网页后重试。`);
+      } else if (adapter.id === 'perplexity') {
+        // Lexical's editable and the attachment chips are siblings in the page's main region.
+        const root = foundInput?.el?.closest('main');
+        const input = root?.querySelector('input[type="file"]');
+        if (!input) throw Error(`${adapter.name} 网页的附件入口未就绪`);
+        const expected = new Map();
+        for (const file of dt.files) {
+          const selector = `[title="${CSS.escape(file.name)}"]`;
+          const previous = expected.get(selector) ?? root.querySelectorAll(selector).length;
+          expected.set(selector, previous + 1);
+        }
+        input.files = dt.files;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        attached = await waitUntil(() => [...expected].every(([selector, count]) =>
+          root.querySelectorAll(selector).length >= count), 10000);
+        if (!attached) throw Error(checkQuotaAlert() || `${adapter.name} 网页未确认接收附件，请检查网页后重试。`);
+      } else if (singleSubmit) {
         if (!composerForm || !foundInput?.el) throw Error('Chrome has no verified Bot attachment composer.');
         await tryPasteFiles();
-        if (!files.every(file => getComposerText().includes(file.name))) {
+        const confirmed = await waitUntil(() => {
+          const text = getComposerText();
+          const labels = [...composerForm.querySelectorAll('img[alt], [title], [aria-label]')]
+            .filter(isVisible).flatMap(node => [node.getAttribute('alt'),node.title,node.getAttribute('aria-label')]);
+          return files.every(file => text.includes(file.name) || labels.some(label => label === file.name || label?.endsWith(' ' + file.name)));
+        }, 3500);
+        if (!confirmed) {
           throw Error('Chrome did not confirm the attachments in this Bot composer.');
         }
         attached = true;
-      } else if (['chatgpt', 'gemini', 'qwen', 'aistudio'].includes(adapter.id)) {
-        attached = await tryPasteFiles();
-        if (!attached) attached = await tryFileInput();
       } else {
+        // Prioritize reliable <input type="file"> DataTransfer injection BEFORE untrusted synthetic ClipboardEvent!
         attached = await tryFileInput();
         if (!attached) attached = await tryPasteFiles();
       }
 
       if (!attached && foundInput?.el) {
+        signal.throwIfAborted();
         const dropTarget = foundInput.el.closest('form, [class*="composer"], [class*="input"], main') || document.body;
         dropTarget.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
         dropTarget.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
         dropTarget.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        await sleep(1300);
+        await waitUntil(hasAttached, 1500);
         if (!hasAttached() && dropTarget !== document.body) {
           document.body.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
           document.body.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
           document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-          await sleep(1100);
+          await waitUntil(hasAttached, 1500);
         }
         const quotaErr = checkQuotaAlert();
         if (quotaErr) throw new Error(`${adapter.name} 附件上传受限：${quotaErr}`);
+        attached = hasAttached();
       }
+      if (!attached) throw Error(`${adapter.name} 网页未确认接收附件，请检查网页后重试。`);
     }
 
+    // A first upload in the portal creates the chat and replaces / with /?chat=ID.
+    let composerUrl = expectedPageUrl;
+    if (verifyAccount && files.length && location.href !== expectedPageUrl) {
+      const from = new URL(expectedPageUrl), to = new URL(location.href), chatId = to.searchParams.get('chat');
+      if (from.origin === to.origin && from.pathname === '/' && to.pathname === '/' && !from.search && chatId) {
+        verifyAccount();
+        const response = await fetch('/api/chats/' + encodeURIComponent(chatId), { redirect: 'error' });
+        const chat = response.ok ? await response.json() : null;
+        if (chat?.id === chatId && chat.pool === params.accountId && chat.messages?.length === 0 &&
+            files.every(file => chat.files?.some(saved => saved.name === file.name))) composerUrl = to.href;
+      }
+    }
+    const verifyPortalSend = () => {
+      signal.throwIfAborted();
+      if (verifyAccount) {
+        if (location.href !== composerUrl) throw Error('Claude 工作台会话已切换，已停止发送');
+        verifyAccount();
+      }
+      submission.dispatched = true;
+    };
     // 2. Focus & inject prompt natively in MAIN world
+    signal.throwIfAborted();
     const found = findFirstVisible(adapter.inputSelectors);
-    if (!found?.el || expectedPageUrl && location.href !== expectedPageUrl) throw new Error(`${adapter.name || 'Bot'} 输入框未就绪`);
+    if (!found?.el || composerUrl && location.href !== composerUrl) throw new Error(`${adapter.name || 'Bot'} 输入框未就绪`);
     const el = found.el;
     const isCE = el.getAttribute('contenteditable') === 'true' || el.isContentEditable;
+    const inlineTools = adapter.id === 'chatgpt' && el.hasAttribute('data-composer-markdown')
+      ? (adapter.toolButtons || []).filter(tool => tool.inlineComposerSelector && params.tools?.includes(tool.id)) : [];
+    const confirmInlineTools = () => {
+      if (!inlineTools.length) return;
+      const editor = findFirstVisible(adapter.inputSelectors)?.el;
+      if (inlineTools.some(tool => !editor?.querySelector(tool.inlineComposerSelector))) {
+        throw Error('ChatGPT 输入框未保留选定的工具。消息尚未发送。');
+      }
+    };
+    confirmInlineTools();
 
-    realisticClick(el);
-    el.focus();
-    if (!singleSubmit) await sleep(80);
+    if (document.activeElement !== el) {
+      realisticClick(el);
+      el.focus();
+      if (!singleSubmit) await sleep(35);
+    }
 
     if (selections.length) {
       await globalThis.aexusNativeComposer.apply({ el, selections, expectedPageUrl, prompt });
+    } else if (prompt && inlineTools.length) {
+      const editableText = () => {
+        const tree = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+          acceptNode: node => node.parentElement?.closest('[contenteditable="false"]')
+            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        });
+        const nodes = [];
+        while (tree.nextNode()) nodes.push(tree.currentNode);
+        return nodes;
+      };
+      const plainText = () => editableText().map(node => node.textContent).join('').trim();
+      if (plainText() !== prompt.trim()) {
+        // Managed tabs may retain plain text alongside the native hint after an upload.
+        // Replace the editable text and leave the tool and file tokens intact.
+        for (const node of editableText().reverse()) {
+          if (!node.isConnected || !node.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand('delete', false);
+        }
+        if (plainText()) throw Error('ChatGPT 未准备好替换网页输入框中的文字，消息尚未发送。');
+        confirmInlineTools();
+        await globalThis.aexusNativeComposer.appendPrompt(el, prompt);
+      }
     } else if (prompt) {
       if (isCE) {
         const hadExisting = readInputText(el).length > 0;
@@ -517,14 +796,19 @@ async function mainWorldInjectAndSubmit(params) {
           sel.addRange(range);
         };
 
+        let pasteHandled = false;
         try {
           placeCaretInside();
           if (hadExisting) document.execCommand('delete', false);
           const dt = new DataTransfer();
           dt.setData('text/plain', prompt);
-          el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+          const pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+          el.dispatchEvent(pasteEv);
+          pasteHandled = Boolean(pasteEv.defaultPrevented || readInputText(el));
         } catch {}
-        if (!singleSubmit || !readInputText(el) || !findEnabledSendBtn()) await sleep(160);
+        if (pasteHandled) {
+          await waitUntil(() => Boolean(readInputText(el) && findEnabledSendBtn()), 160);
+        }
 
         if (!readInputText(el) || !findEnabledSendBtn()) {
           try {
@@ -536,7 +820,7 @@ async function mainWorldInjectAndSubmit(params) {
               el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
             }
           } catch {}
-          await sleep(160);
+          await waitUntil(() => Boolean(readInputText(el) && findEnabledSendBtn()), 160);
         }
 
         if (!readInputText(el)) {
@@ -550,7 +834,7 @@ async function mainWorldInjectAndSubmit(params) {
             el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: prompt }));
             el.dispatchEvent(new Event('change', { bubbles: true }));
           } catch {}
-          await sleep(180);
+          await waitUntil(() => Boolean(readInputText(el)), 180);
         }
       } else {
         const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -562,7 +846,7 @@ async function mainWorldInjectAndSubmit(params) {
         el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: prompt }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ', code: 'Space' }));
-        if (!singleSubmit || !findEnabledSendBtn()) await sleep(200);
+        await waitUntil(() => Boolean(findEnabledSendBtn()), 180);
       }
     }
 
@@ -583,7 +867,8 @@ async function mainWorldInjectAndSubmit(params) {
     // 4. Submit cleanly in MAIN world
     const snippet = prompt.trim().slice(0, 8);
     const stillHasPrompt = () => {
-      const txt = readInputText(el);
+      const current = findFirstVisible(adapter.inputSelectors)?.el;
+      const txt = current ? readInputText(current) : '';
       return Boolean(txt.length > 0 && (!snippet || txt.includes(snippet)));
     };
 
@@ -592,20 +877,18 @@ async function mainWorldInjectAndSubmit(params) {
       while (Date.now() < deadline) {
         const btn = findEnabledSendBtn();
         if (btn) {
+          verifyPortalSend();
           realisticClick(btn);
-          await sleep(380);
-          if (stillHasPrompt()) {
-            btn.click();
-            await sleep(250);
-          }
+          await waitUntil(() => !stillHasPrompt(), 360);
           return true;
         }
-        await sleep(120);
+        await sleep(75);
       }
       return false;
     };
 
     const dispatchEnter = (metaKey = false) => {
+      verifyPortalSend();
       const ev = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, metaKey, ctrlKey: false, bubbles: true, cancelable: true };
       el.focus();
       el.dispatchEvent(new KeyboardEvent('keydown', ev));
@@ -613,37 +896,90 @@ async function mainWorldInjectAndSubmit(params) {
       el.dispatchEvent(new KeyboardEvent('keyup', ev));
     };
 
-    if (singleSubmit || selections.length) {
+    const inlineSubmit = inlineTools.length > 0 && !selections.length;
+    if (singleSubmit || selections.length || gemini || inlineTools.length) {
       const richGemini = selections.length && adapter.id === 'gemini';
-      const deadline = Date.now() + (richGemini ? 1400 : 3000);
+      const deadline = Date.now() + 3000;
       let triggered = false;
       let nativeSelections;
+      const normalize = value => String(value || '').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+      const targetText = normalize(prompt);
+      const postedMatches = () => {
+        for (const selector of adapter.userMessageSelectors || []) {
+          const rows = [...document.querySelectorAll(selector)];
+          if (rows.length) return rows.filter(row => normalize(row.innerText || row.textContent).includes(targetText)).length;
+        }
+        return 0;
+      };
+      const beforePosted = nativeReceipt || gemini ? postedMatches() : 0;
       const confirmSelections = () => {
         const current = findFirstVisible(adapter.inputSelectors)?.el;
         if (!current) throw Error('The native composer changed before sending.');
         return globalThis.aexusNativeComposer.confirm(current, selections);
       };
+      const hasStopVisible = () =>
+        (adapter.stopSelectors || []).some((sel) => {
+          try {
+            return Array.from(document.querySelectorAll(sel)).some((s) => isVisible(s));
+          } catch {
+            return false;
+          }
+        });
       while (Date.now() < deadline) {
         if (location.href !== expectedPageUrl) throw Error('发送前网页会话已切换');
         const button = findEnabledSendBtn();
         if (button && (!prompt || stillHasPrompt())) {
-          if (!selections.length) { button.click(); return { ok: true }; }
+          verifyPortalSend();
+          confirmInlineTools();
+          if (inlineSubmit) {
+            // A ChatGPT image upload can keep the submitted draft visible while
+            // its user turn is being published. Submit once and observe that turn.
+            const before = postedMatches();
+            button.click();
+            return { ok: true, accepted: postedMatches() > before, currentUrl: location.href, awaitingInlineReceipt: true };
+          }
+          if (!selections.length && gemini) {
+            realisticClick(button);
+            triggered = true;
+            break;
+          }
+          if (!selections.length) {
+            realisticClick(button);
+            const sentFast = await waitUntil(
+              () => !stillHasPrompt() || hasStopVisible() || location.href !== expectedPageUrl,
+              1600,
+            );
+            return { ok: true, remainingTextLen: sentFast ? 0 : readInputText(el).length };
+          }
           nativeSelections = confirmSelections();
           realisticClick(button);
           triggered = true;
           break;
         }
-        await sleep(120);
+        await sleep(75);
       }
       if (!triggered && richGemini && location.href === expectedPageUrl && stillHasPrompt()) {
         nativeSelections = confirmSelections();
         dispatchEnter();
         triggered = true;
       }
+      if (!triggered && !inlineSubmit && adapter.submitMode === 'button_or_enter' && !selections.length && location.href === expectedPageUrl && stillHasPrompt()) {
+        confirmInlineTools();
+        dispatchEnter();
+        triggered = true;
+      }
       if (!triggered) throw Error(`${adapter.name || 'Chrome'} 发送按钮尚未就绪`);
-      // The tools were visible and the send action was dispatched. Some providers
-      // acknowledge the outgoing message later; Core follows the conversation once.
-      if (nativeReceipt) return { ok: true, nativeSelections };
+      if (nativeReceipt || gemini) {
+        const posted = () => postedMatches() > beforePosted;
+        // A new matching user turn acknowledges delivery. The reply watch can follow
+        // later URL changes without holding up incoming text.
+        const accepted = await waitUntil(posted, 6500);
+        if (!accepted && nativeReceipt) throw Error('网页尚未确认收到带原生选项的消息，请检查该网页会话后再重试。');
+        if (gemini && !accepted && stillHasPrompt() && !hasStopVisible() && location.href === expectedPageUrl) {
+          throw Error('Gemini 网页仍保留这条草稿，尚未确认送达。');
+        }
+        return { ok: true, accepted, currentUrl: location.href, nativeSelections };
+      }
       const confirmed = () => {
         const current = findFirstVisible(adapter.inputSelectors)?.el;
         return !current || !readInputText(current).includes(snippet) || location.href !== expectedPageUrl;
@@ -662,34 +998,30 @@ async function mainWorldInjectAndSubmit(params) {
     const mode = adapter.submitMode || 'button_or_enter';
     if (mode === 'cmd_enter_or_button') {
       const clicked = await tryClickSend(1800);
-      if (!clicked || stillHasPrompt()) {
+      if (!clicked) {
         dispatchEnter(true);
-        await sleep(300);
+        await waitUntil(() => !stillHasPrompt(), 280);
       }
     } else if (mode === 'enter_or_button') {
       dispatchEnter(false);
-      await sleep(320);
+      await waitUntil(() => !stillHasPrompt(), 300 + Math.floor(Math.random() * 401));
       if (stillHasPrompt()) await tryClickSend(1500);
     } else {
       const clicked = await tryClickSend(2400);
-      if (!clicked || stillHasPrompt()) {
+      if (!clicked) {
         dispatchEnter(false);
-        await sleep(320);
-        if (stillHasPrompt()) await tryClickSend(1200);
+        await waitUntil(() => !stillHasPrompt(), 280);
+
       }
     }
 
-    await sleep(280);
-    if (stillHasPrompt()) {
-      const retryBtn = findEnabledSendBtn();
-      if (retryBtn) realisticClick(retryBtn);
-      else dispatchEnter(mode === 'cmd_enter_or_button');
-      await sleep(280);
-    }
+    if (stillHasPrompt()) await waitUntil(() => !stillHasPrompt(), 1400);
 
     return { ok: true, remainingTextLen: readInputText(el).length };
   } catch (err) {
     return { ok: false, error: err?.message || String(err) };
+  } finally {
+    if (submission && globalThis.aexusCurrentSubmission === submission) delete globalThis.aexusCurrentSubmission;
   }
 }
 
@@ -697,37 +1029,87 @@ async function nativeComposerOptions(tabId, params) {
   if (!managedTabIds.has(tabId)) throw Error('Use an Aexus relay tab to open the native picker.');
   const tab = await chrome.tabs.get(tabId);
   if (tab.url !== params.expectedPageUrl) throw Error('The provider changed conversations.');
-  if (!tab.active) await chrome.tabs.update(tabId, { active: true });
-  await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['composer-options.js'] });
-  const results = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN',
-    func: async input => {
-      try { return { ok: true, options: await globalThis.aexusNativeComposer.query(input) }; }
-      catch (error) { return { ok: false, error: error.message }; }
-    }, args: [params] });
-  const result = results?.[0]?.result;
-  if (!result?.ok) throw Error(result?.error || 'The native composer did not answer.');
-  return result.options;
+  return withRelayTabActivity(tabId, async () => {
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['composer-options.js'] });
+    const results = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN',
+      func: async input => {
+        try { return { ok: true, options: await globalThis.aexusNativeComposer.query(input) }; }
+        catch (error) { return { ok: false, error: error.message }; }
+      }, args: [params] });
+    const result = results?.[0]?.result;
+    if (!result?.ok) throw Error(result?.error || 'The native composer did not answer.');
+    return result.options;
+  });
 }
 
 async function sendTabOp(tabId, op, params = {}) {
   await restoreRelayTabs;
   if (!managedTabIds.has(tabId)) throw Error('The relay tab is no longer available.');
   if (op === 'composerOptions') return { ok: true, data: await nativeComposerOptions(tabId, params) };
-  if (op === 'injectAndSubmit' || op === 'injectAndSubmitNative') {
-    if (params.selections?.length) {
-      await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['composer-options.js'] });
-    }
-    const results = await chrome.scripting.executeScript({
+  if (op === 'chatgptResearchPanel') return { ok: true, data: await chatGptResearchPanel(tabId, params.url) };
+  if (op === 'grokReplyDocument') {
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['grok-documents.js'] });
+    const [result] = await chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
-      func: mainWorldInjectAndSubmit,
-      args: [{ ...params, nativeReceipt: op === 'injectAndSubmitNative' }],
+      func: async request => {
+        try { return { ok: true, data: await globalThis.aexusGrokReplyDocument(request) }; }
+        catch (error) { return { ok: false, error: error.message }; }
+      },
+      args: [params],
     });
-    const out = results?.[0]?.result;
-    if (out && out.ok === false) {
-      return { ok: false, error: out.error || '提交失败' };
+    if (!result?.result) throw Error('Grok 网页未返回文档。');
+    return result.result;
+  }
+  if (op === 'injectAndSubmit' || op === 'injectAndSubmitNative') {
+    if (pendingSubmissions.has(tabId)) throw Error('此网页仍在准备上一条消息。');
+    const pending = { id: crypto.randomUUID(), stopped: false };
+    pendingSubmissions.set(tabId, pending);
+    try {
+      return await withRelayTabActivity(tabId, async () => {
+        if (pending.stopped) throw Error('发送已停止');
+        if (params.accountId) {
+          if (params.adapter?.id !== 'claude_code') throw Error('Account selection requires the Claude portal.');
+          await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['claude-account.js'] });
+        }
+        if (params.selections?.length || params.adapter?.toolButtons?.some(tool => tool.inlineComposerSelector && params.tools?.includes(tool.id))) {
+          await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['composer-options.js'] });
+        }
+        if (pending.stopped) throw Error('发送已停止');
+        const results = await chrome.scripting.executeScript({
+          target: { tabId },
+          world: 'MAIN',
+          func: mainWorldInjectAndSubmit,
+          args: [{ ...params, nativeReceipt: op === 'injectAndSubmitNative', submissionId: pending.id }],
+        });
+        const out = results?.[0]?.result;
+        return out?.ok === false ? { ok: false, error: out.error || '提交失败' } : { ok: true, data: out || { ok: true } };
+      }, params.singleSubmit ? 0 : 20);
+    } finally {
+      await pending.stopping;
+      pendingSubmissions.delete(tabId);
     }
-    return { ok: true, data: out || { ok: true } };
+  }
+  if (op === 'stopGenerating') {
+    const pending = pendingSubmissions.get(tabId);
+    if (pending) {
+      pending.stopped = true;
+      pending.stopping ??= (async () => {
+        const [result] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: id => {
+          globalThis.aexusStoppedSubmissionId = id;
+          const submission = globalThis.aexusCurrentSubmission;
+          if (submission?.id !== id) return false;
+          const beforeDispatch = !submission.dispatched;
+          submission.controller.abort(Error('发送已停止'));
+          return beforeDispatch;
+        }, args: [pending.id] });
+        if (!result?.result || !managedTabIds.has(tabId)) return false;
+        // A fresh managed tab reopens the same conversation without the cancelled draft's files.
+        await chrome.tabs.remove(tabId);
+        return true;
+      })().catch(() => false);
+      if (await pending.stopping) return { ok: true, data: { stopped: true, retired: true } };
+    }
   }
 
   let lastErr = null;
@@ -758,9 +1140,9 @@ async function sendTabOp(tabId, op, params = {}) {
         };
       }
       await chrome.scripting
-        .executeScript({ target: { tabId }, files: ['dom-to-markdown.js', 'content.js'] })
+        .executeScript({ target: { tabId }, files: ['dom-to-markdown.js', 'copilot-conversation.js', 'content.js'] })
         .catch(() => {});
-      await sleep(350 + attempt * 250);
+      await sleep(45 + attempt * 85);
     }
   }
   throw lastErr || new Error('Failed to communicate with tab');
@@ -770,9 +1152,11 @@ async function updateResponseWatch(socket, protocolVersion, tabId, op, params) {
   if (op === 'stopResponseWatch') {
     if (responseWatches.get(tabId)?.id !== params.watchId) return { ok: true };
     responseWatches.delete(tabId);
-    return sendTabOp(tabId, op, params);
+    const stopped = await sendTabOp(tabId, op, params);
+    await foldIdleRelayWindows();
+    return stopped;
   }
-  const watch = { socket, protocolVersion, id: params.watchId };
+  const watch = { socket, protocolVersion, id: params.watchId, provider: params.adapter?.id };
   responseWatches.set(tabId, watch);
   try {
     const result = await sendTabOp(tabId, op, params);
@@ -782,6 +1166,248 @@ async function updateResponseWatch(socket, protocolVersion, tabId, op, params) {
     if (responseWatches.get(tabId) === watch) responseWatches.delete(tabId);
     throw error;
   }
+}
+
+const MAX_FETCH_IMAGE_BYTES = 15 * 1024 * 1024;
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function sniffImageMime(bytes, contentType = '') {
+  const headerMime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (/^image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|svg\+xml)$/.test(headerMime)) {
+    return headerMime === 'image/jpg' ? 'image/jpeg' : headerMime;
+  }
+  if (bytes.length >= 12) {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+    if (
+      String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
+      String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    if (String.fromCharCode(...bytes.slice(0, 4)) === 'GIF8') return 'image/gif';
+    if (String.fromCharCode(...bytes.slice(4, 12)).includes('ftypavif')) return 'image/avif';
+  }
+  return '';
+}
+
+async function fetchImageDataUrl({ url, tabId } = {}) {
+  const rawUrl = String(url || '').trim();
+  if (!rawUrl) return { ok: false, error: 'Missing image URL' };
+  const isBlob = rawUrl.startsWith('blob:');
+  if (!isBlob) {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return { ok: false, error: 'Invalid image URL' };
+    }
+    const isLocalHttp =
+      parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      return { ok: false, error: 'Only https or localhost image URLs are allowed' };
+    }
+  }
+
+  // 1. Try direct fetch in MV3 Service Worker with Chrome session cookies
+  if (!isBlob) {
+    try {
+      const response = await fetch(rawUrl, { credentials: 'include' });
+      if (response.ok) {
+        const buf = await response.arrayBuffer();
+        if (buf.byteLength > 0 && buf.byteLength <= MAX_FETCH_IMAGE_BYTES) {
+          const mimeType = sniffImageMime(new Uint8Array(buf.slice(0, 16)), response.headers.get('content-type') || '');
+          if (mimeType) {
+            const base64 = arrayBufferToBase64(buf);
+            return { ok: true, dataUrl: `data:${mimeType};base64,${base64}`, mimeType };
+          }
+        } else if (buf.byteLength > MAX_FETCH_IMAGE_BYTES) {
+          return { ok: false, error: 'Image exceeds 15MB limit' };
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Fallback: fetch inside the managed tab context (for blob: URLs or Referer/origin-bound CDNs)
+  const numericTabId = Number(tabId);
+  if (Number.isInteger(numericTabId) && managedTabIds.has(numericTabId)) {
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: numericTabId },
+        world: 'MAIN',
+        args: [rawUrl, MAX_FETCH_IMAGE_BYTES],
+        func: async (targetUrl, maxBytes) => {
+          try {
+            const res = await fetch(targetUrl, { credentials: 'include' });
+            if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+            const blob = await res.blob();
+            if (!blob.size) return { ok: false, error: 'Empty image body' };
+            if (blob.size > maxBytes) return { ok: false, error: 'Image exceeds 15MB limit' };
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('FileReader failed'));
+              reader.readAsDataURL(blob);
+            });
+            const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/i);
+            const mimeType = (mimeMatch?.[1] || blob.type || '').toLowerCase();
+            if (!mimeType.startsWith('image/')) return { ok: false, error: 'Not an image response' };
+            return { ok: true, dataUrl, mimeType };
+          } catch (err) {
+            return { ok: false, error: err?.message || String(err) };
+          }
+        },
+      });
+      const out = results?.[0]?.result;
+      if (out?.ok && out.dataUrl) return out;
+      if (out?.error) return { ok: false, error: out.error };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  return { ok: false, error: 'Image URL is unreachable' };
+}
+
+const ALLOWED_COOKIE_DOMAINS = [
+  'chatgpt.com',
+  'openai.com',
+  'grok.com',
+  'x.ai',
+  'x.com',
+  'gemini.google.com',
+  'google.com',
+  'googleusercontent.com',
+  'cursor.com',
+  'cursor.sh',
+  'workos.com',
+  'doubao.com',
+  'bytedance.com',
+  'qianwen.com',
+  'tongyi.aliyun.com',
+  'aliyun.com',
+  'qwen.ai',
+  'kimi.com',
+  'kimi.ai',
+  'moonshot.cn',
+  'claude.ai',
+  'claude.com',
+  'anthropic.com',
+  'deepseek.com',
+  'chat.deepseek.com',
+];
+
+const SKIPPED_COOKIE_NAMES = new Set(['cf_clearance', '__cf_bm', '_cfuvid']);
+
+function normalizeCookieDomain(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/^\.+/, '').replace(/\.+$/, '');
+}
+
+function isAllowedCookieDomain(domain) {
+  if (!domain || !/^[a-z0-9.-]+$/.test(domain)) return false;
+  return ALLOWED_COOKIE_DOMAINS.some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`));
+}
+
+async function handleGetCookies({ domains } = {}) {
+  if (!chrome.cookies?.getAll) {
+    throw new Error('Chrome cookies API is unavailable; reload the extension.');
+  }
+  const safeDomains = [];
+  const seenDomains = new Set();
+  for (const raw of Array.isArray(domains) ? domains : []) {
+    const normalized = normalizeCookieDomain(raw);
+    if (!isAllowedCookieDomain(normalized) || seenDomains.has(normalized)) continue;
+    seenDomains.add(normalized);
+    safeDomains.push(normalized);
+  }
+
+  const cookies = [];
+  const seenKeys = new Set();
+  const absorbCookies = (list) => {
+    for (const c of list || []) {
+      if (!c || typeof c.name !== 'string' || SKIPPED_COOKIE_NAMES.has(c.name)) continue;
+      if (!isAllowedCookieDomain(normalizeCookieDomain(c.domain))) continue;
+      const key = `${c.domain}|${c.path}|${c.name}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      cookies.push({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path,
+        secure: Boolean(c.secure),
+        httpOnly: Boolean(c.httpOnly),
+        sameSite: String(c.sameSite || 'unspecified'),
+        ...(typeof c.expirationDate === 'number' ? { expirationDate: c.expirationDate } : {}),
+        hostOnly: Boolean(c.hostOnly),
+        session: Boolean(c.session),
+      });
+    }
+  };
+  for (const domain of safeDomains) {
+    absorbCookies(await chrome.cookies.getAll({ domain }).catch(() => []));
+    absorbCookies(await chrome.cookies.getAll({ url: `https://${domain}/` }).catch(() => []));
+    absorbCookies(await chrome.cookies.getAll({ url: `http://${domain}/` }).catch(() => []));
+  }
+  const localStorageOut = {};
+  if (safeDomains.some((d) => d === 'deepseek.com' || d === 'chat.deepseek.com')) {
+    try {
+      const dsTabs = await chrome.tabs.query({ url: 'https://chat.deepseek.com/*' });
+      let tabId = dsTabs?.[0]?.id;
+      let tempTabId = null;
+      if (tabId == null) {
+        const created = await createRelayTab('https://chat.deepseek.com/');
+        tempTabId = created?.tabId ?? null;
+        tabId = tempTabId;
+        if (tabId != null) await waitForTabComplete(tabId, 4500);
+      }
+      if (tabId != null) {
+        const res = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            try { return localStorage.getItem('userToken') || ''; } catch { return ''; }
+          },
+        }).catch(() => []);
+        const val = res?.[0]?.result;
+        if (typeof val === 'string' && val.trim()) {
+          localStorageOut.userToken = val.trim();
+        }
+      }
+      if (tempTabId != null) await closeRelayTab(tempTabId).catch(() => {});
+    } catch {}
+  }
+  return {
+    cookies,
+    count: cookies.length,
+    ...(Object.keys(localStorageOut).length ? { localStorage: localStorageOut } : {}),
+  };
+}
+
+async function confirmResearchRpc({ tabId, providerId, adapter } = {}) {
+  const numericTabId = Number(tabId);
+  if (!managedTabIds.has(numericTabId)) {
+    return { ok: false, confirmed: false, error: 'The relay tab is no longer available.' };
+  }
+  const res = await withRelayTabActivity(numericTabId, () => sendTabOp(numericTabId, 'confirmResearch', { providerId, adapter: adapter || { id: providerId } }), 20);
+  if (!res?.ok) {
+    return { ok: false, confirmed: false, error: res?.error || 'Failed to confirm research plan' };
+  }
+  const data = res.data || {};
+  return {
+    ok: true,
+    confirmed: Boolean(data.confirmed),
+    ...(data.label ? { label: data.label } : {}),
+    ...(data.error ? { error: data.error } : {}),
+  };
 }
 
 async function handleRpc(socket, contract, msg) {
@@ -803,7 +1429,7 @@ async function handleRpc(socket, contract, msg) {
     let result;
     switch (method) {
       case 'ping':
-        result = { ok: true, ts: Date.now(), managedTabs: managedTabIds.size, relayWindows: (await relayMarkers()).length };
+        result = { ok: true, ts: Date.now(), managedTabs: managedTabIds.size, relayWindows: (await relayMarkers()).length + overflowWindows.size };
         break;
       case 'setConfig': {
         await saveWsConfig(params);
@@ -834,16 +1460,35 @@ async function handleRpc(socket, contract, msg) {
       case 'cleanupTabs':
         result = await cleanupRelayTabs();
         break;
-      case 'tabOp':
-        if (!managedTabIds.has(Number(params.tabId))) throw Error('The relay tab is no longer available.');
-        if (params.op === 'injectAndSubmit' || params.op === 'injectAndSubmitNative' || params.op === 'readModels' || params.op === 'switchModel') {
-          await chrome.tabs.update(Number(params.tabId), { active: true }).catch(() => {});
-          if (!params.params?.singleSubmit) await sleep(60);
-        }
-        result = ['startResponseWatch', 'stopResponseWatch'].includes(params.op)
-          ? await updateResponseWatch(socket, contract.version, Number(params.tabId), params.op, params.params || {})
-          : await sendTabOp(Number(params.tabId), params.op, params.params || {});
+      case 'fetchImageDataUrl':
+        result = await fetchImageDataUrl(params);
         break;
+      case 'confirmResearch':
+        result = await confirmResearchRpc(params);
+        break;
+      case 'getCookies':
+        result = await handleGetCookies(params);
+        break;
+      case 'tabOp': {
+        const tabId = Number(params.tabId);
+        if (!managedTabIds.has(tabId)) throw Error('The relay tab is no longer available.');
+        const run = () => sendTabOp(tabId, params.op, params.params || {});
+        if (['startResponseWatch', 'stopResponseWatch'].includes(params.op)) {
+          result = await updateResponseWatch(socket, contract.version, tabId, params.op, params.params || {});
+        } else if (
+          params.op === 'readModels' ||
+          params.op === 'switchModel' ||
+          params.op === 'readEfforts' ||
+          params.op === 'switchEffort' ||
+          params.op === 'toggleTool' ||
+          params.op === 'grokReplyDocument' ||
+          params.op === 'confirmResearch' ||
+          (params.op === 'extractMeta' && params.params?.probeToolMenu)
+        ) {
+          result = await withRelayTabActivity(tabId, run, 20);
+        } else result = await run();
+        break;
+      }
       case 'reloadExtension':
         reply({ ok: true, result: { reloading: true } });
         setTimeout(() => chrome.runtime.reload(), 150);
@@ -878,16 +1523,25 @@ async function connectWs() {
     return;
   }
 
+  let wasConnected = false;
   socket.onopen = () => {
     if (ws !== socket) return socket.close();
     connecting = false;
+    wasConnected = true;
+    const canExportCookies = Boolean(chrome.cookies?.getAll);
+    const capabilities = Array.isArray(contract.capabilities)
+      ? contract.capabilities.filter((cap) => cap !== 'cookieExport' || canExportCookies)
+      : [];
+    if (canExportCookies && !capabilities.includes('cookieExport')) {
+      capabilities.push('cookieExport');
+    }
     socket.send(JSON.stringify({
       type: 'hello',
       client: contract.client,
       version: chrome.runtime.getManifest().version,
       protocolVersion: contract.version,
-      implementation: 5,
-      capabilities: contract.capabilities,
+      implementation: 76,
+      capabilities,
     }));
     clearInterval(pingTimer);
     pingTimer = setInterval(() => {
@@ -916,7 +1570,7 @@ async function connectWs() {
     connecting = false;
     clearInterval(pingTimer);
     ws = null;
-    scheduleReconnect();
+    scheduleReconnect(wasConnected ? 180 : 2000);
   };
 
   socket.onerror = () => {
@@ -924,9 +1578,9 @@ async function connectWs() {
   };
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(delay = 2000) {
   clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(connectWs, 2000);
+  reconnectTimer = setTimeout(connectWs, delay);
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -967,6 +1621,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  overflowWindows.delete(tabId);
   responseWatches.delete(tabId);
   if (managedTabIds.delete(tabId)) {
     void rememberRelayTabs();

@@ -1,19 +1,134 @@
 /* Serialize the visible message body selected by each provider adapter. */
 (() => {
-  if (globalThis.aexusRelayMarkdown) return;
+  const imageCache = new WeakMap();
+  const generatedBlobs = new WeakMap();
+
+  const AVATAR_OR_ICON_SEL =
+    '[class*="avatar" i], [data-testid*="avatar" i], [class*="favicon" i], [class*="site-icon" i], [class*="source-icon" i], [class*="brand-icon" i]';
+  const GENERATED_MEDIA_SEL =
+    'generated-image, single-image, [data-testid*="image" i], [data-testid*="dalle" i], [class*="generated-image" i], [class*="image-gen" i], [class*="media-container" i], figure';
+  const THINKING_NODE_SEL = [
+    'model-thoughts',
+    'thinking-overlay',
+    'ms-thought-chunk',
+    '[data-testid="conversation-trace"]',
+    '[data-testid*="thought" i]',
+    '[data-testid*="thinking" i]',
+    '[data-testid*="reasoning" i]',
+    '.thought-content',
+    '.ds-think-content',
+    '.thinking-content',
+    '[class*="thought-container" i]',
+    '[class*="thinking-content" i]',
+    '[class*="reasoning-content" i]',
+  ].join(', ');
+
+  function isContentImage(img) {
+    if (!img || img.tagName !== 'IMG') return false;
+    const generated = Boolean(img.closest(GENERATED_MEDIA_SEL));
+    if (generated) return true;
+    if (img.closest(AVATAR_OR_ICON_SEL)) return false;
+    const alt = (img.alt || '').toLowerCase();
+    if (/^(?:avatar|icon|logo|favicon|profile|emoji)$/.test(alt.trim())) return false;
+    const nw = img.naturalWidth || 0;
+    const nh = img.naturalHeight || 0;
+    if (nw > 0 && nh > 0 && nw <= 40 && nh <= 40) return false;
+    const rect = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0 && rect.width <= 36 && rect.height <= 36) return false;
+    return true;
+  }
+
+  function prepareGeneratedBlob(img) {
+    const src = img.currentSrc || img.src;
+    if (!src?.startsWith('blob:') || !isContentImage(img) || img.naturalWidth <= 1) return;
+    const previous = generatedBlobs.get(img);
+    if (previous?.src === src) return previous;
+    const state = { src, data: '', error: '', ready: null };
+    generatedBlobs.set(img, state);
+    state.ready = (async () => {
+      const response = await fetch(src, { credentials: 'same-origin' });
+      if (!response.ok) throw Error('Original image is unavailable');
+      const blob = await response.blob();
+      if (!blob.size || blob.size > 16 * 1024 * 1024) throw Error('Original image exceeds preview size');
+      let mime = blob.type.split(';')[0].toLowerCase();
+      if (!/^image\/(?:png|jpeg|webp|gif|avif)$/.test(mime)) {
+        const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+        if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) mime = 'image/png';
+        else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) mime = 'image/jpeg';
+        else if (String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP') mime = 'image/webp';
+        else if (String.fromCharCode(...bytes.slice(0, 4)) === 'GIF8') mime = 'image/gif';
+        else throw Error('Unsupported generated image format');
+      }
+      state.data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(Error('Could not read the generated image'));
+        reader.readAsDataURL(blob.type === mime ? blob : new Blob([blob], { type: mime }));
+      });
+      imageCache.delete(img);
+      img.dispatchEvent(new Event('aexus-relay-media-ready', { bubbles: true }));
+    })().catch((cause) => {
+      state.error = cause.message;
+    });
+    return state;
+  }
+
+  globalThis.aexusRelayIsContentImage = isContentImage;
+  globalThis.aexusRelayPrepareMedia = async (root) => {
+    if (!root?.querySelectorAll) return;
+    const images = [...root.querySelectorAll('img')].filter(
+      (img) => (img.currentSrc || img.src || '').startsWith('blob:') && isContentImage(img)
+    );
+    await Promise.all(images.map((img) => prepareGeneratedBlob(img)?.ready));
+  };
+  globalThis.aexusRelayMediaState = (img) => {
+    const state = generatedBlobs.get(img);
+    return state ? (state.data ? 'ready' : state.error || 'reading') : 'unread';
+  };
 
   const KNOWN_LANG_RE =
     /^(js|javascript|ts|typescript|jsx|tsx|py|python|bash|sh|zsh|shell|json|yaml|yml|html|xml|css|scss|less|sql|swift|go|golang|rust|rs|java|kt|kotlin|c|cpp|c\+\+|cs|csharp|php|ruby|rb|r|dart|lua|markdown|md|diff|toml|ini|dockerfile|graphql|plaintext|text|txt)$/i;
 
-  const domToMarkdown = (root) => {
-    if (!root) return '';
-    const skipTags = new Set(['SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT', 'TEMPLATE', 'MS-THOUGHT-CHUNK']);
+  const cleanThoughtText = (node) => {
+    if (!node) return '';
+    try {
+      const clone = node.cloneNode(true);
+      clone.querySelectorAll('button, [role="button"], svg, mat-icon, style, script').forEach((n) => n.remove());
+      const raw = (clone.innerText || clone.textContent || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (!raw) return '';
+      if (/^(?:Show thinking|Hide thinking|显示思路|隐藏思路|Thinking\.\.\.|正在思考|思考过程|Thought for \d+[sm]?)$/i.test(raw)) {
+        return '';
+      }
+      return raw.replace(/^(?:Show thinking|Hide thinking|显示思路|隐藏思路|思考过程|Thinking)\s*\n+/i, '').trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const extractRichInternal = (root, rich = false) => {
+    if (!root) return { markdown: '', thinkingText: '', imageUrls: [] };
+    const skipTags = new Set(['SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT', 'TEMPLATE']);
+    const collectedThinking = [];
+    const seenThinking = new Set();
+    const collectedImageUrls = new Set();
+
+    const recordThinking = (node) => {
+      const txt = cleanThoughtText(node);
+      if (!txt || seenThinking.has(txt)) return;
+      seenThinking.add(txt);
+      collectedThinking.push(txt);
+    };
+
     const isActionButton = (el) => {
       if (el.tagName === 'BUTTON' || el.getAttribute?.('role') === 'button') return true;
       const cls = String(el.className || '');
       if (/sr-only|visually-hidden/i.test(cls)) return true;
       return false;
     };
+
     const extractCodeLang = (pre) => {
       const code = pre.querySelector('code');
       const cls = String(code?.className || pre.className || '');
@@ -37,6 +152,7 @@
       }
       return '';
     };
+
     const extractCleanCode = (pre) => {
       const codeEl = pre.querySelector('code') || pre;
       const clone = codeEl.cloneNode(true);
@@ -68,12 +184,120 @@
       return raw;
     };
 
+    const imageMarkdown = (img) => {
+      const src = img.currentSrc || img.src;
+      if (!src || !/^(?:https?:|blob:|data:image\/(?:png|jpeg|gif|webp|avif);base64,)/i.test(src)) return '';
+      if (!isContentImage(img)) return '';
+      const generated = Boolean(img.closest(GENERATED_MEDIA_SEL));
+      if (generated) {
+        if (img.naturalWidth <= 1 || img.naturalHeight <= 1) return '';
+      } else if (img.closest('[aria-hidden="true"]')) {
+        return '';
+      }
+      const alt = (img.alt || 'Image').replace(/[\[\]\n]/g, ' ').trim();
+      const cached = imageCache.get(img);
+      if (cached?.src === src && cached.width === img.naturalWidth) {
+        if (cached.rawUrl) collectedImageUrls.add(cached.rawUrl);
+        return cached.markdown;
+      }
+
+      const original = src.startsWith('blob:') ? prepareGeneratedBlob(img) : undefined;
+      if (original && !original.data && !original.error) return '';
+      let portable = original?.data || src;
+      let rawUrl = '';
+
+      if (img.naturalWidth > 1 && !portable.startsWith('data:')) {
+        let canCanvas = false;
+        try {
+          canCanvas = src.startsWith('blob:') || new URL(src).origin === location.origin || Boolean(img.crossOrigin);
+        } catch {}
+        if (canCanvas) {
+          try {
+            const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            portable = canvas.toDataURL('image/webp', 0.9);
+          } catch {}
+        }
+      }
+
+      if (/^blob:/i.test(portable)) {
+        imageCache.set(img, { src, width: img.naturalWidth, markdown: '', rawUrl: '' });
+        return '';
+      }
+      if (/^https:\/\//i.test(portable)) {
+        rawUrl = portable;
+        collectedImageUrls.add(rawUrl);
+      } else if (/^http:\/\//i.test(portable)) {
+        try {
+          const parsed = new URL(portable);
+          if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+            imageCache.set(img, { src, width: img.naturalWidth, markdown: '', rawUrl: '' });
+            return '';
+          }
+          rawUrl = portable;
+          collectedImageUrls.add(rawUrl);
+        } catch {
+          return '';
+        }
+      }
+
+      const markdown = '![' + alt + '](' + portable.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')';
+      imageCache.set(img, { src, width: img.naturalWidth, markdown, rawUrl });
+      return markdown;
+    };
+
+    const canvasMarkdown = (canvas) => {
+      if (!canvas || canvas.width < 96 || canvas.height < 96) return '';
+      if (canvas.closest(AVATAR_OR_ICON_SEL) || canvas.closest('[aria-hidden="true"]')) return '';
+      const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+      if (rect && (rect.width < 64 || rect.height < 64)) return '';
+      try {
+        const dataUrl = canvas.toDataURL('image/webp', 0.9);
+        if (!dataUrl || !dataUrl.startsWith('data:image/') || dataUrl.length < 128) return '';
+        const alt = (canvas.getAttribute('aria-label') || 'Generated Image').replace(/[\[\]\n]/g, ' ').trim();
+        return '![' + alt + '](' + dataUrl + ')';
+      } catch {
+        return '';
+      }
+    };
+
     const walk = (node, listDepth = 0) => {
       if (!node) return '';
       if (node.nodeType === 3) return node.nodeValue || '';
       if (node.nodeType !== 1) return '';
       const tag = node.tagName;
-      if (skipTags.has(tag) || isActionButton(node)) return '';
+      if (skipTags.has(tag)) return '';
+      if (tag === 'MS-THOUGHT-CHUNK' || (node.matches && node.matches(THINKING_NODE_SEL))) {
+        recordThinking(node);
+        return '';
+      }
+      if (rich && (node.hidden || node.getAttribute('aria-hidden') === 'true' || node.matches?.('mat-icon, .sr-only, .visually-hidden'))) {
+        return '';
+      }
+      if (node.matches('.katex, math')) {
+        const source = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent.trim();
+        if (source) {
+          const display = node.closest('.katex-display') || node.matches('math[display="block"]') || node.querySelector('math[display="block"]');
+          return display ? `\n\n$$\n${source}\n$$\n\n` : `\\(${source.replace(/\s*\n\s*/g, ' ')}\\)`;
+        }
+      }
+      if (node.localName === 'annotation') return '';
+      if (node.matches('[data-markdown-card-group]:has([data-artifact-card="docs"])')) return '';
+      if (rich && tag === 'IMG') return imageMarkdown(node);
+      if (rich && tag === 'CANVAS') return canvasMarkdown(node);
+      if (isActionButton(node)) {
+        if (!rich) return '';
+        const images = [...node.querySelectorAll('img')].map(imageMarkdown).filter(Boolean);
+        if (images.length) return images.join('\n');
+        if (node.matches('[role="radio"], [role="option"]') || node.closest('[role="radiogroup"], [data-testid*="clarif"], [data-testid*="question"]')) {
+          const label = (node.innerText || node.getAttribute('aria-label') || '').trim();
+          return label ? '\n- ' + label + '\n' : '';
+        }
+        return '';
+      }
       if (tag === 'BR') return '\n';
       if (tag === 'HR') return '\n\n---\n\n';
       if (tag === 'PRE') {
@@ -88,10 +312,12 @@
       if (tag === 'A') {
         const href = node.getAttribute('href') || '';
         const label = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
-        if (!label) return '';
+        if (!label || (rich && label.startsWith('!['))) return label;
         if (!href || href.startsWith('javascript:') || href.startsWith('#')) return label;
         if (/^\[?(?:post|web|cite):\d+\]?$/i.test(label)) return '';
-        return `[${label}](${href})`;
+        // Provider-owned download and citation paths must resolve on the provider page.
+        const destination = /^(?:\/|\.\.?\/)/.test(href) ? node.href : href;
+        return `[${label}](${destination})`;
       }
       if (tag === 'STRONG' || tag === 'B') {
         const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('').trim();
@@ -113,12 +339,13 @@
       }
       if (tag === 'UL' || tag === 'OL') {
         const isOrd = tag === 'OL';
-        let idx = 1;
+        let idx = isOrd ? node.start : 1;
         const lines = [];
         for (const child of node.children) {
           if (child.tagName !== 'LI') continue;
           const inner = Array.from(child.childNodes).map((c) => walk(c, listDepth + 1)).join('').trim();
           if (!inner) continue;
+          if (isOrd && child.hasAttribute('value')) idx = child.value;
           const indent = '  '.repeat(listDepth);
           const prefix = isOrd ? `${idx++}. ` : '- ';
           lines.push(indent + prefix + inner.replace(/\n+/g, '\n' + indent + '  '));
@@ -148,7 +375,8 @@
         );
       }
 
-      const inner = Array.from(node.childNodes).map((c) => walk(c, listDepth)).join('');
+      const children = node.shadowRoot ? Array.from(node.shadowRoot.childNodes) : Array.from(node.childNodes);
+      const inner = children.map((c) => walk(c, listDepth)).join('');
       if (tag === 'P') {
         const t = inner.trim();
         return t ? `\n\n${t}\n\n` : '';
@@ -161,8 +389,37 @@
     };
 
     const md = walk(root, 0).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return md || (root.innerText || root.textContent || '').trim();
+    const thinkingText = collectedThinking.join('\n\n').trim();
+    if (!rich) {
+      return {
+        markdown: md || (root.innerText || root.textContent || '').trim(),
+        thinkingText,
+        imageUrls: [],
+      };
+    }
+
+    // Some providers (e.g. Gemini, ChatGPT) put visible generated bitmaps inside aria-hidden wrappers.
+    const extraMedia = [...(root.querySelectorAll?.('img') || [])]
+      .filter((img) => {
+        if (!isContentImage(img)) return false;
+        if (!img.getClientRects || img.getClientRects().length === 0) return false;
+        if (img.checkVisibility && !img.checkVisibility({ checkVisibilityCSS: true })) return false;
+        const rect = img.getBoundingClientRect();
+        return Boolean(img.closest(GENERATED_MEDIA_SEL)) || (rect.width >= 96 && rect.height >= 96);
+      })
+      .map(imageMarkdown)
+      .filter((value) => value && !md.includes(value));
+
+    const markdown = [md, ...new Set(extraMedia)].filter(Boolean).join('\n\n');
+    return {
+      markdown,
+      thinkingText,
+      imageUrls: [...collectedImageUrls],
+    };
   };
 
+  const domToMarkdown = (root, rich = false) => extractRichInternal(root, rich).markdown;
+
   globalThis.aexusRelayMarkdown = domToMarkdown;
+  globalThis.aexusRelayExtractRich = (root) => extractRichInternal(root, true);
 })();

@@ -1,7 +1,7 @@
 // Operate the native picker through the same editable element and visible options a user uses.
 globalThis.aexusNativeComposer = (() => {
-  const itemSelector = '[role="option"],[role="menuitem"],[role="menuitemradio"],[cmdk-item],button.mat-mdc-menu-item';
-  const panelSelector = '[role="listbox"],[role="menu"],[cmdk-list],[data-radix-popper-content-wrapper],.cdk-overlay-pane,[role="dialog"][aria-label*="Plugins" i],[role="dialog"][aria-label*="Apps" i]';
+  const itemSelector = '[role="option"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[cmdk-item],button.mat-mdc-menu-item';
+  const panelSelector = '[role="listbox"],[role="menu"],[cmdk-list],[data-radix-popper-content-wrapper],[data-base-ui-portal],[data-floating-ui-portal],[data-headlessui-portal],[class*="Flyout"],.cdk-overlay-pane,[role="dialog"][aria-label*="Plugins" i],[role="dialog"][aria-label*="Apps" i]';
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = value => String(value || '').replace(/[\u200B\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' &&
@@ -10,13 +10,37 @@ globalThis.aexusNativeComposer = (() => {
   const text = el => clean(el.isContentEditable ? el.innerText || el.textContent : el.value);
   const scope = el => el.closest('form,rich-textarea,input-container,[data-testid="composer"]') || el.parentElement;
   const labelOf = el => {
-    if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label')).split(', ')[0];
-    const line = (el.innerText || '').split('\n').map(clean).filter(Boolean);
-    if (line.length > 1 && !el.querySelector('mat-icon')) return line[0];
+    const aria = el.getAttribute('aria-label');
+    if (aria) return clean(aria).split(', ')[0];
+    const parts = splitTextParts(el);
+    if (parts.length > 0) return parts[0];
     const copy = el.cloneNode(true);
     for (const decoration of copy.querySelectorAll('svg,mat-icon,kbd,[aria-hidden="true"],[role="img"]')) decoration.remove();
     return clean(copy.textContent);
   };
+  const splitTextParts = el => {
+    const rawLines = (el.innerText || '').split('\n').map(clean).filter(Boolean);
+    if (rawLines.length >= 2) return rawLines;
+    const parts = [];
+    const walk = node => {
+      if (node.nodeType === 3) {
+        const v = clean(node.nodeValue);
+        if (v) parts.push(v);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.matches('svg,mat-icon,kbd,[aria-hidden="true"],[role="img"]')) return;
+      if (getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') return;
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(el);
+    const dedup = [];
+    for (const p of parts) {
+      if (dedup[dedup.length - 1] !== p) dedup.push(p);
+    }
+    return dedup;
+  };
+  const NOISE_LABEL_RE = /^(?:close|back|settings|manage(?:\s+apps)?|browse(?:\s+(?:skills|apps|gpts))?|explore(?:\s+gpts)?|see\s+all.*|view\s+all.*|feedback|dictate|read\s+aloud|move\s+to\s+project|model|关闭|返回|设置|管理|浏览(?:技能|应用)?|查看所有.*|查看全部.*|反馈|听写|朗读|移至项目|模型)$/i;
   const itemKey = choice => JSON.stringify([choice.label, choice.kind, choice.origin]);
   const assertPage = url => { if (location.href !== url) throw Error('The native composer changed conversations.'); };
 
@@ -50,18 +74,31 @@ globalThis.aexusNativeComposer = (() => {
     el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
     const applied = await awaitChange(() => text(el) !== before && text(el).includes(clean(prompt).slice(0, 28)), 220);
     if (!applied && text(el) === before) insert(el, ` ${prompt}`, true);
+    if (!text(el).includes(clean(prompt))) throw Error('网页输入框未保留完整消息，尚未发送。');
   }
 
-  const closeMenu = el => {
-    const focused = document.activeElement;
-    if (focused && focused !== el) focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+  const closeMenu = async (el) => {
+    for (let i = 0; i < 2; i++) {
+      const focused = document.activeElement;
+      if (focused && focused !== el) focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(35);
+    }
   };
 
-  const cancel = el => {
-    closeMenu(el);
+  const cancel = async (el) => {
+    await closeMenu(el);
     setCaret(el, true);
     document.execCommand('delete', false);
+    if (text(el)) {
+      if (!el.isContentEditable) {
+        el.value = '';
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      } else {
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' }));
+      }
+    }
   };
 
   const options = () => [...document.querySelectorAll(itemSelector + ',' + panelSelector.split(',').map(s => s + ' button').join(','))]
@@ -79,14 +116,42 @@ globalThis.aexusNativeComposer = (() => {
   }
 
   function describe(el, trigger, query) {
-    const label = labelOf(el);
-    if (!label || label.length > 100 || /^(?:close|back|settings|manage|browse(?: skills| apps)?|关闭|返回|设置|管理|浏览技能)$/i.test(label)) return;
-    const group = el.closest('[role="group"],[cmdk-group],mat-menu,ul,[role="listbox"],[role="menu"]');
-    const heading = group?.querySelector('[cmdk-group-heading],[role="heading"],h2,h3,h4') || group?.previousElementSibling;
-    const section = [group?.getAttribute('aria-label'), heading?.textContent,
-      el.getAttribute('data-testid'), el.querySelector('mat-icon')?.textContent].filter(Boolean).join(' ');
-    const kind = /skill|技能/i.test(section) ? 'skill' : /\bapps?\b|connector|plugins?|应用|插件/i.test(section) ? 'app' : 'tool';
-    return { label, kind, trigger, query };
+    const parts = splitTextParts(el);
+    const aria = el.getAttribute('aria-label');
+    const rawLabel = parts[0] || (aria ? clean(aria).split(', ')[0] : labelOf(el));
+    const label = clean(rawLabel);
+    if (!label || label.length > 100 || NOISE_LABEL_RE.test(label)) return;
+    const description = parts.length > 1 ? clean(parts.slice(1).join(' · ')).slice(0, 140) : '';
+
+    // Determine semantic kind accurately by locating the nearest section heading above this item.
+    let headingText = '';
+    const listRoot = el.closest('[role="listbox"],[role="menu"],[cmdk-list],mat-menu,.cdk-overlay-pane,[data-radix-popper-content-wrapper]');
+    const group = el.closest('[role="group"],[cmdk-group],ul');
+    const groupHeading = group?.querySelector('[cmdk-group-heading],[role="heading"],h2,h3,h4,[class*="header"],[class*="section-title"]');
+    if (groupHeading && !el.contains(groupHeading)) {
+      headingText = clean(groupHeading.textContent);
+    } else if (listRoot) {
+      const allNodes = [...listRoot.querySelectorAll('[role="heading"],[cmdk-group-heading],h2,h3,h4,[class*="header"],[class*="section"],[role="option"],[role="menuitem"],button.mat-mdc-menu-item')];
+      const idx = allNodes.indexOf(el);
+      for (let i = idx - 1; i >= 0; i--) {
+        const candidate = allNodes[i];
+        if (candidate.matches('[role="option"],[role="menuitem"],button.mat-mdc-menu-item')) continue;
+        const txt = clean(candidate.textContent);
+        if (txt && txt.length <= 48) { headingText = txt; break; }
+      }
+    }
+
+    const section = [group?.getAttribute('aria-label'), headingText, el.getAttribute('data-testid')].filter(Boolean).join(' ');
+    const looksLikeSkillSlug = /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(label);
+    let kind = 'tool';
+    if (/\bapps?\b|connector|plugins?|extensions?|应用|插件|关联应用|扩展/i.test(section)) {
+      kind = 'app';
+    } else if (/skill|技能|gems?/i.test(section) || (trigger === '@' && looksLikeSkillSlug)) {
+      kind = 'skill';
+    } else if (trigger === '@') {
+      kind = 'app';
+    }
+    return { label, ...(description ? { description } : {}), kind, trigger, query };
   }
 
   async function discover(el, trigger, query, url) {
@@ -117,80 +182,182 @@ globalThis.aexusNativeComposer = (() => {
 
   async function appMenu(el, query, url) {
     const appTitle = /^(?:(?:browse|choose|use) )?(?:plugins?|apps?|connected apps?|插件|应用|已连接的应用)$/i;
-    const direct = [...scope(el).querySelectorAll('button[aria-haspopup],button[aria-expanded],[role="button"][aria-expanded]')]
+    const BUILTIN_TOOL_RE = /^(?:add photos?\s*&?\s*files?|add from library|add browser tabs?|upload.*|create image|web search|deep research|canvas|study(?:\s+and\s+learn)?|thinking|more|add files and more|add custom gpt|use voice mode|start voice|dictate|send prompt|上传.*|从资料库添加|添加浏览器标签页|创建图像|联网搜索|深度研究|学习辅导|学习模式|画布|更多)$/i;
+    const directInComposer = [...scope(el).querySelectorAll('button[aria-haspopup],button[aria-expanded],[role="button"][aria-expanded]')]
       .filter(button => enabled(button) && appTitle.test(labelOf(button)));
-    const triggers = direct.length ? direct : [...document.querySelectorAll('button[data-testid="composer-plus-btn"],button[aria-label*="Add files" i],button[aria-label="添加文件等内容"]')].filter(enabled);
-    if (triggers.length !== 1) return [];
+    const plusTriggers = [...document.querySelectorAll('button[data-testid="composer-plus-btn"],button[aria-label*="Add files" i],button[aria-label="添加文件等内容"],button[aria-label*="添加文件"]')].filter(enabled);
+    const directPage = [...document.querySelectorAll('button[aria-haspopup],button[aria-expanded],[role="button"][aria-expanded]')]
+      .filter(button => enabled(button) && !button.closest('nav,aside,[role="navigation"]') && appTitle.test(labelOf(button)));
+    // Prefer in-composer triggers (+ Add files and more / Apps) over off-composer header controls.
+    const triggers = directInComposer.length ? directInComposer : (plusTriggers.length ? plusTriggers : directPage);
+    if (!triggers.length) return [];
     const trigger = triggers[0];
+    const isPlusMenu = plusTriggers.includes(trigger);
+    const interactiveSel = `${itemSelector},button,[tabindex="0"],a[role="menuitem"]`;
     const previous = new Set(options());
+    const beforeAll = new Set([...document.querySelectorAll(interactiveSel)].filter(enabled));
+    const diffNewInteractive = (baseline) =>
+      [...document.querySelectorAll(interactiveSel)].filter(node => {
+        if (baseline.has(node) || !enabled(node)) return false;
+        if (node.closest('nav,aside,[role="navigation"],article,[data-message-author-role]')) return false;
+        if (node.querySelector('[role="menuitem"],[role="option"],button')) return false;
+        return true;
+      });
     const fromPopup = () => {
       const id = trigger.getAttribute('aria-controls');
       const popup = id && document.getElementById(id);
-      return popup && visible(popup) ? [...popup.querySelectorAll('button,[role="option"],[role="menuitem"],[cmdk-item]')].filter(enabled) : [];
+      return popup && visible(popup) ? [...popup.querySelectorAll('button,[role="option"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[cmdk-item],[tabindex="0"]')].filter(enabled) : [];
     };
     const opened = () => {
-      const found = [...new Set([...options().filter(item => !previous.has(item)), ...fromPopup()])];
+      const found = [...new Set([
+        ...options().filter(item => !previous.has(item)),
+        ...fromPopup(),
+        ...diffNewInteractive(beforeAll),
+      ])];
       return found.length ? found : null;
     };
     trigger.focus();
-    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, button: 0, pointerType: 'mouse' }));
-    let rows = await awaitChange(opened, 220);
-    if (!rows && trigger.getAttribute('aria-expanded') !== 'true') {
+    const tr = trigger.getBoundingClientRect();
+    const tcx = tr.left + tr.width / 2;
+    const tcy = tr.top + tr.height / 2;
+    const isRadix = String(trigger.id || '').startsWith('radix-') || trigger.hasAttribute('data-state');
+    // Radix triggers open immediately on pointerdown/mousedown; sending pointerup+click would immediately close them!
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, cancelable: true, isPrimary: true, button: 0, clientX: tcx, clientY: tcy, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: tcx, clientY: tcy }));
+    let rows = await awaitChange(opened, 280);
+    if (!rows && !isRadix) {
+      trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, composed: true, cancelable: true, isPrimary: true, button: 0, clientX: tcx, clientY: tcy, pointerType: 'mouse' }));
+      trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, clientX: tcx, clientY: tcy }));
       trigger.click();
-      rows = await awaitChange(opened, 350);
+      rows = await awaitChange(opened, 560);
+    } else if (!rows && trigger.getAttribute('aria-expanded') !== 'true' && trigger.getAttribute('data-state') !== 'open') {
+      trigger.click();
+      rows = await awaitChange(opened, 560);
     }
-    let enteredApps = direct.length === 1;
+    // Wait briefly for lazy tools & "More" submenu trigger to hydrate inside ChatGPT's "+" portal.
+    if (rows && rows.length <= 3) {
+      const hydrated = await awaitChange(() => {
+        const cur = opened();
+        return cur && cur.length > rows.length ? cur : null;
+      }, 450);
+      if (hydrated) rows = hydrated;
+    }
+    let collected = [...(rows || [])];
+    let enteredApps = !isPlusMenu;
     for (let step = 0; rows && step < 2; step++) {
       assertPage(url);
       const appSection = rows.find(item => appTitle.test(labelOf(item)));
-      const sub = appSection || rows.find(item => /^(?:more(?: options)?|更多(?:选项)?)$/i.test(labelOf(item)));
+      const sub = appSection || rows.find(item => /^(?:more(?:\s+(?:options|tools))?|更多(?:选项|工具)?|应用)$/i.test(labelOf(item)));
       if (!sub) break;
-      enteredApps ||= Boolean(appSection);
-      const existing = new Set(rows);
-      sub.focus();
-      sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
-      if (sub.getAttribute('aria-expanded') !== 'true') sub.click();
-      rows = await awaitChange(() => {
-        const found = options().filter(item => !previous.has(item) && !existing.has(item));
+      enteredApps = true;
+      const existing = new Set([...beforeAll, ...collected]);
+      const readSub = () => {
+        const found = [...new Set([
+          ...options().filter(item => !existing.has(item)),
+          ...diffNewInteractive(existing),
+        ])];
         return found.length ? found : null;
-      }) || rows;
+      };
+      sub.focus();
+      const r = sub.getBoundingClientRect();
+      const common = { bubbles: true, composed: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+      sub.dispatchEvent(new PointerEvent('pointerover', { ...common, pointerType: 'mouse' }));
+      sub.dispatchEvent(new PointerEvent('pointermove', { ...common, pointerType: 'mouse' }));
+      sub.dispatchEvent(new MouseEvent('mouseenter', common));
+      sub.dispatchEvent(new MouseEvent('mouseover', common));
+      sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+      let nextRows = await awaitChange(readSub, 340);
+      if (!nextRows) {
+        sub.dispatchEvent(new PointerEvent('pointerdown', { ...common, isPrimary: true, pointerType: 'mouse' }));
+        sub.dispatchEvent(new MouseEvent('mousedown', common));
+        sub.click();
+        nextRows = await awaitChange(readSub, 580);
+      }
+      if (nextRows) {
+        await sleep(90);
+        const settled = readSub();
+        rows = settled && settled.length >= nextRows.length ? settled : nextRows;
+        collected = [...collected, ...rows];
+      } else break;
     }
     assertPage(url);
     const value = query.toLowerCase();
-    return (rows || []).flatMap(option => {
+    return collected.flatMap(option => {
       const item = describe(option, '@', query);
-      if (!item || !item.label.toLowerCase().includes(value) || !enteredApps && item.kind !== 'app' && !query || /^(?:manage|browse|install|explore)(?:\s|$)/i.test(item.label)) return [];
+      if (!item || !item.label.toLowerCase().includes(value)) return [];
+      if (BUILTIN_TOOL_RE.test(item.label) || /^(?:manage|browse|install|explore|add custom)(?:\s|$)/i.test(item.label)) return [];
+      if (!enteredApps && !isPlusMenu && item.kind !== 'app' && !query) return [];
       return [{ item: { ...item, kind: 'app', origin: 'apps-menu' }, option }];
+    });
+  }
+
+  const isGrok = () => location.hostname === 'grok.com' || location.hostname === 'www.grok.com';
+  const grokPromptCommands = /^(?:image|video|apps|slides|docs|图片|图像|视频|应用|演示文稿|文档)$/i;
+
+  async function grokSkillsMenu(el, query, url) {
+    const trigger = scope(el).querySelector('button[data-testid="attach-button"]');
+    if (!trigger || !enabled(trigger)) return [];
+    const menuOwnedBy = (id) => [...document.querySelectorAll('[role="menu"][data-open]')]
+      .find(menu => visible(menu) && menu.getAttribute('aria-labelledby') === id);
+    if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+    const menu = await awaitChange(() => menuOwnedBy(trigger.id), 750);
+    if (!menu) return [];
+    const skills = [...menu.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')]
+      .find(option => enabled(option) && /^(?:skills|技能)$/i.test(labelOf(option)));
+    if (!skills) return [];
+    skills.click();
+    const list = await awaitChange(() => menuOwnedBy(skills.id), 750);
+    assertPage(url);
+    return [...list?.querySelectorAll('[role="menuitem"]') ?? []].flatMap(option => {
+      const label = labelOf(option);
+      if (!enabled(option) || !label || label.length > 100 || /^(?:manage|管理)/i.test(label) ||
+          !label.toLowerCase().includes(query.toLowerCase())) return [];
+      return [{ option, item: { label, trigger: '@', query, kind: 'skill', origin: 'apps-menu' } }];
     });
   }
 
   function selected(el, label) {
     const key = clean(label).toLowerCase();
-    const selectionSelector = '[contenteditable="false"],[data-mention],[data-type*="mention"],[aria-pressed="true"],[data-state="on"],[data-testid*="chip"],[class*="chip"]';
+    const selectionSelector = '[contenteditable="false"],[data-mention],[data-type*="mention"],[aria-pressed="true"],[data-state="on"],[data-testid*="chip"],[class*="chip"],button[aria-label*="remove" i],button[aria-label*="移除"],button[aria-label*="取消"]';
     return [...scope(el).querySelectorAll(selectionSelector)].filter(visible).find(node => {
       if (node.closest(itemSelector + ',' + panelSelector)) return false;
-      const value = labelOf(node).toLowerCase().replace(/^@/, '');
-      return value === key;
+      const lbl = labelOf(node).toLowerCase().replace(/^@/, '');
+      const aria = clean(node.getAttribute('aria-label')).toLowerCase();
+      return lbl === key || lbl.includes(key) || (aria && aria.includes(key));
     });
   }
 
   return {
+    appendPrompt,
     async query({ adapter, trigger, query, expectedPageUrl }) {
       assertPage(expectedPageUrl);
       const el = adapter.inputSelectors.flatMap(selector => [...document.querySelectorAll(selector)]).find(visible);
       if (!el || text(el)) throw Error('Chrome composer is unavailable or already contains a draft.');
       try {
         let matches = await discover(el, trigger, query, expectedPageUrl);
-        if (!matches.length && trigger === '@' && location.hostname === 'chatgpt.com') {
-          if (text(el)) cancel(el);
-          if (!text(el)) matches = await appMenu(el, query, expectedPageUrl);
+        if (isGrok()) {
+          if (trigger === '@') {
+            if (text(el)) await cancel(el);
+            matches = matches
+              .filter(({item}) => !/^(?:New Bot|新建 Bot)$/i.test(item.label))
+              .filter(({item}) => matches.filter(row => itemKey(row.item) === itemKey(item)).length === 1);
+            matches.push(...await grokSkillsMenu(el, query, expectedPageUrl));
+          } else {
+            matches = matches.filter(({item}) => grokPromptCommands.test(item.label));
+          }
+        } else if (!matches.length && trigger === '@' && location.hostname === 'chatgpt.com') {
+          if (text(el)) {
+            await cancel(el);
+            await sleep(50);
+          }
+          matches = await appMenu(el, query, expectedPageUrl);
         }
         const candidates = [...new Map(matches.map(({ item }) => [itemKey(item), item])).values()];
         return candidates.slice(0, 60);
       } finally {
         if (location.href === expectedPageUrl) {
-          if (text(el)) cancel(el);
-          else closeMenu(el);
+          if (text(el)) await cancel(el);
+          else await closeMenu(el);
         }
       }
     },
@@ -199,8 +366,11 @@ globalThis.aexusNativeComposer = (() => {
       assertPage(expectedPageUrl);
       if (text(el)) throw Error('Chrome already contains a draft in this conversation.');
       for (const choice of selections) {
+        if (isGrok() && choice.trigger === '/' && !grokPromptCommands.test(choice.label)) {
+          throw Error('This Grok command does not attach to a message.');
+        }
         const matches = choice.origin === 'apps-menu'
-          ? await appMenu(el, choice.query, expectedPageUrl)
+          ? await (isGrok() ? grokSkillsMenu : appMenu)(el, choice.query, expectedPageUrl)
           : await discover(el, choice.trigger, choice.query, expectedPageUrl);
         const exact = matches.filter(({ item }) => itemKey(item) === itemKey(choice));
         if (exact.length !== 1) throw Error(`The native picker could not find ${choice.label}. Select it again.`);

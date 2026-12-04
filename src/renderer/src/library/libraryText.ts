@@ -141,14 +141,15 @@ export function isLibrarySurfaceActive(el?: Element | null, activeProp?: boolean
 export function libraryPortalRoot(anchor?: Element | null): HTMLElement {
   if (anchor && typeof anchor.closest === 'function') {
     const scoped = anchor.closest('.library-view') as HTMLElement | null;
-    if (scoped) return scoped;
+    if (scoped && !scoped.closest('.view-preferences-panel')) return scoped;
   }
   if (typeof document !== 'undefined') {
     const view =
       typeof document.querySelector === 'function'
         ? (document.querySelector('.library-view') as HTMLElement | null)
         : null;
-    return view ?? document.body;
+    if (view && !view.closest('.view-preferences-panel')) return view;
+    return document.body;
   }
   return null as unknown as HTMLElement;
 }

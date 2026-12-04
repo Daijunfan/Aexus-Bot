@@ -6,6 +6,7 @@ import { api } from '../api'
 import { interfaceLanguage } from '../i18n'
 import { closeHubQuickPeek, recordHubHistoryLocation } from '../navigation/hubActivityStore'
 import { dispatchHubAgent, pickRememberedHubBot, rememberHubBotId } from '../components/HubBotDispatcher'
+import { stripDuplicateLeadingHeading, titleDuplicatesBodyStart } from '../components/channel-post-model'
 import { emitAmbientFeedback } from './ambientFeedback'
 import { sliceUtf16Safe } from './utf16Safe'
 
@@ -36,7 +37,7 @@ export type AskBotWithContextInput = {
   prepareReply?: (
     targetConversation: string,
     reply: { conversation: string; id: string; text: string; images?: number },
-    sendImmediately?: boolean,
+    textOnly?: boolean,
   ) => void | Promise<unknown>
 }
 
@@ -75,8 +76,14 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
       resolvedPost = await api.call<ChannelPost>('channel.post', { id: input.channelPost.id }).catch(() => null)
     }
     if (resolvedPost) {
+      const strippedResolved = stripDuplicateLeadingHeading(resolvedPost.body, resolvedPost.title)
+      const resolvedTitleDup =
+        strippedResolved === resolvedPost.body && titleDuplicatesBodyStart(resolvedPost.title, resolvedPost.body)
       fullText =
-        [resolvedPost.title, resolvedPost.body, resolvedPost.url].filter(Boolean).join('\n\n').trim() || fullText
+        [resolvedTitleDup ? '' : resolvedPost.title, strippedResolved, resolvedPost.url]
+          .filter(Boolean)
+          .join('\n\n')
+          .trim() || fullText
       postId = resolvedPost.id
       channelId = resolvedPost.channelId
     }
@@ -122,7 +129,7 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
 
     if (res.ok) {
       emitAmbientFeedback({
-        icon: 'sparkle',
+        icon: 'robot',
         tone: 'accent',
         label: isZh ? `已由「${targetBot.title}」原位展开研判` : `Synthesizing in-place with ${targetBot.title}`,
       })
@@ -145,35 +152,46 @@ export async function askBotWithContext(input: AskBotWithContextInput): Promise<
   }
 
   const MAX_CONTEXT_UNITS = 12_000
+  const dedupedBody = input.title ? stripDuplicateLeadingHeading(fullText, input.title) : fullText
   const refUri = input.sourceRef ? sliceUtf16Safe(formatHubEntityUri(input.sourceRef), 0, 2_048) : ''
-  const safeUrl = input.url && !fullText.includes(input.url) ? sliceUtf16Safe(input.url.trim(), 0, 2_048) : ''
-  const safeTitle = input.title && !fullText.startsWith(input.title) ? sliceUtf16Safe(input.title.trim(), 0, 500) : ''
+  const safeUrl = input.url && !dedupedBody.includes(input.url) ? sliceUtf16Safe(input.url.trim(), 0, 2_048) : ''
+  const safeTitle =
+    input.title && !titleDuplicatesBodyStart(input.title, dedupedBody)
+      ? sliceUtf16Safe(input.title.trim(), 0, 500)
+      : ''
   const reservedUnits =
     (safeTitle ? safeTitle.length + 2 : 0) +
     (safeUrl ? safeUrl.length + 2 : 0) +
     (refUri ? refUri.length + 2 : 0)
   const bodyBudget = Math.max(256, MAX_CONTEXT_UNITS - reservedUnits)
   const clippedBody =
-    fullText.length > bodyBudget
-      ? sliceUtf16Safe(fullText, 0, bodyBudget - 1).trimEnd() + '…'
-      : sliceUtf16Safe(fullText, 0, bodyBudget)
+    dedupedBody.length > bodyBudget
+      ? sliceUtf16Safe(dedupedBody, 0, bodyBudget - 1).trimEnd() + '…'
+      : sliceUtf16Safe(dedupedBody, 0, bodyBudget)
   const contextText = [safeTitle, clippedBody, safeUrl, refUri].filter(Boolean).join('\n\n')
 
   closeHubQuickPeek()
 
+  let preparedViaReply = false
   if (input.prepareReply && channelId && postId) {
-    await Promise.resolve(
-      input.prepareReply(
-        `employee:${targetBot.id}`,
-        {
-          conversation: `channel:${channelId}`,
-          id: postId,
-          text: contextText,
-        },
-        false,
-      ),
-    )
-  } else {
+    try {
+      await Promise.resolve(
+        input.prepareReply(
+          `employee:${targetBot.id}`,
+          {
+            conversation: `channel:${channelId}`,
+            id: postId,
+            text: contextText,
+          },
+          true,
+        ),
+      )
+      preparedViaReply = true
+    } catch {
+      // Fall back cleanly to draft + direct chat navigation if reference quote fails
+    }
+  }
+  if (!preparedViaReply) {
     try {
       const draftKey = `employee:${targetBot.id}`
       const promptPrefix =

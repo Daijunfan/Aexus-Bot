@@ -6,6 +6,28 @@ import type {ManagementRole,ManagementAccess,PrincipalRef,CurrentTask,Delegation
 
 export type Engine = import('./engines').EngineId
 export type EmployeeKind = 'worker' | 'cloud-native-worker'
+export type CloneContextMode = 'auto' | 'native' | 'native-seeded' | 'portable'
+export type ClonedContextState = {
+  mode: 'native' | 'native-seeded' | 'portable'
+  sourceEmployeeId: string
+  sourceTitle: string
+  sourceEngine: Engine
+  sourceKind: EmployeeKind
+  sourceHostId?: string
+  sourceHostName?: string
+  clonedAt: number
+  messageCount: number
+  boundaryItemId?: string
+  directBoundaryItemId?: string
+  archiveDir?: string
+  pendingInjection: boolean
+  consumedAt?: number
+  consumedNativeId?: string
+  hasFallbackPrompt?: boolean
+  seededNativeId?: string
+  workspaceFilesCopied?: boolean
+  warnings?: string[]
+}
 export type WorkEnvironment = 'team' | 'local'
 export type NativeOrigin = {kind:'cloud';hostId:string;host:string;os:'linux'|'macos'|'windows';directory:string}
 export type NativeSession = {engine:Engine;id:string;profile?:string;origin?:NativeOrigin;ownership?:'external'}
@@ -130,6 +152,7 @@ export type StoredSession = {
   /** Read-only remote host projection derived from hostId and cwd. */
   remote?: import('./remote').RemoteTarget | null
   clonedFrom?: string
+  clonedContext?: ClonedContextState
   clineSessionId?: string
   clineConfigRoot?:string
   piSessionId?: string
@@ -199,8 +222,8 @@ export type MessageReply={id:string;role:'user'|'assistant';author?:PrincipalRef
 /** Outgoing evidence belongs to this task; incoming employee reply receipts are separate. */
 export type OutboundReceipt={taskId:string;deliveredAt?:number;readAt?:number}
 export type Item =
-  | { role: 'user'; id: string; directSequence?:number; createdAt?:number; author?:PrincipalRef; sourceView?:import('./message-source').MessageSourceView; context?:import('./message-source').NativeInputContext; outbound?:OutboundReceipt;delivery?:{state:string;error?:string}; text: string; images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
-  | { role: 'assistant'; id: string; questionId?:string; directSequence?:number; author?:PrincipalRef; createdAt?:number; blocks: Block[];images?:string[];imageNames?:Record<string,string>;files?:MessageAttachment[];visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
+  | { role: 'user'; id: string; directSequence?:number; createdAt?:number; author?:PrincipalRef; sourceView?:import('./message-source').MessageSourceView; context?:import('./message-source').NativeInputContext; outbound?:OutboundReceipt;delivery?:{state:string;error?:string}; text: string; images?:string[];imageNames?:Record<string,string>;imageDimensions?:Record<string,{width:number;height:number}>;files?:MessageAttachment[];layout?:import('./message-layout').MessageLayout;visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
+  | { role: 'assistant'; id: string; questionId?:string; directSequence?:number; author?:PrincipalRef; createdAt?:number; blocks: Block[];images?:string[];imageNames?:Record<string,string>;imageDimensions?:Record<string,{width:number;height:number}>;files?:MessageAttachment[];layout?:import('./message-layout').MessageLayout;visualCards?:import('./visual-cards').MessageVisualCard[];reply?:MessageReply }
   | { role: 'notice'; id: string; createdAt?:number; text: string; tone: 'info' | 'error' }
 
 export type ActivityPreview={unread?:boolean;replyId?:string;kind:'speech'|'thinking'|'tool';text:string;detail?:string;tool?:string;running?:boolean}

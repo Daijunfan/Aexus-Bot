@@ -101,6 +101,8 @@ try {
   assert.equal(conflictPort, 0)
   assert.ok(conflictBridge.listenError)
   conflictBridge.close()
+  const retrying = new ExtensionBridgeServer({ logger: { log() {} } })
+  assert.equal(await retrying.listen('127.0.0.1', boundPort, '/ext-ws'), 0)
 
   const connectedPromise = new Promise((resolve) => extBridge.once('connected', resolve))
   const client = new WebSocket(`ws://127.0.0.1:${boundPort}/ext-ws`)
@@ -128,7 +130,16 @@ try {
     client.close()
     extBridge.close()
   }
-  console.log('PASS ExtensionBridgeServer WS RPC, ephemeral port, and EADDRINUSE handling')
+  try {
+    const deadline = Date.now() + 7000
+    while (!retrying.boundPort && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(retrying.boundPort, boundPort)
+    assert.equal(retrying.listenError, null)
+    const ping = await fetch(`http://127.0.0.1:${boundPort}/`)
+    assert.equal(ping.status,404)
+    assert.equal(conflictBridge.boundPort,0)
+  } finally { retrying.close() }
+  console.log('PASS ExtensionBridgeServer WS RPC, occupied port recovered after release, closed listener stayed closed')
 
   // 3. Attach mode compatibility check
   const httpServer = http.createServer()
@@ -211,7 +222,10 @@ try {
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'))
   assert.equal(manifest.name, 'Aexus Bot Chats Relay')
   assert.ok(manifest.permissions.includes('storage'))
-  assert.equal(manifest.host_permissions.length, 10)
+  assert.ok(manifest.host_permissions.length >= 12)
+  assert.ok(manifest.host_permissions.includes('https://*/*'))
+  assert.ok(manifest.host_permissions.includes('http://127.0.0.1:8766/*'))
+  assert.ok(manifest.host_permissions.includes('http://localhost:8766/*'))
   const bg = fs.readFileSync(path.join(extDir, 'background.js'), 'utf8')
   assert.match(bg, /resolveWsUrl/)
   assert.match(bg, /setConfig/)

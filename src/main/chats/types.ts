@@ -1,13 +1,15 @@
 import type {
   ChatCharacter,
   ChatChromeConversation,
+  ChatProviderEffortOption,
   ChatProviderId,
   ChatProviderModelOption,
   ChatProviderView,
+  ChatsResearchState,
   ChatToolState,
   ChatsStreamEvent,
 } from '../../shared/chats'
-import type { RelayCapability, RelayNotice, RelayTabOperation } from './relay-protocol'
+import type { RelayCapability, RelayCookie, RelayNotice, RelayTabOperation } from './relay-protocol'
 
 export type ProviderToolConfig = {
   id: string
@@ -15,8 +17,11 @@ export type ProviderToolConfig = {
   icon?: string
   inMenu?: boolean
   menuLabel?: string
+  menuLabels?: string[]
   textMatch?: string
   selectors: string[]
+  activeSelectors?: string[]
+  inlineComposerSelector?: string
 }
 
 export type ProviderAdapter = {
@@ -61,6 +66,8 @@ export type WarmTab = {
   windowId?: number
   targetId?: string
   sessionId?: string
+  hydratedUrl?: string
+  hydratedAt?: number
 }
 
 export type ChatsConfig = {
@@ -98,6 +105,7 @@ export type PageInspectResult = {
   matchedLogin: string | null
   hasLoggedInMarker: boolean
   hasLocalStorageAuth?: boolean
+  currentModel?: string
   readyState: string
 }
 
@@ -105,7 +113,14 @@ export type ResponseSnapshotResult = {
   count: number
   matchedSelector: string | null
   lastText: string
+  thinkingText?: string
+  researchState?: ChatsResearchState
+  imageUrls?: string[]
+  providerError?: string
   isGenerating: boolean
+  awaitingResearchInput?: boolean
+  researchActive?: boolean
+  researchPlanReady?: boolean
   livePhase: string
   url?: string
 }
@@ -115,7 +130,10 @@ export type ProviderMetaSnapshot = {
   providerId: ChatProviderId
   currentModel: string
   models: ChatProviderModelOption[]
+  currentEffort?: string
+  efforts?: ChatProviderEffortOption[]
   tools: ChatToolState[]
+  toolsVerified?: boolean
   conversations: ChatChromeConversation[]
   supportsUpload: boolean
   supportsTempChat: boolean
@@ -163,6 +181,9 @@ export type ExtensionBridgeLike = {
   cleanupTabs(): Promise<unknown>
   reloadExtension(): Promise<unknown>
   tabOp<T = any>(tabId: number, op: RelayTabOperation, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>
+  fetchImageDataUrl?(url: string, tabId?: number): Promise<{ ok: boolean; dataUrl?: string; mimeType?: string; error?: string }>
+  confirmResearch?(tabId: number, providerId?: string): Promise<{ ok: boolean; confirmed: boolean; label?: string; error?: string }>
+  getCookies?(domains: string[]): Promise<{ cookies: RelayCookie[]; count: number; localStorage?: Record<string, string> }>
   close(): void
 }
 

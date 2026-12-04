@@ -1,21 +1,25 @@
 import {mediaResponse} from './media-response'
-import {setFileRevealer} from './file-reveal'
+import {setFileOpener,setFileRevealer} from './file-reveal'
 import {closeMediaClient,mediaAvailable} from './media'
 import {operatorContext} from './authorization'
 import {openExternalUrl,setExternalOpener} from './external'
 import {attachPluginDesktop} from './plugins/desktop'
 import {closePluginWindows} from './plugins/windows'
-import { session, app, BrowserWindow, Menu, ipcMain, shell, dialog, protocol, powerMonitor, powerSaveBlocker } from 'electron'
+import { session, app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, shell, dialog, protocol, powerMonitor, powerSaveBlocker } from 'electron'
 import { basename, dirname, join } from 'node:path'
 import { createReadStream, promises as fsPromises } from 'node:fs'
 import { Readable } from 'node:stream'
 import {getPreferences, readStoreReadOnly} from './store'
 import {presentationForView} from '../shared/preferences'
 import { offscreenRenderPool } from './offscreen-render-pool'
+import { ElectronNativeWebHost } from './chats/electron-host'
+import { setNativeWebHost } from './chats/native-host'
 import { startRuntime, wakeRuntime } from './runtime'
 import { setVisualHtmlRenderer, type VisualHtmlRenderOptions, type VisualHtmlRenderResult } from './visual-capture'
 import { handleRequest, setUiHandler, setViewGuard } from './server'
-import { getView } from './presentation'
+import { getView, setView } from './presentation'
+import { syncBackgroundLaunchAgent, isUsingIsolatedTestAppHome } from './background-agent'
+import { getSchedulerStatusSummary } from './scheduler/service'
 import {SnapshotEncoder,snapshotCommand} from '../shared/snapshot-wire'
 import {randomUUID} from 'node:crypto'
 import { askRenderer, resolveUiRequest, rendererReady, setRendererReady, setPrimaryWindow } from './ui'
@@ -34,11 +38,179 @@ const BACKGROUND_START = process.env.AEXUS_BOT_BACKGROUND_START === '1'
 if ((HEADLESS || HIDDEN) && process.platform === 'darwin') app.setActivationPolicy('prohibited')
 // Keep the existing Electron profile when the product display name changes.
 app.setPath('userData', process.env.AEXUS_BOT_HOME ? join(process.env.AEXUS_BOT_HOME, 'electron') : join(app.getPath('appData'), 'Aexus'))
+if (!HEADLESS && !HIDDEN) {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock({ backgroundStart: BACKGROUND_START })
+  if (!gotSingleInstanceLock) {
+    app.exit(0)
+  }
+}
 
 let mainWindow:BrowserWindow|undefined
 let pluginDesktop:ReturnType<typeof attachPluginDesktop>|undefined
+let nativeWebHost:ElectronNativeWebHost|undefined
+let backgroundTray:Tray|undefined
+let backgroundTrayRefreshTimer:ReturnType<typeof setInterval>|undefined
+let postWakeRetryTimer:ReturnType<typeof setTimeout>|undefined
 let quitting=false,preparingQuit=false,backgrounded=false,stoppingHost=false
+let suppressInitialShow=BACKGROUND_START
 let backgroundWindowBounds:Electron.Rectangle|undefined
+let lastSyncedKeepBg:boolean|undefined
+
+function quitCompletely(): void {
+  stoppingHost = true
+  app.quit()
+}
+
+function restoreFromBackground(openSchedules = false): void {
+  if (HEADLESS || quitting || preparingQuit || (HIDDEN && !backgrounded)) return
+  suppressInitialShow = false
+  if (backgrounded) {
+    backgrounded = false
+    if (process.platform === 'darwin' && !HIDDEN) {
+      app.setActivationPolicy('regular')
+    }
+  }
+  if (openSchedules) {
+    try {
+      setView({ kind: 'settings', settings: 'schedules' })
+    } catch {}
+  }
+  let created = false
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    created = true
+  }
+  if (!HIDDEN) {
+    if (process.platform === 'darwin') app.show()
+    if (!created) {
+      mainWindow?.show()
+      mainWindow?.focus()
+    }
+  }
+  syncBackgroundTray()
+}
+
+function createRetinaTrayIcon(): Electron.NativeImage {
+  // 36x36 @2x Retina monochrome template icon (ring + center core) that adapts to macOS light/dark menu bars.
+  const size = 36
+  const buf = Buffer.alloc(size * size * 4, 0)
+  const cx = (size - 1) / 2
+  const cy = (size - 1) / 2
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - cx
+      const dy = y - cy
+      const r = Math.hypot(dx, dy)
+      // Outer ring (r in 10.5..14.0) + inner core dot (r <= 4.4)
+      const ringAlpha = Math.max(0, Math.min(1, 1.8 - Math.abs(r - 12.2)))
+      const dotAlpha = Math.max(0, Math.min(1, 4.8 - r))
+      const alpha = Math.round(Math.max(ringAlpha, dotAlpha) * 255)
+      const offset = (y * size + x) * 4
+      buf[offset] = 0
+      buf[offset + 1] = 0
+      buf[offset + 2] = 0
+      buf[offset + 3] = alpha
+    }
+  }
+  const img = nativeImage.createFromBitmap(buf, { width: size, height: size, scaleFactor: 2 })
+  if (process.platform === 'darwin') img.setTemplateImage(true)
+  return img
+}
+
+function formatTrayClock(iso: string, zh: boolean): string {
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) return ''
+  const clock = dt.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const now = new Date()
+  if (dt.toDateString() === now.toDateString()) return zh ? `今天 ${clock}` : `Today ${clock}`
+  const tomorrow = new Date(now.getTime() + 86400000)
+  if (dt.toDateString() === tomorrow.toDateString()) return zh ? `明天 ${clock}` : `Tomorrow ${clock}`
+  return `${dt.getMonth() + 1}/${dt.getDate()} ${clock}`
+}
+
+function buildTrayContextMenu(): Menu {
+  const prefs = readStoreReadOnly().preferences ?? getPreferences()
+  const zh = prefs.language === 'zh-CN'
+  const summary = getSchedulerStatusSummary()
+  const statusLine = backgrounded
+    ? (zh ? 'Aexus Bot · 后台静默运行中' : 'Aexus Bot · Running in background')
+    : (zh ? 'Aexus Bot · 退出后保留后台任务已开启' : 'Aexus Bot · Background guard enabled')
+  const schedLine =
+    summary.runningCount > 0
+      ? (zh ? `正在执行 ${summary.runningCount} 个定时任务 · 共 ${summary.activeCount} 个已启用` : `Running ${summary.runningCount} scheduled · ${summary.activeCount} active`)
+      : summary.activeCount > 0 && summary.nextJob
+        ? (zh
+            ? `${summary.activeCount} 个定时任务已启用 · 下一次 ${formatTrayClock(summary.nextJob.nextAt, true)}`
+            : `${summary.activeCount} schedules active · Next ${formatTrayClock(summary.nextJob.nextAt, false)}`)
+        : summary.activeCount > 0
+          ? (zh ? `${summary.activeCount} 个定时任务已启用` : `${summary.activeCount} schedules active`)
+          : (zh ? '暂无启用中的定时任务' : 'No active schedules')
+  return Menu.buildFromTemplate([
+    { label: statusLine, enabled: false },
+    { label: schedLine, enabled: false },
+    { type: 'separator' },
+    { label: zh ? '打开 Aexus Bot' : 'Open Aexus Bot', click: () => restoreFromBackground(false) },
+    { label: zh ? '管理定时任务…' : 'Manage Schedules…', click: () => restoreFromBackground(true) },
+    { type: 'separator' },
+    { label: zh ? '彻底退出（停止后台任务）' : 'Quit Completely (Stop Background Tasks)', click: () => quitCompletely() },
+  ])
+}
+
+function disposeBackgroundTray(): void {
+  if (backgroundTrayRefreshTimer) {
+    clearInterval(backgroundTrayRefreshTimer)
+    backgroundTrayRefreshTimer = undefined
+  }
+  if (backgroundTray) {
+    try { backgroundTray.destroy() } catch {}
+    backgroundTray = undefined
+  }
+}
+
+function syncBackgroundTray(): void {
+  if (HEADLESS || HIDDEN || isUsingIsolatedTestAppHome() || REMOTE_WEB_URL) {
+    disposeBackgroundTray()
+    return
+  }
+  const prefs = readStoreReadOnly().preferences ?? getPreferences()
+  const shouldShow = Boolean(prefs.keepBackgroundTasksRunning || backgrounded)
+  if (!shouldShow) {
+    disposeBackgroundTray()
+    return
+  }
+  try {
+    if (!backgroundTray) {
+      backgroundTray = new Tray(createRetinaTrayIcon())
+      backgroundTray.on('double-click', () => restoreFromBackground(false))
+    }
+    if (!backgroundTrayRefreshTimer) {
+      // Keep "Today / Tomorrow HH:mm" countdown fresh across midnight and schedule ticks.
+      backgroundTrayRefreshTimer = setInterval(() => {
+        if (backgroundTray) syncBackgroundTray()
+      }, 60_000)
+      backgroundTrayRefreshTimer.unref?.()
+    }
+    const zh = prefs.language === 'zh-CN'
+    backgroundTray.setToolTip(
+      backgrounded
+        ? (zh ? 'Aexus Bot（后台运行定时任务中）' : 'Aexus Bot (Running background schedules)')
+        : (zh ? 'Aexus Bot（退出后保留后台任务）' : 'Aexus Bot (Background tasks enabled)'),
+    )
+    backgroundTray.setContextMenu(buildTrayContextMenu())
+  } catch (error) {
+    console.error('[Tray]', error instanceof Error ? error.message : String(error))
+  }
+}
+
+function syncBackgroundPersistence(force = false): void {
+  const keepBg = Boolean((readStoreReadOnly().preferences ?? getPreferences()).keepBackgroundTasksRunning)
+  if (force || lastSyncedKeepBg !== keepBg) {
+    lastSyncedKeepBg = keepBg
+    syncBackgroundLaunchAgent(keepBg)
+    if (!HEADLESS) installApplicationMenu()
+  }
+  syncBackgroundTray()
+}
 
 function resolveWindowBackgroundColor(): string {
   try {
@@ -64,6 +236,11 @@ function resolveWindowBackgroundColor(): string {
  */
 function installApplicationMenu(): void {
   const isMac = process.platform === 'darwin'
+  const prefs = (() => {
+    try { return readStoreReadOnly().preferences ?? getPreferences() } catch { return getPreferences() }
+  })()
+  const zh = prefs.language === 'zh-CN'
+  const keepBg = Boolean(prefs.keepBackgroundTasksRunning)
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
@@ -78,14 +255,44 @@ function installApplicationMenu(): void {
               { role: 'hideOthers' as const },
               { role: 'unhide' as const },
               { type: 'separator' as const },
-              { label: `Quit ${app.name}`, accelerator: 'CommandOrControl+Q', click: () => app.quit() },
+              {
+                label: keepBg
+                  ? (zh ? `退出界面（后台继续运行任务）` : `Quit ${app.name} (Keep Background Tasks)`)
+                  : `Quit ${app.name}`,
+                accelerator: 'CommandOrControl+Q',
+                click: () => app.quit(),
+              },
+              ...(keepBg
+                ? [
+                    {
+                      label: zh ? '彻底退出（停止后台任务）' : 'Quit Completely (Stop Background Tasks)',
+                      accelerator: 'Alt+CommandOrControl+Q',
+                      click: () => quitCompletely(),
+                    },
+                  ]
+                : []),
             ],
           },
         ]
       : [
           {
             label: 'File',
-            submenu: [{ label: 'Quit', accelerator: 'CommandOrControl+Q', click: () => app.quit() }],
+            submenu: [
+              {
+                label: keepBg ? (zh ? '退出界面（后台继续运行任务）' : 'Close to Background') : 'Quit',
+                accelerator: 'CommandOrControl+Q',
+                click: () => app.quit(),
+              },
+              ...(keepBg
+                ? [
+                    {
+                      label: zh ? '彻底退出（停止后台任务）' : 'Quit Completely (Stop Background Tasks)',
+                      accelerator: 'Alt+CommandOrControl+Q',
+                      click: () => quitCompletely(),
+                    },
+                  ]
+                : []),
+            ],
           },
         ]),
     {
@@ -207,6 +414,7 @@ ipcMain.handle('shell:openExternal', async (event, url: string) => {
 })
 
 setFileRevealer(file=>shell.showItemInFolder(file))
+setFileOpener(file=>shell.openPath(file))
 
 const INSTANT_VIEW_KINDS = new Set(['chats', 'messages', 'news', 'settings'])
 
@@ -296,24 +504,31 @@ function createWindow() {
   backgroundWindowBounds=undefined
   let revealed = false
   const revealWhenReady = () => {
-    if (revealed || HIDDEN || BACKGROUND_START || preparingQuit || quitting || win.isDestroyed()) return
+    if (revealed || HIDDEN || suppressInitialShow || preparingQuit || quitting || win.isDestroyed()) return
     revealed = true
+    if (process.platform === 'darwin') app.show()
     win.show()
+    win.focus()
   }
-  if (!HIDDEN && !BACKGROUND_START) {
+  if (!HIDDEN && !suppressInitialShow) {
     win.once('ready-to-show', revealWhenReady)
+    const fallbackReveal = setTimeout(revealWhenReady, 1500)
+    fallbackReveal.unref?.()
+    win.once('closed', () => clearTimeout(fallbackReveal))
   }
   const visibility=()=>{if(!win.isDestroyed())win.webContents.send('api:event',{channel:'desktop:visibility',payload:{active:activeWindow(win),visible:win.isVisible()&&!win.isMinimized()}})}
-  win.on('show',visibility).on('hide',visibility).on('focus',visibility).on('blur',visibility).on('minimize',visibility).on('restore',visibility)
+  win.on('show',visibility).on('hide',()=>{visibility();void nativeWebHost?.detachView()}).on('focus',visibility).on('blur',visibility).on('minimize',visibility).on('restore',visibility)
   win.webContents.on('focus',visibility).on('blur',visibility)
   const mediaClient='desktop-media-'+win.webContents.id
   win.webContents.on('destroyed',()=>closeMediaClient(mediaClient))
-  win.on('closed',()=>{mainWindow=undefined})
+  win.on('closed',()=>{void nativeWebHost?.detachView();mainWindow=undefined})
   // Page zoom is a persisted Core preference, separate from canvas navigation.
+  const resolvePageZoom = (raw: unknown): number =>
+    typeof raw === 'number' && Number.isFinite(raw) ? Math.min(1.5, Math.max(0.75, raw)) : 1
   win.webContents.on('did-finish-load', () => {
     revealWhenReady()
     visibility()
-    win.webContents.setZoomFactor(REMOTE_WEB_URL?1:getPreferences().pageZoom)
+    win.webContents.setZoomFactor(REMOTE_WEB_URL?1:resolvePageZoom(getPreferences().pageZoom))
     void win.webContents.setVisualZoomLevelLimits(1,1)
   })
   win.webContents.on('did-start-navigation', details => { if(details.isMainFrame&&!details.isSameDocument)setRendererReady(win.webContents,false) })
@@ -366,24 +581,58 @@ app.whenReady().then(() => {
     return mediaResponse(request,id,(cmd,args)=>handleRequest({cmd,args},context),()=>!window.isDestroyed()&&mediaAvailable(id))
   })
   setVisualHtmlRenderer(renderVisualHtmlToPng)
+  nativeWebHost = new ElectronNativeWebHost({
+    getMainWindow: () => mainWindow,
+    isHiddenMode: () =>
+      HEADLESS ||
+      HIDDEN ||
+      (BACKGROUND_START && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) ||
+      backgrounded ||
+      preparingQuit ||
+      quitting,
+    getPreloadPath: () => join(__dirname, '../preload/native-webview.js'),
+  })
+  setNativeWebHost(nativeWebHost)
   stop = startRuntime((channel, payload) => {
+    if (channel === 'store:changed') {
+      syncBackgroundPersistence(false)
+    } else if (channel === 'schedule:changed' || channel === 'schedule:run') {
+      syncBackgroundTray()
+    }
     if(mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()){
       if(channel==='store:changed'||channel==='view:changed'){
         const nextBg=resolveWindowBackgroundColor()
         if(nextBg!==lastAppliedWindowBg){lastAppliedWindowBg=nextBg;mainWindow.setBackgroundColor(nextBg)}
       }
       if(channel==='store:changed'){
-        const zoom=(readStoreReadOnly().preferences??getPreferences()).pageZoom
-        if(mainWindow.webContents.getZoomFactor()!==zoom)mainWindow.webContents.setZoomFactor(zoom)
+        const rawZoom=(readStoreReadOnly().preferences??getPreferences()).pageZoom
+        const zoom=typeof rawZoom==='number'&&Number.isFinite(rawZoom)?Math.min(1.5,Math.max(0.75,rawZoom)):1
+        if(Math.abs(mainWindow.webContents.getZoomFactor()-zoom)>0.001){
+          mainWindow.webContents.setZoomFactor(zoom)
+          nativeWebHost?.reapplyBoundsForZoom()
+        }
       }
       const ipcPayload=channel==='store:changed'?{revision:payload?.revision,changes:payload?.changes}:channel==='session:message'||channel==='session:codex'||channel==='session:agent'||channel==='session:context-event'?{sessionId:payload?.sessionId,cardId:payload?.cardId}:payload
       mainWindow.webContents.send('api:event',{channel,payload:ipcPayload})
     }
   })
+  syncBackgroundPersistence(true)
   acquireAppSuspensionBlocker()
   const onSystemWake = () => {
     acquireAppSuspensionBlocker()
     wakeRuntime()
+    syncBackgroundTray()
+    // macOS Wi-Fi & SSH interfaces often finish reconnecting 3–8s after lid open; follow up once cleanly.
+    if (postWakeRetryTimer) clearTimeout(postWakeRetryTimer)
+    postWakeRetryTimer = setTimeout(() => {
+      postWakeRetryTimer = undefined
+      if (!quitting && !stoppingHost) {
+        acquireAppSuspensionBlocker()
+        wakeRuntime()
+        syncBackgroundTray()
+      }
+    }, 8000)
+    postWakeRetryTimer.unref?.()
   }
   powerMonitor.on('resume', onSystemWake)
   powerMonitor.on('unlock-screen', onSystemWake)
@@ -392,17 +641,20 @@ app.whenReady().then(() => {
     pluginDesktop=attachPluginDesktop(()=>mainWindow,()=>HIDDEN||backgrounded||preparingQuit,join(__dirname,'../preload/plugin.js'))
     createWindow()
   }
+  app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
+    const bg = Boolean((additionalData as { backgroundStart?: boolean } | undefined)?.backgroundStart)
+    if (!bg) restoreFromBackground(false)
+  })
   app.on('activate', () => {
-    if (HEADLESS || quitting || preparingQuit || (HIDDEN && !backgrounded)) return
-    if (backgrounded) {
-      backgrounded=false
-      if (!HIDDEN) app.setActivationPolicy('regular')
-    }
-    if (!mainWindow) createWindow()
-    if (!HIDDEN) mainWindow?.show()
+    restoreFromBackground(false)
   })
 })
-app.on('window-all-closed', () => { if (!HEADLESS && !preparingQuit && process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => {
+  if (HEADLESS || preparingQuit || backgrounded) return
+  if (process.platform === 'darwin') return
+  if (getPreferences().keepBackgroundTasksRunning && (!HIDDEN || process.env.AEXUS_BOT_ALLOW_HIDDEN_BACKGROUND_QUIT === '1')) return
+  app.quit()
+})
 app.on('before-quit', event => {
   if(quitting)return
   event.preventDefault()
@@ -430,35 +682,66 @@ app.on('before-quit', event => {
   }
   const feedback=(phase:'saving'|'backgrounding'|'stopping'|'blocked',message?:string)=>{for(const window of BrowserWindow.getAllWindows())if(!window.isDestroyed())window.webContents.send('desktop:quit-state',{phase,message})}
   void (async()=>{
-    feedback('saving')
-    if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed()&&!mainWindow.webContents.isCrashed()&&rendererReady(mainWindow.webContents))await askRenderer('flush',{},12000)
-    if (process.platform==='darwin' && stop && !HEADLESS && !stoppingHost && getPreferences().keepBackgroundTasksRunning) {
-      feedback('backgrounding')
-      await closePluginWindows()
+    const alreadySilentBackground = backgrounded || (suppressInitialShow && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()))
+    const allowBackgroundQuit = Boolean(
+      stop &&
+      !HEADLESS &&
+      (!HIDDEN || process.env.AEXUS_BOT_ALLOW_HIDDEN_BACKGROUND_QUIT === '1') &&
+      !stoppingHost &&
+      !alreadySilentBackground &&
+      getPreferences().keepBackgroundTasksRunning,
+    )
+    feedback(allowBackgroundQuit ? 'backgrounding' : 'saving')
+    if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed()&&!mainWindow.webContents.isCrashed()&&rendererReady(mainWindow.webContents)){
+      if (allowBackgroundQuit) {
+        await askRenderer('flush',{},4000).catch(()=>{})
+      } else {
+        await askRenderer('flush',{},12000)
+      }
+    }
+    if (allowBackgroundQuit && !stoppingHost) {
+      await closePluginWindows().catch(() => {})
       if (!stoppingHost) {
-        // Close the interactive shell while keeping its existing Core and running turns.
+        // Close the interactive shell while keeping Core, Scheduler, and active turns running in background.
         backgrounded=true
+        suppressInitialShow=true
+        acquireAppSuspensionBlocker()
+        await nativeWebHost?.detachView().catch(() => {})
+        for (const contents of guardedContents) {
+          if (!contents.isDestroyed()) contents.removeListener(quitInputEvent, quitKeyBlocker)
+        }
+        guardedContents.clear()
         if(mainWindow&&!mainWindow.isDestroyed()){
           backgroundWindowBounds=mainWindow.getNormalBounds()
           mainWindow.destroy()
         }
-        if(!HIDDEN)app.setActivationPolicy('accessory')
+        if(process.platform==='darwin'&&!HIDDEN)app.setActivationPolicy('accessory')
+        syncBackgroundPersistence(true)
         preparingQuit=false
         return
       }
     }
+    if (postWakeRetryTimer) {
+      clearTimeout(postWakeRetryTimer)
+      postWakeRetryTimer = undefined
+    }
     feedback('stopping')
+    disposeBackgroundTray()
     if(stop)await stop(saved);else saved()
+    nativeWebHost?.dispose()
+    setNativeWebHost(null)
+    nativeWebHost=undefined
     offscreenRenderPool.dispose()
     releaseAppSuspensionBlocker()
     pluginDesktop?.dispose();quitting=true;app.quit()
+    setTimeout(()=>app.exit(0),500).unref?.()
   })().catch(error=>{
     preparingQuit=false
     for (const contents of guardedContents) {
       if (!contents.isDestroyed()) contents.removeListener(quitInputEvent, quitKeyBlocker)
     }
     guardedContents.clear()
-    if(process.platform==='darwin'&&!HEADLESS&&!HIDDEN&&!BACKGROUND_START)void app.dock?.show()
+    if(process.platform==='darwin'&&!HEADLESS&&!HIDDEN&&!suppressInitialShow)void app.dock?.show()
     for(const window of visible)if(!window.isDestroyed()&&!window.isVisible())window.showInactive()
     feedback('blocked',error.message)
     console.error('Could not quit:',error.message)

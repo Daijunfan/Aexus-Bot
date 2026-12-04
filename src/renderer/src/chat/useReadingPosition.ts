@@ -106,5 +106,8 @@ export function useReadingPosition({identity,initial,ready,items,root,viewport,s
   document.addEventListener('pointerdown',action,true);document.addEventListener('keydown',key,true)
   return()=>{if(rememberRaf.current){cancelAnimationFrame(rememberRaf.current);rememberRaf.current=0}rememberNow();window.removeEventListener('pagehide',leave);document.removeEventListener('pointerdown',action,true);document.removeEventListener('keydown',key,true);flush(identity)}
  },[identity,ready,root,rememberNow])
- return {restoring,remember,rememberNow,cancelRestore:()=>{if(restoring)setStatus({identity,epoch:activationEpoch,done:true})}}
+ const cancelRestore=useCallback(()=>{
+  if(callbacks.current.restoring)setStatus({identity,epoch:activationEpoch,done:true})
+ },[identity,activationEpoch])
+ return {restoring,remember,rememberNow,cancelRestore}
 }

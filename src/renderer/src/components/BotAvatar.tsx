@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from 'react'
 import type { BotBinding, BotProvider } from '../../../shared/bot-workers'
 import type { Engine } from '../../../shared/types'
+import type { GrokAvatarState } from '../assets/bots/grok-native'
 import type { MessageAvatarState } from './MessageListAvatar'
 import { GrokAvatar } from './GrokAvatar'
 import { DotAvatar } from './DotAvatar'
@@ -23,6 +24,11 @@ export type BotAvatarProps = {
   provider?: BotProvider
   bot?: BotBinding
   state?: MessageAvatarState
+  grokState?: GrokAvatarState
+  fill?: number
+  isFollowingPointer?: boolean
+  interactive?: boolean
+  spinSignal?: number
   /** Geometric engine emblem mode. */
   engine?: Engine | string
   name?: string
@@ -179,6 +185,11 @@ export const BotAvatar = memo(function BotAvatar({
   provider,
   bot,
   state = 'idle',
+  grokState,
+  fill,
+  isFollowingPointer = false,
+  interactive = false,
+  spinSignal = 0,
   engine,
   name,
   color,
@@ -189,10 +200,22 @@ export const BotAvatar = memo(function BotAvatar({
 }: BotAvatarProps) {
   if (provider) {
     const px = typeof size === 'number' ? size : size ? SIZE_MAP[size] : undefined
+    // Respect explicit `state="idle"` (e.g. historical/completed message bubbles & pickers):
+    // NEVER leak `bot.liveState` onto idle rows — only active `working` / `responding` surfaces morph.
+    const effectiveGrokState: GrokAvatarState =
+      grokState ??
+      (state === 'working'
+        ? bot?.liveState && bot.liveState !== 'idle'
+          ? bot.liveState
+          : 'thinking'
+        : state === 'responding'
+          ? 'streaming'
+          : 'idle')
     return (
       <span
         className={`bot-avatar${className ? ` ${className}` : ''}`}
         data-provider={provider}
+        data-live-state={effectiveGrokState}
         style={px ? { width: px, height: px } : undefined}
         aria-hidden="true"
       >
@@ -200,8 +223,14 @@ export const BotAvatar = memo(function BotAvatar({
           <GrokAvatar
             shape={bot?.grokShape}
             color={bot?.grokColor}
-            seed={bot?.remoteId}
-            state={state === 'working' ? 'thinking' : state === 'responding' ? 'streaming' : 'idle'}
+            avatarUrl={bot?.avatarUrl}
+            seed={bot?.nativeId || bot?.remoteId}
+            state={effectiveGrokState}
+            fill={fill}
+            isPlaying
+            isFollowingPointer={isFollowingPointer}
+            interactive={interactive}
+            spinSignal={spinSignal}
           />
         ) : (
           <DotAvatar state={state} />

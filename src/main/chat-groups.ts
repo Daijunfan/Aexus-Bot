@@ -1,5 +1,8 @@
 import {validateMessageImages} from '../shared/message-inline-images'
-import {prepareGroupStorage} from './group-storage'
+import {synthesizeLayoutText,validateMessageLayout} from '../shared/message-layout'
+import {imageDimensions} from './image-dimensions'
+import {normalizeGroupStorageInput,prepareGroupStorage} from './group-storage'
+import {assertGroupNotMigrating} from './storage-migration'
 import {validateApiArguments} from './api-contract'
 import {groupDetails,groupMessagePolicy} from '../shared/group-collaboration'
 import {groupCollaborationVersion,groupContentAnnotations,validateGroupDraftScope as validateTopic,requireGroupPosting} from './group-collaboration'
@@ -25,7 +28,7 @@ import {readStoreReadOnly,type Store} from './store'
 import {authorize,canControl,callerEmployee,requestContext,delegationFor,validateDelegation,isAppAdministrator,requireAppAdministrator} from './authorization'
 import {employeeReady} from '../shared/types'
 import type {Delegation,PrincipalRef} from '../shared/management'
-import {GROUP_PUBLISH_POLICY,MAX_AGENT_RELAY_DEPTH,groupHasUnread,retryableChatDelivery,effectiveChatMute,emptyAgentPost,type ChatGroup,type ChatGroupView,type ChatMessage,type ChatDelivery,type ChatTaskContext,type ChatAcknowledgment,type ChatAcknowledgmentPolicy} from '../shared/chat-groups'
+import {GROUP_PUBLISH_POLICY,MAX_AGENT_RELAY_DEPTH,groupHasUnread,isBotChannel,retryableChatDelivery,effectiveChatMute,emptyAgentPost,type ChatGroup,type ChatGroupView,type ChatMessage,type ChatDelivery,type ChatTaskContext,type ChatAcknowledgment,type ChatAcknowledgmentPolicy} from '../shared/chat-groups'
 export {effectiveChatMute} from '../shared/chat-groups'
 import {directory,indexFile,catalog,catalogReadOnly,groupId,chatHistoryVersion,messagesReadOnly,saveChatMessages,saveChatMessagesAsync,flushGroupIfNotInFlight,cancelGroupPersist,reviveGroupCache,chatMessageIndex,effectiveAgentRelayDepth,advanceGroupRead,emitChatChange as emit,type Catalog,type StoredChatGroup} from './chat-group-store'
 import {recordGroupReply,acknowledgeGroupReplies} from './reply-receipts'
@@ -63,21 +66,39 @@ function memberIds(input:unknown,store:Readonly<Store>=readStoreReadOnly()){
  for(const id of ids)if(!activeIds.has(id))throw Error('Unknown employee: '+id)
  return ids
 }
-export function listChatGroups(){authorize('chat.list');const caller=callerEmployee(),store=readStoreReadOnly(),admin=isAppAdministrator();return catalogReadOnly().groups.filter(group=>admin||!caller||group.memberIds.includes(caller.id)).map(group=>project(group,undefined,store))}
+export function listChatGroups(args:Record<string,any>={}){
+ authorize('chat.list')
+ fields(args,['kind'])
+ if(args.kind!==undefined&&args.kind!=='group'&&args.kind!=='channel')throw Error('Choose group or channel')
+ const caller=callerEmployee(),store=readStoreReadOnly(),admin=isAppAdministrator()
+ return catalogReadOnly().groups.filter(group=>{
+  if(!admin&&caller&&!group.memberIds.includes(caller.id))return false
+  if(args.kind!==undefined){
+   if(group.bot)return false
+   return (group.kind??'group')===args.kind
+  }
+  return true
+ }).map(group=>project(group,undefined,store))
+}
 export function getChatGroup(id:unknown,topicId?:string){authorize('chat.get');const group=requireGroupReadOnly(id,true);if(topicId)validateTopic(group.id,topicId);return project(group,topicId)}
 const groupCreations=new Map<string,{fingerprint:string;promise:Promise<ChatGroupView>}>()
 export async function createChatGroup(args:Record<string,any>){
- authorize('chat.create');validateApiArguments('chat.create',args);fields(args,['name','members','ownerId','clientRequestId','storage'])
- const name=idString(args.name,'group name');if(name.length>80)throw Error('Group name is too long')
+ authorize('chat.create');validateApiArguments('chat.create',args);fields(args,['name','members','ownerId','kind','clientRequestId','storage','hostId','storageDir','folderName'])
+ const kind:'group'|'channel'=args.kind==='channel'?'channel':'group'
+ if(args.kind!==undefined&&args.kind!=='group'&&args.kind!=='channel')throw Error('Choose group or channel')
+ const name=idString(args.name,kind==='channel'?'channel name':'group name');if(name.length>80)throw Error(kind==='channel'?'Channel name is too long':'Group name is too long')
  const ids=memberIds(args.members??[]);if(!ids.length)throw Error('Choose at least one employee')
+ const storageInput=normalizeGroupStorageInput(args)
+ if(storageInput)operator()
  const principal=requestContext().principal,ownerId=args.ownerId??(!isAppAdministrator(principal)&&principal.kind==='agent'?principal.employeeId:ids[0]);if(!ids.includes(ownerId))throw Error('Choose an Owner from the selected Agent members');if(!isAppAdministrator(principal)&&principal.kind==='agent'&&ownerId!==principal.employeeId)throw Error('Agent creators must be their new group Owner')
- const store=catalogReadOnly(),key=args.clientRequestId,fingerprint=createHash('sha256').update(JSON.stringify([name,ids,ownerId,...(args.storage?[[args.storage.mode,args.storage.hostId??null,args.storage.directory??null,args.storage.folderName??null]]:[])])).digest('hex')
+ const store=catalogReadOnly(),key=args.clientRequestId,fingerprint=createHash('sha256').update(JSON.stringify([kind,name,ids,ownerId,...(storageInput?[[storageInput.mode,storageInput.hostId??null,storageInput.directory??null,storageInput.folderName??null]]:[])])).digest('hex')
  if(key!==undefined){if(typeof key!=='string'||!key.trim()||key.length>160)throw Error('clientRequestId must be 1–160 characters');const previous=store.groups.find(group=>group.creation?.key===key&&JSON.stringify(group.creation.caller)===JSON.stringify(principal));if(previous){if(previous.creation!.fingerprint!==fingerprint)throw Error('clientRequestId already used with different group settings');return project(requireGroupReadOnly(previous.id))}}
  const pendingKey=key?JSON.stringify([principal,key]):undefined,pending=pendingKey?groupCreations.get(pendingKey):undefined
  if(pending){if(pending.fingerprint!==fingerprint)throw Error('clientRequestId already used with different group settings');return pending.promise}
  const create=async()=>{
- const now=Date.now(),group:StoredChatGroup={id:'cg_'+randomUUID(),ownerId,adminIds:[],name,memberIds:ids,createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,...(key?{creation:{caller:principal,key,fingerprint}}:{})}
- const storage=await prepareGroupStorage(group.id,name,args.storage);authorize('chat.create');if(args.storage)operator();memberIds(ids);if(!isAppAdministrator(principal)&&principal.kind==='agent'&&ownerId!==principal.employeeId)throw Error('Agent creators must own their group')
+ const now=Date.now(),id='cg_'+randomUUID(),channelDetails=kind==='channel'?{...groupDetails(undefined,id),messagePolicy:{employeeMessages:'user-and-author' as const,userMessages:'everyone' as const}}:undefined
+ const group:StoredChatGroup={id,...(kind==='channel'?{kind,details:channelDetails}:{}),ownerId,adminIds:[],name,memberIds:ids,createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,...(key?{creation:{caller:principal,key,fingerprint}}:{})}
+ const storage=await prepareGroupStorage(group.id,name,storageInput,kind);authorize('chat.create');if(storageInput)operator();memberIds(ids);if(!isAppAdministrator(principal)&&principal.kind==='agent'&&ownerId!==principal.employeeId)throw Error('Agent creators must own their group')
  const current=catalog();if(key){const accepted=current.groups.find(value=>value.creation?.key===key&&JSON.stringify(value.creation!.caller)===JSON.stringify(principal));if(accepted){if(accepted.creation!.fingerprint!==fingerprint)throw Error('clientRequestId already used with different group settings');return project(requireGroupReadOnly(accepted.id))}}
  reviveGroupCache(group.id);group.storage=storage;current.groups.push(group);atomicJson(indexFile,current,true,'background');emit(group.id);return project(group)
  };const promise=create();if(pendingKey)groupCreations.set(pendingKey,{fingerprint,promise});try{return await promise}finally{if(pendingKey)groupCreations.delete(pendingKey)}
@@ -120,14 +141,15 @@ export async function groupAttachment(args:Record<string,any>){
  }
  const operation=args.operation??'info'
  if(!['info','image','read','chunk'].includes(operation))throw Error('Unknown attachment operation')
- return shared?sharedFileIO(shared,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:shared.path,offset:Number(args.offset??0),length:262144}):workspaceFiles(root,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:args.path,offset:Number(args.offset??0),length:262144})
+ const result=shared?await sharedFileIO(shared,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:shared.path,offset:Number(args.offset??0),length:262144}):workspaceFiles(root,({info:'copy-info',image:'read-image',read:'read',chunk:'copy-read'} as Record<string,string>)[operation],{path:args.path,offset:Number(args.offset??0),length:262144})
+ return operation==='info'&&result&&typeof result==='object'?{...result,remote:Boolean(shared?.remote)}:result
 }
 async function groupAttachments(id:string,images:unknown,files:unknown):Promise<MessageAttachment[]>{
  const photos=attachmentPaths(images),documents=attachmentPaths(files)
  if(!photos.length&&!documents.length)return []
  if(requestContext().principal.kind==='agent')return sharedAttachments('group:'+id,images,files)
  operator();const root=groupMediaRoot(id)
- const file=async(value:string,kind:'image'|'file')=>{if(value.split(/[\\/]/).some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is not a shared attachment');const end=value.startsWith(WORKSPACE_FILE_PREFIX)?conversationFileEndpoint('group:'+id,value):{root,path:value};return attachmentInfo(value,await sharedFileIO(end,'copy-info',{path:end.path}),kind,kind==='image'?(await sharedFileIO(end,'read-image',{path:end.path})).mimeType:undefined)}
+ const file=async(value:string,kind:'image'|'file')=>{if(value.split(/[\\/]/).some(part=>part.toLowerCase()==='.margin-reader'))throw Error('Reader metadata is not a shared attachment');const end=value.startsWith(WORKSPACE_FILE_PREFIX)?conversationFileEndpoint('group:'+id,value):{root,path:value};const img=kind==='image'?await sharedFileIO(end,'read-image',{path:end.path}):undefined;const dims=img?(typeof img.width==='number'&&typeof img.height==='number'?{width:img.width,height:img.height}:typeof img.data==='string'?imageDimensions(Buffer.from(img.data,'base64')):undefined):undefined;return attachmentInfo(value,await sharedFileIO(end,'copy-info',{path:end.path}),kind,img?.mimeType,dims)}
  return Promise.all([...photos.map(value=>file(value,'image')),...documents.map(value=>file(value,'file'))])
 }
 export function chatMessagesVersion(id:unknown){authorize('chat.history');const group=requireGroupReadOnly(id,true),actor=requestContext().principal;return chatHistoryVersion(group.id)+':'+groupCollaborationVersion(group.id)+(actor.kind==='agent'?':'+actor.employeeId:'')}
@@ -192,25 +214,32 @@ function messageText(value:unknown,hasAttachments:boolean,max:number){
 const append=(...args:Parameters<typeof appendMessage>)=>args[1].images?.length||args[1].files?.length?withGroupFileMutation('group:'+args[0].id,()=>appendMessage(...args)):appendMessage(...args)
 async function appendMessage(group:ChatGroup,args:Record<string,any>,targets:string[],kind:ChatMessage['kind'],broadcast=false,workTargets:string[]=[],acknowledgment=false,card?:{pollId?:string;checklistId?:string}){
  const principal=requestContext().principal,clientMessageId=messageKey(args.clientMessageId),quote=args.replyQuote===undefined?undefined:quoteShape(args.replyQuote)
- const fingerprintFor=(text:string,attachments:Pick<MessageAttachment,'path'|'bytes'|'kind'>[])=>createHash('sha256').update(JSON.stringify([text,broadcast?[]:[...targets].sort(),kind,args.replyTo??null,...(quote?[quote]:[]),...(args.replyConversation?[args.replyConversation,!!args.replyTextOnly]:[]),...(attachments.length?[attachments.map(file=>[file.path,file.bytes,file.kind])]:[]),...(args.topicId&&args.topicId!=='general'?[args.topicId]:[]),...(card?[card]:[])])).digest('hex')
+ const fingerprintFor=(text:string,attachments:Pick<MessageAttachment,'path'|'bytes'|'kind'>[],layout?:import('../shared/message-layout').MessageLayout)=>createHash('sha256').update(JSON.stringify([text,broadcast?[]:[...targets].sort(),kind,args.replyTo??null,...(quote?[quote]:[]),...(args.replyConversation?[args.replyConversation,!!args.replyTextOnly]:[]),...(attachments.length?[attachments.map(file=>[file.path,file.bytes,file.kind])]:[]),...(layout?[layout]:[]),...(args.topicId&&args.topicId!=='general'?[args.topicId]:[]),...(card?[card]:[])])).digest('hex')
  const previous=messagesReadOnly(group.id).find(message=>message.clientMessageId===clientMessageId&&authorEquals(message.author,principal))
  if(previous){
   const paths=[...attachmentPaths(args.images).map(path=>({path,kind:'image' as const})),...attachmentPaths(args.files).map(path=>({path,kind:'file' as const}))]
   const original=paths.length?(previous.attachments??readJson<Record<string,{message:ChatMessage}>>(join(directory,group.id+'-removed.json'),()=>({}))[previous.id]?.message.attachments??[]):[],snapshot=paths.map((file,index)=>({...file,bytes:original[index]?.bytes??0}))
-  const text=messageText(typeof args.text==='string'?args.text:'',paths.length>0,!isAppAdministrator(principal)?GROUP_PUBLISH_POLICY.maxCharacters:64000)
-  if(previous.fingerprint!==fingerprintFor(text,snapshot))throw Error('Client message ID already used with different content')
+  const retryLayout=validateMessageLayout(args.layout,attachmentPaths(args.images).length)
+  const rawRetryText=typeof args.text==='string'?args.text:''
+  const text=messageText(synthesizeLayoutText(rawRetryText,retryLayout),paths.length>0,!isAppAdministrator(principal)?GROUP_PUBLISH_POLICY.maxCharacters:64000)
+  if(previous.fingerprint!==fingerprintFor(text,snapshot,retryLayout))throw Error('Client message ID already used with different content')
   return {message:previous,created:false}
  }
+ if(args.images?.length||args.files?.length)assertGroupNotMigrating(group.id)
  const attachments=await groupAttachments(group.id,args.images,args.files)
  group=requireGroupReadOnly(group.id)
- const text=messageText(typeof args.text==='string'?args.text:'',attachments.length>0,!isAppAdministrator(principal)?GROUP_PUBLISH_POLICY.maxCharacters:64000)
- validateMessageImages(text,attachments.filter(file=>file.kind==='image').length)
- const idx=chatMessageIndex(group.id),all=idx.messages,fingerprint=fingerprintFor(text,attachments)
+ const imageCount=attachments.filter(file=>file.kind==='image').length
+ const layout=validateMessageLayout(args.layout,imageCount)
+ const rawText=typeof args.text==='string'?args.text:''
+ const synthesized=synthesizeLayoutText(rawText,layout)
+ const text=messageText(synthesized,attachments.length>0,!isAppAdministrator(principal)?GROUP_PUBLISH_POLICY.maxCharacters:64000)
+ validateMessageImages(text,imageCount,layout)
+ const idx=chatMessageIndex(group.id),all=idx.messages,fingerprint=fingerprintFor(text,attachments,layout)
  const concurrent=all.find(message=>message.clientMessageId===clientMessageId&&authorEquals(message.author,principal))
  if(concurrent){if(concurrent.fingerprint!==fingerprint)throw Error('Client message ID already used with different content');return {message:concurrent,created:false}}
  const inheritedTopic=args.replyTo&&!args.crossReply?idx.byId.get(String(args.replyTo))?.topicId:undefined
  const topicId=requireGroupPosting(group,{...args,topicId:args.topicId??inheritedTopic,...card})
- if(!attachments.length&&!isAppAdministrator(principal)&&principal.kind==='agent'&&emptyAgentPost(args.text))throw Error('Public replies require nonempty text')
+ if(!attachments.length&&!isAppAdministrator(principal)&&principal.kind==='agent'&&emptyAgentPost(synthesized))throw Error('Public replies require nonempty text')
  if(!isAppAdministrator(principal)&&principal.kind==='agent'&&effectiveChatMute(group,principal.employeeId)!==undefined)throw Error('You are muted in this group; reading and private work remain available')
  if(args.crossReply&&!isAppAdministrator(principal))throw Error('Only the user may quote another conversation')
  const original=args.replyTo===undefined||args.crossReply?undefined:idx.byId.get(String(args.replyTo))
@@ -218,7 +247,9 @@ async function appendMessage(group:ChatGroup,args:Record<string,any>,targets:str
  if(original&&args.topicId!==undefined&&(original.topicId??'general')!==args.topicId)throw Error('Replies stay in the original topic')
  if(quote&&!args.crossReply){if(!original)throw Error('A selected quote requires a reply message');validateQuote(original.text,quote)}
  const audience=groupMessageAudience(group,principal,targets)
- const message:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),...(topicId?{topicId}:{}),...card,...(attachments.length?{attachments}:{}),kind,mentions:broadcast?[]:targets,...(broadcast?{broadcast:true as const}:{}),...(acknowledgment?{acknowledgmentOf:args.replyTo}:{}),deliveries:project(group).memberIds.filter(id=>(principal.kind!=='agent'||id!==principal.employeeId)&&(audience===undefined||audience.includes(id))).map(employeeId=>({employeeId,mode:workTargets.includes(employeeId)?'work':'awareness',status:'pending'})),replyTo:args.replyTo,...(args.crossReply?{reply:args.crossReply}:{}),...(quote?{replyQuote:quote}:{}),clientMessageId,fingerprint}
+ const authorCard=callerEmployee()
+ const authorVisual=authorCard?{authorAvatar:authorCard.avatar??(authorCard.engine==='codex'?'robot':'cat'),...(authorCard.color?{authorColor:authorCard.color}:{})}:{}
+ const message:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:authorCard?.title??'You',...authorVisual,text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),...(topicId?{topicId}:{}),...card,...(attachments.length?{attachments}:{}),...(layout?{layout}:{}),kind,mentions:broadcast?[]:targets,...(broadcast?{broadcast:true as const}:{}),...(acknowledgment?{acknowledgmentOf:args.replyTo}:{}),deliveries:project(group).memberIds.filter(id=>(principal.kind!=='agent'||id!==principal.employeeId)&&(audience===undefined||audience.includes(id))).map(employeeId=>({employeeId,mode:workTargets.includes(employeeId)?'work':'awareness',status:'pending'})),replyTo:args.replyTo,...(args.crossReply?{reply:args.crossReply}:{}),...(quote?{replyQuote:quote}:{}),clientMessageId,fingerprint}
  await saveChatMessagesAsync(group.id,[...all,message])
  if(principal.kind==='agent')recordGroupReply(principal.employeeId,{groupId:group.id,messageId:message.id,sequence:message.sequence,topicId:message.topicId})
  mutateGroup(group.id,value=>{value.lastMessage=groupMessagePreview(message);if(principal.kind==='agent'){value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming[message.topicId??'general']=message.sequence;value.lastIncomingSequence=message.sequence}})
@@ -278,13 +309,14 @@ function acknowledgeDelivery(group:ChatGroup,messageId:unknown,employeeId:string
 export async function postChatMessage(args:Record<string,any>,acknowledgment=false,prepare?:PrepareGroupAttachments,card?:{pollId?:string;checklistId?:string}){
  authorize('chat.post')
  if(args.text===null)throw Error('Null publication is not supported')
- fields(args,['id','text','kind','mentions','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','clientMessageId','topicId'])
+ fields(args,['id','text','kind','mentions','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','layout','clientMessageId','topicId'])
  const {crossReply:_crossReply,...publicArgs}=args
  validateApiArguments('chat.post',Object.fromEntries(Object.entries(publicArgs).filter(([,value])=>value!==undefined)))
  const group=requireGroupReadOnly(args.id),kind=args.kind??'summary'
  if(group.bot)throw Error('External Worker delivery uses its native send receipt')
  if(kind==='message')operator();else if(!GROUP_PUBLISH_POLICY.kinds.includes(kind))throw Error('Use summary, decision, blocker, question or result')
  const principal=requestContext().principal
+ if(isBotChannel(group)&&principal.kind==='operator')throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
  if(args.mentions!==undefined&&(!Array.isArray(args.mentions)||args.mentions.length>200||args.mentions.some((id:unknown)=>typeof id!=='string'||!id.trim()||id!==id.trim())))throw Error('Mentions must be an array of employee IDs')
  const explicitMentions=args.mentions?[...new Set<string>(args.mentions)]:[]
  const store=readStoreReadOnly(),projected=project(group,undefined,store)
@@ -354,7 +386,9 @@ export async function publishGroupVisual(
 ){
  authorize('chat.post')
  const group=requireGroupReadOnly(groupId)
+ assertGroupNotMigrating(group.id)
  const principal=requestContext().principal
+ if(isBotChannel(group)&&principal.kind==='operator')throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
  if(!isAppAdministrator(principal)&&principal.kind==='agent'&&effectiveChatMute(group,principal.employeeId)!==undefined)throw Error('You are muted in this group; reading and private work remain available')
  const text=(options.text??'').trim()
  const cards=options.visualCards??[]
@@ -364,18 +398,31 @@ export async function publishGroupVisual(
  const existing=messagesReadOnly(group.id).find(m=>m.clientMessageId===clientMessageId&&authorEquals(m.author,principal))
  if(existing)return existing
  const msgId='gm_'+randomUUID()
- const mediaRoot=groupMediaRoot(group.id)
- const visualDir=join(mediaRoot,'visuals')
  const storedAttachments:MessageAttachment[]=[]
  if(pngs.length){
-  fs.mkdirSync(visualDir,{recursive:true})
-  for(const [index,item] of pngs.entries()){
-   const safeName=(item.name||`snapshot-${index+1}.png`).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g,'_')
-   const rel='visuals/'+msgId+'-'+(index+1)+'-'+safeName
-   const full=join(mediaRoot,rel)
-   await fs.promises.writeFile(full,item.buffer,{mode:0o600})
-   const stat=workspaceFiles(mediaRoot,'copy-info',{path:rel})
-   storedAttachments.push({...attachmentInfo(safeName,stat,'image',item.mimeType??'image/png'),path:rel})
+  if(!group.bot){
+   for(const [index,item] of pngs.entries()){
+    const safeName=(item.name||`snapshot-${index+1}.png`).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g,'_')
+    const rel='visuals/'+msgId+'-'+(index+1)+'-'+safeName
+    const end=conversationFileEndpoint('group:'+group.id,rel,true)
+    await sharedFileIO(end,'write',{path:rel,contentBase64:item.buffer.toString('base64'),create:true})
+    const stat=await sharedFileIO(end,'copy-info',{path:rel})
+    const dims=imageDimensions(item.buffer)
+    storedAttachments.push({...attachmentInfo(safeName,stat,'image',item.mimeType??'image/png',dims),path:WORKSPACE_FILE_PREFIX+rel})
+   }
+  }else{
+   const mediaRoot=groupMediaRoot(group.id)
+   const visualDir=join(mediaRoot,'visuals')
+   fs.mkdirSync(visualDir,{recursive:true})
+   for(const [index,item] of pngs.entries()){
+    const safeName=(item.name||`snapshot-${index+1}.png`).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g,'_')
+    const rel='visuals/'+msgId+'-'+(index+1)+'-'+safeName
+    const full=join(mediaRoot,rel)
+    await fs.promises.writeFile(full,item.buffer,{mode:0o600})
+    const stat=workspaceFiles(mediaRoot,'copy-info',{path:rel})
+    const dims=imageDimensions(item.buffer)
+    storedAttachments.push({...attachmentInfo(safeName,stat,'image',item.mimeType??'image/png',dims),path:rel})
+   }
   }
  }
  const resolvedCards=cards.map(c=>({
@@ -386,12 +433,15 @@ export async function publishGroupVisual(
  const audience=groupMessageAudience(requireGroupReadOnly(group.id),principal,[])
  const kind:ChatMessage['kind']=options.kind??(principal.kind==='operator'?'message':'summary')
  const fingerprint=createHash('sha256').update(JSON.stringify([text,storedAttachments.map(a=>a.path),resolvedCards.map(c=>c.id),kind])).digest('hex')
+ const authorCard=callerEmployee()
+ const authorVisual=authorCard?{authorAvatar:authorCard.avatar??(authorCard.engine==='codex'?'robot':'cat'),...(authorCard.color?{authorColor:authorCard.color}:{})}:{}
  const message:ChatMessage={
   id:msgId,
   sequence:(all.at(-1)?.sequence??0)+1,
   createdAt:Date.now(),
   author:principal,
-  authorName:callerEmployee()?.title??'You',
+  authorName:authorCard?.title??'You',
+  ...authorVisual,
   text,
   ...(storedAttachments.length?{attachments:storedAttachments}:{}),
   ...(resolvedCards.length?{visualCards:resolvedCards}:{}),
@@ -506,8 +556,9 @@ function routeChatMessage(group:ChatGroup,message:ChatMessage,delegations:Map<st
  })
 }
 export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGroupAttachments,recipientIds?:string[],card?:{pollId?:string;checklistId?:string}):Promise<ChatMessage>{
- authorize('chat.send');fields(args,['id','text','mentions','clientMessageId','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','topicId'])
+ authorize('chat.send');fields(args,['id','text','mentions','clientMessageId','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','layout','topicId'])
  const store=readStoreReadOnly(),group=project(requireGroupReadOnly(args.id),undefined,store),mention=args.mentions??[]
+ if(isBotChannel(group))throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
  if(mention!=='all'&&(!Array.isArray(mention)||mention.some(id=>typeof id!=='string')))throw Error('Mentions must be employee IDs or all')
  const principal=requestContext().principal,clientId=messageKey(args.clientMessageId),inputBroadcast=isAppAdministrator(principal)&&Array.isArray(mention)&&mention.length===0
  const idx=chatMessageIndex(group.id),history=idx.messages,previous=history.find(message=>message.clientMessageId===clientId&&authorEquals(message.author,principal))
@@ -638,7 +689,7 @@ export function recoverChatDeliveries(){
 export function publishGroupNotice(id:string,text:string,publisherId:string,notice:NoticeReceipt){
  const group=requireConversation('group:'+id,'admin',{kind:'agent',employeeId:publisherId}).group!,all=messagesReadOnly(id),messageId='gm_'+notice.occurrenceId
  let message=all.find(message=>message.id===messageId)
- if(!message){const card=readStoreReadOnly().sessions.find(card=>card.id===publisherId&&!card.deleting)!,author={kind:'agent' as const,employeeId:publisherId},audience=groupMessageAudience(group,author,[]);message={id:messageId,sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author,authorName:card.title,text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),kind:'message',mentions:[],deliveries:[],notice,clientMessageId:notice.occurrenceId,fingerprint:createHash('sha256').update(text).digest('hex')};saveChatMessages(id,[...all,message],'coalesced')}
+ if(!message){const card=readStoreReadOnly().sessions.find(card=>card.id===publisherId&&!card.deleting)!,author={kind:'agent' as const,employeeId:publisherId},audience=groupMessageAudience(group,author,[]);message={id:messageId,sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author,authorName:card.title,authorAvatar:card.avatar??(card.engine==='codex'?'robot':'cat'),...(card.color?{authorColor:card.color}:{}),text,...(audience!==undefined?{audience}:{}),...(groupDetails(group.details,group.id).autoDeleteSeconds?{expiresAt:Date.now()+groupDetails(group.details,group.id).autoDeleteSeconds*1000}:{}),kind:'message',mentions:[],deliveries:[],notice,clientMessageId:notice.occurrenceId,fingerprint:createHash('sha256').update(text).digest('hex')};saveChatMessages(id,[...all,message],'coalesced')}
  const published=message
  if(!group.lastMessage||group.lastMessage.sequence<published.sequence)mutateGroup(id,value=>{value.lastMessage=groupMessagePreview(published);value.topicIncoming??={general:value.lastIncomingSequence};value.topicIncoming.general=Math.max(value.topicIncoming.general??0,published.sequence);value.lastIncomingSequence=Math.max(value.lastIncomingSequence,published.sequence)})
  emit(id,undefined,messageId,'published');return published

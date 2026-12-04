@@ -1,4 +1,5 @@
 import {DEMON_AVATARS,DEMON_LABELS,DEMON_COLORS,type DemonAvatar} from './demon-slayer-avatars.ts'
+import {KARA_AVATARS,KARA_LABELS,KARA_COLORS,type KaraAvatar} from './garden-of-sinners-avatars.ts'
 import {directoryName} from './directory-names.ts'
 import {ARCHIVED_ENGINEER_AVATAR_IDS,ENGINEER_AVATARS,ENGINEER_AVATAR_IDS,isEngineerAvatar,type EngineerAvatar} from './engineer-avatars.ts'
 /** Stable skin IDs; anime and chibi variants stay adjacent in the flat picker. */
@@ -70,9 +71,9 @@ export const isHunterAvatar=(id?:string):id is HunterAvatar=>HUNTER_AVATARS.some
 export const HUNTER_LABELS=Object.fromEntries(HUNTER_CHARACTERS.map(character=>[`hunter-${character.id}-chibi`,character.name+' · 可爱版'])) as Record<HunterAvatar,string>
 export const HUNTER_COLORS=Object.fromEntries(HUNTER_CHARACTERS.map(character=>[`hunter-${character.id}-chibi`,character.color])) as Record<HunterAvatar,string>
 
-export type AnimeAvatar = FateAvatar | TitanAvatar | HunterAvatar | DemonAvatar
-export const ANIME_AVATARS:AnimeAvatar[]=[...FATE_AVATARS,...TITAN_AVATARS,...HUNTER_AVATARS,...DEMON_AVATARS]
-export const isAnimeAvatar=(value?:string):value is AnimeAvatar=>isFateAvatar(value)||isTitanAvatar(value)||isHunterAvatar(value)||DEMON_AVATARS.some(id=>id===value)
+export type AnimeAvatar = FateAvatar | TitanAvatar | HunterAvatar | DemonAvatar | KaraAvatar
+export const ANIME_AVATARS:AnimeAvatar[]=[...FATE_AVATARS,...TITAN_AVATARS,...HUNTER_AVATARS,...DEMON_AVATARS,...KARA_AVATARS]
+export const isAnimeAvatar=(value?:string):value is AnimeAvatar=>ANIME_AVATARS.some(id=>id===value)
 
 export const OFFICIAL_AVATARS = ['codex','dewey','fireball','rocky','seedy','stacky','bsod','null-signal','hoots'] as const
 export type OfficialAvatar = typeof OFFICIAL_AVATARS[number]
@@ -85,7 +86,7 @@ export type ClaudeAvatar = typeof CLAUDE_AVATARS[number]
 export type CommunityAvatar = typeof COMMUNITY_AVATARS[number]
 export type AtlasAvatar = OfficialAvatar|CommunityAvatar
 export const isAtlasAvatar=(value?:string):value is AtlasAvatar=>[...OFFICIAL_AVATARS,...COMMUNITY_AVATARS].some(id=>id===value)
-export const SELECTABLE_AVATARS:SpriteAvatar[] = [...FATE_AVATARS.filter(id=>id.endsWith('-chibi')),...TITAN_AVATARS,...HUNTER_AVATARS,...DEMON_AVATARS]
+export const SELECTABLE_AVATARS:SpriteAvatar[] = ANIME_AVATARS.filter(id=>id.endsWith('-chibi'))
 export const DEFAULT_AVATAR = 'fate-saber-chibi' as const
 export const isRetiredGrokAvatar = (value?: string) => value === 'grok-bot'
 // Retired Claude avatar IDs remain valid for saved employees; omit them only from the picker.
@@ -100,7 +101,7 @@ export const ACCESSORIES = ['headphones', 'glasses', 'none'] as const
 export type Accessory = typeof ACCESSORIES[number]
 export const AVATAR_LABELS: Record<AvatarKind, string> = {
   ...Object.fromEntries(Object.entries(ENGINEER_AVATARS).map(([id,avatar])=>[id,avatar.name])) as Record<EngineerAvatar,string>,
-  ...FATE_LABELS,...TITAN_LABELS,...HUNTER_LABELS,...DEMON_LABELS,
+  ...FATE_LABELS,...TITAN_LABELS,...HUNTER_LABELS,...DEMON_LABELS,...KARA_LABELS,
   hoots:'Hoots',clawd:'Clawd','claude-axolotl':'Axolotl','claude-blob':'Blob','claude-cactus':'Cactus','claude-capybara':'Capybara','claude-cat':'Cat','claude-chonk':'Chonk','claude-dragon':'Dragon','claude-duck':'Duck','claude-ghost':'Ghost','claude-goose':'Goose','claude-mushroom':'Mushroom','claude-octopus':'Octopus','claude-owl':'Owl','claude-penguin':'Penguin','claude-rabbit':'Rabbit','claude-robot':'Robot','claude-snail':'Snail','claude-turtle':'Turtle',
   woodi:'小水獭',marmalade:'橘猫',voltcoin:'金币兔',inky:'小章鱼',byte:'搭建机器人',wondercube:'魔方',
   cat: '小猫', fox: '狐狸', rabbit: '兔子', panda: '熊猫', penguin: '企鹅', robot: '机器人', cloud: '云朵终端', codex:'Codey',dewey:'Dewey',fireball:'Fireball',rocky:'Rocky',seedy:'Seedy',stacky:'Stacky',bsod:'BSOD','null-signal':'Null Signal'
@@ -111,6 +112,7 @@ export function employeeDirectoryName(title: string): string {
 
 export const OFFICIAL_COLORS:Record<OfficialAvatar,string>={codex:'#638df1',dewey:'#29b6ea',fireball:'#f8a52b',rocky:'#b4a075',seedy:'#9ea652',stacky:'#796887',bsod:'#188ada','null-signal':'#bf382f',hoots:'#a27648'}
 export const SPRITE_COLORS:Record<SpriteAvatar,string>={
+  ...KARA_COLORS,
   ...Object.fromEntries(Object.entries(ENGINEER_AVATARS).map(([id,avatar])=>[id,avatar.color])) as Record<EngineerAvatar,string>,
   ...OFFICIAL_COLORS,...FATE_COLORS,...TITAN_COLORS,...HUNTER_COLORS,...DEMON_COLORS,woodi:'#b4753d',marmalade:'#ef9b24',voltcoin:'#f2c63c',inky:'#9274bb',byte:'#c29b6b',wondercube:'#92a3bb',clawd:'#d97757','claude-axolotl':'#d97757','claude-blob':'#d97757','claude-cactus':'#d97757','claude-capybara':'#d97757','claude-cat':'#d97757','claude-chonk':'#d97757','claude-dragon':'#d97757','claude-duck':'#d97757','claude-ghost':'#d97757','claude-goose':'#d97757','claude-mushroom':'#d97757','claude-octopus':'#d97757','claude-owl':'#d97757','claude-penguin':'#d97757','claude-rabbit':'#d97757','claude-robot':'#d97757','claude-snail':'#d97757','claude-turtle':'#d97757'
 }

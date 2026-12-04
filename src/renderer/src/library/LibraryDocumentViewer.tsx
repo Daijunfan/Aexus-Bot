@@ -501,6 +501,8 @@ export function LibraryDocumentViewer({
             <button
               type="button"
               className="library-topbar-action"
+              title={lt('Reveal', '定位文件')}
+              aria-label={lt('Reveal', '定位文件')}
               onClick={() => void revealFile({ asset: target.assetRoot, path: target.path })}
             >
               <Icon name="folder-opened" />
@@ -510,6 +512,8 @@ export function LibraryDocumentViewer({
           <button
             type="button"
             className="library-topbar-action"
+            title={lt('Download', '下载')}
+            aria-label={lt('Download', '下载')}
             onClick={() => void downloadFile({ asset: target.assetRoot, path: target.path })}
           >
             <Icon name="cloud-download" />

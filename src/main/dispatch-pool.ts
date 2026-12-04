@@ -127,10 +127,10 @@ export class UnifiedDispatchPool {
   private stats = { acquired: 0, rateLimited: 0, retried: 0, fallbackSelections: 0 }
 
   constructor(options: DispatchPoolOptions = {}) {
-    this.maxGlobal = options.maxGlobal ?? readIntEnv('AEXUS_BOT_MAX_CONCURRENT_DISPATCHES', 6, 1, 64)
-    this.maxPerEngine = options.maxPerEngine ?? readIntEnv('AEXUS_BOT_MAX_ENGINE_CONCURRENCY', 3, 1, 32)
-    this.minJitterMs = options.minJitterMs ?? 0
-    this.maxJitterMs = options.maxJitterMs ?? 120
+    this.maxGlobal = options.maxGlobal ?? readIntEnv('AEXUS_BOT_MAX_CONCURRENT_DISPATCHES', 16, 1, 64)
+    this.maxPerEngine = options.maxPerEngine ?? readIntEnv('AEXUS_BOT_MAX_ENGINE_CONCURRENCY', 12, 1, 32)
+    this.minJitterMs = options.minJitterMs ?? 50
+    this.maxJitterMs = options.maxJitterMs ?? 350
     this.baseCooldownMs = options.baseCooldownMs ?? 1500
     this.maxCooldownMs = options.maxCooldownMs ?? 60_000
     this.maxRateLimitRetries = options.maxRateLimitRetries ?? 2

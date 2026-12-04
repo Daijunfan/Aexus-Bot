@@ -1,5 +1,7 @@
-// Full App + real temporary Core: verifies trackpad pinch-to-zoom (ctrlKey + wheel)
-// across all Channel right-side surfaces: Channel (conversation), Board, Posts, and Post Detail.
+// Full App + real temporary Core: verifies silky GPU pinch-to-zoom (ctrlKey + wheel)
+// with 100% fixed card layout (zero text re-wrapping), zero mid-pinch DOM thrashing,
+// zero settle jump, virtualized scrolling at zoomed scales, and per-view persistence
+// across all 4 News surfaces: Channel (conversation), Board, Posts, and Post Detail.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -21,6 +23,9 @@ await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
 const port = probe.address().port
 await new Promise((resolve) => probe.close(resolve))
 
+const SHOT_DIR = process.env.PINCH_ZOOM_SHOT_DIR || ''
+if (SHOT_DIR) fs.mkdirSync(SHOT_DIR, { recursive: true })
+
 let f, browser, page
 const errors = []
 
@@ -36,45 +41,154 @@ const waitFrames = async (n = 4) => {
   )
 }
 
-const pinchOn = async (selector, deltaY, steps = 3) => {
-  await page.evaluate(
-    ({ sel, dy, count }) => {
-      const el = document.querySelector(sel)
-      if (!el) throw new Error(`Missing pinch target: ${sel}`)
-      const rect = el.getBoundingClientRect()
-      const clientX = rect.left + rect.width / 2
-      const clientY = rect.top + rect.height / 2
-      for (let i = 0; i < count; i++) {
-        el.dispatchEvent(
-          new WheelEvent('wheel', {
-            ctrlKey: true,
-            deltaY: dy,
-            clientX,
-            clientY,
-            bubbles: true,
-            cancelable: true,
-          }),
-        )
-      }
-    },
-    { sel: selector, dy: deltaY, count: steps },
+const pinchSmoothly = async (selector, deltaYPerFrame, frames = 12, settleMs = 280) => {
+  const result = await page.evaluate(
+    ({ sel, dy, frameCount }) =>
+      new Promise((resolve) => {
+        const el = document.querySelector(sel)
+        if (!el) throw new Error(`Missing pinch target: ${sel}`)
+        const rect = el.getBoundingClientRect()
+        const clientX = rect.left + rect.width / 2
+        const clientY = rect.top + rect.height / 2
+
+        let addedRemovedNodes = 0
+        const mo = new MutationObserver((list) => {
+          for (const m of list) addedRemovedNodes += m.addedNodes.length + m.removedNodes.length
+        })
+        mo.observe(el, { childList: true, subtree: true })
+
+        const frameTimes = []
+        let lastTs = performance.now()
+        let i = 0
+        const step = (now) => {
+          if (i > 0) frameTimes.push(now - lastTs)
+          lastTs = now
+          if (i < frameCount) {
+            el.dispatchEvent(
+              new WheelEvent('wheel', {
+                ctrlKey: true,
+                deltaY: dy,
+                clientX,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+              }),
+            )
+            i += 1
+            requestAnimationFrame(step)
+          } else {
+            // Wait one rAF so final queued draw() executes while still in active gesture
+            requestAnimationFrame(() => {
+              mo.disconnect()
+              const cards = [...el.querySelectorAll('.channel-news-card, .channel-post-card')]
+              const midCard = cards.find((c) => {
+                const r = c.getBoundingClientRect()
+                return r.top < clientY && r.bottom > clientY
+              }) ?? cards[Math.floor(cards.length / 2)]
+              const preSettleTop = midCard ? midCard.getBoundingClientRect().top : null
+              const midId = midCard?.closest('[data-chat-item]')?.getAttribute('data-chat-item') ?? midCard?.getAttribute('data-news-id') ?? null
+              resolve({ frameTimes, addedRemovedNodes, preSettleTop, midId })
+            })
+          }
+        }
+        requestAnimationFrame(step)
+      }),
+    { sel: selector, dy: deltaYPerFrame, frameCount: frames },
   )
-  await waitFrames(5)
+  await page.waitForTimeout(settleMs)
+  await waitFrames(4)
+  const postSettle = await page.evaluate(
+    ({ sel, midId }) => {
+      const el = document.querySelector(sel)
+      if (!el || !midId) return { postSettleTop: null }
+      const item = el.querySelector(`[data-chat-item="${CSS.escape(midId)}"] .channel-news-card, [data-news-id="${CSS.escape(midId)}"]`)
+      return { postSettleTop: item ? item.getBoundingClientRect().top : null }
+    },
+    { sel: selector, midId: result.midId },
+  )
+  return { ...result, ...postSettle }
 }
 
-const readZoomState = async (containerSelector, stageSelector) =>
+const readZoomAndLayout = async (containerSelector, cardSelector) =>
   page.evaluate(
-    ({ cSel, sSel }) => {
+    ({ cSel, cardSel }) => {
       const container = document.querySelector(cSel)
-      const stage = document.querySelector(sSel)
+      const stage = container?.querySelector(':scope > .channel-zoom-sizer > .channel-zoom-stage')
       if (!container || !stage) return null
       const varZoom = parseFloat(container.style.getPropertyValue('--posts-zoom') || '1')
-      const computedZoom = parseFloat(getComputedStyle(stage).zoom || '1')
-      const overflowX = container.scrollWidth - container.clientWidth
-      const indicator = document.querySelector('.channel-zoom-indicator')?.textContent?.trim() ?? null
-      return { varZoom, computedZoom, overflowX, indicator }
+      const transform = getComputedStyle(stage).transform
+      const matrixScale = transform && transform !== 'none' ? new DOMMatrix(transform).a : 1
+      const indicator = container.parentElement?.querySelector('.channel-zoom-indicator')?.textContent?.trim() ?? null
+      const cards = [...stage.querySelectorAll(cardSel)]
+      const rectC = container.getBoundingClientRect()
+      const card =
+        cards.find((c) => {
+          const r = c.getBoundingClientRect()
+          return r.bottom > rectC.top + 40 && r.top < rectC.bottom - 40
+        }) ?? cards[0]
+      let cardMetrics = null
+      if (card) {
+        const body = card.querySelector('.channel-news-body p, .channel-post-details h3, .channel-post-text p')
+        let lineCount = null
+        if (body) {
+          const range = document.createRange()
+          range.selectNodeContents(body)
+          const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)
+          // Group rects with same rounded top (handles inline spans cleanly)
+          const lines = new Set(rects.map((r) => Math.round(r.top / 2)))
+          lineCount = lines.size
+        }
+        const rect = card.getBoundingClientRect()
+        cardMetrics = {
+          id: card.closest('[data-chat-item]')?.getAttribute('data-chat-item') ?? card.getAttribute('data-news-id') ?? 'detail',
+          offsetWidth: card.offsetWidth,
+          offsetHeight: card.offsetHeight,
+          visualWidth: Math.round(rect.width * 10) / 10,
+          visualHeight: Math.round(rect.height * 10) / 10,
+          lineCount,
+        }
+      }
+      return {
+        varZoom,
+        matrixScale: Math.round(matrixScale * 1000) / 1000,
+        indicator,
+        cardMetrics,
+        mountedCards: cards.length,
+        scrollHeight: container.scrollHeight,
+        clientWidth: container.clientWidth,
+        scrollWidth: container.scrollWidth,
+      }
     },
-    { cSel: containerSelector, sSel: stageSelector },
+    { cSel: containerSelector, cardSel: cardSelector },
+  )
+
+const readSpecificCardMetrics = async (containerSelector, id) =>
+  page.evaluate(
+    ({ cSel, cardId }) => {
+      const container = document.querySelector(cSel)
+      const card =
+        cardId === 'detail'
+          ? container?.querySelector('.channel-post-detail-stage > .channel-news-card')
+          : container?.querySelector(`[data-chat-item="${CSS.escape(cardId)}"] .channel-news-card, [data-news-id="${CSS.escape(cardId)}"]`)
+      if (!card) return null
+      const body = card.querySelector('.channel-news-body p, .channel-post-details h3, .channel-post-text p')
+      let lineCount = null
+      if (body) {
+        const range = document.createRange()
+        range.selectNodeContents(body)
+        const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)
+        const lines = new Set(rects.map((r) => Math.round(r.top / 2)))
+        lineCount = lines.size
+      }
+      const rect = card.getBoundingClientRect()
+      return {
+        offsetWidth: card.offsetWidth,
+        offsetHeight: card.offsetHeight,
+        visualWidth: Math.round(rect.width * 10) / 10,
+        lineCount,
+      }
+    },
+    { cSel: containerSelector, cardId: id },
   )
 
 try {
@@ -108,14 +222,15 @@ try {
     engine: { kind: 'external', location: 'local', name: 'Fixture publisher' },
   })
   const src = await rpc('channel.source-add', { plugin: 'x', locator: 'zoom_author', channelId: ch.id })
-  const base = Date.now() - 120_000
-  for (let i = 0; i < 16; i++) {
+  const base = Date.now() - 600_000
+  // Publish 56 posts (> 24 virtualization threshold!) so virtualized MessageViewport is exercised!
+  for (let i = 0; i < 56; i++) {
     await rpc('channel.publish', {
       sourceId: src.id,
       externalId: `zoom-post-${i}`,
       publishedAt: base + i * 1000,
-      title: `Zoomable Story ${i + 1}`,
-      body: `Detailed body text for story ${i + 1} to verify smooth pinch-to-zoom reflow without horizontal clipping. `.repeat(4),
+      title: `Zoomable Story ${i + 1} — Fixed Typography & Smooth GPU Scale`,
+      body: `Detailed editorial paragraph for story ${i + 1} verifying that pinch-to-zoom scales messages like a crisp vector image without changing a single line break or reflowing text. `.repeat(3),
     })
   }
 
@@ -144,70 +259,143 @@ try {
   await expect(ready).toBeVisible({ timeout: 15000 })
 
   await page.evaluate((channelId) => window.agents.call('view.open', { kind: 'news', channelId }), ch.id)
-  await page.waitForSelector('.channel-timeline > .message-viewport .channel-news-item', { timeout: 15000 })
+  await page.waitForSelector('.channel-timeline .channel-news-item', { timeout: 15000 })
+  await waitFrames(8)
+
+  // 1. CHANNEL (VIRTUALIZED 56-POST) VIEW: Capture 100% baseline card metrics
+  const convBase = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  assert.ok(convBase?.cardMetrics, `Channel baseline card missing: ${JSON.stringify(convBase)}`)
+  if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '01-channel-100.png') })
+
+  // Continuous 20-frame pinch-in (zoom in to ~1.5x)
+  const convPinchIn = await pinchSmoothly('.channel-feed', -2.2, 20)
+  const convZoomIn = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  const sameCardZoomIn = await readSpecificCardMetrics('.channel-feed', convBase.cardMetrics.id)
+  assert.ok(convZoomIn && convZoomIn.varZoom > 1.3 && convZoomIn.matrixScale > 1.3, `Channel zoom-in failed: ${JSON.stringify(convZoomIn)}`)
+  assert.equal(convPinchIn.addedRemovedNodes, 0, `Zero DOM mutations during active pinch (got ${convPinchIn.addedRemovedNodes})`)
+  if (convPinchIn.preSettleTop !== null && convPinchIn.postSettleTop !== null) {
+    assert.ok(
+      Math.abs(convPinchIn.postSettleTop - convPinchIn.preSettleTop) <= 2,
+      `Settle jump too large: pre=${convPinchIn.preSettleTop}, post=${convPinchIn.postSettleTop}`,
+    )
+  }
+  assert.ok(sameCardZoomIn, 'Anchor card remained mounted after zoom-in')
+  assert.equal(sameCardZoomIn.offsetWidth, convBase.cardMetrics.offsetWidth, 'Card logical width MUST stay fixed on zoom-in (zero text reflow!)')
+  assert.equal(sameCardZoomIn.offsetHeight, convBase.cardMetrics.offsetHeight, 'Card logical height MUST stay fixed on zoom-in (zero text reflow!)')
+  assert.equal(sameCardZoomIn.lineCount, convBase.cardMetrics.lineCount, 'Text line count MUST stay identical on zoom-in!')
+  assert.ok(
+    Math.abs(sameCardZoomIn.visualWidth - convBase.cardMetrics.offsetWidth * convZoomIn.varZoom) <= 2,
+    `Visual scaled width mismatch: ${sameCardZoomIn.visualWidth} vs ${convBase.cardMetrics.offsetWidth * convZoomIn.varZoom}`,
+  )
+  if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '02-channel-zoom-in.png') })
+
+  // Continuous 28-frame pinch-out (zoom out from ~1.5x down to ~0.7x)
+  const convPinchOut = await pinchSmoothly('.channel-feed', 3.0, 28)
+  const convZoomOut = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  const sameCardZoomOut = await readSpecificCardMetrics('.channel-feed', convBase.cardMetrics.id)
+  assert.ok(convZoomOut && convZoomOut.varZoom < 0.85 && convZoomOut.matrixScale < 0.85, `Channel zoom-out failed: ${JSON.stringify(convZoomOut)}`)
+  assert.equal(convPinchOut.addedRemovedNodes, 0, `Zero DOM mutations during zoom-out pinch (got ${convPinchOut.addedRemovedNodes})`)
+  assert.ok(sameCardZoomOut, 'Anchor card remained mounted after zoom-out')
+  assert.equal(sameCardZoomOut.offsetWidth, convBase.cardMetrics.offsetWidth, 'Card logical width MUST stay fixed on zoom-out!')
+  assert.equal(sameCardZoomOut.offsetHeight, convBase.cardMetrics.offsetHeight, 'Card logical height MUST stay fixed on zoom-out!')
+  assert.equal(sameCardZoomOut.lineCount, convBase.cardMetrics.lineCount, 'Text line count MUST stay identical on zoom-out!')
+  assert.ok(convZoomOut.scrollWidth <= convZoomOut.clientWidth + 2, `Zero horizontal overflow when zoomed out (${convZoomOut.scrollWidth} <= ${convZoomOut.clientWidth})`)
+  if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '03-channel-zoom-out.png') })
+
+  // Verify virtualized scrolling up while zoomed out works smoothly (no blank viewport!)
+  await page.evaluate(() => {
+    const el = document.querySelector('.channel-feed')
+    el.scrollTop = Math.round(el.scrollHeight * 0.35)
+  })
   await waitFrames(6)
+  const midScrollCards = await page.evaluate(() => document.querySelectorAll('.channel-feed .channel-news-card').length)
+  assert.ok(midScrollCards >= 8, `Virtualized feed renders cards after scrolling while zoomed out (got ${midScrollCards})`)
 
-  // 1. Channel (conversation) view pinch-in & pinch-out
-  await pinchOn('.channel-feed', -40, 3)
-  const convZoomIn = await readZoomState('.channel-feed', '.channel-timeline > .message-viewport')
-  assert.ok(convZoomIn && convZoomIn.varZoom > 1.15 && convZoomIn.computedZoom > 1.15, `Channel zoom-in failed: ${JSON.stringify(convZoomIn)}`)
-  assert.ok(convZoomIn.overflowX <= 4, `Channel zoom-in overflowX: ${convZoomIn.overflowX}`)
-  assert.ok(convZoomIn.indicator && convZoomIn.indicator.endsWith('%'), `Zoom indicator missing: ${JSON.stringify(convZoomIn)}`)
+  // Pinch back to ~1.35x so we test persistence later
+  await pinchSmoothly('.channel-feed', -2.5, 22)
+  const convFinal = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  assert.ok(convFinal && convFinal.varZoom > 1.15, `Channel final zoom check: ${JSON.stringify(convFinal)}`)
 
-  // Wait for debounced save
-  await page.waitForTimeout(260)
-
-  // 2. Board view pinch-out & detail modal pinch-in
+  // 2. BOARD VIEW: fixed masonry columns & card layout across zoom + Post Detail pinch-zoom
   await page.click('.channel-view-switch button:has-text("Board")')
   await page.waitForSelector('.channel-post-browser .channel-post-card', { timeout: 15000 })
   await waitFrames(6)
-  await pinchOn('.channel-feed', 35, 3)
-  const boardZoomOut = await readZoomState('.channel-feed', '.channel-post-browser')
-  assert.ok(boardZoomOut && boardZoomOut.varZoom < 0.9 && boardZoomOut.computedZoom < 0.9, `Board zoom-out failed: ${JSON.stringify(boardZoomOut)}`)
-  assert.ok(boardZoomOut.overflowX <= 4, `Board zoom-out overflowX: ${boardZoomOut.overflowX}`)
-  const hasMasonrySpan = await page.evaluate(() => {
-    const card = document.querySelector('.channel-post-card')
-    return Boolean(card && /^span\s+\d+$/.test(card.style.gridRowEnd))
-  })
-  assert.ok(hasMasonrySpan, 'Board masonry gridRowEnd span should remain valid after zoom')
-  await page.waitForTimeout(260)
+  const boardBase = await readZoomAndLayout('.channel-feed', '.channel-post-card')
+  assert.ok(boardBase?.cardMetrics, 'Board baseline card missing')
+  await pinchSmoothly('.channel-feed', 2.5, 14)
+  const boardZoomOut = await readZoomAndLayout('.channel-feed', '.channel-post-card')
+  const boardCardAfter = await readSpecificCardMetrics('.channel-feed', boardBase.cardMetrics.id)
+  assert.ok(boardZoomOut && boardZoomOut.varZoom < 0.85 && boardZoomOut.matrixScale < 0.85, `Board zoom-out failed: ${JSON.stringify(boardZoomOut)}`)
+  assert.equal(boardCardAfter.offsetWidth, boardBase.cardMetrics.offsetWidth, 'Board card width MUST stay fixed (no column jump or text reflow!)')
+  assert.equal(boardCardAfter.offsetHeight, boardBase.cardMetrics.offsetHeight, 'Board card height MUST stay fixed!')
+  if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '04-board-zoom-out.png') })
 
-  // Open detail modal from Board card and pinch-zoom inside it
+  // Open Post Detail modal & pinch-zoom inside it
   await page.click('.channel-post-card .channel-post-open')
   await page.waitForSelector('.channel-post-detail-stage .channel-news-card', { timeout: 10000 })
   await waitFrames(5)
-  await pinchOn('.channel-post-detail-scroll', -40, 3)
-  const detailZoomIn = await readZoomState('.channel-post-detail-scroll', '.channel-post-detail-stage')
-  assert.ok(detailZoomIn && detailZoomIn.varZoom > 1.15 && detailZoomIn.computedZoom > 1.15, `Detail zoom-in failed: ${JSON.stringify(detailZoomIn)}`)
-  assert.ok(detailZoomIn.overflowX <= 4, `Detail zoom-in overflowX: ${detailZoomIn.overflowX}`)
+  const detailBase = await readZoomAndLayout('.channel-post-detail-scroll', '.channel-news-card')
+  await pinchSmoothly('.channel-post-detail-scroll', -2.5, 14)
+  const detailZoomIn = await readZoomAndLayout('.channel-post-detail-scroll', '.channel-news-card')
+  const detailCardAfter = await readSpecificCardMetrics('.channel-post-detail-scroll', 'detail')
+  assert.ok(detailZoomIn && detailZoomIn.varZoom > 1.2 && detailZoomIn.matrixScale > 1.2, `Detail zoom-in failed: ${JSON.stringify(detailZoomIn)}`)
+  assert.equal(detailCardAfter.offsetWidth, detailBase.cardMetrics.offsetWidth, 'Detail article width MUST stay fixed on zoom-in!')
+  assert.equal(detailCardAfter.lineCount, detailBase.cardMetrics.lineCount, 'Detail article text line count MUST stay identical on zoom-in!')
+  if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '05-detail-zoom-in.png') })
   await page.click('.channel-post-detail-close')
   await page.waitForSelector('.channel-post-detail-overlay', { state: 'detached', timeout: 5000 })
 
-  // 3. Posts view pinch-in
+  // 3. POSTS VIEW (VIRTUALIZED): fixed layout & smooth pinch
   await page.click('.channel-view-switch button:has-text("Posts")')
   await page.waitForSelector('.channel-posts-timeline .channel-posts-item', { timeout: 15000 })
   await waitFrames(6)
-  await pinchOn('.channel-feed', -30, 3)
-  const postsZoomIn = await readZoomState('.channel-feed', '.channel-posts-timeline')
-  assert.ok(postsZoomIn && postsZoomIn.varZoom > 1.1 && postsZoomIn.computedZoom > 1.1, `Posts zoom-in failed: ${JSON.stringify(postsZoomIn)}`)
-  assert.ok(postsZoomIn.overflowX <= 4, `Posts zoom-in overflowX: ${postsZoomIn.overflowX}`)
-  await page.waitForTimeout(260)
+  const postsBase = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  await pinchSmoothly('.channel-feed', -2.2, 16)
+  const postsZoomIn = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  const postsCardAfter = await readSpecificCardMetrics('.channel-feed', postsBase.cardMetrics.id)
+  assert.ok(postsZoomIn && postsZoomIn.varZoom > 1.2 && postsZoomIn.matrixScale > 1.2, `Posts zoom-in failed: ${JSON.stringify(postsZoomIn)}`)
+  assert.equal(postsCardAfter.offsetWidth, postsBase.cardMetrics.offsetWidth, 'Posts card width MUST stay fixed on zoom-in!')
+  assert.equal(postsCardAfter.offsetHeight, postsBase.cardMetrics.offsetHeight, 'Posts card height MUST stay fixed on zoom-in!')
+  assert.equal(postsCardAfter.lineCount, postsBase.cardMetrics.lineCount, 'Posts text line count MUST stay identical on zoom-in!')
 
-  // 4. Per-view persistence: switch back to Channel and Board
+  // 4. PER-VIEW PERSISTENCE: switch back to Channel and Board
   await page.click('.channel-view-switch button:has-text("Channel")')
-  await page.waitForSelector('.channel-timeline > .message-viewport .channel-news-item', { timeout: 15000 })
-  await waitFrames(5)
-  const convRestored = await readZoomState('.channel-feed', '.channel-timeline > .message-viewport')
-  assert.ok(Math.abs(convRestored.varZoom - convZoomIn.varZoom) < 0.02, `Channel zoom not restored: ${JSON.stringify({ convRestored, convZoomIn })}`)
+  await page.waitForSelector('.channel-timeline .channel-news-item', { timeout: 15000 })
+  await waitFrames(6)
+  const convRestored = await readZoomAndLayout('.channel-feed', '.channel-news-card')
+  assert.ok(Math.abs(convRestored.varZoom - convFinal.varZoom) < 0.02, `Channel zoom not restored: ${JSON.stringify({ convRestored, convFinal })}`)
+  assert.ok(Math.abs(convRestored.matrixScale - convFinal.varZoom) < 0.02, `Channel transform scale not restored: ${JSON.stringify(convRestored)}`)
 
   await page.click('.channel-view-switch button:has-text("Board")')
   await page.waitForSelector('.channel-post-browser .channel-post-card', { timeout: 15000 })
-  await waitFrames(5)
-  const boardRestored = await readZoomState('.channel-feed', '.channel-post-browser')
+  await waitFrames(6)
+  const boardRestored = await readZoomAndLayout('.channel-feed', '.channel-post-card')
   assert.ok(Math.abs(boardRestored.varZoom - boardZoomOut.varZoom) < 0.02, `Board zoom not restored: ${JSON.stringify({ boardRestored, boardZoomOut })}`)
 
   assert.equal(errors.length, 0, `Page errors: ${errors.join('; ')}`)
-  console.log(JSON.stringify({ ok: true, convZoomIn, boardZoomOut, detailZoomIn, postsZoomIn }, null, 2))
+  const sortedFrames = [...convPinchIn.frameTimes].sort((a, b) => a - b)
+  const medianFrameMs = Math.round((sortedFrames[Math.floor(sortedFrames.length / 2)] ?? 0) * 10) / 10
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        medianPinchFrameMs: medianFrameMs,
+        midPinchDomMutations: convPinchIn.addedRemovedNodes,
+        settleJumpPx:
+          convPinchIn.preSettleTop !== null && convPinchIn.postSettleTop !== null
+            ? Math.round(Math.abs(convPinchIn.postSettleTop - convPinchIn.preSettleTop) * 100) / 100
+            : null,
+        convBase: convBase.cardMetrics,
+        convZoomIn: { varZoom: convZoomIn.varZoom, card: sameCardZoomIn },
+        convZoomOut: { varZoom: convZoomOut.varZoom, card: sameCardZoomOut },
+        boardZoomOut: { varZoom: boardZoomOut.varZoom, card: boardCardAfter },
+        detailZoomIn: { varZoom: detailZoomIn.varZoom, card: detailCardAfter },
+        postsZoomIn: { varZoom: postsZoomIn.varZoom, card: postsCardAfter },
+      },
+      null,
+      2,
+    ),
+  )
 } finally {
   if (browser) await browser.close().catch(() => {})
   if (f) await f.close().catch(() => {})

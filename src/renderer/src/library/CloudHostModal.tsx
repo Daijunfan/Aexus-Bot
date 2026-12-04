@@ -246,46 +246,48 @@ export function CloudHostModal({
           </button>
         </header>
 
-        {error && (
-          <div className="library-error-banner" role="alert">
-            <Icon name="warning" />
-            <span>{error}</span>
-            <button type="button" aria-label={lt('Dismiss', '忽略')} onClick={() => setError('')}>
-              <Icon name="close" />
-            </button>
-          </div>
-        )}
-
-        {check && (
-          <div
-            className={check.connected ? 'library-status-banner' : 'library-error-banner'}
-            role={check.connected ? 'status' : 'alert'}
-          >
-            <Icon name={check.connected ? 'check' : 'warning'} />
-            <span>
-              {check.connected
-                ? `${lt('Connected', '已连接')}${
-                    check.environment?.os ? ` · ${check.environment.os}` : ''
-                  }`
-                : check.error ?? lt('Connection failed', '连接失败')}
-            </span>
-            <button
-              type="button"
-              aria-label={lt('Dismiss', '忽略')}
-              onClick={() => setCheck(null)}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        )}
-
         <form
+          className="cloud-host-modal-form"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <div className="library-form-grid">
+          <div className="cloud-host-modal-body">
+            {error && (
+              <div className="library-error-banner" role="alert">
+                <Icon name="warning" />
+                <span>{error}</span>
+                <button type="button" aria-label={lt('Dismiss', '忽略')} onClick={() => setError('')}>
+                  <Icon name="close" />
+                </button>
+              </div>
+            )}
+
+            {check && (
+              <div
+                className={check.connected ? 'library-status-banner' : 'library-error-banner'}
+                role={check.connected ? 'status' : 'alert'}
+              >
+                <Icon name={check.connected ? 'check' : 'warning'} />
+                <span>
+                  {check.connected
+                    ? `${lt('Connected', '已连接')}${
+                        check.environment?.os ? ` · ${check.environment.os}` : ''
+                      }`
+                    : check.error ?? lt('Connection failed', '连接失败')}
+                </span>
+                <button
+                  type="button"
+                  aria-label={lt('Dismiss', '忽略')}
+                  onClick={() => setCheck(null)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            )}
+
+            <div className="library-form-grid">
             <label>
               <span>{lt('Name', '名称')}</span>
               <input
@@ -353,7 +355,7 @@ export function CloudHostModal({
               />
             </label>
 
-            <label className="is-wide">
+            <label>
               <span>{lt('Default directory', '默认目录')}</span>
               <input
                 type="text"
@@ -409,6 +411,7 @@ export function CloudHostModal({
                 onChange={(event) => update('notes', event.target.value)}
               />
             </label>
+          </div>
           </div>
 
           <footer className="library-host-form-actions">

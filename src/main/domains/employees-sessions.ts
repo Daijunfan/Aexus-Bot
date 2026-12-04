@@ -31,7 +31,8 @@ import { reconcileConversationNotices } from '../conversation-notices'
 import type { DomainModule } from '../core/dispatch/types'
 import { directSummary } from '../direct-messages'
 import { employeeProfile } from '../employee-profile'
-import { cloneEmployee } from '../employees'
+import { cloneEmployee, previewEmployeeClone } from '../employees'
+import { cardMigrationStatus, migrateEmployee } from '../card-migrate'
 import { defaultEmployeeModel, engineModels } from '../engine-models'
 import { workspaceFiles } from '../files'
 import { retryEmployeeInitialization } from '../initialization'
@@ -425,7 +426,53 @@ export const employeesSessionsDomain: DomainModule = {
       })
     },
     'card.profile': ({ args: a }) => employeeProfile(a),
-    'card.clone': ({ args: a, s }) => cloneEmployee(s(a.id), { title: s(a.title), cwd: a.cwd, directoryMode: a.directoryMode }),
+    'card.clone': ({ args: a, s }) => {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('card.clone', clean)
+      return cloneEmployee(s(a.id), {
+        title: s(a.title),
+        folderName: a.folderName,
+        cwd: a.cwd,
+        directoryMode: a.directoryMode,
+        engine: a.engine,
+        kind: a.kind,
+        hostId: a.hostId,
+        remoteDir: a.remoteDir,
+        model: a.model,
+        effort: a.effort,
+        thinking: a.thinking,
+        permissionMode: a.permissionMode,
+        accessMode: a.accessMode,
+        contextMode: a.contextMode,
+        includeWorkspaceMemory: a.includeWorkspaceMemory,
+        copyWorkspaceFiles: a.copyWorkspaceFiles,
+      })
+    },
+    'card.clone-preview': ({ args: a, s }) => {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('card.clone-preview', clean)
+      return previewEmployeeClone(s(a.id), {
+        engine: a.engine,
+        kind: a.kind,
+        hostId: a.hostId,
+        remoteDir: a.remoteDir,
+        title: a.title,
+        folderName: a.folderName,
+        directoryMode: a.directoryMode,
+        cwd: a.cwd,
+        includeWorkspaceMemory: a.includeWorkspaceMemory,
+      })
+    },
+    'card.migrate': ({ args: a }) => {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('card.migrate', clean)
+      return migrateEmployee(clean as any)
+    },
+    'card.migrate-status': ({ args: a }) => {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('card.migrate-status', clean)
+      return cardMigrationStatus(clean as any)
+    },
     'card.native-bind': async ({ args: a, s }) => {
       const sessionId = s(a.sessionId)
       const bindable = () => {
@@ -555,7 +602,7 @@ export const employeesSessionsDomain: DomainModule = {
         model,
         thinking: a.thinking ?? false,
         effort: engine === 'cline' || engine === 'pi' ? undefined : a.effort ?? 'low',
-        permissionMode: a.permissionMode ?? getPreferences().defaultPermissionMode,
+        permissionMode: a.permissionMode ?? getPreferences().defaultPermissionMode ?? 'bypassPermissions',
       }
       employee.initialization = readyInitialization({ mode: 'local', docsVerified: false })
       ensureEmployeeBootstrap(employee, latest)

@@ -1,10 +1,14 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChannelView } from '../../../shared/channels';
-import type { ChatGroupView } from '../../../shared/chat-groups';
+import { isBotChannel, type ChatGroupView } from '../../../shared/chat-groups';
+import type { ChatCharacterSummary, ChatProviderId, WebAiChatGroupView } from '../../../shared/chats';
+import { getProviderProfile, getProviderShortLabel } from '../../../shared/chats-capabilities';
 import type { HubSearchItem, HubSearchResult, HubSearchScope } from '../../../shared/hub-agent';
 import type { LibrarySearchItem, LibrarySearchResponse } from '../../../shared/library-api';
 import { plainMessagePreview, type MessengerMessage, type MessengerResults } from '../../../shared/messenger';
 import {
+  isDarkThemeId,
+  PRESENTATION_VIEWS,
   presentationForView,
   THEME_LABELS,
   type Preferences,
@@ -24,6 +28,7 @@ import { useSessionSummaries } from '../state/sessionStore';
 import { clientModSymbol, isClientMac, isImeComposing } from '../utils/clientPlatform';
 import { botProviderLabel } from './BotAvatar';
 import { ChannelAvatar } from './ChannelNewsCard';
+import { WebAiProviderAvatar } from './chats/WebAiProviderAvatar';
 import { Icon } from './Icon';
 import { MessageListAvatar, useMessageAvatarMotion } from './MessageListAvatar';
 
@@ -60,6 +65,7 @@ type CommandItem = {
   employee?: StoredSession;
   employeeState?: 'idle' | 'working' | 'attention';
   channel?: ChannelView;
+  webAiProvider?: ChatProviderId;
   /** Pre-scored relevance from Core `hub.search` (or fallback omni-search). */
   backendScore?: number;
   /** Exclude ephemeral deep-search hits from persisted MRU if desired. */
@@ -95,6 +101,58 @@ export function warmCommandPaletteIndexes(): void {
 const MRU_STORAGE_KEY = 'aexus.commandPalette.mru.v1';
 const MAX_MRU_STORED = 8;
 const MAX_MRU_VISIBLE = 4;
+
+/** Cached Web AI chat catalog so reopening Cmd+K shows Web AI chats immediately while refreshing. */
+let cachedWebAiCharacters: ChatCharacterSummary[] = [];
+let cachedWebAiGroups: WebAiChatGroupView[] = [];
+
+function focusWebAiChatInDom(kind: 'character' | 'group', id: string): void {
+  if (typeof document === 'undefined' || !id) return;
+  const attr = kind === 'character' ? 'data-character-id' : 'data-group-id';
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(id)
+      : id.replace(/["\\]/g, '\\$&');
+  const selector = `.chats-view:not([hidden]) .chats-web-subpage:not([hidden]) [${attr}="${escaped}"] > .chats-character-open`;
+  let attempts = 0;
+  const tryClick = () => {
+    const btn = document.querySelector<HTMLButtonElement>(selector);
+    if (btn) {
+      btn.click();
+      return;
+    }
+    attempts += 1;
+    if (attempts < 40) requestAnimationFrame(tryClick);
+  };
+  requestAnimationFrame(tryClick);
+}
+
+function localizeHubSubtitle(raw: string | undefined, isZh: boolean): string | undefined {
+  if (!raw) return undefined;
+  const parts = raw.split(' · ').map((part) => {
+    const trimmed = part.trim();
+    if (!trimmed) return '';
+    if (trimmed === 'Shared' || trimmed === 'Shared Workspace') return uiText('Shared Workspace');
+    if (trimmed === 'Shared (SSH)') return `${uiText('Shared Workspace')} (SSH)`;
+    if (trimmed === 'Channel') return uiText('Channel');
+    if (trimmed === 'Channels') return uiText('Channels');
+    if (trimmed === 'Bots' || trimmed === 'Agents') return uiText('Bots');
+    if (trimmed === 'Cloud Bots') return uiText('Cloud Bots');
+    if (trimmed === 'Web AI') return uiText('Web AI');
+    const lineMatch = /^Line\s+(\d+)$/i.exec(trimmed);
+    if (lineMatch) {
+      return isZh ? `第 ${lineMatch[1]} 行` : `Line ${lineMatch[1]}`;
+    }
+    return trimmed;
+  });
+  const deduped: string[] = [];
+  for (const segment of parts) {
+    if (!segment) continue;
+    if (deduped[deduped.length - 1] === segment) continue;
+    deduped.push(segment);
+  }
+  return deduped.length ? deduped.join(' · ') : undefined;
+}
 
 /** Tracks whether backend `hub.search` IPC command is wired in this runtime. */
 let hubSearchIpcAvailable: boolean | null = null;
@@ -349,7 +407,7 @@ const SCOPE_OPTIONS: Array<{ id: SearchScope; label: string; zhLabel: string }> 
   { id: 'all', label: 'All', zhLabel: '全部' },
   { id: 'files', label: 'Files', zhLabel: '文件' },
   { id: 'messages', label: 'Chats', zhLabel: '消息' },
-  { id: 'channels', label: 'News', zhLabel: '资讯' },
+  { id: 'channels', label: 'Channels', zhLabel: '频道' },
   { id: 'hosts', label: 'Hosts', zhLabel: '主机' },
   { id: 'commands', label: 'Commands', zhLabel: '命令' },
 ];
@@ -509,13 +567,17 @@ const SpotlightRow = memo(function SpotlightRow({
               name={item.channel.name}
             />
           </span>
+        ) : item.webAiProvider ? (
+          <span className="spotlight-avatar">
+            <WebAiProviderAvatar providerId={item.webAiProvider} size={24} />
+          </span>
         ) : item.swatch ? (
           <span className="spotlight-swatch" style={{ background: item.swatch }} />
         ) : item.emoji ? (
           <span className="spotlight-icon-badge spotlight-emoji-badge">{item.emoji}</span>
         ) : (
           <span className="spotlight-icon-badge">
-            <Icon name={item.icon ?? 'sparkle'} />
+            <Icon name={item.icon ?? 'terminal'} />
           </span>
         )}
       </span>
@@ -578,8 +640,10 @@ function GlobalCommandPaletteContent({
   const [scope, setScope] = useState<SearchScope>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const [hubHits, setHubHits] = useState<HubSearchItem[]>([]);
-  const [lastSearchMs, setLastSearchMs] = useState<number | null>(null);
   const [remoteSearching, setRemoteSearching] = useState(false);
+  const [webAiCharacters, setWebAiCharacters] = useState<ChatCharacterSummary[]>(() => cachedWebAiCharacters);
+  const [webAiGroups, setWebAiGroups] = useState<WebAiChatGroupView[]>(() => cachedWebAiGroups);
+  const [overflowBottom, setOverflowBottom] = useState(false);
   const [mruIds, setMruIds] = useState<string[]>(() => loadMruIds());
   const isZh = interfaceLanguage() === 'zh-CN';
   const inputRef = useRef<HTMLInputElement>(null);
@@ -590,6 +654,7 @@ function GlobalCommandPaletteContent({
   const executedRef = useRef(false);
   const handoffShortcutsRef = useRef(false);
   const originalThemeRef = useRef<string | null>(null);
+  const originalShellThemeRef = useRef<string | null>(null);
   const committedThemeRef = useRef(false);
   const wasClosingRef = useRef(closing);
   const scopeRafRef = useRef<number | null>(null);
@@ -650,10 +715,26 @@ function GlobalCommandPaletteContent({
     handoffShortcutsRef.current = false;
     committedThemeRef.current = false;
     originalThemeRef.current = document.documentElement.dataset.theme ?? null;
+    originalShellThemeRef.current = document.documentElement.dataset.shellTheme ?? null;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
 
+    let active = true;
+    void api
+      .call<{ characters?: ChatCharacterSummary[]; groups?: WebAiChatGroupView[] }>('chats.list')
+      .then((res) => {
+        if (!active || !res) return;
+        const nextChars = Array.isArray(res.characters) ? res.characters : [];
+        const nextGroups = Array.isArray(res.groups) ? res.groups : [];
+        cachedWebAiCharacters = nextChars;
+        cachedWebAiGroups = nextGroups;
+        setWebAiCharacters(nextChars);
+        setWebAiGroups(nextGroups);
+      })
+      .catch(() => {});
+
     return () => {
+      active = false;
       cancelAnimationFrame(frame);
       if (scopeRafRef.current !== null) {
         cancelAnimationFrame(scopeRafRef.current);
@@ -661,6 +742,9 @@ function GlobalCommandPaletteContent({
       }
       if (!committedThemeRef.current && originalThemeRef.current !== null) {
         document.documentElement.dataset.theme = originalThemeRef.current;
+        if (originalShellThemeRef.current !== null) {
+          document.documentElement.dataset.shellTheme = originalShellThemeRef.current;
+        }
       }
       if (!executedRef.current && !handoffShortcutsRef.current && previousFocusRef.current?.isConnected) {
         previousFocusRef.current.focus({ preventScroll: true });
@@ -679,6 +763,9 @@ function GlobalCommandPaletteContent({
         document.documentElement.dataset.theme !== originalThemeRef.current
       ) {
         document.documentElement.dataset.theme = originalThemeRef.current;
+        if (originalShellThemeRef.current !== null) {
+          document.documentElement.dataset.shellTheme = originalShellThemeRef.current;
+        }
       }
       return;
     }
@@ -687,6 +774,7 @@ function GlobalCommandPaletteContent({
       handoffShortcutsRef.current = false;
       committedThemeRef.current = false;
       originalThemeRef.current = document.documentElement.dataset.theme ?? null;
+      originalShellThemeRef.current = document.documentElement.dataset.shellTheme ?? null;
       const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       return () => cancelAnimationFrame(frame);
     }
@@ -714,7 +802,6 @@ function GlobalCommandPaletteContent({
     if (!trimmed || isCommandPrefix || detectedUrl) {
       justCommittedImeRef.current = false;
       setHubHits([]);
-      setLastSearchMs(null);
       setRemoteSearching(false);
       return invalidate;
     }
@@ -736,7 +823,6 @@ function GlobalCommandPaletteContent({
       void queryHubSearchWithFallback(trimmed, hubScope, 36).then((res) => {
         if (seq !== searchSeqRef.current) return;
         setHubHits(res.items);
-        setLastSearchMs(res.tookMs);
         setRemoteSearching(false);
       });
     };
@@ -825,6 +911,65 @@ function GlobalCommandPaletteContent({
       });
     }
 
+    // 1.5 Web AI chats & groups (`chats.list`)
+    for (const char of webAiCharacters) {
+      const profile = getProviderProfile(char.providerId);
+      const providerLabel = getProviderShortLabel(profile, isZh);
+      const displayName =
+        isZh && char.name === profile.shortLabel && profile.shortLabelZh ? profile.shortLabelZh : char.name;
+      const snippetRaw = char.lastAssistantPreview?.replace(/[*`#_]+/g, '').trim() || char.lastPrompt?.trim() || '';
+      const snippet = snippetRaw
+        ? snippetRaw.length > 90
+          ? `${sliceUtf16Safe(snippetRaw, 0, 90)}…`
+          : snippetRaw
+        : undefined;
+      list.push({
+        id: `webai:${char.id}`,
+        section: 'people',
+        title: displayName,
+        subtitle: [providerLabel, uiText('Web AI'), char.model].filter(Boolean).join(' · '),
+        snippet,
+        keywords: `${char.name} ${displayName} ${profile.label} ${profile.shortLabel} ${profile.shortLabelZh ?? ''} ${char.providerId} ${char.model ?? ''} ${snippetRaw} web ai chats 网页 对话`,
+        webAiProvider: char.providerId,
+        badge: uiText('Web AI'),
+        feedback: {
+          icon: 'comment-discussion',
+          tone: 'info',
+          label: uiText('Opened {0}', [displayName]),
+          durationMs: 1600,
+        },
+        run: () => {
+          onClose();
+          dispatchChatsSubpageIntent({ subpage: 'web' });
+          void act('view.open', { kind: 'chats', chatsSubpage: 'web' });
+          focusWebAiChatInDom('character', char.id);
+        },
+      });
+    }
+    for (const webGroup of webAiGroups) {
+      list.push({
+        id: `webgrp:${webGroup.id}`,
+        section: 'people',
+        title: webGroup.name,
+        subtitle: `${uiText('{0} members', [webGroup.memberIds.length])} · ${uiText('Web AI')}`,
+        keywords: `${webGroup.name} web ai group chats 网页 群组`,
+        icon: 'organization',
+        badge: uiText('Web AI'),
+        feedback: {
+          icon: 'organization',
+          tone: 'info',
+          label: uiText('Opened {0}', [webGroup.name]),
+          durationMs: 1600,
+        },
+        run: () => {
+          onClose();
+          dispatchChatsSubpageIntent({ subpage: 'web' });
+          void act('view.open', { kind: 'chats', chatsSubpage: 'web' });
+          focusWebAiChatInDom('group', webGroup.id);
+        },
+      });
+    }
+
     // 2. Groups (agent groups -> Bots, g.bot -> Chats -> Dot & Grok)
     for (const group of groups) {
       if (group.bot) {
@@ -833,10 +978,10 @@ function GlobalCommandPaletteContent({
           id: `grp:${group.id}`,
           section: 'people',
           title: group.name,
-          subtitle: `${providerTitle} · Dot & Grok`,
-          keywords: `${group.name} ${providerTitle} dot grok chats`,
+          subtitle: `${providerTitle} · ${uiText('Cloud Bots')}`,
+          keywords: `${group.name} ${providerTitle} cloud bots dot grok chats 云端机器人`,
           icon: 'robot',
-          badge: group.unread ? uiText('Unread') : 'Dot & Grok',
+          badge: group.unread ? uiText('Unread') : uiText('Cloud Bots'),
           badgeTone: group.unread ? 'accent' : undefined,
           feedback: {
             icon: 'robot',
@@ -848,6 +993,29 @@ function GlobalCommandPaletteContent({
             onClose();
             dispatchChatsSubpageIntent({ subpage: 'dot-grok', botGroupId: group.id });
             void act('view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: group.id });
+          },
+        });
+        continue;
+      }
+      if (isBotChannel(group)) {
+        list.push({
+          id: `bchn:${group.id}`,
+          section: 'channels',
+          title: group.name,
+          subtitle: `${uiText(group.members.length === 1 ? '{0} publisher' : '{0} publishers', [group.members.length])} · ${uiText('Channels')}`,
+          keywords: `${group.name} channel publisher bot channels 频道 发布员`,
+          icon: 'megaphone',
+          badge: group.unread ? uiText('Unread') : uiText('Channels'),
+          badgeTone: group.unread ? 'accent' : undefined,
+          feedback: {
+            icon: 'megaphone',
+            tone: 'info',
+            label: uiText('Opened {0}', [group.name]),
+            durationMs: 1600,
+          },
+          run: () => {
+            onClose();
+            void act('view.open', { kind: 'news', chatId: group.id });
           },
         });
         continue;
@@ -902,7 +1070,7 @@ function GlobalCommandPaletteContent({
     }
 
     return list.map(indexCommandItem);
-  }, [store.sessions, sessionStatusSignature, groups, channels, onClose, act, isZh]);
+  }, [store.sessions, sessionStatusSignature, webAiCharacters, webAiGroups, groups, channels, onClose, act, isZh]);
 
   const contextActionItems = useMemo<CommandItem[]>(
     () =>
@@ -913,10 +1081,8 @@ function GlobalCommandPaletteContent({
           title: action.title,
           subtitle: action.subtitle,
           keywords: `${action.title} ${action.subtitle ?? ''} ${action.keywords ?? ''} context action`,
-          icon: action.icon ?? 'sparkle',
+          icon: action.icon ?? 'terminal',
           shortcut: action.shortcut,
-          badge: action.badge ?? (isZh ? '当前视图' : 'Context'),
-          badgeTone: 'accent',
           ephemeral: true,
           run: () => {
             onClose();
@@ -924,7 +1090,7 @@ function GlobalCommandPaletteContent({
           },
         }),
       ),
-    [hubContextActions, onClose, isZh],
+    [hubContextActions, onClose],
   );
 
   const hubSearchCommandItems = useMemo<CommandItem[]>(() => {
@@ -957,10 +1123,11 @@ function GlobalCommandPaletteContent({
       }
 
       const timeSuffix = hit.updatedAt ? formatShortTime(hit.updatedAt) : '';
+      const localizedSub = localizeHubSubtitle(hit.subtitle, isZh);
       const subtitle =
-        hit.subtitle && timeSuffix && !hit.subtitle.includes(timeSuffix)
-          ? `${hit.subtitle} · ${timeSuffix}`
-          : hit.subtitle || timeSuffix || undefined;
+        localizedSub && timeSuffix && !localizedSub.includes(timeSuffix)
+          ? `${localizedSub} · ${timeSuffix}`
+          : localizedSub || timeSuffix || undefined;
 
       list.push({
         id: `hub:${hit.id}`,
@@ -1026,12 +1193,12 @@ function GlobalCommandPaletteContent({
         id: 'nav:chats',
         section: 'navigation',
         title: uiText('Chats'),
-        subtitle: uiText('Web AI Chats & Dot & Grok'),
-        keywords: 'chats web ai gemini chatgpt grok deepseek claude dot',
-        icon: 'comment',
+        subtitle: uiText('Web AI, Cloud Bots & Board'),
+        keywords: 'chats web ai cloud bots board gemini chatgpt grok deepseek claude dot',
+        icon: 'comment-discussion',
         shortcut: `${modKey}1`,
         feedback: {
-          icon: 'comment',
+          icon: 'comment-discussion',
           tone: 'info',
           label: uiText('Switched to {0}', [uiText('Chats')]),
           durationMs: 1500,
@@ -1044,7 +1211,7 @@ function GlobalCommandPaletteContent({
       {
         id: 'nav:library',
         section: 'navigation',
-        title: uiText('Library (Settings)'),
+        title: uiText('Library'),
         subtitle: uiText('Files, Saved Clips & Cloud Hosts'),
         keywords: 'library files saved clips hosts workspaces settings',
         icon: 'library',
@@ -1083,10 +1250,10 @@ function GlobalCommandPaletteContent({
         title: uiText('Bots'),
         subtitle: uiText('Employees & Groups'),
         keywords: 'bots bot message chat inbox dm groups',
-        icon: 'comment-discussion',
+        icon: 'robot',
         shortcut: `${modKey}2`,
         feedback: {
-          icon: 'comment-discussion',
+          icon: 'robot',
           tone: 'info',
           label: uiText('Switched to {0}', [uiText('Bots')]),
           durationMs: 1500,
@@ -1099,15 +1266,15 @@ function GlobalCommandPaletteContent({
       {
         id: 'nav:news',
         section: 'navigation',
-        title: 'News',
-        subtitle: isZh ? '订阅频道与资讯阅读' : 'Subscribed Channels & Feeds',
+        title: uiText('Channels'),
+        subtitle: isZh ? 'AI 员工频道与外部订阅' : 'Bot Channels & Subscribed Feeds',
         keywords: 'news channels feeds rss telegram youtube x reddit zhihu 资讯 频道',
         icon: 'radio-tower',
         shortcut: `${modKey}3`,
         feedback: {
           icon: 'radio-tower',
           tone: 'info',
-          label: uiText('Switched to {0}', ['News']),
+          label: uiText('Switched to {0}', [uiText('Channels')]),
           durationMs: 1500,
         },
         run: () => {
@@ -1170,8 +1337,9 @@ function GlobalCommandPaletteContent({
         section: 'actions',
         title: uiText('Settings'),
         subtitle: uiText('Appearance, language, models & wallpapers'),
-        keywords: 'settings preferences config theme language wallpaper',
-        icon: 'settings-gear',
+        keywords: 'settings preferences config theme language wallpaper 设置',
+        icon: 'gear',
+        shortcut: `${modKey},`,
         run: () => {
           onClose();
           void act('view.open', { kind: 'settings' });
@@ -1243,8 +1411,9 @@ function GlobalCommandPaletteContent({
         run: () => {
           onClose();
           void act('settings.set', {
-            ...(activeMode === 'messages' ? { theme: preset.id } : {}),
-            viewAppearance: { [activeMode]: { theme: preset.id } },
+            theme: preset.id,
+            shellTheme: isDarkThemeId(preset.id) ? 'dark' : 'light',
+            viewAppearance: Object.fromEntries(PRESENTATION_VIEWS.map((v) => [v, { theme: preset.id }])),
           });
           emitAmbientFeedback({
             icon: 'color-mode',
@@ -1461,22 +1630,48 @@ function GlobalCommandPaletteContent({
     }
   }, [activeIndex, filtered.length]);
 
+  const syncResultsOverflow = useCallback(() => {
+    const el = listRef.current;
+    if (!el) {
+      setOverflowBottom(false);
+      return;
+    }
+    const hasMore = el.scrollHeight - el.scrollTop - el.clientHeight > 6;
+    setOverflowBottom((prev) => (prev === hasMore ? prev : hasMore));
+  }, []);
+
   useEffect(() => {
     const activeEl = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     activeEl?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, filtered.length]);
+    syncResultsOverflow();
+  }, [activeIndex, filtered.length, syncResultsOverflow]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    syncResultsOverflow();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncResultsOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [filtered.length, query, scope, syncResultsOverflow]);
 
   // Raycast-style live theme preview while highlighting theme:* items (reverted cleanly if dismissed).
   useEffect(() => {
     if (closing || committedThemeRef.current) return;
     const item = filtered[activeIndex];
     if (item?.id.startsWith('theme:')) {
-      document.documentElement.dataset.theme = item.id.slice(6);
+      const nextTheme = item.id.slice(6);
+      document.documentElement.dataset.theme = nextTheme;
+      document.documentElement.dataset.shellTheme = isDarkThemeId(nextTheme) ? 'dark' : 'light';
     } else if (
       originalThemeRef.current !== null &&
       document.documentElement.dataset.theme !== originalThemeRef.current
     ) {
       document.documentElement.dataset.theme = originalThemeRef.current;
+      if (originalShellThemeRef.current !== null) {
+        document.documentElement.dataset.shellTheme = originalShellThemeRef.current;
+      }
     }
   }, [activeIndex, filtered, closing]);
 
@@ -1652,7 +1847,9 @@ function GlobalCommandPaletteContent({
             ref={listRef}
             id={listId}
             className="spotlight-results"
+            data-overflow-bottom={overflowBottom ? 'true' : undefined}
             role="listbox"
+            onScroll={syncResultsOverflow}
             onMouseMove={() => {
               keyboardNavRef.current = false;
             }}
@@ -1664,7 +1861,7 @@ function GlobalCommandPaletteContent({
                 <Icon name="search" />
                 <strong>
                   {remoteSearching
-                    ? uiText('Searching across Library, Chats & News…')
+                    ? uiText('Searching across Library, Chats & Channels…')
                     : uiText('No matching results')}
                 </strong>
                 {!remoteSearching && (
@@ -1716,7 +1913,7 @@ function GlobalCommandPaletteContent({
               <kbd>↵</kbd> {isZh ? '打开' : uiText('Open')}
             </span>
             <span data-spotlight-tab-hint="true">
-              <kbd>Tab</kbd> {isZh ? '切换域' : 'Scope'}
+              <kbd>Tab</kbd> {isZh ? '切换分类' : 'Scope'}
             </span>
             <span>
               <kbd>Esc</kbd> {isZh ? '关闭' : uiText('Close')}
@@ -1725,7 +1922,6 @@ function GlobalCommandPaletteContent({
               {isSearching ? (
                 <span className="spotlight-result-count">
                   {uiText(filtered.length === 1 ? '{0} result' : '{0} results', [filtered.length])}
-                  {lastSearchMs !== null ? ` · ${lastSearchMs}ms` : ''}
                 </span>
               ) : (
                 <>

@@ -1,4 +1,4 @@
-import {catalog as chatCatalog,chatMessageIndex} from '../chat-group-store'
+import {catalog as chatCatalog,catalogReadOnly,chatMessageIndex} from '../chat-group-store'
 import {canReadGroupMessage} from '../group-visibility'
 import {validateScheduleChannels} from './channel-policy'
 import {validateEventAccess} from './event-access'
@@ -12,6 +12,7 @@ import {assertEmployeeReady,EmployeeInitializationError} from '../initialization
 import {authorize,requestContext,delegationFor,validateDelegation,withCaller} from '../authorization'
 import {requireConversation} from '../conversation-policy'
 import {postChatMessage} from '../chat-groups'
+import {workspaceForMember} from '../conversation-workspaces'
 import type {PrincipalRef} from '../../shared/management'
 import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { appendFile, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -25,6 +26,7 @@ import type { ScheduleSpec, ScheduledJob, ScheduleRun, ScheduledAction,ScheduleE
 import {DEFAULT_CALENDAR_GRACE_SECONDS,DEFAULT_TIMER_GRACE_SECONDS,defaultGraceSeconds,isCalendarScheduleRule,scheduleEventPrompt} from '../../shared/scheduler'
 import {filterNewBucketsAgainstPending,isNewsEventRule,matchNewsRule,prunePendingEventsFairly,ruleHasBatchingOrFilters,selectReadyNewsBatch,type NewsArrivalFact} from '../../shared/news-events'
 import { readStoreReadOnly } from '../store'
+import { transcriptItemsReadOnly } from '../transcripts'
 import { executeTask } from './execute'
 import { instant, validateRule, validateWindow, nextOccurrence, preview, forecastSchedule, inWindow, windowEnd } from './time'
 
@@ -131,13 +133,19 @@ function scheduleRunFlush() {
     if (!pendingRunLines.length) return
     const batch = pendingRunLines.splice(0, pendingRunLines.length)
     runWriteChain = runWriteChain.then(async () => {
-      await mkdir(dirname(runsFile), { recursive: true, mode: 0o700 })
-      await ensureNotSymlinkAsync(runsFile)
-      await appendFile(runsFile, batch.join(''), { encoding: 'utf8', mode: 0o600 })
-      runLinesOnDisk += batch.length
-      if (runLinesOnDisk >= RUN_COMPACT_THRESHOLD) await compactRunsAsync()
-    }).catch(error => {
-      console.error('[Scheduler run log]', errorText(error))
+      try {
+        await mkdir(dirname(runsFile), { recursive: true, mode: 0o700 })
+        await ensureNotSymlinkAsync(runsFile)
+        await appendFile(runsFile, batch.join(''), { encoding: 'utf8', mode: 0o600 })
+        runLinesOnDisk += batch.length
+        if (runLinesOnDisk >= RUN_COMPACT_THRESHOLD) await compactRunsAsync()
+      } catch (error) {
+        // Re-queue failed lines (bounded) so transient disk/permission errors never silently drop run history.
+        if (pendingRunLines.length + batch.length <= RUN_HISTORY_LIMIT * 2) {
+          pendingRunLines.unshift(...batch)
+        }
+        console.error('[Scheduler run log]', errorText(error))
+      }
     })
   }, 20)
   runFlushTimer.unref?.()
@@ -336,7 +344,18 @@ export function reconcileSchedules(validateRunning=true) {
 function record(item: ScheduledJob, trigger: ScheduleRun['trigger'], scheduledAt: string): ScheduleRun {
   const run: ScheduleRun = { id: `run_${randomUUID()}`, jobId: item.id, jobName: item.name, delegation:item.delegation, action: { ...item.action }, trigger, scheduledAt, startedAt: stamp(), status: 'running' }
   if(run.action.channelId)run.action.prompt+='\n\nCore Plan publishing destination: '+JSON.stringify(run.action.channelId)+'. Publish the completed report explicitly with channel.publish as yourself; use externalId '+JSON.stringify(run.id)+' and publishedAt '+Date.parse(run.startedAt)+' (Unix milliseconds). Preserve those values on retries. Use channel.media-put for optional images. Private replies are not automatically published.'
-  if(run.action.groupId)run.action.prompt+='\n\n本次报告的群组 ID 是 '+JSON.stringify(run.action.groupId)+'。正文作为最终回复交付，Core 会用你的员工身份同步进群。需要一起发布附件时，请将报告和附件用 chat.post 发到这个群，固定 clientMessageId 为 '+JSON.stringify('schedule:'+run.id)+'；请用同一个键恢复或查询这次发布。完成后在最终回复中如实描述交付状态。'
+  if(run.action.groupId){
+    const targetKind=catalogReadOnly().groups.find(g=>g.id===run.action.groupId)?.kind
+    let crossHostUploadHint=''
+    try{
+      const ws=workspaceForMember('group:'+run.action.groupId,run.action.employeeId,false)
+      if(!ws.nativeAccess){
+        crossHostUploadHint='（当前你的工作空间与目标群组/频道存储位于不同宿主；如需附带本地生成的文件或图片，请先用 conversation.upload 将文件上传至 conversation='+JSON.stringify('group:'+run.action.groupId)+'，等待 conversation.upload-status 完成后，将返回的 @workspace/... publishedPath 传入 chat.post 的 files/images 字段。）'
+      }
+    }catch{}
+    if(targetKind==='channel')run.action.prompt+='\n\n本次定时汇报的频道 ID 是 '+JSON.stringify(run.action.groupId)+'。定时汇报请直接发在所属频道里，不用私聊发我。正文作为最终回复交付，Core 会用你的员工身份同步到频道。需要一起发布附件时，请将报告和附件用 chat.post 发到这个频道，固定 clientMessageId 为 '+JSON.stringify('schedule:'+run.id)+'；请用同一个键恢复或查询这次发布。'+crossHostUploadHint+'完成后在最终回复中如实描述交付状态。'
+    else run.action.prompt+='\n\n本次报告的群组 ID 是 '+JSON.stringify(run.action.groupId)+'。正文作为最终回复交付，Core 会用你的员工身份同步进群。需要一起发布附件时，请将报告和附件用 chat.post 发到这个群，固定 clientMessageId 为 '+JSON.stringify('schedule:'+run.id)+'；请用同一个键恢复或查询这次发布。'+crossHostUploadHint+'完成后在最终回复中如实描述交付状态。'
+  }
   state.runs.push(run)
   return run
 }
@@ -344,6 +363,44 @@ function finish(run: ScheduleRun, status: ScheduleRun['status'], message?: strin
   Object.assign(run, { status, message, finishedAt: stamp() })
   saveRun(run); emit('schedule:run', { ...run })
 }
+const TRANSIENT_SSH_RETRY_BACKOFFS_MS = [3000, 8000, 18000]
+const TRANSIENT_SSH_ERROR_RE =
+  /SSH 文件连接已关闭|SSH 连接已断开|SSH 连接超时|远端 Coding Agent 检查超时|exited with code 255|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|EHOSTUNREACH|ENETUNREACH|Connection closed|Connection refused|Connection reset|Connection timed out|Operation timed out|Network is unreachable|No route to host|Temporary failure in name resolution|Could not resolve hostname|Socket is not connected|Broken pipe|kex_exchange_identification|mux_client|ControlPath|channel open failed|TUNNEL_CIRCUIT_OPEN/i
+
+export function isTransientScheduledSshError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string' && TRANSIENT_SSH_ERROR_RE.test(code)) return true
+  return TRANSIENT_SSH_ERROR_RE.test(errorText(error))
+}
+
+function lastAssistantItemId(employeeId: string): string | undefined {
+  try {
+    const items = transcriptItemsReadOnly(employeeId)
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].role === 'assistant') return items[i].id
+    }
+  } catch {
+    /* ignore transcript read errors */
+  }
+  return undefined
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(t)
+      reject(signal.reason)
+    }
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    t.unref?.()
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function launch(item: ScheduledJob, run: ScheduleRun) {
   const controller = new AbortController()
   let timedOut = false
@@ -359,7 +416,32 @@ function launch(item: ScheduledJob, run: ScheduleRun) {
       const {groupId,employeeId}=run.action
       const planner=run.delegation?.requestedBy??{kind:'operator' as const}
       if(groupId)groupDestination(groupId,employeeId,planner)
-      const outcome=await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; saveRun(run) },run.delegation)
+      const priorAssistantId = lastAssistantItemId(employeeId)
+      let outcome!: Awaited<ReturnType<typeof executeTask>>
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          outcome = await executeTask(run.action, run.id, controller.signal, id => { run.sessionId = id; saveRun(run) }, run.delegation)
+          break
+        } catch (error) {
+          const producedOutput = Boolean(run.sessionId) && lastAssistantItemId(employeeId) !== priorAssistantId
+          const backoffMs = TRANSIENT_SSH_RETRY_BACKOFFS_MS[attempt]
+          if (
+            backoffMs === undefined ||
+            controller.signal.aborted ||
+            !ready ||
+            Boolean(loadError) ||
+            producedOutput ||
+            !isTransientScheduledSshError(error)
+          ) {
+            throw error
+          }
+          console.warn(`[Scheduler] transient SSH error on ${item.name} (${run.id}), retry ${attempt + 1}/${TRANSIENT_SSH_RETRY_BACKOFFS_MS.length} in ${backoffMs}ms:`, errorText(error))
+          await sleepWithSignal(backoffMs, controller.signal)
+          controller.signal.throwIfAborted()
+          validateDelegation(run.delegation, employeeId)
+          if (groupId) groupDestination(groupId, employeeId, planner)
+        }
+      }
       if(groupId){
         controller.signal.throwIfAborted()
         validateDelegation(run.delegation,employeeId)
@@ -400,14 +482,33 @@ export function wakeScheduler() {
   if (!ready || loadError) return
   tick()
 }
+
+export function getSchedulerStatusSummary(): {
+  total: number
+  activeCount: number
+  runningCount: number
+  nextJob?: { name: string; nextAt: string }
+} {
+  const jobs = state.jobs ?? []
+  const enabledJobs = jobs.filter(item => item.enabled)
+  const upcoming = enabledJobs
+    .filter(item => item.nextAt && Number.isFinite(Date.parse(item.nextAt)))
+    .sort((a, b) => Date.parse(a.nextAt!) - Date.parse(b.nextAt!))[0]
+  return {
+    total: jobs.length,
+    activeCount: enabledJobs.length,
+    runningCount: active.size,
+    ...(upcoming && upcoming.nextAt ? { nextJob: { name: upcoming.name, nextAt: upcoming.nextAt } } : {}),
+  }
+}
 function tick() {
   if (!ready || loadError) return
-  try {
-    const now = Date.now()
-    const dueJobs = state.jobs
-      .filter(item => item.rule.kind !== 'event' && item.enabled && item.nextAt && Date.parse(item.nextAt) <= now)
-      .sort((a, b) => Date.parse(b.nextAt!) - Date.parse(a.nextAt!))
-    for (const item of dueJobs) {
+  const now = Date.now()
+  const dueJobs = state.jobs
+    .filter(item => item.rule.kind !== 'event' && item.enabled && item.nextAt && Date.parse(item.nextAt) <= now)
+    .sort((a, b) => Date.parse(b.nextAt!) - Date.parse(a.nextAt!))
+  for (const item of dueJobs) {
+    try {
       if (!item.enabled || !item.nextAt) continue
       const due = item.nextAt
       const dueMs = Date.parse(due)
@@ -433,11 +534,19 @@ function tick() {
       const run = record(item, 'scheduled', due)
       if (hardSkip) { saveJobs(); finish(run, 'skipped', hardSkip) }
       else { save(run); launch(item, run) }
+    } catch (error) {
+      // Isolate per-job errors so a single corrupt or transiently failing job can NEVER halt the scheduler for all other jobs.
+      console.error(`[Scheduler tick job ${item.id}]`, errorText(error))
     }
-    for (const item of state.jobs) {
-      if (item.rule.kind === 'event') drainEvent(item)
+  }
+  for (const item of state.jobs) {
+    if (item.rule.kind !== 'event') continue
+    try {
+      drainEvent(item)
+    } catch (error) {
+      console.error(`[Scheduler drainEvent ${item.id}]`, errorText(error))
     }
-  } catch (error) { loadError = `Scheduler stopped: ${errorText(error)}`; console.error(loadError) }
+  }
 }
 const MAX_EVENT_CLAIMS = 500
 const MAX_PENDING_EVENTS = 1000

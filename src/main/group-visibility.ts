@@ -6,7 +6,7 @@ import {requestContext} from './request-context'
 
 export function groupMessageAudience(group:ChatGroup,sender:PrincipalRef,mentions:readonly string[]):string[]|undefined{
  const policy=groupMessagePolicy(group.details?.messagePolicy)
- if(sender.kind==='agent')return policy.employeeMessages==='user-and-author'?[]:undefined
+ if(sender.kind==='agent')return group.kind==='channel'||policy.employeeMessages==='user-and-author'?[]:undefined
  return policy.userMessages==='mentioned'?mentions.filter(id=>group.memberIds.includes(id)):undefined
 }
 

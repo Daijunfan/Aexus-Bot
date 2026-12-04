@@ -3,6 +3,8 @@ import {groupCollaborationRequest} from '../group-collaboration'
 import {requestContext} from '../request-context'
 import {botGroup,sendBotMessage} from '../bot-workers'
 import { listChatGroups,getChatGroup,createChatGroup,updateChatGroup,muteChatMember,deleteChatGroup,chatHistory,chatContext,sendChatMessage,retryChatMessage,reassignChatMessage,editChatMessage,postChatMessage,acknowledgeChat,groupAttachment } from '../chat-groups'
+import { chatMigrationStatus, migrateChatStorage } from '../chat-migrate'
+import { validateApiArguments } from '../api-contract'
 import { getView,setView } from '../presentation'
 export async function chatRequest(command:string,a:Record<string,any>){
  if(['chat.send','chat.post'].includes(command)&&botGroup(a.id))return (await sendBotMessage(a)).message
@@ -10,7 +12,7 @@ export async function chatRequest(command:string,a:Record<string,any>){
  if(GROUP_COLLABORATION_APIS.has(command))return groupCollaborationRequest(command,a,(args,card)=>requestContext().principal.kind==='operator'?sendChatMessage(args,undefined,undefined,card):postChatMessage({...args,kind:'question'},false,undefined,card))
  const s=(value:unknown)=>String(value)
  switch(command){
-    case 'chat.list': return listChatGroups()
+    case 'chat.list': return listChatGroups(a)
     case 'chat.create': return createChatGroup(a)
     case 'chat.update': return updateChatGroup(a)
     case 'chat.delete': {
@@ -33,6 +35,16 @@ export async function chatRequest(command:string,a:Record<string,any>){
     case 'chat.mute': return muteChatMember(a)
     case 'chat.post': return postChatMessage(a)
     case 'chat.acknowledge': return acknowledgeChat(a)
+    case 'chat.migrate': {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('chat.migrate', clean)
+      return migrateChatStorage(clean as any)
+    }
+    case 'chat.migrate-status': {
+      const clean = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined))
+      validateApiArguments('chat.migrate-status', clean)
+      return chatMigrationStatus(clean as any)
+    }
  default:throw Error('Unknown chat command')
  }
 }

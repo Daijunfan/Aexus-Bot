@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { CollaborationProvider } from './components/ChatQuestions'
 import { installTransientScrollbars } from './scrollbars'
+import { installGlobalTelegramRipple } from './chat/telegramRipple'
 import { api } from './api'
 import { WebGate } from './web/Gate'
 import './web/web.css'
@@ -23,6 +24,7 @@ import './styles/workbench.css'
 document.documentElement.dataset.clientMode = api.mode
 installDesktopQuitNotice()
 installTransientScrollbars()
+installGlobalTelegramRipple()
 installUiInspector((a) => (window as any).agents.answerUi(a))
 
 createRoot(document.getElementById('root')!).render(
@@ -60,6 +62,7 @@ import './styles/avatar-surfaces.css'
 import './styles/application-launcher.css'
 import './styles/message-navigation.css'
 import './styles/message-polish.css'
+import './styles/message-bubble-contour.css'
 import './styles/visual-cards.css'
 import './styles/fragments.css'
 import './styles/ambient-motion.css'

@@ -101,22 +101,35 @@ export function MessageReceipt({
   const [reassigningTo, setReassigningTo] = useState<string | null>(null)
   const [retrying, setRetrying] = useState(false)
   const [error, setError] = useState('')
-  const retryable = deliveries?.filter(retryableChatDelivery) ?? []
+  const isCurrentMember = (id: string) =>
+    members !== undefined ? members.some((m) => m.id === id) : (canOpenRecipient?.(id) ?? true)
+  const activeDeliveries = deliveries?.filter((item) => isCurrentMember(item.employeeId)) ?? []
+  const retryable = activeDeliveries.filter(retryableChatDelivery)
   const total = deliveries?.length ?? 0
   const delivered = deliveries?.filter((item) => item.deliveredAt !== undefined).length ?? 0
   const read = deliveries?.filter((item) => item.readAt !== undefined).length ?? 0
   const present = !!outbound || total > 0
-  const allFailed = !!total && deliveries!.every((item) => item.status === 'failed' || item.status === 'interrupted')
+  const activeDelivered = activeDeliveries.filter((item) => item.deliveredAt !== undefined).length
+  const activeRead = activeDeliveries.filter((item) => item.readAt !== undefined).length
+  const allActiveFailed =
+    activeDeliveries.length > 0 &&
+    activeDeliveries.every((item) => item.status === 'failed' || item.status === 'interrupted')
   const stage = total
-    ? read
-      ? 'read'
-      : delivered
-        ? 'delivered'
-        : allFailed
-          ? 'failed'
-          : deliveries!.some((item) => item.status === 'queued')
-            ? 'queued'
-            : 'sent'
+    ? activeDeliveries.length > 0
+      ? activeRead
+        ? 'read'
+        : activeDelivered
+          ? 'delivered'
+          : allActiveFailed
+            ? 'failed'
+            : activeDeliveries.some((item) => item.status === 'queued')
+              ? 'queued'
+              : 'sent'
+      : read > 0
+        ? 'read'
+        : delivered > 0
+          ? 'delivered'
+          : 'sent'
     : receiptState(outbound ?? {})
   const label =
     total && read > 0 && read < total
@@ -124,10 +137,24 @@ export function MessageReceipt({
       : total && read === 0 && delivered > 0 && delivered < total
         ? uiText('Delivered {0} of {1}', [delivered, total])
         : uiText(stateLabel[stage])
-  const attention = deliveries?.filter(needsAttention).length ?? 0
+  const attention = activeDeliveries.filter(needsAttention).length
   const attentionLabel = attention
     ? uiText(attention === 1 ? '{0} delivery needs attention' : '{0} deliveries need attention', [attention])
     : ''
+  const displayLabel =
+    attention > 0
+      ? allActiveFailed || (total === 1 && attention === 1)
+        ? uiText('{0} failed', [attention])
+        : `${label} · ${uiText('{0} failed', [attention])}`
+      : label
+  const triggerIcon =
+    stage === 'failed' || (attention > 0 && (allActiveFailed || (total === 1 && attention === 1)))
+      ? 'warning'
+      : stage === 'queued'
+        ? 'clock'
+        : stage === 'sent'
+          ? 'check'
+          : 'check-all'
   const signature = present ? total + ':' + delivered + ':' + read + ':' + stage : ''
   const previous = useRef(signature)
   useLayoutEffect(() => {
@@ -202,8 +229,8 @@ export function MessageReceipt({
   }
 
   // Group capsules: show all Work + attention items first, plus up to 2 Awareness capsules (overflow collapses into +N aware)
-  const workAndAlert = (deliveries ?? []).filter((d) => d.mode !== 'awareness' || needsAttention(d))
-  const awarenessOnly = (deliveries ?? []).filter((d) => d.mode === 'awareness' && !needsAttention(d))
+  const workAndAlert = activeDeliveries.filter((d) => d.mode !== 'awareness' || needsAttention(d))
+  const awarenessOnly = activeDeliveries.filter((d) => d.mode === 'awareness' && !needsAttention(d))
   const visibleAwareness = awarenessOnly.slice(0, Math.max(0, 4 - workAndAlert.length))
   const hiddenAwarenessCount = Math.max(0, awarenessOnly.length - visibleAwareness.length)
   const visibleCapsules = [...workAndAlert, ...visibleAwareness]
@@ -218,22 +245,17 @@ export function MessageReceipt({
         className="message-receipt"
         data-receipt-state={stage}
         data-receipt-attention={attention || undefined}
-        aria-label={[uiText('{0} · Delivery details', [label]), attentionLabel].filter(Boolean).join(' · ')}
+        aria-label={[uiText('{0} · Delivery details', [displayLabel]), attentionLabel].filter(Boolean).join(' · ')}
         title={[uiText('Message delivery details'), attentionLabel].filter(Boolean).join(' · ')}
         aria-haspopup="dialog"
         aria-expanded={!!point}
         onClick={(event) => openDetailsAt(event.currentTarget)}
       >
-        <Icon name={stage === 'failed' ? 'warning' : stage === 'queued' ? 'clock' : stage === 'sent' ? 'check' : 'check-all'} />
-        <span>{label}</span>
-        {attention > 0 && stage !== 'failed' && (
-          <span className="message-receipt-attention" title={attentionLabel} aria-hidden="true">
-            <Icon name="warning" />
-          </span>
-        )}
+        <Icon name={triggerIcon} />
+        <span>{displayLabel}</span>
       </button>
 
-      {total > 0 && (
+      {(visibleCapsules.length > 0 || hiddenAwarenessCount > 0) && (
         <div className="receipt-capsule-strip" data-receipt-capsules="true">
           {visibleCapsules.map((delivery) => {
             const info = memberInfo(delivery.employeeId)
@@ -286,7 +308,7 @@ export function MessageReceipt({
                     {isWork ? (
                       delivery.reassignedTo ? (
                         `→ ${memberInfo(delivery.reassignedTo).title}`
-                      ) : (
+                      ) : isFailed ? null : (
                         <Icon name={deliveryIcon(delivery)} />
                       )
                     ) : delivery.readAt !== undefined ? (
@@ -437,9 +459,11 @@ export function MessageReceipt({
           {total > 0 ? (
             <ul className="message-receipt-list" tabIndex={0} aria-label={uiText('Message recipients')}>
               {deliveries!.map((delivery) => {
+                const currentMember = isCurrentMember(delivery.employeeId)
                 const name = memberName?.(delivery.employeeId) ?? uiText('Former member')
                 const available = !!onOpenRecipient && (canOpenRecipient?.(delivery.employeeId) ?? true)
-                const canRetryOne = !!onRetry && retryableChatDelivery(delivery)
+                const canRetryOne = currentMember && !!onRetry && retryableChatDelivery(delivery)
+                const canPeekOne = currentMember && !!onPeekRecipient
                 const candidates = reassignCandidates(delivery.employeeId)
                 return (
                   <li key={delivery.employeeId} data-task-state={delivery.status}>
@@ -479,15 +503,15 @@ export function MessageReceipt({
                     {delivery.error && needsAttention(delivery) && (
                       <p className="message-receipt-error">{uiText(deliveryError(delivery.error))}</p>
                     )}
-                    {(onPeekRecipient || canRetryOne || (onReassign && candidates.length > 0)) && (
+                    {(canPeekOne || canRetryOne || (onReassign && candidates.length > 0)) && (
                       <div className="receipt-row-actions">
-                        {onPeekRecipient && (
+                        {canPeekOne && (
                           <button
                             type="button"
                             className="receipt-row-btn"
                             onClick={() => {
                               close()
-                              onPeekRecipient(delivery.employeeId)
+                              onPeekRecipient?.(delivery.employeeId)
                             }}
                           >
                             <Icon name="tools" />

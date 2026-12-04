@@ -46,10 +46,16 @@ export function projectChatSummary(c: ChatCharacterSummary) {
 }
 
 export function projectChatRound(round: ChatRound) {
+  const replyDocuments = round.replyDocuments?.flatMap(({id, name, attachment}) => attachment ? [{
+    id, name, attachment: {
+      id: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, isImage: attachment.isImage,
+    },
+  }] : [])
   return {
     id: round.id, prompt: round.prompt, assistantText: round.assistantText, status: round.status,
     model: round.model, createdAt: round.createdAt, updatedAt: round.updatedAt,
     attachments: round.attachments.map(({ id, name, mimeType, size, isImage }) => ({ id, name, mimeType, size, isImage })),
+    ...(replyDocuments?.length ? { replyDocuments } : {}),
   }
 }
 
@@ -99,7 +105,8 @@ export function searchChat(rt: ChatsRuntime, id: string, query: string, limit = 
 
 export function readChatAttachment(rt: ChatsRuntime, args: { id: string; roundId: string; attachmentId: string; offset?: number; limit?: number }) {
   const round = findChatRound(readGrantedChat(rt, args.id), args.roundId)
-  const attachment = round.attachments.find(item => item.id === args.attachmentId)
+  const attachment = round.attachments.find(item => item.id === args.attachmentId) ??
+    round.replyDocuments?.find(item => item.attachment?.id === args.attachmentId)?.attachment
   if (!attachment) throw Object.assign(Error('Attachment not found in this round'), { code: 'NOT_FOUND', status: 404 })
   const offset = args.offset ?? 0
   const limit = args.limit ?? 131072

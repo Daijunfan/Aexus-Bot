@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { DEFAULT_MESSAGE_WALLPAPER, WALLPAPER_PATTERNS, type MessageWallpaperSettings } from '../../../shared/message-wallpaper'
 import { TELEGRAM_WALLPAPERS } from '../../../shared/telegram-wallpapers'
-import { readableThemeAccent, type ViewAppearance } from '../../../shared/preferences'
+import { isDarkThemeId, readableThemeAccent, type ViewAppearance } from '../../../shared/preferences'
 import { MessageWallpaper } from '../chat/MessageWallpaper'
 import { translate as t } from '../i18n'
 import { Icon } from './Icon'
@@ -12,7 +12,6 @@ const labels = {
   studio: 'Studio', geometric: 'Geometry', none: 'Pure gradient',
 }
 const patterns = ['none', ...WALLPAPER_PATTERNS.filter(pattern => pattern !== 'none')] as const
-const darkThemes = ['black', 'space', 'midnight', 'sage']
 const defaultColors = ['#b2cee1']
 const hex = /^#[0-9a-f]{6}$/i
 
@@ -26,15 +25,22 @@ export function WallpaperSettings({ value, appearance, onChange }: {
     '--custom-theme-color': appearance.themeColor,
     '--custom-theme-accent': readableThemeAccent(appearance.themeColor),
   } as CSSProperties
-  const dark = darkThemes.includes(appearance.theme)
+  const dark = isDarkThemeId(appearance.theme)
   const palette = value.palette ?? 'theme'
   const colors = value.colors?.length ? value.colors : defaultColors
   const setColors = (next: string[]) => onChange({ palette: 'custom', colors: next })
+  const swatchPalette = palette
+  const swatchColors = palette === 'theme' ? undefined : value.colors
 
-  return <section id="settings-wallpaper" className="wallpaper-settings" aria-labelledby="settings-wallpaper-title">
+  return <section id="settings-wallpaper" className="wallpaper-settings settings-card" aria-labelledby="settings-wallpaper-title">
     <div className="settings-section-heading">
-      <h3 id="settings-wallpaper-title">{t('Chat wallpaper')}</h3>
-      <button type="button" onClick={() => onChange({ ...DEFAULT_MESSAGE_WALLPAPER, palette: 'theme', colors: defaultColors, rotation: 0 })}>
+      <div className="settings-card-title-group">
+        <span className="settings-card-icon" aria-hidden="true"><Icon name="symbol-misc" /></span>
+        <div>
+          <h3 id="settings-wallpaper-title">{t('Chat wallpaper')}</h3>
+        </div>
+      </div>
+      <button type="button" className="settings-ghost-btn" onClick={() => onChange({ ...DEFAULT_MESSAGE_WALLPAPER, palette: 'theme', colors: defaultColors, rotation: 0 })}>
         {t('Reset wallpaper')}
       </button>
     </div>
@@ -55,7 +61,7 @@ export function WallpaperSettings({ value, appearance, onChange }: {
             aria-pressed={value.pattern === pattern}
             onClick={() => onChange({ pattern, ...(pattern !== 'none' && value.opacity === 0 ? { opacity: DEFAULT_MESSAGE_WALLPAPER.opacity } : {}) })}>
             <span className={`wallpaper-swatch ${theme}`} style={style} aria-hidden="true">
-              <MessageWallpaper settings={{ pattern, opacity: 38, density: 150, layout: value.layout, palette: value.palette, colors: value.colors, rotation: value.rotation }} dark={dark} />
+              <MessageWallpaper settings={{ pattern, opacity: 38, density: 150, layout: value.layout, palette: swatchPalette, colors: swatchColors, rotation: value.rotation }} dark={dark} />
             </span>
             <span className="wallpaper-pattern-label">{t(labels[pattern])}{value.pattern === pattern && <Icon name="check" />}</span>
           </button>)}
@@ -85,6 +91,7 @@ export function WallpaperSettings({ value, appearance, onChange }: {
           {colors.length > 1 && <label className="settings-range">
             <span>{t('Angle')}<output>{value.rotation ?? 0}°</output></span>
             <input name="wallpaper-rotation" aria-label={t('Angle')} type="range" min="0" max="360" step="1"
+              style={{ '--range-pct': `${Math.round(((value.rotation ?? 0) / 360) * 100)}%` } as CSSProperties}
               value={value.rotation ?? 0} onChange={event => onChange({ rotation: Number(event.target.value) }, 180)} />
           </label>}
         </div>}
@@ -103,18 +110,20 @@ export function WallpaperSettings({ value, appearance, onChange }: {
           {value.pattern !== 'telegram' && <div className="wallpaper-layouts" role="group" aria-label={t('Pattern arrangement')}>
             {(['ordered', 'scattered'] as const).map(layout => <button type="button" key={layout}
               data-wallpaper-layout-option={layout} aria-pressed={value.layout === layout} onClick={() => onChange({ layout })}>
-              <Icon name={layout === 'ordered' ? 'layout' : 'sparkle'} />{t(layout === 'ordered' ? 'Ordered' : 'Scattered')}
+              <Icon name={layout === 'ordered' ? 'layout' : 'symbol-misc'} />{t(layout === 'ordered' ? 'Ordered' : 'Scattered')}
             </button>)}
           </div>}
           <div className="wallpaper-adjustments">
             <label className="settings-range">
               <span>{t('Pattern density')}<output>{value.density}%</output></span>
               <input name="wallpaper-density" aria-label={t('Pattern density')} type="range" min="70" max="160" step="5"
+                style={{ '--range-pct': `${Math.round(((value.density - 70) / 90) * 100)}%` } as CSSProperties}
                 value={value.density} onChange={event => onChange({ density: Number(event.target.value) }, 180)} />
             </label>
             <label className="settings-range">
               <span>{t('Pattern opacity')}<output>{value.opacity}%</output></span>
               <input name="wallpaper-opacity" aria-label={t('Pattern opacity')} type="range" min="0" max="45" step="0.5"
+                style={{ '--range-pct': `${Math.round((value.opacity / 45) * 100)}%` } as CSSProperties}
                 value={value.opacity} onChange={event => onChange({ opacity: Number(event.target.value) }, 180)} />
             </label>
           </div>

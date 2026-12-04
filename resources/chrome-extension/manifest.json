@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Aexus Bot Chats Relay",
-  "version": "1.2.5",
+  "version": "1.2.77",
   "description": "将 Aexus Bot 桌面端、Web UI 与 CLI 的请求静默中转至已登录的 Chrome AI 网页端，彻底告别 Allow 远程调试弹窗。",
   "permissions": [
     "tabs",
     "scripting",
     "alarms",
-    "storage"
+    "storage",
+    "cookies"
   ],
   "host_permissions": [
     "https://gemini.google.com/*",
@@ -18,8 +19,16 @@
     "https://www.qianwen.com/*",
     "https://claude.ai/*",
     "https://www.kimi.com/*",
-    "https://www.perplexity.ai/*",
-    "https://aistudio.google.com/*"
+    "http://127.0.0.1:8766/*",
+    "http://localhost:8766/*",
+    "https://*/*",
+    "http://*.google.com/*",
+    "http://google.com/*",
+    "http://*.chatgpt.com/*",
+    "http://*.openai.com/*",
+    "http://*.grok.com/*",
+    "http://*.x.ai/*",
+    "http://*.cursor.com/*"
   ],
   "background": {
     "service_worker": "relay-worker.js"
@@ -35,10 +44,16 @@
         "https://www.qianwen.com/*",
         "https://claude.ai/*",
         "https://www.kimi.com/*",
-        "https://www.perplexity.ai/*",
-        "https://aistudio.google.com/*"
+        "http://127.0.0.1:8766/*",
+        "http://localhost:8766/*"
       ],
-      "js": ["dom-to-markdown.js", "content.js"],
+      "js": ["dom-to-markdown.js", "copilot-conversation.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://connector-id-dfbccc248e43b6fe7d187129e21b5ec8.web-sandbox.oaiusercontent.com/*"],
+      "js": ["dom-to-markdown.js"],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ]

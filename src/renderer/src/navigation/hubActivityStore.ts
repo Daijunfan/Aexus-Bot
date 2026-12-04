@@ -358,9 +358,12 @@ export function useHubQuickPeek(): HubQuickPeekRequest | null {
 
 export const HUB_HISTORY_RECORD_EVENT = 'aexus:hub-history-record'
 
-export function recordHubHistoryLocation(ref: HubEntityRef): void {
+export type HubHistoryRecordDetail = HubEntityRef & { __crossJump?: boolean }
+
+export function recordHubHistoryLocation(ref: HubEntityRef, options?: { crossJump?: boolean }): void {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent<HubEntityRef>(HUB_HISTORY_RECORD_EVENT, { detail: ref }))
+  const detail: HubHistoryRecordDetail = options?.crossJump ? { ...ref, __crossJump: true } : ref
+  window.dispatchEvent(new CustomEvent<HubHistoryRecordDetail>(HUB_HISTORY_RECORD_EVENT, { detail }))
 }
 
 export type ChatsSubpageIntent = {

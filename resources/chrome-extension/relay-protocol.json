@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "implementation": 5,
+  "implementation": 76,
   "client": "aexus-chats-chrome-extension",
   "path": "/ext-ws",
-  "capabilities": ["responseWatch", "responsePush", "reuseBotTab"],
+  "capabilities": ["responseWatch", "responsePush", "reuseBotTab", "copilotConversation", "cookieExport"],
   "methods": {
     "ping": 5000,
     "setConfig": 5000,
@@ -13,20 +13,28 @@
     "cleanupTabs": 8000,
     "reloadExtension": 5000,
     "tabOp": 25000,
+    "fetchImageDataUrl": 15000,
+    "confirmResearch": 10000,
     "openBotPage": 8000,
-    "botPage": 18000
+    "botPage": 18000,
+    "getCookies": 10000
   },
   "tabOperations": {
     "getUrl": true,
     "inspectPage": true,
     "debugTab": true,
+    "chatgptResearchPanel": true,
+    "grokReplyDocument": true,
     "composerStatus": true,
+    "copilotConversation": true,
     "composerOptions": true,
     "extractMeta": true,
     "extractHistory": true,
     "clickConversation": true,
     "readModels": true,
     "switchModel": true,
+    "readEfforts": true,
+    "switchEffort": true,
     "toggleTool": true,
     "injectAndSubmit": true,
     "injectAndSubmitNative": true,
@@ -34,7 +42,8 @@
     "waitForResponse": true,
     "startResponseWatch": true,
     "stopResponseWatch": true,
-    "stopGenerating": true
+    "stopGenerating": true,
+    "confirmResearch": true
   },
   "botOperations": {
     "directory": true,

@@ -26,14 +26,15 @@ export function elicitationHandler(sessionId:string,changed:()=>void):OnElicitat
   }
 }
 /** Native Codex asks stay outside model prompts and share the headless approval API. */
-export function nativeRequestHandler(sessionId:string,changed:()=>void,allowEscalation:boolean){
+export function nativeRequestHandler(sessionId:string,changed:()=>void,allowEscalation:boolean,autoApprove=false){
   return async(method:string,input:any,signal:AbortSignal)=>{
     if(method==='mcpServer/elicitation/request'){const result=await elicitationHandler(sessionId,changed)(input,{signal,requestId:randomUUID()});return {action:result?.action??'cancel',content:result?.content??null,_meta:null}}
     const questions:AgentQuestion[]|undefined=method==='tool/requestUserInput'?input.questions:undefined
     const command=method==='item/commandExecution/requestApproval',file=method==='item/fileChange/requestApproval',permissions=method==='item/permissions/requestApproval'
     if(!questions&&!command&&!file&&!permissions)throw new Error(`Unsupported native request: ${method}`)
     if(!questions&&!allowEscalation)return permissions?{permissions:{},scope:'turn'}:{decision:'decline'}
-    const result=await waitForAnswer(sessionId,{id:`${sessionId}:${randomUUID()}`,tool:method,input,title:questions?'Agent 需要你的回答':input.reason||input.command||'批准本次操作？',questions},signal,changed)
+    if(!questions&&autoApprove)return permissions?{permissions:input.permissions,scope:'turn'}:{decision:'accept'}
+    const result=await waitForAnswer(sessionId,{id:`${sessionId}:${randomUUID()}`,tool:method,input,title:questions?'Agent needs your response':input.reason||input.command||'Approve this action?',questions},signal,changed)
     if(questions)return {answers:Object.fromEntries(Object.entries(result.answers).map(([key,answers])=>[key,{answers}]))}
     if(permissions)return {permissions:result.allow?input.permissions:{},scope:'turn'}
     return {decision:result.allow?'accept':'decline'}

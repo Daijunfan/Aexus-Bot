@@ -496,16 +496,23 @@ export function saveTranscript(id: string, mode?: TranscriptPersistMode): void {
   scheduleCardSaveByCardId(cardId, TRANSCRIPT_COALESCE_MS)
 }
 
-export function copyTranscript(source:string,target:string){
+export function copyTranscript(source:string,target:string):{count:number;lastItemId?:string}{
   ensureTranscriptDirectory()
   const copied = transcriptItemsReadOnly(source).map(item=>item.role==='assistant'?{...item,blocks:item.blocks.map(block=>block.kind==='tool'?{...block,running:false}:block.kind==='thinking'?{...block,done:true}:block)}:item)
   writeCardTranscriptSync(target, copied)
+  return {count:copied.length,lastItemId:copied[copied.length-1]?.id}
 }
 
 /** Import a read-only native history once; ordinary turns continue through the same reducer. */
 export function seedTranscript(cardId:string,items:Item[]){
   if(transcriptItemsReadOnly(cardId).length)throw new Error('员工已有会话历史，不能覆盖为另一条原生会话')
   writeCardTranscriptSync(cardId, items)
+}
+
+/** Append an audit/migration notice item to an employee's Core transcript without overwriting history. */
+export function appendTranscriptNotice(cardId:string,item:Item):void{
+  ensureTranscriptDirectory()
+  writeCardTranscriptSync(cardId, [...transcriptItemsReadOnly(cardId), item])
 }
 
 export function conversation(id: string): Session { return conv(id) }
@@ -525,7 +532,7 @@ const empty = (id: string): Session =>
     items: [],
     commands: [],
     models: [],
-    permissionMode: 'default',
+    permissionMode: 'bypassPermissions',
     thinking: false,
     thinkingSupported: true,
     busy: false

@@ -60,13 +60,15 @@ export function buildExtractMetaExpression(adapter: ProviderAdapter): string {
     };
 
     let currentModel = '';
-    const badModelRe = /^(聊天操作|Chat actions|More options|更多操作|打开个人资料菜单|设置|Settings|New chat|新对话)$/i;
+    const badModelRe = /^(聊天操作|Chat actions|More options|更多操作|打开个人资料菜单|设置|Settings|New chat|新对话|Model selector|模型选择器|Select ChatGPT model|Select model|选择 ChatGPT 模型|Switch model|切换模型|Choose model|选择模型|Open mode picker|打开模式选择器)$/i;
     const extractLabel = (el) => {
       const aria = (el.getAttribute('aria-label') || '').trim();
       const rawText = (el.innerText || el.textContent || '').trim();
       const firstLine = (rawText.split('\\n').map((l) => l.trim()).filter(Boolean)[0] || '').replace(/\\s+/g, ' ');
       const cnQuote = aria.match(/[“"「]([^”"」]+)[”"」]/);
       if (cnQuote && cnQuote[1] && !badModelRe.test(cnQuote[1].trim())) return cnQuote[1].trim();
+      const curIs = aria.match(/current\\s+model\\s+is\\s+(.+?)(?:[.,;]|$)/i);
+      if (curIs && curIs[1] && !badModelRe.test(curIs[1].trim())) return curIs[1].trim();
       const colon = aria.match(/(?:Model|模式|模型)[:：]\\s*(.+)$/i);
       if (colon && colon[1] && !badModelRe.test(colon[1].trim())) return colon[1].trim();
       if (firstLine && firstLine.length <= 42 && !badModelRe.test(firstLine)) return firstLine;
@@ -103,34 +105,56 @@ export function buildExtractMetaExpression(adapter: ProviderAdapter): string {
     const seenTool = new Set();
     for (const t of cfg.toolButtons) {
       let foundEl = null;
-      for (const sel of t.selectors || []) {
+      let activeEl = null;
+      for (const sel of t.activeSelectors || []) {
         try {
           for (const el of document.querySelectorAll(sel)) {
-            if (isVisible(el)) { foundEl = el; break; }
+            if (isVisible(el)) { activeEl = el; break; }
           }
-          if (foundEl) break;
+          if (activeEl) break;
         } catch {}
       }
-      if (foundEl || t.inMenu) {
+      if (!activeEl) {
+        for (const sel of t.selectors || []) {
+          try {
+            for (const el of document.querySelectorAll(sel)) {
+              if (isVisible(el)) { foundEl = el; break; }
+            }
+            if (foundEl) break;
+          } catch {}
+        }
+      }
+      if (!activeEl && !foundEl && t.textMatch) {
+        try {
+          const re = new RegExp(t.textMatch, 'i');
+          for (const el of document.querySelectorAll('form button, footer button, [role="button"], button')) {
+            if (!isVisible(el)) continue;
+            const txt = (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ');
+            if (txt && txt.length <= 36 && re.test(txt)) { foundEl = el; break; }
+          }
+        } catch {}
+      }
+      const el = activeEl || foundEl;
+      if (el) {
         if (seenTool.has(t.id)) continue;
         seenTool.add(t.id);
-        const cls = String(foundEl?.className || '');
+        const cls = String(el.className || '');
         const active = Boolean(
-          foundEl &&
-          (foundEl.getAttribute('aria-pressed') === 'true' ||
-            foundEl.getAttribute('aria-checked') === 'true' ||
-            foundEl.getAttribute('aria-selected') === 'true' ||
-            foundEl.getAttribute('data-state') === 'on' ||
-            foundEl.getAttribute('data-active') === 'true' ||
-            foundEl.getAttribute('data-selected') === 'true' ||
-            /\\bactive\\b|\\bselected\\b|is-active|mdc-switch--selected|ant-switch-checked/i.test(cls))
+          activeEl ||
+          el.getAttribute('aria-pressed') === 'true' ||
+          el.getAttribute('aria-checked') === 'true' ||
+          el.getAttribute('aria-selected') === 'true' ||
+          el.getAttribute('data-state') === 'on' ||
+          el.getAttribute('data-active') === 'true' ||
+          el.getAttribute('data-selected') === 'true' ||
+          /\\bactive\\b|\\bselected\\b|is-active|mdc-switch--selected|ant-switch-checked/i.test(cls)
         );
         tools.push({
           id: t.id,
           name: t.name,
           icon: t.icon || 'slider.horizontal.3',
           active,
-          inMenu: Boolean(t.inMenu && !foundEl),
+          inMenu: false,
         });
       }
     }
@@ -318,17 +342,26 @@ export function buildReadOpenMenuOptionsExpression(optionSelectors: string[] = [
     const items = [];
     const seen = new Set();
 
+    const modelIdentRe = /^(?:(?:Gemini|GPT|ChatGPT|Claude|Grok|Qwen|DeepSeek|Doubao|Kimi|Sonar|Llama|Mistral|o[1-9])\\b|\\d+(?:\\.\\d+)?\\s+[A-Z][A-Za-z0-9.\\-]*)/i;
+
     for (const sel of cfg.optionSelectors) {
       try {
         const list = document.querySelectorAll(sel);
         for (const el of list) {
           if (!isVisible(el)) continue;
+          if (
+            /(?:SliderKeyboardControl|ViewToggle)/i.test(String(el.className || '')) ||
+            el.querySelector('[role="slider"], input[type="range"]')
+          ) {
+            continue;
+          }
           const raw = (el.innerText || el.textContent || '').trim();
           if (!raw) continue;
           const lines = raw.split('\\n').map((l) => l.trim()).filter(Boolean);
           if (lines.length === 0) continue;
-          const name = lines[0].slice(0, 60);
-          const description = lines.slice(1).join(' · ').slice(0, 120);
+          const swapped = lines.length >= 2 && !modelIdentRe.test(lines[0]) && modelIdentRe.test(lines[1]);
+          const name = (swapped ? lines[1] : lines[0]).slice(0, 60);
+          const description = (swapped ? [lines[0], ...lines.slice(2)] : lines.slice(1)).join(' · ').slice(0, 120);
           if (seen.has(name)) continue;
           if (/^(关闭|取消|Close|Cancel|思考等级|Model|选择模型)$/i.test(name)) continue;
           seen.add(name);
@@ -337,7 +370,7 @@ export function buildReadOpenMenuOptionsExpression(optionSelectors: string[] = [
             el.getAttribute('aria-checked') === 'true' ||
             el.getAttribute('aria-selected') === 'true' ||
             el.getAttribute('data-selected') === 'true' ||
-            Boolean(el.querySelector('svg[class*="check"], [data-icon="check"], mat-icon'));
+            Boolean(el.querySelector('svg[class*="check"], [data-icon="check"], mat-icon[fonticon*="check" i]'));
           const disabled =
             Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true';
           items.push({
@@ -576,6 +609,7 @@ export function buildExtractHistoryMessagesExpression(adapter: ProviderAdapter):
       const userHeadingRe = /(你说：|你说:|You said:)/i;
       const headings = document.querySelectorAll('h1,h2,h3,h4,h5,h6,[class*="sr-only"],[role="heading"]');
       for (const h of headings) {
+        if (h.parentElement && h.parentElement.closest('h1,h2,h3,h4,h5,h6,[role="heading"]')) continue;
         const txt = (h.textContent || '').trim();
         if (!txt || txt.length > 40) continue;
         const isAssistant = cfg.assistantHeadingPatterns.some((p) => txt.toLowerCase().startsWith(p.toLowerCase()));
@@ -591,9 +625,16 @@ export function buildExtractHistoryMessagesExpression(adapter: ProviderAdapter):
             if (ct.length > txt.length + 2) break;
           }
         }
+        if (best && (best.innerText || '').trim().length <= txt.length + 1 && best.nextElementSibling) {
+          const sibText = (best.nextElementSibling.innerText || '').trim();
+          if (sibText && (!isAssistant || !userHeadingRe.test(sibText))) best = best.nextElementSibling;
+        }
         if (best) {
-          const text = isAssistant ? domToMarkdown(best) : (best.innerText || '').trim();
-          if (text) found.push({ el: best, role: isAssistant ? 'assistant' : 'user', text });
+          const bodyEl = isAssistant
+            ? best.querySelector('[data-response-body], [data-markdown-copy="contents"]') || best
+            : best;
+          const text = isAssistant ? domToMarkdown(bodyEl) : (bodyEl.innerText || '').trim();
+          if (text) found.push({ el: bodyEl, role: isAssistant ? 'assistant' : 'user', text });
         }
       }
     }

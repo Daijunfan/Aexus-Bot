@@ -1,4 +1,6 @@
+import type { ComponentType, SVGProps } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import { AppControlCenterIcon } from './AppControlCenterIcon'
 import {
   Archive,
   ArrowDown,
@@ -41,7 +43,9 @@ import {
   Coffee,
   Contrast,
   Copy,
+  Cpu,
   Download,
+  Eraser,
   ExternalLink,
   Eye,
   EyeOff,
@@ -61,6 +65,7 @@ import {
   FolderKanban,
   FolderOpen,
   FolderPlus,
+  Gem,
   Gift,
   GitBranch,
   GitCompare,
@@ -74,6 +79,7 @@ import {
   Home,
   Info,
   Italic,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LayoutGrid,
@@ -88,6 +94,8 @@ import {
   ListTree,
   Loader2,
   Lock,
+  LogIn,
+  LogOut,
   Mail,
   MapPin,
   Maximize2,
@@ -128,10 +136,10 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smile,
-  Sparkles,
   Square,
   Star,
   StickyNote,
+  Strikethrough,
   Table2,
   Tag,
   Target,
@@ -139,6 +147,7 @@ import {
   Trash2,
   TriangleAlert,
   Type,
+  Underline,
   Undo2,
   Unplug,
   Upload,
@@ -157,13 +166,15 @@ import {
   ZoomOut,
 } from 'lucide-react'
 
+export type IconComponent = LucideIcon | ComponentType<SVGProps<SVGSVGElement> & { strokeWidth?: number }>
+
 export type IconSpec = {
-  component: LucideIcon
+  component: IconComponent
   filled?: boolean
   strokeWidth?: number
 }
 
-const s = (component: LucideIcon, extra?: Omit<IconSpec, 'component'>): IconSpec => ({
+const s = (component: IconComponent, extra?: Omit<IconSpec, 'component'>): IconSpec => ({
   component,
   ...extra,
 })
@@ -177,7 +188,7 @@ export const iconSpecs: Record<string, IconSpec> = {
   library: s(LibraryBig),
   'comment-discussion': s(MessagesSquare),
   calendar: s(CalendarDays),
-  gear: s(Settings),
+  gear: s(AppControlCenterIcon, { strokeWidth: 1.7 }),
   'settings-gear': s(Settings),
   sliders: s(SlidersHorizontal),
   home: s(Home),
@@ -279,7 +290,9 @@ export const iconSpecs: Record<string, IconSpec> = {
   'play-circle': s(CirclePlay),
   play: s(Play, { filled: true }),
   'debug-pause': s(Pause, { filled: true }),
+  'debug-stop': s(Square, { filled: true }),
   'primitive-square': s(Square, { filled: true }),
+  'clear-all': s(Eraser),
   'radio-tower': s(Radio),
   broadcast: s(Radio),
   megaphone: s(Megaphone),
@@ -294,6 +307,9 @@ export const iconSpecs: Record<string, IconSpec> = {
   organization: s(Users),
   shield: s(ShieldCheck),
   lock: s(Lock),
+  key: s(KeyRound),
+  'sign-in': s(LogIn),
+  'sign-out': s(LogOut),
   server: s(Server),
   'server-environment': s(Server),
   remote: s(HardDrive),
@@ -314,6 +330,11 @@ export const iconSpecs: Record<string, IconSpec> = {
   // Formatting, Lists, Data & Indicators
   bold: s(Bold),
   italic: s(Italic),
+  underline: s(Underline),
+  strikethrough: s(Strikethrough),
+  dashboard: s(BarChart3),
+  export: s(FileOutput),
+  sticker: s(StickyNote),
   code: s(Code2),
   link: s(Link2),
   'list-unordered': s(List),
@@ -344,7 +365,9 @@ export const iconSpecs: Record<string, IconSpec> = {
   loading: s(Loader2),
   target: s(Target),
   location: s(MapPin),
-  sparkle: s(Sparkles),
+  cpu: s(Cpu),
+  sparkle: s(Lightbulb),
+  gem: s(Gem),
   zap: s(Zap),
   lightbulb: s(Lightbulb),
   leaf: s(Leaf),

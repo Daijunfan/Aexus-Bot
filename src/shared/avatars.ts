@@ -1,9 +1,11 @@
 import {DEMON_CHARACTERS} from './demon-slayer-avatars'
+import {KARA_CHARACTERS} from './garden-of-sinners-avatars'
 import {AVATARS,AVATAR_LABELS,SELECTABLE_AVATARS,DEFAULT_AVATAR,LEGACY_AVATARS,FATE_CHARACTERS,TITAN_CHARACTERS,HUNTER_CHARACTERS,SPRITE_COLORS,currentAvatar,type AvatarKind} from './office'
 import {ENGINEER_AVATARS,isEngineerAvatar} from './engineer-avatars'
 
 export const ANIME_COLLECTION = 'anime-companions' as const
-export type AvatarCatalogState={revision:number;enabled:AvatarKind[];collection?:typeof ANIME_COLLECTION;edition?:2}
+export const ANIME_COLLECTION_EDITION=3 as const
+export type AvatarCatalogState={revision:number;enabled:AvatarKind[];collection?:typeof ANIME_COLLECTION;edition?:2|typeof ANIME_COLLECTION_EDITION}
 export const enabledAvatarIds=(catalog?:AvatarCatalogState):readonly AvatarKind[]=>catalog?.enabled?.length?catalog.enabled:SELECTABLE_AVATARS
 
 export function distributePortraits(available:readonly AvatarKind[],assigned:readonly (AvatarKind|undefined)[]) {
@@ -40,28 +42,131 @@ function styleValue(value?:string):AvatarStyle|undefined{
   if(!found)throw Error('avatarStyle must be default, anime or chibi')
   return found
 }
+const CHARACTER_EN_NAMES: Record<string, string> = {
+  // Fate (21)
+  saber: 'Saber',
+  archer: 'Archer',
+  'cu-chulainn': 'Cú Chulainn',
+  medusa: 'Medusa',
+  medea: 'Medea',
+  sasaki: 'Sasaki Kojirō',
+  'cursed-arm': 'Hassan of the Cursed Arm',
+  heracles: 'Heracles',
+  gilgamesh: 'Gilgamesh',
+  diarmuid: 'Diarmuid Ua Duibhne',
+  iskandar: 'Iskandar',
+  gilles: 'Gilles de Rais',
+  'hundred-faces': 'Hassan of the Hundred Personas',
+  lancelot: 'Lancelot',
+  shirou: 'Shirou Emiya',
+  rin: 'Rin Tohsaka',
+  sakura: 'Sakura Matou',
+  illya: 'Illyasviel von Einzbern',
+  kiritsugu: 'Kiritsugu Emiya',
+  kirei: 'Kirei Kotomine',
+  waver: 'Waver Velvet',
+  // Attack on Titan (19)
+  eren: 'Eren Yeager',
+  mikasa: 'Mikasa Ackerman',
+  armin: 'Armin Arlert',
+  levi: 'Levi Ackerman',
+  erwin: 'Erwin Smith',
+  hange: 'Hange Zoë',
+  jean: 'Jean Kirstein',
+  sasha: 'Sasha Blouse',
+  connie: 'Connie Springer',
+  historia: 'Historia Reiss',
+  reiner: 'Reiner Braun',
+  annie: 'Annie Leonhart',
+  bertholdt: 'Bertholdt Hoover',
+  ymir: 'Ymir',
+  zeke: 'Zeke Yeager',
+  pieck: 'Pieck Finger',
+  porco: 'Porco Galliard',
+  gabi: 'Gabi Braun',
+  falco: 'Falco Grice',
+  // Hunter x Hunter (6)
+  gon: 'Gon Freecss',
+  killua: 'Killua Zoldyck',
+  kurapika: 'Kurapika',
+  leorio: 'Leorio Paradinight',
+  hisoka: 'Hisoka Morow',
+  chrollo: 'Chrollo Lucilfer',
+  // Demon Slayer (14)
+  tanjiro: 'Tanjiro Kamado',
+  nezuko: 'Nezuko Kamado',
+  zenitsu: 'Zenitsu Agatsuma',
+  inosuke: 'Inosuke Hashibira',
+  giyu: 'Giyu Tomioka',
+  shinobu: 'Shinobu Kocho',
+  rengoku: 'Kyojuro Rengoku',
+  tengen: 'Tengen Uzui',
+  muichiro: 'Muichiro Tokito',
+  mitsuri: 'Mitsuri Kanroji',
+  obanai: 'Obanai Iguro',
+  sanemi: 'Sanemi Shinazugawa',
+  gyomei: 'Gyomei Himejima',
+  muzan: 'Muzan Kibutsuji',
+  // The Garden of Sinners (10)
+  shiki: 'Shiki Ryougi',
+  mikiya: 'Mikiya Kokutou',
+  touko: 'Touko Aozaki',
+  azaka: 'Azaka Kokutou',
+  fujino: 'Fujino Asagami',
+  kirie: 'Kirie Fujou',
+  araya: 'Souren Araya',
+  tomoe: 'Tomoe Enjou',
+  rio: 'Lio Shirazumi',
+  mana: 'Mana Ryougi',
+  // Community & legacy companions
+  woodi: 'Woodi',
+  marmalade: 'Marmalade',
+  voltcoin: 'Voltcoin',
+  inky: 'Inky',
+  byte: 'Byte',
+  wondercube: 'Wondercube',
+  cat: 'Cat',
+  fox: 'Fox',
+  rabbit: 'Rabbit',
+  panda: 'Panda',
+  penguin: 'Penguin',
+  robot: 'Robot',
+  cloud: 'Cloud Terminal',
+}
+
 export const AVATAR_CATALOG=[...new Set(AVATARS.map(currentAvatar))].map(id=>{
   const character=FATE_CHARACTERS.find(c=>id===`fate-${c.id}-anime`||id===`fate-${c.id}-chibi`)
   const titan=TITAN_CHARACTERS.find(character=>id===`titan-${character.id}-chibi`)
   const hunter=HUNTER_CHARACTERS.find(character=>id===`hunter-${character.id}-chibi`)
   const demon=DEMON_CHARACTERS.find(character=>id===`demon-${character.id}-chibi`)
-  const style:AvatarStyle=titan||hunter||demon?'chibi':character?(id.endsWith('-chibi')?'chibi':'anime'):'default'
-  const aliases=demon?[...demon.aliases,'鬼灭之刃','Demon Slayer','Kimetsu no Yaiba']:hunter?[...hunter.aliases,'全职猎人','Hunter x Hunter','Hunter × Hunter']:
+  const kara=KARA_CHARACTERS.find(character=>id===`kara-${character.id}-chibi`)
+  const style:AvatarStyle=titan||hunter||demon||kara?'chibi':character?(id.endsWith('-chibi')?'chibi':'anime'):'default'
+  const aliases=kara?[...kara.aliases,'空之境界','空の境界','The Garden of Sinners','Kara no Kyoukai']:demon?[...demon.aliases,'鬼灭之刃','Demon Slayer','Kimetsu no Yaiba']:hunter?[...hunter.aliases,'全职猎人','Hunter x Hunter','Hunter × Hunter']:
     titan?[...titan.aliases,'进击的巨人','Attack on Titan']:
     character?[character.identity,'圣杯战争','Fate',...(character.id==='gilgamesh'?['英雄王','金闪闪','Gilgamesh']:[])]:id==='marmalade'?['老虎','tiger']:[]
-  const family: 'fate' | 'titan' | 'hunter' | 'demon' | 'engineer' | 'research' | 'archive' =
-    character?'fate':titan?'titan':hunter?'hunter':demon?'demon':isEngineerAvatar(id)?ENGINEER_AVATARS[id].family:'archive'
-  const role=demon??hunter??titan??character
-  return {id,name:AVATAR_LABELS[id],characterId:role?.id??id,character:role?.name??AVATAR_LABELS[id],family,style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
+  const family: 'fate' | 'titan' | 'hunter' | 'demon' | 'kara' | 'engineer' | 'research' | 'archive' =
+    character?'fate':titan?'titan':hunter?'hunter':demon?'demon':kara?'kara':isEngineerAvatar(id)?ENGINEER_AVATARS[id].family:'archive'
+  const role=kara??demon??hunter??titan??character
+  const characterId=role?.id??id
+  const characterEn=CHARACTER_EN_NAMES[characterId]??CHARACTER_EN_NAMES[id]??AVATAR_LABELS[id]
+  const nameEn=style==='chibi'?`${characterEn} · Chibi`:style==='anime'?`${characterEn} · Original`:characterEn
+  return {id,name:AVATAR_LABELS[id],nameEn,characterId,character:role?.name??AVATAR_LABELS[id],characterEn,family,style,aliases,legacyIds:Object.entries(LEGACY_AVATARS).filter(([,target])=>target===id).map(([key])=>key),color:SPRITE_COLORS[id],selectable:SELECTABLE_AVATARS.some(value=>value===id)}
 })
 export type AvatarDescription=typeof AVATAR_CATALOG[number]
 export type AvatarCatalogEntry=AvatarDescription&{enabled:boolean;status:'active'|'archived';displayId:AvatarKind;assignedCount:number;usageCount:number;inUse:boolean;revision:number}
-const searchNames=(item:AvatarDescription)=>[item.id,item.name,item.characterId,item.character,...item.aliases,...item.legacyIds].flatMap(name=>[name,...styleNames[item.style].map(style=>name+style)]).map(normalize)
+export function localizedAvatarName(item:Pick<AvatarDescription,'id'|'name'>&{nameEn?:string},lang?:string):string{
+  if(lang==='zh-CN'||lang?.toLowerCase().startsWith('zh'))return item.name
+  if(item.nameEn)return item.nameEn
+  const match=AVATAR_CATALOG.find(entry=>entry.id===item.id)
+  if(match?.nameEn)return match.nameEn
+  return item.name.replace(/\s*·\s*可爱版$/,' · Chibi').replace(/\s*·\s*原作风格$/,' · Original')
+}
+const searchNames=(item:AvatarDescription)=>[item.id,item.name,item.nameEn,item.characterId,item.character,item.characterEn,...item.aliases,...item.legacyIds].flatMap(name=>[name,...styleNames[item.style].map(style=>name+style)]).map(normalize)
 export function listAvatars(options:{query?:string;style?:string;all?:boolean;enabled?:readonly AvatarKind[]}={}){
   if(options.query!==undefined&&typeof options.query!=='string')throw Error('query must be text')
   const query=normalize(options.query??''),style=styleValue(options.style)
   const enabled=options.enabled??SELECTABLE_AVATARS
-  const familyTerms = {fate:[],titan:[],hunter:[],demon:[],engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],archive:[]}
+  const familyTerms = {fate:[],titan:[],hunter:[],demon:[],kara:[],engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],archive:[]}
   return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query))||familyTerms[item.family].some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
 }
 /** Exact known names/aliases only. Ambiguity and unknown characters never become a cat. */

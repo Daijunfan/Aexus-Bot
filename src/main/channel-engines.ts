@@ -7,6 +7,21 @@ import {all,one,run,canonicalChannelId,type Row} from './channel-store'
 import {readStore} from './store'
 import {requestContext,isAppAdministrator} from './authorization'
 import {validatedChannelImage} from './channel-avatars'
+import {
+ channelAvatarRelPath,
+ deleteAssetLocation,
+ deleteChannelAssetRelPaths,
+ getAssetLocation,
+ getChannelStorage,
+ mimeExtension,
+ putChannelAssetBytes,
+ putChannelAssetBytesLocalSync,
+ readChannelAssetBytes,
+ readChannelAssetBytesLocalSync,
+ recordMigrationDelta,
+ setAssetLocation,
+ withChannelWriteGuard,
+} from './channel-storage'
 
 const fail=(message:string,code='INVALID_CHANNEL_ENGINE',status=400)=>Object.assign(Error(message),{code,status})
 const text=(value:unknown,label:string,max=500)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw fail('Provide a valid '+label);return value.trim()}
@@ -92,10 +107,74 @@ export function channelConnection(id:string,listener:ChannelSettings):ChannelCon
  return {channelId:id,engine,listener,...(external?{endpoint:external.endpoint??`http://127.0.0.1:${listener.port}/api/channels/collector`}:{}),...(collectorId?{collectorId}:{}),...(lastSeenAt?{lastSeenAt}:{}),status:!external?'internal':!collectorId?'unconfigured':!collector||collector.revoked_at!==null?'revoked':lastSeenAt?'seen':'waiting',sources:all('SELECT id,plugin,name FROM sources WHERE channel_id=? AND enabled=1',id).map(row=>({sourceId:row.id,plugin:row.plugin,name:row.name})),publication:{command:'channel.publish',...(!external?{channelId:id}:{})}}
 }
 export function putChannelAvatar(id:string,input:ChannelAvatarInput|null){
- if(input===null){run('DELETE FROM channel_avatars WHERE channel_id=?',id);return}
+ if(input===null){
+  const loc=getAssetLocation('channel_avatar',id),storage=getChannelStorage(id)
+  if(loc&&storage?.kind==='local')void deleteChannelAssetRelPaths(storage,[loc.storageRel]).catch(()=>{})
+  deleteAssetLocation('channel_avatar',id)
+  run('DELETE FROM channel_avatars WHERE channel_id=?',id)
+  return
+ }
  if(!input||typeof input!=='object'||Array.isArray(input))throw fail('Upload a channel image')
  fields(input,['name','mimeType','data']);const image=validatedChannelImage(input)
- run('INSERT INTO channel_avatars VALUES(?,?,?,?,?,?) ON CONFLICT(channel_id) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,data=excluded.data,sha256=excluded.sha256,updated_at=excluded.updated_at',id,input.name.trim(),input.mimeType,image.data,image.sha256,Date.now())
+ const name=input.name.trim(),storage=getChannelStorage(id)
+ if(storage?.kind==='local'){
+  const rel=channelAvatarRelPath('channel',id,mimeExtension(input.mimeType))
+  putChannelAssetBytesLocalSync(storage,rel,image.data,image.sha256)
+  setAssetLocation({kind:'channel_avatar',assetId:id,channelId:id,storageRel:rel,sha256:image.sha256,bytes:image.data.length,mimeType:input.mimeType,name})
+  recordMigrationDelta(id,{kind:'channel_avatar',assetId:id,relPath:rel,data:image.data,mimeType:input.mimeType,name,sha256:image.sha256})
+  run('INSERT INTO channel_avatars(channel_id,name,mime_type,data,sha256,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(channel_id) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,data=excluded.data,sha256=excluded.sha256,updated_at=excluded.updated_at',id,name,input.mimeType,Buffer.alloc(0),image.sha256,Date.now())
+  return
+ }
+ run('INSERT INTO channel_avatars(channel_id,name,mime_type,data,sha256,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(channel_id) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,data=excluded.data,sha256=excluded.sha256,updated_at=excluded.updated_at',id,name,input.mimeType,image.data,image.sha256,Date.now())
+ const rel=channelAvatarRelPath('channel',id,mimeExtension(input.mimeType))
+ recordMigrationDelta(id,{kind:'channel_avatar',assetId:id,relPath:rel,data:image.data,mimeType:input.mimeType,name,sha256:image.sha256})
+}
+export async function putChannelAvatarAsync(id:string,input:ChannelAvatarInput|null){
+ const storage=getChannelStorage(id)
+ if(!storage||storage.kind==='local'){putChannelAvatar(id,input);return}
+ await withChannelWriteGuard(id,async()=>{
+  if(input===null){
+   const loc=getAssetLocation('channel_avatar',id)
+   if(loc)await deleteChannelAssetRelPaths(storage,[loc.storageRel]).catch(()=>{})
+   deleteAssetLocation('channel_avatar',id)
+   run('DELETE FROM channel_avatars WHERE channel_id=?',id)
+   return
+  }
+  if(!input||typeof input!=='object'||Array.isArray(input))throw fail('Upload a channel image')
+  fields(input,['name','mimeType','data']);const image=validatedChannelImage(input)
+  const name=input.name.trim(),rel=channelAvatarRelPath('channel',id,mimeExtension(input.mimeType))
+  await putChannelAssetBytes(storage,rel,image.data,image.sha256)
+  setAssetLocation({kind:'channel_avatar',assetId:id,channelId:id,storageRel:rel,sha256:image.sha256,bytes:image.data.length,mimeType:input.mimeType,name})
+  recordMigrationDelta(id,{kind:'channel_avatar',assetId:id,relPath:rel,data:image.data,mimeType:input.mimeType,name,sha256:image.sha256})
+  run('INSERT INTO channel_avatars(channel_id,name,mime_type,data,sha256,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(channel_id) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,data=excluded.data,sha256=excluded.sha256,updated_at=excluded.updated_at',id,name,input.mimeType,Buffer.alloc(0),image.sha256,Date.now())
+ })
 }
 export function customChannelAvatar(id:string){const row=one('SELECT sha256 FROM channel_avatars WHERE channel_id=?',id);return row?{channelId:id,sourceId:id,sha256:String(row.sha256)}:undefined}
-export function readChannelAvatar(id:string){const row=one('SELECT data,mime_type,name FROM channel_avatars WHERE channel_id=?',id);if(!row)throw fail('Channel avatar is unavailable','CHANNEL_AVATAR_NOT_FOUND',404);return {data:Buffer.from(row.data).toString('base64'),mimeType:row.mime_type,name:row.name}}
+export function readChannelAvatar(id:string){
+ const row=one('SELECT data,mime_type,name FROM channel_avatars WHERE channel_id=?',id)
+ if(!row)throw fail('Channel avatar is unavailable','CHANNEL_AVATAR_NOT_FOUND',404)
+ const blob=row.data?Buffer.from(row.data):Buffer.alloc(0)
+ if(blob.length>0)return {data:blob.toString('base64'),mimeType:row.mime_type,name:row.name}
+ const loc=getAssetLocation('channel_avatar',id),storage=getChannelStorage(id)
+ if(loc&&storage?.kind==='local'){
+  const asset=readChannelAssetBytesLocalSync(storage,loc.storageRel,row.mime_type)
+  return {data:asset.data.toString('base64'),mimeType:asset.mimeType,name:row.name}
+ }
+ throw fail('Channel avatar is unavailable','CHANNEL_AVATAR_NOT_FOUND',404)
+}
+export async function readChannelAvatarAsync(id:string){
+ const row=one('SELECT data,mime_type,name,sha256 FROM channel_avatars WHERE channel_id=?',id)
+ if(!row)throw fail('Channel avatar is unavailable','CHANNEL_AVATAR_NOT_FOUND',404)
+ const loc=getAssetLocation('channel_avatar',id),storage=getChannelStorage(id)
+ if(loc&&storage){
+  try{
+   const asset=await readChannelAssetBytes(storage,loc.storageRel,{mimeType:row.mime_type,sha256:row.sha256})
+   return {data:asset.data.toString('base64'),mimeType:asset.mimeType,name:row.name}
+  }catch{
+   /* Fallback to SQLite BLOB if still populated */
+  }
+ }
+ const blob=row.data?Buffer.from(row.data):Buffer.alloc(0)
+ if(blob.length>0)return {data:blob.toString('base64'),mimeType:row.mime_type,name:row.name}
+ throw fail('Channel avatar is unavailable','CHANNEL_AVATAR_NOT_FOUND',404)
+}

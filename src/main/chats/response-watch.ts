@@ -36,12 +36,24 @@ export function watchRelayResponse(bridge: ExtensionBridgeLike, tabId: number) {
     void bridge.tabOp(tabId, 'stopResponseWatch', { watchId }, 1800).catch(() => {})
   }
   return {
-    async start(adapter: unknown) {
-      const initial = await bridge.tabOp<Update>(tabId, 'startResponseWatch', { adapter, watchId }, 1800)
+    async start(adapter: unknown, opts?: { autoConfirmResearch?: boolean; deepResearchEnabled?: boolean; imageGenerationEnabled?: boolean }): Promise<ResponseSnapshotResult> {
+      const initial = await bridge.tabOp<Update>(
+        tabId,
+        'startResponseWatch',
+        {
+          adapter,
+          watchId,
+          autoConfirmResearch: Boolean(opts?.autoConfirmResearch),
+          ...(opts?.imageGenerationEnabled ? { imageGenerationEnabled: true } : {}),
+          ...(opts?.deepResearchEnabled ? { deepResearchEnabled: true } : {}),
+        },
+        1800,
+      )
       if (!initial?.snapshot) throw Error('Chrome did not start the response observer')
       accept(initial)
       for (const update of pending) accept(update)
       pending = []
+      return initial.snapshot
     },
     async next(read: () => Promise<ResponseSnapshotResult>, quietMs: number) {
       if (sequence === readSequence) {
@@ -63,7 +75,8 @@ export function watchRelayResponse(bridge: ExtensionBridgeLike, tabId: number) {
       const sampledAt = sequence
       const snapshot = await read()
       readSequence = sequence
-      return latest && sampledAt !== sequence ? latest : snapshot
+      if (sampledAt === sequence) latest = snapshot
+      return latest ?? snapshot
     },
     close,
   }

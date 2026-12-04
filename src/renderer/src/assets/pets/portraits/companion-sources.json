@@ -1110,6 +1110,276 @@
       "prompt": "Use case: style-transfer. Create a new companion portrait in the very same miniature cel-animation series as reference image 1 (the approved Levi head; reference ONLY for drawing style, head angle, scale, framing, and ink). SUBJECT: Leorio Paladiknight, from the Hunter × Hunter television anime. young adult Leorio Paradinight, tall swept dark hair, very small round tinted glasses and long angular jaw, blue suit and green tie visible only at neck. Make this character instantly identifiable by their own silhouette and signature design. Refined vintage TV-anime chibi, mature-shaped lively eyes specific to the character, compact tapered chin, warm peach cel-shaded skin or the character's canonical complexion, beautifully controlled coffee-dark linework, restrained gloss and two flat shadow levels. Exactly the approved Levi facial angle: small turn toward the viewer's left, near ear on image-right, calm naturally directed eyes like the reference. Keep character-specific mood. Same apparent FACE and cheek size as Levi; short hairstyles should never get a smaller face. Long hair falls behind the cheeks, terminate around the chin/collar. Use just a thin collar below chin. Sprite sheet 2:1 with TWO equal square side-by-side cells: left open eyes, right SAME drawing blink. Lock entire head, hair, mouth, collar and position, change only eyelids (masked characters use the specified secondary cue). Whole hair and accessories comfortably inside each cell, ~6% transparent peripheral margin. Transparent pixels outside heads, absolutely no background, no shadows, scenery, text, frames, hands, weapons or torso. The model sheet must look like final hand-inked game UI art at 48px."
     },
     {
+      "id": "kara-araya-chibi",
+      "file": "head-motion/kara-araya-chibi.webp",
+      "sha256": "f7218cb8cac2f055ad11362270c6254ae08a6af4dfafe3389944296bf17c362a",
+      "generatedSha256": "dd59d77aa2a276c2ba2a04a10e06c20414b822167aba39c2fc0e66565376d6b7",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 55,
+          "top": 13,
+          "width": 798,
+          "height": 862
+        },
+        {
+          "left": 943,
+          "top": 13,
+          "width": 797,
+          "height": 862
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Souren Araya (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), middle-aged adult man, brushed back dark hair with a pronounced widow’s peak, mature angular face, warm tan skin and a heavy brow over deep set dark eyes, closed straight mouth, dark ink monk-like high collar. Match the miniature head framing with square seeming chin and a solemn character. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-azaka-chibi",
+      "file": "head-motion/kara-azaka-chibi.webp",
+      "sha256": "a5363852e25b8aa1436e626a5fe6edb682d850c554395360e8c9b417e7eedd4c",
+      "generatedSha256": "296ef7046e284ab7b6473d48dd9b604dd5b7d23fc12016efdab6396dafc9aa87",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 85,
+          "top": 44,
+          "width": 765,
+          "height": 810
+        },
+        {
+          "left": 972,
+          "top": 44,
+          "width": 765,
+          "height": 810
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Azaka Kokutou (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), young woman with long glossy brown-black straight hair falling behind cheek, warm brown eyes, neatly brushed center-part fringe and distinct small crimson ribbon at collar over a cream blouse and navy uniform, confident restrained almost-smile. Compress long strands into shoulder-length silhouette and distinguish from Fujino by rich brown hair and wider eyes. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-fujino-chibi",
+      "file": "head-motion/kara-fujino-chibi.webp",
+      "sha256": "37039d8af14408e9f6361f941740f710c9f6c8102f2b1fb72d20ecb2f61d2d6d",
+      "generatedSha256": "cf8e5448c1591b5a8d27258d4ae0ce3ccbf5dac0674ad2589c36be4badf4e2f8",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 56,
+          "top": 29,
+          "width": 786,
+          "height": 838
+        },
+        {
+          "left": 944,
+          "top": 29,
+          "width": 786,
+          "height": 838
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Fujino Asagami (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), young woman with straight long deep plum-purple hair and slightly parted soft fringe, slender muted violet eyes, pale face, serene distant expression, slight white school-uniform collar under dark plum. Keep hair ends near chin in this cropped bust, preserve face scale. No magic rings or props. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-kirie-chibi",
+      "file": "head-motion/kara-kirie-chibi.webp",
+      "sha256": "ef6e0dabf879f2d95d10f87557c251160f9c6fe0528a63041ccba9b259006e4d",
+      "generatedSha256": "062a6b65cbf8c5fdaf0ac785b30c4476c2010732c35d6994781bd99d18a85269",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 65,
+          "top": 36,
+          "width": 786,
+          "height": 820
+        },
+        {
+          "left": 933,
+          "top": 36,
+          "width": 788,
+          "height": 820
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Kirie Fujou (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), ethereal adult woman with dark charcoal black hair falling straight and softly separated bang, very pale face, solemn tired gray eyes, thin cool-white high hospital gown collar. A completely opaque character with delicate cool lilac shading in the hair, not a ghost glow. No floating ornament. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-mana-chibi",
+      "file": "head-motion/kara-mana-chibi.webp",
+      "sha256": "d064d499713c77599a5cce6151e877b37bcd16374b373f1f0992e4bb44907be9",
+      "generatedSha256": "ac9431fdb210744a78bf20c1398d3c9d0b5fc6aeaa8200a5024e1bc4c0779489",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 70,
+          "top": 42,
+          "width": 785,
+          "height": 808
+        },
+        {
+          "left": 957,
+          "top": 42,
+          "width": 785,
+          "height": 808
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Mana Ryougi (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), young girl from Future Gospel, recognizable short neat dark brown-black bob, side-swept bangs and a small white hair accessory if appropriate to theatrical appearance, warm dark eyes and self-assured bright closed-mouth smile, formal purple-toned collar. Age-appropriate and maintain same overall head scale as other cells. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-mikiya-chibi",
+      "file": "head-motion/kara-mikiya-chibi.webp",
+      "sha256": "b8fbf0b915a62cb4203840635217937f0a1467cbd6527771cb914432291fd353",
+      "generatedSha256": "8d43ff6b096199c847b13399f9beea1fa51f9facb2e42102ddfb9e69b6a0a533",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 34,
+          "top": 39,
+          "width": 826,
+          "height": 827
+        },
+        {
+          "left": 921,
+          "top": 39,
+          "width": 826,
+          "height": 827
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Mikiya Kokutou (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), the young adult man, plain gently tousled black hair, rectangular black-rimmed glasses with clean lenses and warm brown eyes visible through them, black high neck shirt, small kind closed-mouth smile, slightly rounder cheek. Do not borrow the reference man's center part or white cravat. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-rio-chibi",
+      "file": "head-motion/kara-rio-chibi.webp",
+      "sha256": "17342764b2d59150b3414b333d66047bf28afb29de5c1af23c7695588ae1155d",
+      "generatedSha256": "06b65b523eb3ab501ba24eecb9bb2aabd315e1ef8f55560f230d49567eec4b5f",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 24,
+          "top": 15,
+          "width": 840,
+          "height": 855
+        },
+        {
+          "left": 910,
+          "top": 15,
+          "width": 841,
+          "height": 855
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Lio Shirazumi (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), young adult male in the final theatrical chapter, pale gold blond messy medium-length layered hairstyle, parted spiky strands around temples, thin narrow muted amber eyes, pale face with a faint uneasy distant expression, modest black red-trim stand collar. Closed mouth, no teeth or gore. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-shiki-chibi",
+      "file": "head-motion/kara-shiki-chibi.webp",
+      "sha256": "b12d2248fccd9fae0ec3bd1aac1afb3eede69ace3f5eb2a7fe48437b189e826e",
+      "generatedSha256": "ace7c90464fe60e9798114f992014cc39def6b6b73e76708f5001cd50298d2ac",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 22,
+          "top": 10,
+          "width": 845,
+          "height": 864
+        },
+        {
+          "left": 909,
+          "top": 10,
+          "width": 844,
+          "height": 864
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Create an original small-scale UI fan portrait of Shiki Ryougi in the 2007–2013 theatrical Anime The Garden of Sinners. Image 1, the original theatrical still, is the authority for her identity, exact black choppy layered hair silhouette, eye shape, gaze, face, neck and iconic red and light-silver jacket. Image 2 shows her matte blue-grey overlapping kimono. Image 3 shows the red leather finish and jacket stitching. Image 4 is only guidance for rich hand-inked chibi rendering and face scale from our existing pack. She is a young woman with ear-to-jaw-length black hair, rear bob silhouette plus tapered wind-swept ends and irregular spiky fringe hanging near her brow, cool composed serious expression, straight slim brows and almond-shaped blue eyes with a small brilliant blue accent. Match the character in image 1 closely. Make the facial anatomy closest to the anime still: clean dark falling bangs, fine eyebrow shape, long precise eye contour, a slimmer slightly longer oval face and small defined mouth. Let the outer red jacket and silver-grey fleece panel frame her blue-grey cross collar. Draw a STRONGLY VISIBLE lacquer-red leather jacket with silver-grey/white wide shearling lapels falling open on BOTH sides of her chest, and a light slate-blue crossed kimono inside. Reserve about the bottom 24–26 percent of ink height for shoulders through upper chest, enough to clearly convey the bold red and silver color blocks at small scale. Deep red is clean and saturated in contrast with the silver collars. Her hair, jaw and eye makeup must reflect the source heroine, with her features and cream skin. Present two equal square cells side by side in one 2:1 sprite. Left eyes open with recognizable blue gaze, right eyes closed naturally. Lock every other part of the composition down to the pixels, including all clothes. Eye-level gentle rotation left looking naturally at viewer. Thoroughly transparent background with full silhouette and a generous alpha apron, no line between the two cells. No words, props, weapons, effects, extra objects or scenery."
+    },
+    {
+      "id": "kara-tomoe-chibi",
+      "file": "head-motion/kara-tomoe-chibi.webp",
+      "sha256": "46e25c6e7735fca07d4343c150a52a0fa2665e962dcb0eabb299f2515418d65f",
+      "generatedSha256": "881d28e8376d04680df151daa39a841977e21e6d71b8285d2b41c0eca7f365e0",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 33,
+          "top": 30,
+          "width": 830,
+          "height": 828
+        },
+        {
+          "left": 920,
+          "top": 30,
+          "width": 830,
+          "height": 828
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Tomoe Enjou (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), young adult male with shaggy cinnamon-orange hair and jagged earlength locks, hazel-brown eyes brows slightly knit, tiny dark warm casual jacket collar. Distinctively bright copper fringe and a guarded, tired expression. No weapon. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
+      "id": "kara-touko-chibi",
+      "file": "head-motion/kara-touko-chibi.webp",
+      "sha256": "4ff278c012d4e49a0c80e9f3cb2f310cf9f77c5d6ac0fbfac2c5e1e92fa91dc1",
+      "generatedSha256": "bfd797fd9ece60526fb46fd779297fbd0083990ae9d123b86860fc5d4a6052c4",
+      "packingRevision": 3,
+      "frameSize": [
+        512,
+        512
+      ],
+      "sourceFrames": [
+        {
+          "left": 32,
+          "top": 22,
+          "width": 798,
+          "height": 846
+        },
+        {
+          "left": 919,
+          "top": 22,
+          "width": 798,
+          "height": 846
+        }
+      ],
+      "tool": "image_gen",
+      "prompt": "Use case: style-transfer. New fan illustration for a desktop chat avatar collection. Draw Touko Aozaki (Kara no Kyoukai / The Garden of Sinners theatrical ANIME), adult woman, her red-auburn hair in a loose long ponytail seen behind her near ear (shorten its visible part at chin level), sweeping layered bang, fine rectangular warm metal reading glasses, composed clever amber-brown eyes, small glint of green blouse beneath charcoal collar. No cigarette. Reference image is ONLY the exact Aexus portrait art direction. Paint a refined vintage hand-inked cel animation chibi head. Trace the reference CAMERA and relative proportions: a mild head turn toward the viewer's left, nearer ear and cheek on image-right, keen naturally directed gaze, face large with very little neck or clothes. Warm subtle flat cel colors, softly faceted iris with a small glint, precise coffee-dark contours, compact tapered or character-specific chin. Preserve the new character's own sense of age and recognizable costume. Two side-by-side SQUARE cells on a WIDE 2:1 atlas using transparent alpha. Left frame open eyes, right frame a blink with ONLY the upper eyelids closing. The position, size, jaw, hair, neck, mouth and costume match exactly in both cells. Give every hair tip and accessory at least 5% clear transparent margin. No full body, background, checkerboard, rim halo, shadow, scenery, text, separator, border, prop or weapon."
+    },
+    {
       "id": "titan-annie-chibi",
       "file": "head-motion/titan-annie-chibi.webp",
       "sha256": "afa5c7b593da00389691ca87b15cc1f87a8fd84dfabb8ac36d174749a6a9ed9a",

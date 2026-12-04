@@ -1,8 +1,14 @@
 /** Current global tool entry points, shared by application UI regressions. */
-export async function openApplicationMenu(page){
+export async function openApplicationSettings(page){
  const trigger=page.locator('.application-settings-trigger')
- if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.click()
- const menu=page.locator('.application-menu');await menu.waitFor({state:'visible'});return menu
+ if(await trigger.getAttribute('data-active')!=='true')await trigger.click()
+ await page.locator('.view-preferences-panel').waitFor({state:'visible'})
 }
-export async function openApplicationSettings(page){const menu=await openApplicationMenu(page);await menu.getByRole('menuitem',{name:/^(Settings|设置)$/}).click()}
-export async function openApplicationFiles(page){const menu=await openApplicationMenu(page);await menu.locator('.application-files').click()}
+export async function openApplicationMenu(page){
+ await openApplicationSettings(page)
+ return page.locator('.view-preferences-panel')
+}
+export async function openApplicationFiles(page){
+ await openApplicationSettings(page)
+ await page.locator('[data-settings-tab="library"]').click()
+}

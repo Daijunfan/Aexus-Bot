@@ -47,7 +47,7 @@ export async function withCodexSessionApi<T>(action:(call:Call)=>Promise<T>,opti
 
 
 /** Fork only the active native context. Never share deletion ownership with the source. */
-export async function forkEmployeeContext(source:StoredSession,cwd:string,title:string,workRoot?:string){
+export async function forkEmployeeContext(source:StoredSession,cwd:string,title:string,workRoot?:string,options?:{model?:string;hasModelOverride?:boolean}){
   if(source.nativeConfigRoot)throw Error('Isolated native-history cloning is not supported by the current adapter')
   if(source.kind==='cloud-native-worker'&&source.engine==='claude')throw new Error('云端 Claude Code 会话克隆尚未提供可靠的原生复制接口；原会话保持不变')
   if(source.engine==='claude'&&source.claudeSessionId){
@@ -55,9 +55,10 @@ export async function forkEmployeeContext(source:StoredSession,cwd:string,title:
     return {claudeSessionId:result.sessionId}
   }
   if(source.engine==='codex'&&source.threadId){
+    const forkModel=options?.hasModelOverride?options.model:source.model
     const result=await withCodexSessionApi(async call=>{
       const controlCwd=source.kind==='cloud-native-worker'?cwd:codexControlCwd(cwd,source.remote)
-      const fork=await call('thread/fork',{threadId:source.threadId,cwd:controlCwd,runtimeWorkspaceRoots:[controlCwd],model:source.model,deferGoalContinuation:true,...(workRoot?{permissions:'aexus-bot-work'}:{})})
+      const fork=await call('thread/fork',{threadId:source.threadId,cwd:controlCwd,runtimeWorkspaceRoots:[controlCwd],...(forkModel!==undefined?{model:forkModel}:{}),deferGoalContinuation:true,...(workRoot?{permissions:'aexus-bot-work'}:{})})
       try{await call('thread/name/set',{threadId:fork.thread.id,name:title})}
       catch(error){await call('thread/delete',{threadId:fork.thread.id});throw error}
       return fork

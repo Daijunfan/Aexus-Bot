@@ -1,14 +1,16 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatGroupView } from '../../../../shared/chat-groups'
 import type { ChatStatusSnapshot } from '../../../../shared/chats'
+import { isDarkThemeId, PRESENTATION_VIEWS } from '../../../../shared/preferences'
 import type { Session, Store } from '../../../../shared/types'
 import type { ChatsSubpage } from '../../../../shared/view'
 import { api } from '../../api'
 import { MessageWallpaper } from '../../chat/MessageWallpaper'
 import { useSelectionMotion } from '../../chat/useSelectionMotion'
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../../chat/telegramRipple'
-import { isImeComposing } from '../../utils/clientPlatform'
+import { clientModSymbol, isImeComposing } from '../../utils/clientPlatform'
 import { useI18n } from '../../i18n'
+import { activeDialog } from '../../office/useDialogFocus'
 import { consumeChatsSubpageIntent, useChatsSubpageIntent } from '../../navigation/hubActivityStore'
 import '../../styles/chats-subpages.css'
 import type { GroupDraft } from '../GroupConversationCore'
@@ -17,15 +19,9 @@ import {
   ChatsCategoryEditor, ChatsCategoryMembership, ChatsCategoryRail, useChatsCategories,
   type CategoryCandidate, type ChatsCategory,
 } from './ChatsCategories'
+import { BoardSubpage } from './BoardSubpage'
+import { DotGrokSubpage } from './DotGrokSubpage'
 import { WebAiSubpage } from './WebAiSubpage'
-
-const LazyDotGrokSubpage = lazy(() =>
-  import('./DotGrokSubpage').then((m) => ({ default: m.DotGrokSubpage })),
-)
-
-const LazyBoardSubpage = lazy(() =>
-  import('./BoardSubpage').then((m) => ({ default: m.BoardSubpage })),
-)
 
 const SUBPAGE_ORDER: readonly ChatsSubpage[] = ['web', 'dot-grok', 'board']
 
@@ -47,6 +43,7 @@ const EMPTY_GROUPS: ChatGroupView[] = []
 const EMPTY_SESSIONS: Session[] = []
 const EMPTY_DRAFTS: Record<string, GroupDraft> = {}
 const THEME_KEY = 'aexus.chats-theme'
+const SIDEBAR_COLLAPSED_KEY = 'aexus.chats.sidebarCollapsed'
 
 export const ChatsView = memo(function ChatsView({
   active = true,
@@ -61,7 +58,7 @@ export const ChatsView = memo(function ChatsView({
   onRefreshCatalogs,
   onOpenEmployee,
 }: Props) {
-  const { language } = useI18n()
+  const { language, t: uiText } = useI18n()
   const isZh = language === 'zh-CN'
   const intent = useChatsSubpageIntent()
   const subpage = (active ? intent?.subpage : undefined) ?? chatsSubpage ?? 'web'
@@ -90,16 +87,113 @@ export const ChatsView = memo(function ChatsView({
   const selectedCategory = categoryState.selected
   const [dotGrokMounted, setDotGrokMounted] = useState(() => subpage === 'dot-grok')
   const [boardMounted, setBoardMounted] = useState(() => subpage === 'board')
+  const [requestedWebChat, setRequestedWebChat] = useState<string>()
   const [status, setStatus] = useState<ChatStatusSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const statusRequest = useRef<Promise<void> | null>(null)
   const statusDirty = useRef(false)
-  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(() => {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleSidebar = useCallback((next?: boolean) => {
+    setSidebarCollapsed((prev) => {
+      const value = typeof next === 'boolean' ? next : !prev
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value ? '1' : '0')
+      } catch {
+        // Ignore storage write errors in restricted contexts.
+      }
+      return value
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!active) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isImeComposing(e)) return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
+        if (activeDialog()) return
+        e.preventDefault()
+        e.stopPropagation()
+        toggleSidebar()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [active, toggleSidebar])
+
+  const themePreference = store.preferences?.shellTheme
+  const chatsViewTheme = store.preferences?.viewAppearance?.chats?.theme
+  const resolveEffectiveTheme = useCallback((): 'light' | 'dark' => {
+    const rootTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined
+    const rootShell = typeof document !== 'undefined' ? document.documentElement.dataset.shellTheme : undefined
+    const systemDark =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)').matches
+        : rootShell === 'dark'
+    if (themePreference === 'system') {
+      if (chatsViewTheme && isDarkThemeId(chatsViewTheme)) return 'dark'
+      if (rootTheme && isDarkThemeId(rootTheme)) return 'dark'
+      if (rootShell === 'dark' || rootShell === 'light') return rootShell
+      return systemDark ? 'dark' : 'light'
+    }
+    if (themePreference === 'dark' || themePreference === 'light') {
+      if (chatsViewTheme) return isDarkThemeId(chatsViewTheme) ? 'dark' : 'light'
+      if (rootTheme) return isDarkThemeId(rootTheme) ? 'dark' : 'light'
+      return themePreference
+    }
+    if (chatsViewTheme) return isDarkThemeId(chatsViewTheme) ? 'dark' : 'light'
+    if (rootTheme) return isDarkThemeId(rootTheme) ? 'dark' : 'light'
+    if (rootShell === 'dark' || rootShell === 'light') return rootShell
     const saved = localStorage.getItem(THEME_KEY)
     if (saved === 'dark' || saved === 'light') return saved
-    return document.documentElement.dataset.shellTheme === 'dark' ? 'dark' : 'light'
-  })
+    return systemDark ? 'dark' : 'light'
+  }, [themePreference, chatsViewTheme])
+  const [localTheme, setLocalTheme] = useState<'light' | 'dark'>(resolveEffectiveTheme)
+  useEffect(() => {
+    const sync = () => {
+      const next = resolveEffectiveTheme()
+      setLocalTheme(next)
+      try {
+        localStorage.setItem(THEME_KEY, next)
+      } catch {
+        // Ignore storage write errors.
+      }
+    }
+    sync()
+    const cleanups: (() => void)[] = []
+    if (themePreference === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)')
+      const onChange = () => sync()
+      mq.addEventListener('change', onChange)
+      cleanups.push(() => mq.removeEventListener('change', onChange))
+    }
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      const observer = new MutationObserver(() => {
+        const rootTheme = document.documentElement.dataset.theme
+        const rootShell = document.documentElement.dataset.shellTheme
+        const next: 'light' | 'dark' | undefined =
+          rootTheme ? (isDarkThemeId(rootTheme) ? 'dark' : 'light') :
+          rootShell === 'dark' || rootShell === 'light' ? rootShell : undefined
+        if (next) {
+          setLocalTheme((prev) => (prev === next ? prev : next))
+        }
+      })
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-shell-theme', 'data-theme'],
+      })
+      cleanups.push(() => observer.disconnect())
+    }
+    return () => {
+      for (const fn of cleanups) fn()
+    }
+  }, [resolveEffectiveTheme, themePreference])
 
   useEffect(() => {
     if (subpage === 'dot-grok') setDotGrokMounted(true)
@@ -116,6 +210,15 @@ export const ChatsView = memo(function ChatsView({
     },
     [act, intent],
   )
+  const openBoardWebChat = useCallback((id: string) => {
+    setRequestedWebChat(id)
+    selectSubpage('web')
+  }, [selectSubpage])
+  const openBoardBotChat = useCallback((groupId: string) => {
+    if (intent) consumeChatsSubpageIntent(intent.intentId)
+    void act('view.select', { id: 'chats', chatsSubpage: 'dot-grok', chatId: groupId })
+  }, [act, intent])
+  const clearRequestedWebChat = useCallback(() => setRequestedWebChat(undefined), [])
 
   const refreshStatus = useCallback((): Promise<void> => {
     if (statusRequest.current) {
@@ -140,7 +243,7 @@ export const ChatsView = memo(function ChatsView({
     return request
   }, [])
 
-  const trackRelay = webActive || boardActive || status !== null
+  const trackRelay = active || status !== null
   useEffect(() => {
     if (!trackRelay) return
     void refreshStatus()
@@ -153,13 +256,33 @@ export const ChatsView = memo(function ChatsView({
     return off
   }, [trackRelay, refreshStatus])
 
+  const relayInUse = webActive || boardActive
+  const offline = !status?.nativeWebViewAvailable && status?.mode === 'waiting_extension' && !status.extensionListenError && !status.extensionNeedsUpdate
+  const attemptedWake = useRef(false)
+  useEffect(() => {
+    if (!relayInUse || !offline) {
+      attemptedWake.current = false
+      return
+    }
+    if (attemptedWake.current) return
+    attemptedWake.current = true
+    void api.call('chats.connect').then(refreshStatus).catch(cause => setError((cause as Error).message))
+  }, [relayInUse, offline, refreshStatus])
+
   const themeButton = (
     <button type="button" id="btn-theme" data-chats-theme-toggle="true" className="chats-icon-btn"
       aria-label={isZh ? '切换明暗主题' : 'Toggle theme'} title={isZh ? '切换明暗主题' : 'Toggle theme'}
       onClick={() => {
         const next = localTheme === 'dark' ? 'light' : 'dark'
+        const nextTheme = next === 'dark' ? 'space' : 'white'
         localStorage.setItem(THEME_KEY, next)
         setLocalTheme(next)
+        document.documentElement.dataset.shellTheme = next
+        document.documentElement.dataset.theme = nextTheme
+        const viewAppearance = Object.fromEntries(
+          PRESENTATION_VIEWS.map((view) => [view, { theme: nextTheme }]),
+        )
+        void act('settings.set', { shellTheme: next, theme: nextTheme, viewAppearance }).catch(() => {})
       }}>
       <Icon name={localTheme === 'dark' ? 'lightbulb' : 'color-mode'} />
     </button>
@@ -171,6 +294,7 @@ export const ChatsView = memo(function ChatsView({
       data-chats-view="true"
       data-view="chats"
       data-theme={localTheme}
+      data-sidebar-collapsed={sidebarCollapsed ? 'true' : undefined}
       data-chats-subpage-active={subpage}
       data-chats-has-categories={(showCategories && categoryState.categories.length > 0) || undefined}
       aria-label="Chats"
@@ -189,6 +313,18 @@ export const ChatsView = memo(function ChatsView({
       }}
     >
       <MessageWallpaper settings={store.preferences?.messageWallpaper} dark={localTheme === 'dark'} />
+      {sidebarCollapsed && (
+        <button
+          type="button"
+          className="chats-sidebar-expand-btn"
+          data-chats-sidebar-expand="true"
+          aria-label={isZh ? '展开侧边栏' : 'Expand sidebar'}
+          title={`${isZh ? '展开侧边栏' : 'Expand sidebar'} (${clientModSymbol()}\\)`}
+          onClick={() => toggleSidebar(false)}
+        >
+          <Icon name="layout-sidebar-left" />
+        </button>
+      )}
       <header className="chats-sidebar-navigation">
         <div className="chats-mode-row">
           <nav ref={modeRail} className="chats-mode-rail" role="tablist"
@@ -211,12 +347,12 @@ export const ChatsView = memo(function ChatsView({
             <button type="button" role="tab" id="chats-tab-web" className="chats-mode-pill" data-chats-subpage="web"
               aria-controls="chats-panel-web" tabIndex={subpage === 'web' ? 0 : -1} aria-selected={subpage === 'web'}
               onClick={() => selectSubpage('web')}>
-              <span>Web AI</span>
+              <span>{uiText('Web AI')}</span>
             </button>
             <button type="button" role="tab" id="chats-tab-dot-grok" className="chats-mode-pill" data-chats-subpage="dot-grok"
               aria-controls="chats-panel-dot-grok" tabIndex={subpage === 'dot-grok' ? 0 : -1} aria-selected={subpage === 'dot-grok'}
               onClick={() => selectSubpage('dot-grok')}>
-              <span>Dot &amp; Grok</span>
+              <span>{uiText('Cloud Bots')}</span>
               {dotGrokUnread > 0 && <span className="chats-subpage-badge" aria-label={isZh ? `${dotGrokUnread} 条未读` : `${dotGrokUnread} unread`}>
                 {dotGrokUnread > 99 ? '99+' : dotGrokUnread}
               </span>}
@@ -224,13 +360,13 @@ export const ChatsView = memo(function ChatsView({
             <button type="button" role="tab" id="chats-tab-board" className="chats-mode-pill" data-chats-subpage="board"
               aria-controls="chats-panel-board" tabIndex={subpage === 'board' ? 0 : -1} aria-selected={subpage === 'board'}
               onClick={() => selectSubpage('board')}>
-              <span>Board</span>
+              <span>{uiText('Board')}</span>
             </button>
           </nav>
           {showCategories && (
             <button type="button" className="chats-icon-btn chats-category-create"
               aria-label={isZh ? '新建分类' : 'New category'} title={isZh ? '新建分类' : 'New category'}
-              aria-haspopup="dialog" onClick={() => setCategoryDialog({ scope: subpage })}><Icon name="add" /></button>
+              aria-haspopup="dialog" onClick={() => setCategoryDialog({ scope: subpage })}><Icon name="tag" /></button>
           )}
         </div>
         {showCategories && categoryState.categories.length > 0 && (
@@ -265,11 +401,14 @@ export const ChatsView = memo(function ChatsView({
           status={status}
           loading={loading}
           error={error}
+          requestedChatId={requestedWebChat}
+          onRequestedChatOpened={clearRequestedWebChat}
           onRefreshStatus={refreshStatus}
           category={webActive ? selectedCategory : undefined}
           onShowAll={() => categoryState.select()}
           onCatalog={setWebCandidates}
           onOrganize={organize}
+          parentOverlayOpen={Boolean(categoryDialog)}
           themeToggle={webActive ? themeButton : undefined}
         />
       </div>
@@ -284,23 +423,23 @@ export const ChatsView = memo(function ChatsView({
         inert={subpage !== 'dot-grok'}
       >
         {(dotGrokMounted || subpage === 'dot-grok') && (
-          <Suspense fallback={<p className="chats-stage-empty chats-dot-loading" role="status">{isZh ? '正在加载对话…' : 'Loading conversations…'}</p>}>
-            <LazyDotGrokSubpage
-              active={Boolean(active && subpage === 'dot-grok')}
-              store={store}
-              act={act}
-              chatId={intent?.botGroupId ?? chatId}
-              groups={groups}
-              sessions={sessions}
-              groupDrafts={groupDrafts}
-              onRefreshCatalogs={onRefreshCatalogs}
-              onOpenEmployee={onOpenEmployee}
-              category={subpage === 'dot-grok' ? selectedCategory : undefined}
-              onShowAll={() => categoryState.select()}
-              onOrganize={organize}
-              themeToggle={subpage === 'dot-grok' ? themeButton : undefined}
-            />
-          </Suspense>
+          <DotGrokSubpage
+            active={active && subpage === 'dot-grok'}
+            store={store}
+            act={act}
+            chatId={intent?.botGroupId ?? chatId}
+            groups={groups}
+            sessions={sessions}
+            groupDrafts={groupDrafts}
+            nativeWebViewAvailable={Boolean(status?.nativeWebViewAvailable)}
+            parentOverlayOpen={Boolean(categoryDialog)}
+            onRefreshCatalogs={onRefreshCatalogs}
+            onOpenEmployee={onOpenEmployee}
+            category={subpage === 'dot-grok' ? selectedCategory : undefined}
+            onShowAll={() => categoryState.select()}
+            onOrganize={organize}
+            themeToggle={subpage === 'dot-grok' ? themeButton : undefined}
+          />
         )}
       </div>
 
@@ -314,15 +453,16 @@ export const ChatsView = memo(function ChatsView({
         inert={subpage !== 'board'}
       >
         {(boardMounted || subpage === 'board') && (
-          <Suspense fallback={<p className="chats-stage-empty chats-dot-loading" role="status">{isZh ? '正在加载 Board…' : 'Loading Board…'}</p>}>
-            <LazyBoardSubpage
-              active={boardActive}
-              status={status}
-              groups={groups}
-              onRefreshStatus={refreshStatus}
-              themeToggle={subpage === 'board' ? themeButton : undefined}
-            />
-          </Suspense>
+          <BoardSubpage
+            active={boardActive}
+            status={status}
+            groups={groups}
+            theme={localTheme}
+            onRefreshStatus={refreshStatus}
+            onOpenWebChat={openBoardWebChat}
+            onOpenBotChat={openBoardBotChat}
+            themeToggle={subpage === 'board' ? themeButton : undefined}
+          />
         )}
       </div>
     </section>

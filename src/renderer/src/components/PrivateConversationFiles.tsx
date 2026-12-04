@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import type {DirectClearResult,DirectFileItem,DirectFilePage,DirectStorageInfo} from '../../../shared/direct-messages'
 import {attachmentSize} from '../../../shared/message-attachments'
 import {api} from '../api'
-import {downloadFile} from '../file-actions'
+import {downloadFile,openLocalFile,revealFile} from '../file-actions'
 import {translate as t,interfaceLocale,useI18n} from '../i18n'
 import {createRefreshQueue} from '../snapshot'
 import {formatMessageDateTime} from '../message-time'
@@ -13,6 +13,12 @@ import {AppSelect} from './AppSelect'
 import {ConversationDownload} from './ConversationDownload'
 import {Icon} from './Icon'
 import '../styles/shared-files.css'
+
+function formatPrivateStorageStats(storage:DirectStorageInfo){
+ const messages=storage.messageCount===1?t('1 message'):t('{0} messages',[storage.messageCount])
+ const files=storage.fileCount===1?t('1 file'):t('{0} files',[storage.fileCount])
+ return `${messages} · ${files} · ${t('{0} on this device',[attachmentSize(storage.totalBytes)])}`
+}
 
 export function ClearPrivateHistoryDialog({employeeId,employeeTitle,workspacePath,initialScope='all',onClose,onCleared}:{employeeId:string;employeeTitle:string;workspacePath?:string;initialScope?:'all'|'files';onClose:()=>void;onCleared?:(result:DirectClearResult)=>void}){
  useI18n()
@@ -44,14 +50,14 @@ export function ClearPrivateHistoryDialog({employeeId,employeeTitle,workspacePat
    busyRef.current=false;setBusy(false)
   }
  }
- return createPortal(<div className="shared-file-dialog-backdrop">
+ return createPortal(<div className="shared-file-dialog-backdrop" onClick={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
   <section role="dialog" aria-modal="true" aria-label={t('Clear private chat history')} className="shared-file-confirm private-clear-dialog">
    <header><Icon name="trash"/><h3>{t('Clear private chat history')}</h3></header>
    <p>{workspacePath?t('Files inside {0}’s assigned workspace ({1}) and native Agent sessions are never modified or deleted.',[employeeTitle,workspacePath]):t('Files inside {0}’s assigned workspace and native Agent sessions are never modified or deleted.',[employeeTitle])}</p>
-   {storage&&<div className="private-clear-stats" role="status">{t('{0} messages · {1} files · {2} on Mac',[storage.messageCount,storage.fileCount,attachmentSize(storage.totalBytes)])}</div>}
+   {storage&&<div className="private-clear-stats" role="status">{formatPrivateStorageStats(storage)}</div>}
    <div className="private-clear-options" role="radiogroup" aria-label={t('Clear private chat history')}>
-    <label className={scope==='files'?'is-selected':undefined}><input type="radio" name="private-clear-scope" value="files" checked={scope==='files'} disabled={busy} onChange={()=>setScope('files')}/><span><strong>{t('Clear files only')}</strong><small>{t('Mac-local private storage · Decoupled from workspace')}</small></span></label>
-    <label className={scope==='all'?'is-selected':undefined}><input type="radio" name="private-clear-scope" value="all" checked={scope==='all'} disabled={busy} onChange={()=>setScope('all')}/><span><strong>{t('Clear messages and files')}</strong><small>{t('Stored locally on this Mac, independent of the employee’s workspace.')}</small></span></label>
+    <label className={scope==='files'?'is-selected':undefined}><input type="radio" name="private-clear-scope" value="files" checked={scope==='files'} disabled={busy} onChange={()=>setScope('files')}/><span><strong>{t('Clear files only')}</strong><small>{t('Removes uploaded attachments and images from this device; keeps chat messages.')}</small></span></label>
+    <label className={scope==='all'?'is-selected':undefined}><input type="radio" name="private-clear-scope" value="all" checked={scope==='all'} disabled={busy} onChange={()=>setScope('all')}/><span><strong>{t('Clear messages and files')}</strong><small>{t('Removes all private chat messages and attachments stored on this device.')}</small></span></label>
    </div>
    {error&&<p role="alert" className="shared-file-confirm-error">{t(error)}</p>}
    <footer>
@@ -104,7 +110,19 @@ export function PrivateConversationFiles({employeeId,employeeTitle,workspacePath
    setImages({items:imageFiles.map(item=>({employee:employeeId,path:item.path,messageId:item.messageId,caption:item.name})),index:Math.max(0,imageFiles.findIndex(item=>item.id===file.id))})
    return
   }
+  if(api.mode!=='web'){
+   setError('')
+   try{await openLocalFile({employee:employeeId,path:file.path})}
+   catch(cause){setError((cause as Error).message)}
+   return
+  }
   await download(file)
+ }
+ const reveal=async(file:DirectFileItem)=>{
+  if(!file.available)return
+  setError('')
+  try{await revealFile({employee:employeeId,path:file.path})}
+  catch(cause){setError((cause as Error).message)}
  }
  const download=async(file:DirectFileItem)=>{
   if(!file.available||downloading)return
@@ -117,8 +135,8 @@ export function PrivateConversationFiles({employeeId,employeeTitle,workspacePath
  return <section className="shared-file-library private-files-library" aria-label={t('Private file manager')} aria-busy={loading}>
   <div className="private-storage-banner">
    <div>
-    <strong>{t('Mac-local private storage · Decoupled from workspace')}</strong>
-    <small role="status">{storage?t('{0} messages · {1} files · {2} on Mac',[storage.messageCount,storage.fileCount,attachmentSize(storage.totalBytes)]):t('Loading…')}</small>
+    <strong>{t('Local private storage · Decoupled from workspace')}</strong>
+    <small role="status">{storage?formatPrivateStorageStats(storage):t('Loading…')}</small>
    </div>
    <div className="private-storage-actions">
     <button type="button" disabled={loading||!storage||(storage.fileCount===0&&storage.uploadStagingBytes===0)} onClick={()=>setClearScope('files')}><Icon name="trash"/>{t('Clear private files…')}</button>
@@ -140,12 +158,14 @@ export function PrivateConversationFiles({employeeId,employeeTitle,workspacePath
      <div className="shared-file-facts"><span>{attachmentSize(file.bytes)}</span><span title={formatMessageDateTime(file.createdAt,true)}>{date(file.createdAt)}</span><span>{file.author.kind==='operator'?t('You'):employeeTitle}</span>{!file.available&&<em>{t('Unavailable')}</em>}</div>
     </div>
     <div className="shared-file-actions">
+     {api.mode!=='web'&&file.available&&file.kind!=='image'&&<button type="button" data-file-action="open" aria-label={t('Open {0}',[file.name])} title={t('Open directly')} onClick={()=>void open(file)}><Icon name="link-external"/></button>}
+     {api.mode!=='web'&&file.available&&<button type="button" data-file-action="reveal" aria-label={t('Show {0} in Finder',[file.name])} title={t('Show in Finder')} onClick={()=>void reveal(file)}><Icon name="folder-opened"/></button>}
      <button type="button" aria-label={t('Go to message')} title={t('Go to message')} onClick={()=>void onMessage(file.messageId).catch(cause=>setError((cause as Error).message))}><Icon name="go-to-file"/></button>
      {file.available&&<ConversationDownload conversation={'employee:'+employeeId} entryId={file.messageId} attachmentId={file.id} name={file.name}/>}
      <button type="button" disabled={!file.available||!!downloading} aria-label={t('Download {0}',[file.name])} title={t('Download file')} onClick={()=>void download(file)}><Icon name={downloading===file.id?'loading':'cloud-download'}/></button>
     </div>
    </article>)}
-   {!loading&&!data.files.length&&<div className="shared-files-empty"><Icon name={query?'search':'folder-opened'}/><h3>{t(query?'No matching files':'No private files yet')}</h3><p>{t(query?'Try another filename or sender.':'Files and images sent in this private chat are stored locally on your Mac without touching the Agent’s workspace.')}</p></div>}
+   {!loading&&!data.files.length&&<div className="shared-files-empty"><Icon name={query?'search':'folder-opened'}/><h3>{t(query?'No matching files':'No private files yet')}</h3><p>{t(query?'Try another filename or sender.':'Files and images sent in this private chat are stored locally on this device without touching the Agent’s workspace.')}</p></div>}
    {data.nextOffset!==null&&<button type="button" className="shared-files-more" disabled={loading} onClick={()=>setCount(value=>value+40)}>{t('Load more files')}</button>}
   </div>
   {clearScope&&<ClearPrivateHistoryDialog employeeId={employeeId} employeeTitle={employeeTitle} workspacePath={workspacePath} initialScope={clearScope} onClose={()=>setClearScope(null)} onCleared={result=>{setNotice(result);refresh.current()}}/>}

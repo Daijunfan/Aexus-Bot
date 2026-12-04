@@ -1,17 +1,16 @@
 import {createContext,Fragment,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type Dispatch,type ReactNode,type RefObject,type SetStateAction} from 'react'
-import {defaultRangeExtractor,elementScroll,useVirtualizer,type Range} from '@tanstack/react-virtual'
-import {flushSync} from 'react-dom'
+import {defaultRangeExtractor,elementScroll,useVirtualizer,type Range,type Virtualizer} from '@tanstack/react-virtual'
+import {motionAllowed} from './surfaceMotion'
 import '../styles/message-viewport.css'
 
 export type MessageViewportHandle={
  readonly managed:boolean
  cancelNavigation:()=>void
  scrollToMessage:(id:string,options?:{block?:'start'|'center'|'end'|'nearest';offset?:number;signal?:AbortSignal})=>Promise<HTMLElement|null>
- scrollToEnd:()=>void
+ scrollToEnd:(options?:{behavior?:ScrollBehavior})=>void
 }
 type OwnerContext={handle:MessageViewportHandle;pin:(id:string)=>()=>void;state:Map<string,Map<string,unknown>>}
 const ViewportContext=createContext<OwnerContext|null>(null),RowContext=createContext<string|null>(null)
-const keepPinchAnchor=()=>false
 export function useMessageViewport(){return useContext(ViewportContext)?.handle??null}
 /** Open media and menus retain only their owning row, even outside the visible range. */
 export function useMessageOwner(active:boolean){
@@ -30,17 +29,19 @@ export function useMessageRowState<T,>(slot:string,initial:T):[T,Dispatch<SetSta
  return [value,update]
 }
 
-export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,renderItem,enabled=true,renderAllBelow=24,following,onProgrammaticScroll}:{
- items:readonly T[];scrollRef:RefObject<HTMLDivElement|null>;apiRef:RefObject<MessageViewportHandle|null>;renderItem:(item:T,index:number)=>ReactNode;enabled?:boolean;renderAllBelow?:number;following:()=>boolean;onProgrammaticScroll:(top:number)=>void
+export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,renderItem,enabled=true,renderAllBelow=24,contentScale=1,following,onProgrammaticScroll}:{
+ items:readonly T[];scrollRef:RefObject<HTMLDivElement|null>;apiRef:RefObject<MessageViewportHandle|null>;renderItem:(item:T,index:number)=>ReactNode;enabled?:boolean;renderAllBelow?:number;contentScale?:number;following:()=>boolean;onProgrammaticScroll:(top:number)=>void
 }){
  const root=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,HTMLDivElement>()),owners=useRef(new Map<string,number>()),rowState=useRef(new Map<string,Map<string,unknown>>()),detailsDefaults=useRef(new WeakMap<HTMLDetailsElement,boolean>()),alive=useRef(true),pendingEnd=useRef(false),navigation=useRef<{cancel:()=>void}|null>(null)
  const rowRefs=useRef(new Map<string,(node:HTMLDivElement|null)=>void>())
- const userScrolled=useRef(false),writtenTop=useRef<number|null>(null)
- const restoreZoomAnchor=useRef<(()=>void)|null>(null)
+ const userScrolled=useRef(false),writtenTop=useRef<number|null>(null),smoothEndActive=useRef(false),smoothEndTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+ const scaleRef=useRef(contentScale>0?contentScale:1);scaleRef.current=contentScale>0?contentScale:1
+ const reobserveRectRef=useRef<(()=>void)|null>(null)
+ const reobserveOffsetRef=useRef<(()=>void)|null>(null)
+ const clearSmoothEnd=useCallback(()=>{smoothEndActive.current=false;if(smoothEndTimer.current!==undefined){clearTimeout(smoothEndTimer.current);smoothEndTimer.current=undefined}},[])
  const markUserScroll=()=>{userScrolled.current=true}
- const cancelNavigation=useCallback(()=>{pendingEnd.current=false;navigation.current?.cancel();userScrolled.current=true},[])
+ const cancelNavigation=useCallback(()=>{pendingEnd.current=false;clearSmoothEnd();navigation.current?.cancel();userScrolled.current=true},[clearSmoothEnd])
  const [ownerVersion,setOwnerVersion]=useState(0),[activeOwners,setActiveOwners]=useState<string[]>([]),[margin,setMargin]=useState(0),[scrollElement,setScrollElement]=useState<HTMLDivElement|null>(null)
- const [zooming,setZooming]=useState(false)
  const callbacks=useRef({following,onProgrammaticScroll});callbacks.current={following,onProgrammaticScroll}
  const indices=useMemo(()=>new Map(items.map((item,index)=>[item.id,index])),[items]),currentIndices=useRef(indices);currentIndices.current=indices
  // Sync scrollElement immediately when already attached, with effect fallback for parent ref order.
@@ -59,35 +60,90 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
  },[])
  const rangeExtractor=useCallback((range:Range)=>{
   if(items.length<=renderAllBelow)return items.map((_,index)=>index)
-  // Zoom-out can reveal a second screen before the final layout is measured.
-  const overscan=zooming?Math.max(range.overscan,range.endIndex-range.startIndex+1):range.overscan
-  const result=new Set(defaultRangeExtractor({...range,overscan}))
+  const result=new Set(defaultRangeExtractor(range))
   for(const id of [...owners.current.keys(),...activeOwners]){const index=indices.get(id);if(index!==undefined)result.add(index)}
   if(callbacks.current.following())for(let index=Math.max(0,items.length-6);index<items.length;index++)result.add(index)
   return [...result].sort((a,b)=>a-b)
- },[items,indices,ownerVersion,activeOwners,renderAllBelow,zooming])
+ },[items,indices,ownerVersion,activeOwners,renderAllBelow])
  const selection=getSelection(),readingSelection=!!selection&&!selection.isCollapsed&&!!scrollRef.current?.contains(selection.anchorNode)&&!!scrollRef.current?.contains(selection.focusNode)
  const normalAnchor=useRef<'start'|'end'>('end');normalAnchor.current=readingSelection?'start':'end'
+ const observeElementRect=useCallback((instance:Virtualizer<HTMLDivElement,HTMLDivElement>,cb:(rect:{width:number;height:number})=>void)=>{
+  const element=instance.scrollElement
+  if(!element)return
+  const emit=()=>{
+   const s=scaleRef.current||1
+   cb({width:Math.round(element.clientWidth/s),height:Math.round(element.clientHeight/s)})
+  }
+  reobserveRectRef.current=emit
+  emit()
+  const observer=new ResizeObserver(emit)
+  observer.observe(element)
+  return()=>{if(reobserveRectRef.current===emit)reobserveRectRef.current=null;observer.disconnect()}
+ },[])
+ const observeElementOffset=useCallback((instance:Virtualizer<HTMLDivElement,HTMLDivElement>,cb:(offset:number,isScrolling:boolean)=>void)=>{
+  const element=instance.scrollElement
+  if(!element)return
+  let idleTimer:ReturnType<typeof setTimeout>|undefined
+  const read=()=>element.scrollTop/(scaleRef.current||1)
+  const emit=(isScrolling:boolean)=>{cb(read(),isScrolling)}
+  const onScroll=()=>{
+   if(element.dataset.channelZooming)return
+   emit(true)
+   clearTimeout(idleTimer)
+   idleTimer=setTimeout(()=>emit(false),instance.options.isScrollingResetDelay)
+  }
+  const sync=()=>{emit(false)}
+  reobserveOffsetRef.current=sync
+  sync()
+  element.addEventListener('scroll',onScroll,{passive:true})
+  return()=>{
+   if(reobserveOffsetRef.current===sync)reobserveOffsetRef.current=null
+   clearTimeout(idleTimer)
+   element.removeEventListener('scroll',onScroll)
+  }
+ },[])
+ const measureElement=useCallback((element:HTMLDivElement,entry:ResizeObserverEntry|undefined)=>{
+  const box=entry?.borderBoxSize?.[0]
+  if(box)return Math.round(box.blockSize)
+  return Math.round(element.offsetHeight)
+ },[])
  const virtual=useVirtualizer<HTMLDivElement,HTMLDivElement>({
   count:items.length,getScrollElement:()=>scrollElement,getItemKey:useCallback((index:number)=>items[index].id,[items]),estimateSize:()=>180,
-  enabled,overscan:8,rangeExtractor,scrollMargin:margin,anchorTo:zooming?'start':normalAnchor.current,followOnAppend:!zooming&&!readingSelection&&callbacks.current.following(),useFlushSync:false,
+  enabled,overscan:10,rangeExtractor,scrollMargin:margin,anchorTo:normalAnchor.current,followOnAppend:!readingSelection&&callbacks.current.following(),useFlushSync:false,
+  observeElementRect,observeElementOffset,measureElement,
   scrollToFn:(offset,options,instance)=>{
    // A previous scrollToEnd may still reconcile measurements after a real gesture.
    // Rebase that command before it can pull them back; ordinary anchor corrections
    // (behavior undefined) keep their measured offset.
-   if(userScrolled.current&&options.behavior!==undefined&&!navigation.current&&!callbacks.current.following()&&scrollRef.current){userScrolled.current=false;instance.scrollToOffset(scrollRef.current.scrollTop);return}
-   elementScroll(offset,options,instance);if(scrollRef.current){writtenTop.current=scrollRef.current.scrollTop;callbacks.current.onProgrammaticScroll(scrollRef.current.scrollTop)}
+   const s=scaleRef.current||1
+   if(userScrolled.current&&options.behavior!==undefined&&!navigation.current&&!callbacks.current.following()&&scrollRef.current){userScrolled.current=false;instance.scrollToOffset(scrollRef.current.scrollTop/s);return}
+   elementScroll(offset*s,options,instance);if(scrollRef.current){writtenTop.current=scrollRef.current.scrollTop;callbacks.current.onProgrammaticScroll(scrollRef.current.scrollTop)}
   }
  })
+ useLayoutEffect(()=>{
+  if(!enabled)return
+  reobserveRectRef.current?.()
+  reobserveOffsetRef.current?.()
+ },[enabled,contentScale])
  useLayoutEffect(()=>{if(!enabled)pendingEnd.current=false;else if(scrollElement&&pendingEnd.current){pendingEnd.current=false;virtual.scrollToEnd()}},[enabled,scrollElement,virtual])
- useLayoutEffect(()=>{restoreZoomAnchor.current?.()})
  useLayoutEffect(()=>{
   if(!enabled||!root.current||!scrollRef.current)return
   const element=root.current,scroll=scrollRef.current
-  const measure=()=>{const box=scroll.getBoundingClientRect(),scale=box.height/parseFloat(getComputedStyle(scroll).height)||1,next=(element.getBoundingClientRect().top-box.top)/scale+scroll.scrollTop-scroll.clientTop;setMargin(previous=>Math.abs(previous-next)<.5?previous:next)}
+  const measure=()=>{
+   const stage=element.closest<HTMLElement>('.channel-zoom-stage')
+   const sizer=stage?.parentElement
+   if(stage&&sizer&&scroll.contains(sizer)){
+    const s=scaleRef.current||1
+    const next=sizer.offsetTop/s+element.offsetTop
+    setMargin(previous=>Math.abs(previous-next)<.5?previous:next)
+    return
+   }
+   const box=scroll.getBoundingClientRect(),scale=box.height/parseFloat(getComputedStyle(scroll).height)||1,next=(element.getBoundingClientRect().top-box.top)/scale+scroll.scrollTop-scroll.clientTop
+   setMargin(previous=>Math.abs(previous-next)<.5?previous:next)
+  }
   measure();const observer=new ResizeObserver(measure);observer.observe(element);observer.observe(scroll)
   return()=>observer.disconnect()
- },[enabled,items.length,scrollRef,scrollElement])
+ },[enabled,items.length,scrollRef,scrollElement,contentScale])
  useEffect(()=>{
   if(!enabled||!scrollRef.current)return
   const scroll=scrollRef.current
@@ -97,47 +153,41 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
   const cancel=cancelNavigation
   const cancelWheel=(event:WheelEvent)=>{if(!event.ctrlKey)cancel()}
   const cancelPointer=(event:PointerEvent)=>{if((event.target as Element|null)?.closest('button, a, input, textarea, select, [role="button"], .message-actions, .message-annotations, .message-photo, .group-reply-link, .group-thread-link'))return;cancel()}
-  const manual=()=>{if(writtenTop.current===null||Math.abs(scroll.scrollTop-writtenTop.current)>1)markUserScroll()}
+  const manual=()=>{
+   if(smoothEndActive.current){
+    writtenTop.current=scroll.scrollTop
+    callbacks.current.onProgrammaticScroll(scroll.scrollTop)
+    if(scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<=2)clearSmoothEnd()
+    return
+   }
+   if(writtenTop.current===null||Math.abs(scroll.scrollTop-writtenTop.current)>1)markUserScroll()
+  }
+  const onScrollEnd=()=>{if(smoothEndActive.current)clearSmoothEnd()}
   const key=(event:KeyboardEvent)=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)&&!(event.target as Element)?.closest('input,textarea,[contenteditable=true]'))cancel()}
   const toggle=(event:Event)=>{const details=event.target;if(!(details instanceof HTMLDetailsElement))return;const row=details.closest<HTMLElement>('[data-message-owner]'),id=row?.dataset.messageOwner;if(row&&id)rememberDetails(id,details,Array.from(row.querySelectorAll('details')).indexOf(details))}
-  let releaseZoomRow:(()=>void)|undefined
-  let zoomActive=false
-  const zoomStart=(event:Event)=>{
-   const {node}=(event as CustomEvent<{node?:HTMLElement}>).detail
-   const owner=node?.closest<HTMLElement>('[data-message-owner]')?.dataset.messageOwner
-   cancel()
-   zoomActive=true
-   if(owner)releaseZoomRow=pin(owner)
-   virtual.shouldAdjustScrollPositionOnItemSizeChange=keepPinchAnchor
-   virtual.setOptions({...virtual.options,anchorTo:'start',followOnAppend:false})
-   setZooming(true)
-  }
-  const zoomMeasure=(event:Event)=>{
-   const {restore}=(event as CustomEvent<{restore:()=>void}>).detail
-   restoreZoomAnchor.current=restore
-   const sizes=[...rows.current.values()].map(row=>[virtual.indexFromElement(row),row.offsetHeight] as const)
-   // Commit the new size before the next paint, while keeping the pinned row in view.
-   flushSync(()=>{
-    for(const [index,height] of sizes)virtual.resizeItem(index,height)
-   })
-  }
-  const zoomEnd=()=>{
-   zoomActive=false
-   setZooming(false)
-   restoreZoomAnchor.current=null
-   releaseZoomRow?.();releaseZoomRow=undefined
-   virtual.shouldAdjustScrollPositionOnItemSizeChange=undefined
-   virtual.setOptions({...virtual.options,anchorTo:normalAnchor.current,followOnAppend:normalAnchor.current==='end'&&callbacks.current.following()})
-  }
   scroll.addEventListener('focusin',update);scroll.addEventListener('focusout',blur);document.addEventListener('selectionchange',update)
-  scroll.addEventListener('wheel',cancelWheel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancelPointer,{passive:true});scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true);scroll.addEventListener('channel:zoom-start',zoomStart);scroll.addEventListener('channel:zoom',zoomMeasure)
-  scroll.addEventListener('channel:zoom-end',zoomEnd)
-  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancelWheel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancelPointer);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);scroll.removeEventListener('channel:zoom-start',zoomStart);scroll.removeEventListener('channel:zoom',zoomMeasure);scroll.removeEventListener('channel:zoom-end',zoomEnd);if(zoomActive)zoomEnd();userScrolled.current=false}
- },[enabled,scrollRef,scrollElement,pin,rememberDetails,virtual])
+  scroll.addEventListener('wheel',cancelWheel,{passive:true});scroll.addEventListener('touchstart',cancel,{passive:true});scroll.addEventListener('pointerdown',cancelPointer,{passive:true});scroll.addEventListener('scroll',manual,{passive:true});scroll.addEventListener('scrollend',onScrollEnd,{passive:true});scroll.addEventListener('keydown',key);scroll.addEventListener('toggle',toggle,true)
+  return()=>{scroll.removeEventListener('focusin',update);scroll.removeEventListener('focusout',blur);document.removeEventListener('selectionchange',update);scroll.removeEventListener('wheel',cancelWheel);scroll.removeEventListener('touchstart',cancel);scroll.removeEventListener('pointerdown',cancelPointer);scroll.removeEventListener('scroll',manual);scroll.removeEventListener('scrollend',onScrollEnd);scroll.removeEventListener('keydown',key);scroll.removeEventListener('toggle',toggle,true);clearSmoothEnd();userScrolled.current=false}
+ },[enabled,scrollRef,scrollElement,rememberDetails,clearSmoothEnd,cancelNavigation])
  const handle=useMemo<MessageViewportHandle>(()=>({
   managed:enabled,
   cancelNavigation,
-  scrollToEnd(){userScrolled.current=false;navigation.current?.cancel();if(enabled){pendingEnd.current=!virtual.scrollElement;if(!pendingEnd.current)virtual.scrollToEnd()}else if(scrollRef.current){scrollRef.current.scrollTop=scrollRef.current.scrollHeight;callbacks.current.onProgrammaticScroll(scrollRef.current.scrollTop)}},
+  scrollToEnd(options){
+   userScrolled.current=false;navigation.current?.cancel();clearSmoothEnd()
+   const useSmooth=options?.behavior==='smooth'&&motionAllowed()
+   if(useSmooth){
+    smoothEndActive.current=true
+    smoothEndTimer.current=setTimeout(clearSmoothEnd,900)
+   }
+   if(enabled){
+    pendingEnd.current=!virtual.scrollElement
+    if(!pendingEnd.current)virtual.scrollToEnd(useSmooth?{behavior:'smooth'}:undefined)
+   }else if(scrollRef.current){
+    if(useSmooth)scrollRef.current.scrollTo({top:scrollRef.current.scrollHeight,behavior:'smooth'})
+    else scrollRef.current.scrollTop=scrollRef.current.scrollHeight
+    callbacks.current.onProgrammaticScroll(scrollRef.current.scrollTop)
+   }
+  },
   scrollToMessage(id,{block='center',offset,signal}={}){
    pendingEnd.current=false;userScrolled.current=false
    navigation.current?.cancel()
@@ -146,7 +196,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
     let frame=0,frames=0,done=false,stable=0,startedIndex:number|undefined,last:number[]|undefined
     const release=enabled?pin(id):()=>{}
     const finish=(node:HTMLElement|null)=>{if(done)return;done=true;cancelAnimationFrame(frame);signal?.removeEventListener('abort',cancel);if(navigation.current?.cancel===cancel)navigation.current=null;release();resolve(node)}
-    const cancel=()=>{if(enabled&&alive.current&&scrollRef.current)virtual.scrollToOffset(scrollRef.current.scrollTop);finish(null)}
+    const cancel=()=>{if(enabled&&alive.current&&scrollRef.current)virtual.scrollToOffset(scrollRef.current.scrollTop/(scaleRef.current||1));finish(null)}
     navigation.current={cancel};signal?.addEventListener('abort',cancel,{once:true})
     const step=()=>{
      const scroll=scrollRef.current,index=currentIndices.current.get(id)
@@ -171,7 +221,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
        const maxScroll=Math.max(0,scroll.scrollHeight-scroll.clientHeight)
        const target=Math.max(0,Math.min(maxScroll,scroll.scrollTop+delta/scale))
        // Consume pending anchor corrections before handing the row to quote/highlight navigation.
-       if(Math.abs(target-scroll.scrollTop)>1){if(enabled)virtual.scrollToOffset(target);else{scroll.scrollTop=target;callbacks.current.onProgrammaticScroll(scroll.scrollTop)}stable=0;last=undefined}
+       if(Math.abs(target-scroll.scrollTop)>1){if(enabled)virtual.scrollToOffset(target/(scaleRef.current||1));else{scroll.scrollTop=target;callbacks.current.onProgrammaticScroll(scroll.scrollTop)}stable=0;last=undefined}
        else{finish(message);return}
       }
      }
@@ -180,7 +230,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
     frame=requestAnimationFrame(step)
    })
   }
- }),[enabled,pin,scrollRef,virtual,cancelNavigation])
+ }),[enabled,pin,scrollRef,virtual,cancelNavigation,clearSmoothEnd])
  // Stable owner refs keep receipt-only updates from detaching and remeasuring every row.
  const refFor=(id:string)=>{
   let attach=rowRefs.current.get(id)
@@ -189,7 +239,7 @@ export function MessageViewport<T extends{id:string}>({items,scrollRef,apiRef,re
  }
  const context=useMemo(()=>({handle,pin,state:rowState.current}),[handle,pin])
  useLayoutEffect(()=>{apiRef.current=handle;return()=>{if(apiRef.current===handle)apiRef.current=null}},[apiRef,handle])
- useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false;navigation.current?.cancel();rowState.current.clear();rowRefs.current.clear()}},[])
+ useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false;clearSmoothEnd();navigation.current?.cancel();rowState.current.clear();rowRefs.current.clear()}},[clearSmoothEnd])
  if(!enabled)return <ViewportContext.Provider value={context}>{items.map((item,index)=><Fragment key={item.id}>{renderItem(item,index)}</Fragment>)}</ViewportContext.Provider>
  const visible=virtual.getVirtualItems(),children:ReactNode[]=[];let end=margin
  for(const row of visible){

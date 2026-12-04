@@ -1,5 +1,5 @@
 import {storageFolderName} from '../shared/storage-folder'
-import {directoryName} from '../shared/directory-names'
+import {allocateUniqueSlug,employeeFolderSlug,RESERVED_WORKSPACE_CONTAINER_SET} from '../shared/directory-names'
 import {applicationRoot} from './resources'
 import {terminateTree} from './platform'
 import {cloudHostAskpass,cloudHostTarget} from './cloud-hosts'
@@ -66,20 +66,39 @@ export function isFatalTunnelError(error: unknown, client?: { isAlive(): boolean
   return msg === 'SSH 连接已断开' || msg === 'SSH 文件连接已关闭'
 }
 
+const activeRemoteChildren = new Set<ChildProcessWithoutNullStreams>()
+let remoteChildExitHookRegistered = false
+function trackRemoteChild(child: ChildProcessWithoutNullStreams) {
+  activeRemoteChildren.add(child)
+  if (!remoteChildExitHookRegistered) {
+    remoteChildExitHookRegistered = true
+    process.on('exit', () => {
+      for (const c of activeRemoteChildren) {
+        try {
+          terminateTree(c, true)
+        } catch {
+          /* ignore */
+        }
+      }
+    })
+  }
+}
+function untrackRemoteChild(child: ChildProcessWithoutNullStreams) {
+  activeRemoteChildren.delete(child)
+}
+
 /** One SSH-backed RPC connection per employee's file browser, separate from agent cwd changes. */
 class RemoteFiles {
   child:ChildProcessWithoutNullStreams
   rl?:ReturnType<typeof createInterface>
   killTimer?:ReturnType<typeof setTimeout>
-  exitGuard:()=>void
   sequence=0;pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();error='';ready:Promise<any>
   consecutiveTimeouts=0;closed=false;onBroken?:()=>void
   constructor(launch:RemoteLaunch){
     this.child=spawn(launch.server.command,launch.server.args,{env:childEnv(),stdio:['pipe','pipe','pipe'],detached:true})
-    this.exitGuard=()=>{terminateTree(this.child,true)}
-    process.on('exit',this.exitGuard)
+    trackRemoteChild(this.child)
     const cleanupProcessTracking=()=>{
-      process.off('exit',this.exitGuard)
+      untrackRemoteChild(this.child)
       if(this.killTimer){clearTimeout(this.killTimer);this.killTimer=undefined}
     }
     this.child.once('exit',cleanupProcessTracking)
@@ -147,7 +166,7 @@ class RemoteFiles {
     try{this.rl?.close()}catch{}
     try{this.child.stdin?.end();this.child.stdin?.destroy()}catch{}
     if(this.child.exitCode!==null||this.child.signalCode!==null){
-      process.off('exit',this.exitGuard)
+      untrackRemoteChild(this.child)
       return
     }
     terminateTree(this.child,force)
@@ -183,57 +202,156 @@ function cleanupTunnelSessionDir(sessionId: string) {
     /* ignore */
   }
 }
-type ConnectionEntry={key:string;sessionId:string;evicted:boolean;client:Promise<RemoteFiles>;instance?:RemoteFiles}
-const connections=new Map<string,ConnectionEntry>()
-function evictConnection(id:string,expected?:ConnectionEntry){
-  const item=connections.get(id)
-  if(!item||(expected&&item!==expected))return
-  item.evicted=true
-  connections.delete(id)
-  if(item.instance){
-    item.instance.close()
-    cleanupTunnelSessionDir(item.sessionId)
-  }else{
-    void item.client
-      .then(client=>client.close())
-      .catch(()=>{})
-      .finally(()=>cleanupTunnelSessionDir(item.sessionId))
+const REMOTE_FILES_IDLE_MS = 5 * 60_000
+const MAX_CONNECTIONS_PER_ID = 12
+
+type ConnectionEntry = {
+  key: string
+  sessionId: string
+  evicted: boolean
+  client: Promise<RemoteFiles>
+  instance?: RemoteFiles
+  inFlight: number
+  lastUsedAt: number
+  idleTimer?: ReturnType<typeof setTimeout>
+}
+const connections = new Map<string, Map<string, ConnectionEntry>>()
+
+function isEntryIdle(entry: ConnectionEntry): boolean {
+  return entry.inFlight === 0 && Boolean(entry.instance) && entry.instance!.pending.size === 0
+}
+
+function clearEntryIdleTimer(entry: ConnectionEntry) {
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer)
+    entry.idleTimer = undefined
   }
 }
-export async function remoteFiles(id:string,target:RemoteTarget,operation:string,args:Record<string,unknown>,timeout=25000){
-  const key=JSON.stringify(target);let item=connections.get(id)
-  if(!item||item.evicted||item.key!==key||(item.instance&&!item.instance.isAlive())){
-    if(item)evictConnection(id,item)
-    const sessionId=`${id}-files-${randomUUID()}`
-    const entry:ConnectionEntry={
+
+function armEntryIdleTimer(id: string, entry: ConnectionEntry) {
+  clearEntryIdleTimer(entry)
+  if (entry.evicted || !isEntryIdle(entry)) return
+  entry.idleTimer = setTimeout(() => {
+    entry.idleTimer = undefined
+    if (!entry.evicted && isEntryIdle(entry)) {
+      evictConnection(id, entry.key, entry)
+    }
+  }, REMOTE_FILES_IDLE_MS)
+  entry.idleTimer.unref?.()
+}
+
+function evictEntry(id: string, bucket: Map<string, ConnectionEntry>, key: string, item: ConnectionEntry) {
+  item.evicted = true
+  clearEntryIdleTimer(item)
+  bucket.delete(key)
+  if (bucket.size === 0) connections.delete(id)
+  if (item.instance) {
+    item.instance.close()
+    cleanupTunnelSessionDir(item.sessionId)
+  } else {
+    void item.client
+      .then((client) => client.close())
+      .catch(() => {})
+      .finally(() => cleanupTunnelSessionDir(item.sessionId))
+  }
+}
+
+function evictConnection(id: string, key?: string, expected?: ConnectionEntry) {
+  const bucket = connections.get(id)
+  if (!bucket) return
+  if (key === undefined) {
+    for (const [entryKey, item] of [...bucket.entries()]) {
+      if (expected && item !== expected) continue
+      evictEntry(id, bucket, entryKey, item)
+    }
+    return
+  }
+  const item = bucket.get(key)
+  if (!item || (expected && item !== expected)) return
+  evictEntry(id, bucket, key, item)
+}
+
+function evictOldestIdleIfOverCapacity(id: string, maxSize: number) {
+  const bucket = connections.get(id)
+  if (!bucket || bucket.size <= maxSize) return
+  while (bucket.size > maxSize) {
+    let oldestKey: string | undefined
+    let oldestEntry: ConnectionEntry | undefined
+    for (const [entryKey, candidate] of bucket.entries()) {
+      if (!isEntryIdle(candidate)) continue
+      if (!oldestEntry || candidate.lastUsedAt < oldestEntry.lastUsedAt) {
+        oldestKey = entryKey
+        oldestEntry = candidate
+      }
+    }
+    if (!oldestEntry || oldestKey === undefined) break
+    evictEntry(id, bucket, oldestKey, oldestEntry)
+  }
+}
+
+export function remoteFilesPoolStats() {
+  let entries = 0
+  let active = 0
+  for (const bucket of connections.values()) {
+    entries += bucket.size
+    for (const entry of bucket.values()) {
+      if (!isEntryIdle(entry)) active += 1
+    }
+  }
+  return {
+    ids: connections.size,
+    entries,
+    active,
+    idle: entries - active,
+  }
+}
+
+export async function remoteFiles(id: string, target: RemoteTarget, operation: string, args: Record<string, unknown>, timeout = 25000) {
+  const key = JSON.stringify(target)
+  let bucket = connections.get(id)
+  let item = bucket?.get(key)
+  if (!item || item.evicted || (item.instance && !item.instance.isAlive())) {
+    if (item) evictConnection(id, key, item)
+    bucket = connections.get(id)
+    if (!bucket) {
+      bucket = new Map<string, ConnectionEntry>()
+      connections.set(id, bucket)
+    }
+    if (bucket.size >= MAX_CONNECTIONS_PER_ID) {
+      evictOldestIdleIfOverCapacity(id, MAX_CONNECTIONS_PER_ID - 1)
+    }
+    const sessionId = `${id}-files-${randomUUID()}`
+    const entry: ConnectionEntry = {
       key,
       sessionId,
-      evicted:false,
-      client:Promise.resolve().then(async()=>{
-        let launch:RemoteLaunch
-        try{
-          launch=await prepareRemote(sessionId,'codex',target)
-        }catch(err){
+      evicted: false,
+      inFlight: 0,
+      lastUsedAt: Date.now(),
+      client: Promise.resolve().then(async () => {
+        let launch: RemoteLaunch
+        try {
+          launch = await prepareRemote(sessionId, 'codex', target)
+        } catch (err) {
           cleanupTunnelSessionDir(sessionId)
           throw err
         }
-        if(entry.evicted||connections.get(id)!==entry){
-          entry.evicted=true
+        if (entry.evicted || connections.get(id)?.get(key) !== entry) {
+          entry.evicted = true
           cleanupTunnelSessionDir(sessionId)
           throw new Error('SSH 文件连接已关闭')
         }
-        const rf=new RemoteFiles(launch)
-        entry.instance=rf
-        rf.onBroken=()=>evictConnection(id,entry)
-        try{
+        const rf = new RemoteFiles(launch)
+        entry.instance = rf
+        rf.onBroken = () => evictConnection(id, key, entry)
+        try {
           await rf.ready
-        }catch(err){
+        } catch (err) {
           rf.close()
           cleanupTunnelSessionDir(sessionId)
           throw err
         }
-        if(entry.evicted||connections.get(id)!==entry){
-          entry.evicted=true
+        if (entry.evicted || connections.get(id)?.get(key) !== entry) {
+          entry.evicted = true
           rf.close()
           cleanupTunnelSessionDir(sessionId)
           throw new Error('SSH 文件连接已关闭')
@@ -241,27 +359,41 @@ export async function remoteFiles(id:string,target:RemoteTarget,operation:string
         return rf
       }),
     }
-    item=entry
-    connections.set(id,entry)
+    item = entry
+    bucket.set(key, entry)
   }
-  const activeEntry=item
-  let client:RemoteFiles
-  try{
-    client=await activeEntry.client
-  }catch(error){
-    evictConnection(id,activeEntry)
-    throw error
-  }
-  let reply:any
-  try{
-    reply=await client.call(operation,args,timeout)
-  }catch(error){
-    if(client.consecutiveTimeouts>=MAX_CONSECUTIVE_REMOTE_TIMEOUTS||isFatalTunnelError(error,client)){
-      evictConnection(id,activeEntry)
+  const activeEntry = item
+  activeEntry.inFlight += 1
+  activeEntry.lastUsedAt = Date.now()
+  clearEntryIdleTimer(activeEntry)
+  try {
+    let client: RemoteFiles
+    try {
+      client = await activeEntry.client
+    } catch (error) {
+      evictConnection(id, key, activeEntry)
+      throw error
     }
-    throw error
+    let reply: any
+    try {
+      reply = await client.call(operation, args, timeout)
+    } catch (error) {
+      if (client.consecutiveTimeouts >= MAX_CONSECUTIVE_REMOTE_TIMEOUTS || isFatalTunnelError(error, client)) {
+        evictConnection(id, key, activeEntry)
+      }
+      throw error
+    }
+    const value = JSON.parse(reply.content[0].text)
+    if (reply.isError) throw remoteError(value.error || '远程文件操作失败')
+    return value
+  } finally {
+    activeEntry.inFlight = Math.max(0, activeEntry.inFlight - 1)
+    activeEntry.lastUsedAt = Date.now()
+    if (!activeEntry.evicted && isEntryIdle(activeEntry)) {
+      armEntryIdleTimer(id, activeEntry)
+      evictOldestIdleIfOverCapacity(id, MAX_CONNECTIONS_PER_ID)
+    }
   }
-  const value=JSON.parse(reply.content[0].text);if(reply.isError)throw remoteError(value.error||'远程文件操作失败');return value
 }
 const activeTunnelTools=new Set<()=>void>()
 export function closeRemote(id:string){evictConnection(id)}
@@ -275,21 +407,91 @@ export const stopTunnel=closeRemoteFiles
 
 export const hostConnectionId=(hostId:string)=>'host-'+createHash('sha256').update(hostId).digest('hex').slice(0,20)
 /** Employee creation uses the same directory contract locally and under centralized workspaces or a selected Cloud Host. */
-export async function resolveEmployeeWorkspace(store:Store,opts:{title:string;folderName?:string;cwd?:string;directoryMode?:string;id?:string;preview?:boolean;hostId?:string;remoteDir?:string}):Promise<{cwd:string;remoteRoot?:string;remote?:RemoteTarget}>{
+export async function resolveEmployeeWorkspace(
+  store:Store,
+  opts:{
+    title:string
+    folderName?:string
+    cwd?:string
+    directoryMode?:string
+    id?:string
+    preview?:boolean
+    workspaceMode?:'local'|'cloud'
+    hostId?:string|null
+    remoteDir?:string
+    allowSharedWithId?:string
+  },
+):Promise<{cwd:string;remoteRoot?:string;remote?:RemoteTarget}>{
   const existing=opts.id?store.sessions.find(card=>card.id===opts.id):undefined
-  const hostId=opts.hostId??(existing&&employeeSettings(store,existing).mode==='cloud'?employeeSettings(store,existing).hostId:undefined)
-  if(!hostId)return {cwd:chooseEmployeeWorkspace(store,opts.title,opts.folderName,opts.cwd,opts.directoryMode,opts.id,opts.preview)}
+  const existingConfig=existing?employeeSettings(store,existing):undefined
+  const explicitLocal=opts.workspaceMode==='local'||opts.hostId===null||opts.hostId===''
+  const explicitHostId=typeof opts.hostId==='string'&&opts.hostId.trim()?opts.hostId.trim():undefined
+  const hostId=explicitLocal?undefined:(explicitHostId??(existingConfig?.mode==='cloud'?existingConfig.hostId:undefined))
+  if(opts.workspaceMode==='cloud'&&!hostId)throw new Error('请先选择已注册的云主机')
+  if(!hostId){
+    const sharedCard=opts.allowSharedWithId?store.sessions.find(card=>card.id===opts.allowSharedWithId):undefined
+    const localOwnerId=opts.allowSharedWithId
+      ?(sharedCard&&employeeSettings(store,sharedCard).mode==='build'?sharedCard.id:undefined)
+      :(explicitLocal?(existingConfig?.mode==='build'?opts.id:undefined):opts.id)
+    return {cwd:chooseEmployeeWorkspace(store,opts.title,opts.folderName,opts.cwd,opts.directoryMode,localOwnerId,opts.preview)}
+  }
   if(opts.directoryMode!==undefined&&!['default','bind','create','existing'].includes(opts.directoryMode))throw new Error('请选择默认生成或绑定已有文件夹')
-  const remoteBase=opts.remoteDir??existing?.remoteRoot??(opts.directoryMode==='bind'&&opts.cwd?opts.cwd:undefined)
-  const targetHost=cloudHostTarget(hostId,remoteBase)
-  const config={mode:'cloud' as const,hostId,directory:targetHost.directory,remote:targetHost}
-  const generated=opts.directoryMode==='default'||(!opts.directoryMode&&!opts.cwd)
-  const name=opts.folderName?.trim()?storageFolderName(opts.folderName.trim()):directoryName(opts.title,'employee')
-  if(!generated&&!opts.cwd?.trim()&&!opts.remoteDir?.trim())throw new Error('请选择云端工作文件夹')
+  const sameHostExisting=existing&&existingConfig?.mode==='cloud'&&existingConfig.hostId===hostId?existing:undefined
+  const explicitRemoteDir=opts.remoteDir?.trim()||undefined
+  const explicitCwd=opts.cwd?.trim()||undefined
+  const generated=opts.directoryMode==='default'||(!opts.directoryMode&&!explicitCwd)
+  const initialRemoteBase=explicitRemoteDir??sameHostExisting?.remoteRoot??(!generated&&explicitCwd?explicitCwd:undefined)
+  let targetHost=cloudHostTarget(hostId,initialRemoteBase)
+  let config={mode:'cloud' as const,hostId,directory:targetHost.directory,remote:targetHost}
+  const explicitFolderName=opts.folderName?.trim()
+  const ownId=opts.allowSharedWithId??opts.id
+  let name:string
+  if(explicitFolderName){
+    name=storageFolderName(explicitFolderName)
+  }else if(generated){
+    const baseSlug=employeeFolderSlug(opts.title)
+    const connId=hostConnectionId(hostId)
+    const pathsCheck=targetHost.os==='windows'?path.win32:path.posix
+    const usedOnHost=new Set(
+      store.sessions
+        .filter(c=>!c.deleting&&c.id!==ownId&&c.hostId===hostId)
+        .map(c=>pathsCheck.resolve(c.cwd)),
+    )
+    name=await allocateUniqueSlug(
+      baseSlug,
+      async candidate=>{
+        if(RESERVED_WORKSPACE_CONTAINER_SET.has(candidate))return true
+        const candTarget=cloudDirectory(config,candidate)
+        if(ownId&&store.sessions.some(c=>c.id===ownId&&c.hostId===hostId&&c.cwd===candTarget))return false
+        if(usedOnHost.has(pathsCheck.resolve(candTarget)))return true
+        if(opts.preview)return false
+        try{
+          const info=await remoteFiles(connId,targetHost,'copy-info',{path:cloudRelative(config,candTarget)})
+          return Boolean(info?.exists)
+        }catch{
+          return false
+        }
+      },
+      ownId??opts.title,
+    )
+  }else{
+    name=employeeFolderSlug(opts.title)
+  }
+  if(!generated&&!explicitCwd&&!explicitRemoteDir)throw new Error('请选择云端工作文件夹')
   if(generated&&(!name||name==='.'||name==='..'||/[\\/\0]/.test(name)))throw new Error('默认文件夹名称不能含路径分隔符')
-  const requested=generated?name:(opts.cwd||opts.remoteDir||''),target=cloudDirectory(config,requested),own=store.sessions.some(c=>c.id===opts.id&&c.hostId===hostId&&c.cwd===target)
-  if(generated&&opts.cwd&&cloudDirectory(config,opts.cwd)!==target)throw new Error('默认工作目录由远端父目录和文件夹名生成')
-  const result=await remoteFiles(hostConnectionId(hostId),targetHost,'directory',{path:cloudRelative(config,target),create:generated||opts.directoryMode==='create',exclusive:!own,preview:opts.preview})
+  const requested=generated?name:(explicitCwd||explicitRemoteDir||'')
+  let target=cloudDirectory(config,requested)
+  let rel=cloudRelative(config,target)
+  const paths=targetHost.os==='windows'?path.win32:path.posix
+  if(!generated&&paths.isAbsolute(requested)&&(rel==='..'||rel.startsWith('../'))){
+    targetHost=cloudHostTarget(hostId,target)
+    config={mode:'cloud' as const,hostId,directory:targetHost.directory,remote:targetHost}
+    target=cloudDirectory(config,'.')
+    rel='.'
+  }
+  const own=Boolean(ownId&&store.sessions.some(c=>c.id===ownId&&c.hostId===hostId&&c.cwd===target))
+  if(generated&&explicitCwd&&cloudDirectory(config,explicitCwd)!==target)throw new Error('默认工作目录由远端父目录和文件夹名生成')
+  const result=await remoteFiles(hostConnectionId(hostId),targetHost,'directory',{path:rel,create:generated||opts.directoryMode==='create',exclusive:!own,preview:opts.preview})
   return {cwd:result.path,remoteRoot:targetHost.directory,remote:{...targetHost,directory:result.path}}
 }
 

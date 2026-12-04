@@ -14,7 +14,7 @@ import { readStore } from '../store'
 import { listTerminals } from '../terminals'
 import { executeRemote } from '../tunnel'
 import { findMatchingApproval, readApprovals, saveApprovals, storageRequestClean, syncApprovalCardInChat } from './approvals'
-import { assertNotOtherEmployeePath, formatBytes, requireWorkspaceRoot, resolveSafePath } from './guard'
+import { assertNotOtherEmployeePath, formatBytes, localGroupStorageRoot, requireWorkspaceRoot, resolveSafePath } from './guard'
 import { collectCleanupCandidates, executeCandidatesCleanup, reconcileRestoredStoragePath, trashBaseDir, type TrashManifest, walkStorageTree } from './scanner'
 
 export function storageMyUsage(args: {
@@ -42,7 +42,7 @@ export function storageMyUsage(args: {
     const groups = chatCatalog().groups.filter((g) => !g.bot && g.memberIds.includes(caller.id) && (!args.groupId || g.id === args.groupId))
     for (const g of groups.slice(0, 8)) {
       try {
-        const root = groupMediaRoot(g.id)
+        const root = localGroupStorageRoot(g) ?? groupMediaRoot(g.id)
         authorizedShared.push({
           scope: 'group',
           id: g.id,
@@ -105,7 +105,7 @@ export async function storageMyClean(args: {
     if (!args.groupId) throw Error('scope=group requires groupId')
     const grp = chatCatalog().groups.find((g) => g.id === args.groupId && g.memberIds.includes(caller.id))
     if (!grp) throw Error('Forbidden: you are not a member of group ' + args.groupId)
-    root = groupMediaRoot(grp.id)
+    root = localGroupStorageRoot(grp) ?? groupMediaRoot(grp.id)
     domain = 'groupsAndChannels'
   } else {
     root = sharedDirectory()
@@ -361,7 +361,13 @@ export async function dispatchStorageClean(args: {
   const needsApproval = !(scope === 'self-workspace' && mode === 'cache')
   if (needsApproval && scope !== 'host') {
     const domain: LibraryDomainId = scope === 'self-workspace' ? 'employees' : scope === 'group' ? 'groupsAndChannels' : 'shared'
-    const baseRoot = scope === 'self-workspace' ? requireWorkspaceRoot(store, target) : scope === 'group' ? groupMediaRoot(args.groupId!) : sharedDirectory()
+    const grpForBase = scope === 'group' ? chatCatalog().groups.find((g) => g.id === args.groupId) : undefined
+    const baseRoot =
+      scope === 'self-workspace'
+        ? requireWorkspaceRoot(store, target)
+        : scope === 'group'
+          ? (grpForBase ? localGroupStorageRoot(grpForBase) : undefined) ?? groupMediaRoot(args.groupId!)
+          : sharedDirectory()
     const resolved = args.targetPath ? resolveSafePath(baseRoot, args.targetPath) : fs.realpathSync(baseRoot)
     const match = findMatchingApproval(readApprovals(), {
       approvalId: args.approvalId,

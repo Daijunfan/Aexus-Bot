@@ -37,7 +37,9 @@ export async function openWorkerRuntime(context:Context):Promise<WorkerRuntime>{
 }
 async function openCodexWorker(c:Context):Promise<WorkerRuntime>{
  const id='worker:'+c.id;let resumeId=c.nativeSessionId
- const base={nativeWorker:true,connectionId:id,prompt:'',cwd:c.cwd,nativeRemote:c.remote??undefined,resumeId:c.nativeSessionId,model:c.model,effort:c.effort,sandbox:'read-only' as SandboxMode,approvalPolicy:'on-request',signal:c.signal,onProcess:c.remote?undefined:c.onProcess,onEvent:(event:any)=>{if(event.kind==='thread'){resumeId=event.threadId;c.info({nativeSessionId:event.threadId})}else c.event(event)},onRequest:nativeRequestHandler(id,c.changed,true)}
+ const initialSandbox:SandboxMode=c.permissionMode==='bypassPermissions'?'danger-full-access':c.permissionMode==='acceptEdits'?'workspace-write':'read-only'
+ const initialApproval=c.permissionMode==='bypassPermissions'?'never':'on-request'
+ const base={nativeWorker:true,connectionId:id,prompt:'',cwd:c.cwd,nativeRemote:c.remote??undefined,resumeId:c.nativeSessionId,model:c.model,effort:c.effort,sandbox:initialSandbox,approvalPolicy:initialApproval,signal:c.signal,onProcess:c.remote?undefined:c.onProcess,onEvent:(event:any)=>{if(event.kind==='thread'){resumeId=event.threadId;c.info({nativeSessionId:event.threadId})}else c.event(event)},onRequest:(method:string,input:any,signal:AbortSignal)=>nativeRequestHandler(id,c.changed,true,c.permissionMode==='bypassPermissions'&&!c.planMode)(method,input,signal)}
  await startNativeCodexSession(engineExecutable('codex'),base)
  try{
   const config=(await nativeCodexRequest(id,'config/read',{includeLayers:false,cwd:c.cwd})).config??{},models:ModelInfo[]=[];let cursor:string|undefined
@@ -66,9 +68,11 @@ async function openAcpWorker(c:Context):Promise<WorkerRuntime>{
   }
  }
  const permission=async(request:AcpPermission)=>{
-  if(c.permissionMode!=='bypassPermissions'&&!request.options.some(option=>option.kind==='allow_once'))throw Error('This native permission request does not support one-time approval. No persistent permission was granted.')
-  const allow=c.permissionMode==='bypassPermissions'||c.permissionMode==='acceptEdits'&&request.toolCall.kind==='edit'||(await approve(request.toolCall.title??request.toolCall.kind??'Native tool',request.toolCall.rawInput??{},{signal:c.turnSignal(),toolUseID:request.toolCall.toolCallId,requestId:request.toolCall.toolCallId,title:request.toolCall.title}))?.behavior==='allow'
-  const choice=request.options.find(option=>option.kind===(allow?'allow_once':'reject_once'))??(allow&&c.permissionMode==='bypassPermissions'?request.options.find(option=>option.kind==='allow_always'):undefined)
+  const readOnly=['read','search','think'].includes(request.toolCall.kind??'')
+  const allow=c.permissionMode==='bypassPermissions'||readOnly||c.permissionMode==='acceptEdits'&&request.toolCall.kind==='edit'||(await approve(request.toolCall.title??request.toolCall.kind??'Native tool',request.toolCall.rawInput??{},{signal:c.turnSignal(),toolUseID:request.toolCall.toolCallId,requestId:request.toolCall.toolCallId,title:request.toolCall.title}))?.behavior==='allow'
+  const choice=allow
+   ?(request.options.find(option=>option.kind==='allow_once')??request.options.find(option=>option.kind==='allow_always')??request.options.find(option=>String(option.kind??'').startsWith('allow')))
+   :(request.options.find(option=>option.kind==='reject_once')??request.options.find(option=>option.kind==='reject_always')??request.options.find(option=>String(option.kind??'').startsWith('reject')))
   return {outcome:choice?{outcome:'selected',optionId:choice.optionId}:{outcome:'cancelled'}}
  }
  const client=c.engine==='cline'?await clineClient({nativeWorker:true,cwd:c.cwd,directory:c.directory,model:c.model,onProcess:c.onProcess,onUpdate:update,onPermission:permission}):nativeAcpClient({nativeWorker:true,engine:c.engine as NativeAcpEngine,cwd:c.cwd,directory:c.directory,permissionMode:c.permissionMode,onProcess:c.onProcess,onUpdate:update,onPermission:permission})
@@ -107,11 +111,15 @@ async function openPiWorker(c:Context):Promise<WorkerRuntime>{
  const id='worker:'+c.id,approve=approvalHandler(id,c.changed);let turn=0,message=0,finish:((error?:Error)=>void)|undefined
  const onNativeUI=async(request:any)=>{
   const signal=request.timeout>0?AbortSignal.any([c.turnSignal(),AbortSignal.timeout(request.timeout)]):c.turnSignal()
-  if(request.method==='confirm'){const result=await approve('Pi confirmation',{message:request.message},{signal,toolUseID:request.id,requestId:request.id,title:request.title});return {confirmed:result?.behavior==='allow'}}
+  if(request.method==='confirm'){if(c.permissionMode==='bypassPermissions')return {confirmed:true};const result=await approve('Pi confirmation',{message:request.message},{signal,toolUseID:request.id,requestId:request.id,title:request.title});return {confirmed:result?.behavior==='allow'}}
   if(request.method==='select'){const result=await nativeRequestHandler(id,c.changed,true)('tool/requestUserInput',{questions:[{id:request.id,question:request.title,options:(request.options??[]).map((label:string)=>({label,description:''})),isOther:false}]},signal),value=result.answers?.[request.id]?.answers?.[0];return value===undefined?{cancelled:true}:{value}}
   const result=await elicitationHandler(id,c.changed)({serverName:'Pi',message:request.title,requestedSchema:{type:'object',properties:{value:{type:'string',title:request.title,description:request.placeholder,default:request.prefill}},required:['value']}} as any,{signal,requestId:request.id});return result?.action==='accept'?{value:result.content?.value}:{cancelled:true}
  }
- const client=piClient({nativeWorker:true,cwd:c.cwd,directory:c.directory,sessionFile:c.sessionFile,model:c.model,onProcess:c.onProcess,onNativeUI,onPermission:async request=>c.permissionMode==='bypassPermissions'||(await approve(request.toolName,request.input,{signal:c.turnSignal(),toolUseID:request.toolCallId,requestId:request.toolCallId}))?.behavior==='allow',onEvent:event=>{
+ const client=piClient({nativeWorker:true,cwd:c.cwd,directory:c.directory,sessionFile:c.sessionFile,model:c.model,onProcess:c.onProcess,onNativeUI,onPermission:async request=>{
+  const readOnly=['read','grep','find','ls'].includes(request.toolName)
+  if(c.permissionMode==='bypassPermissions'||readOnly||c.permissionMode==='acceptEdits'&&['edit','write'].includes(request.toolName))return true
+  return (await approve(request.toolName,request.input,{signal:c.turnSignal(),toolUseID:request.toolCallId,requestId:request.toolCallId}))?.behavior==='allow'
+ },onEvent:event=>{
   if(event.type==='extension_ui_request'&&event.method==='notify')c.event({kind:'notice',level:event.notifyType==='error'?'error':'info',text:event.message})
   if(event.type==='message_start')message++
   const update=event.assistantMessageEvent,key=turn+':'+message+':'+(update?.contentIndex??0)
@@ -151,7 +159,8 @@ async function openClaudeWorker(c:Context):Promise<WorkerRuntime>{
  const publishCommands=()=>c.info({commands:commands.filter(command=>!terminalCommands.has(command.name))})
  const options=buildOptions({cwd:c.cwd,nativeRemote:c.remote??undefined,model:c.model,resume:c.nativeSessionId,permissionMode:c.permissionMode,effort:c.effort as any})
  if(!c.remote)options.spawnClaudeCodeProcess=options=>{const child=spawn(options.command,options.args,{cwd:options.cwd,env:nativeWorkerEnv(options.env,true),signal:options.signal,stdio:['pipe','pipe','pipe'],windowsHide:true,detached:process.platform!=='win32'});c.onProcess(child);return child as ChildProcessWithoutNullStreams}
- const session=query({prompt:input,options:{...options,canUseTool:approvalHandler(id,c.changed),onElicitation:elicitationHandler(id,c.changed)}})
+ const workerApprove=approvalHandler(id,c.changed)
+ const session=query({prompt:input,options:{...options,canUseTool:async(tool,toolInput,ctx)=>{if(c.permissionMode==='bypassPermissions'&&!c.planMode&&tool!=='AskUserQuestion')return {behavior:'allow',updatedInput:toolInput};return workerApprove(tool,toolInput,ctx)},onElicitation:elicitationHandler(id,c.changed)}})
  const consuming=(async()=>{try{for await(const event of session){if(event.type==='system'&&(event as any).session_id){c.nativeSessionId=(event as any).session_id;c.info({nativeSessionId:c.nativeSessionId})};if(event.type==='system'&&(event as any).subtype==='init'){const init=event as any;for(const name of init.terminal_slash_commands??[])terminalCommands.add(name);commands=[...new Map([...(init.slash_commands??[]).map((name:string)=>({name,description:'Native Claude command',argumentHint:''})),...commands].map(command=>[command.name,command])).values()];publishCommands();if(init.model){c.model??=init.model;features.fast=supportsFast('claude',activeModel(models,c.model));c.info({features,model:c.model})}}if(event.type==='system'&&(event as any).subtype==='commands_changed'){commands=(event as any).commands;publishCommands()};if(event.type==='system'&&['task_started','task_progress','task_notification'].includes((event as any).subtype)){const task=event as any;if(task.subtype==='task_notification')tasks.delete(task.task_id);else tasks.set(task.task_id,{processId:task.task_id,command:task.description??task.task_id,cwd:c.cwd})}if('fast_mode_state' in event){c.fastMode=event.fast_mode_state!=='off';c.info({fastMode:c.fastMode,fastModeState:String(event.fast_mode_state),fastModeDisabledReason:(event as any).fast_mode_disabled_reason})}if(event.type==='system'&&(event as any).subtype==='init'&&'effort' in event){c.effort=(event as any).effort??undefined;c.info({effort:c.effort})}if(event.type==='result')c.info({usage:{...(event as any).usage,totalCostUsd:(event as any).total_cost_usd}});c.event(event,'claude');if(event.type==='result')finish?.(event.subtype==='success'?undefined:Error((event as any).errors?.join('\n')??event.subtype))}}catch(error){finish?.(error as Error)}finally{dead=true;finish?.(Error('Native Claude connection closed'))}})()
  try{
   models=claudeModelCatalog(await session.supportedModels());commands=await session.supportedCommands();features.fast=supportsFast('claude',activeModel(claudeModelCatalog(models),c.model));if(c.planMode)await session.setPermissionMode('plan');if(c.thinking!==undefined)await session.setMaxThinkingTokens(c.thinking?null:0,c.thinking?'summarized':null);if(c.fastMode!==undefined)await session.applyFlagSettings({fastMode:c.fastMode});c.info({features,commands:commands.filter(command=>!terminalCommands.has(command.name)),models:claudeModelCatalog(models),model:c.model,planMode:!!c.planMode,thinking:c.thinking,fastMode:c.fastMode})

@@ -1,6 +1,7 @@
 import '../styles/bots-command-craft.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Block, Item, Session, StoredSession } from '../../../shared/types'
+import { engineDefinition } from '../../../shared/engines'
 import { api } from '../api'
 import { Icon } from '../components/Icon'
 import { MessageListAvatar } from '../components/MessageListAvatar'
@@ -332,7 +333,7 @@ export function AgentLivePeekDrawer({
               </strong>
               <small>
                 {liveSession?.busy ? presence.detail || uiText('Thinking now') : uiText('Idle')}
-                {employee?.engine ? ` · ${employee.engine}` : ''}
+                {employee?.engine ? ` · ${engineDefinition(employee.engine).label}` : ''}
               </small>
             </div>
           </div>

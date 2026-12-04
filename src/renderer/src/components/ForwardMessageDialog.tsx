@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Store } from '../../../shared/types'
 import { employeeReady } from '../../../shared/types'
 import type { ChannelView } from '../../../shared/channels'
-import type { ChatGroupView } from '../../../shared/chat-groups'
+import { isBotChannel, type ChatGroupView } from '../../../shared/chat-groups'
 import {
   conversationKey,
   plainMessagePreview,
@@ -193,6 +193,7 @@ export function ForwardMessageDialog({ store, groups }: { store: Store; groups: 
     () =>
       groups.filter(
         (group) =>
+          !isBotChannel(group) &&
           (!reply || conversationKey('group', group.id) !== reply.conversation) &&
           group.name.toLowerCase().includes(query.toLowerCase()),
       ),
@@ -349,7 +350,7 @@ export function ForwardMessageDialog({ store, groups }: { store: Store; groups: 
         <>
           {!reply && (
             <button disabled={busy} onClick={() => void discard()}>
-              {uiText('Discard setup')}
+              {uiText('Reset')}
             </button>
           )}
           <button disabled={!!reply && busy} onClick={() => void close()}>
@@ -453,7 +454,7 @@ export function ForwardMessageDialog({ store, groups }: { store: Store; groups: 
                 <span>
                   <strong>{card.title}</strong>
                   <small>
-                    {card.group} {uiText('· Existing conversation')}
+                    {[card.group, uiText('Existing conversation')].filter(Boolean).join(' · ')}
                   </small>
                 </span>
                 <Icon name={target === conversationKey('employee', card.id) ? 'pass-filled' : 'circle-outline'} />
@@ -512,6 +513,14 @@ export function ForwardMessageDialog({ store, groups }: { store: Store; groups: 
           rows={2}
           aria-label={uiText('Forwarding note')}
           placeholder={uiText('Add a note (optional)…')}
+          style={{
+            border: '1px solid var(--border)',
+            borderRadius: 10,
+            padding: '8px 10px',
+            background: 'var(--bg-alt)',
+            color: 'var(--fg)',
+            resize: 'vertical',
+          }}
           onChange={(event) => update({ comment: event.target.value })}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && isPrimaryModEvent(event) && !isImeComposing(event)) {

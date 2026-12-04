@@ -187,6 +187,14 @@ let onEvent = (m) => {
     else if (p.event === 'done') console.log(`\n[${p.characterId}] done (${p.latencyMs ?? 0}ms)`)
     else if (p.event === 'error') console.error(`\n[${p.characterId}] error: ${p.error}`)
     else if (p.event === 'complete') console.log(`\nrun ${p.runId} complete: ${p.completedCount} ok, ${p.failedCount} failed`)
+  } else if (m.channel === 'bot:stream') {
+    const p = m.payload || {}
+    if (p.kind === 'delta' && typeof p.text === 'string') process.stdout.write(p.text)
+    else if (p.kind === 'thinking' && p.text) console.log(`\n  [${p.botId}] thinking: ${p.text}`)
+    else if (p.kind === 'status' && p.status) console.log(`\n  [${p.botId}] ${p.status}`)
+    else if (p.kind === 'message' && typeof p.text === 'string') console.log(`\n${p.text}`)
+    else if (p.kind === 'done') console.log(`\n[${p.botId}] done`)
+    else if (p.kind === 'error') console.error(`\n[${p.botId}] error: ${p.error}`)
   }
 }
 
@@ -222,6 +230,14 @@ async function main() {
     if(res.initial.active){process.on('SIGINT',()=>{res.stream.end();process.exit(0)})}else{res.stream.end()}
     return
   }
+  if(command==='bot.follow'){
+    const p=parse(rest),followArgs={...(p._[0]!==undefined?{id:p._[0]}:{}),...(p.id!==undefined?{id:p.id}:{})}
+    const res=await send({cmd:'bot.follow',args:followArgs},{stream:true})
+    if(useJson)console.log(JSON.stringify({type:'snapshot',...res.initial}))
+    else if(!res.initial.active)console.log(`bot.follow: ${res.initial.status||'idle'}`)
+    if(res.initial.active){process.on('SIGINT',()=>{res.stream.end();process.exit(0)})}else{res.stream.end()}
+    return
+  }
   const input=require('./command-inputs.cjs').commandInput(command,rest,parse,jsonArgument)
   if(input!==undefined)return out(await call(command,input))
   switch (command) {
@@ -237,7 +253,7 @@ async function main() {
     case 'view.shared': {if(!['on','off'].includes(rest[0]))throw Error('view shared accepts on|off');return out(await call('view.shared',{enabled:rest[0]==='on'}))}
     case 'transfer.start': {const p=parse(rest);return out(await call('transfer.start',{from:jsonArgument(p.from),to:jsonArgument(p.to)}))}
     case 'settings.set': {
-      const p=parse(rest),a={};if(p.language!==undefined)a.language=p.language;if(p.theme!==undefined)a.theme=p.theme;if(p['theme-color']!==undefined)a.themeColor=p['theme-color'];if(p['default-permission']!==undefined)a.defaultPermissionMode=p['default-permission'];if(p['employee-workspaces-root']!==undefined)a.employeeWorkspacesRoot=p['employee-workspaces-root'];for(const [key,flag] of [['defaultCodexModel','default-codex-model'],['defaultClaudeModel','default-claude-model'],['defaultClineModel','default-cline-model'],['defaultPiModel','default-pi-model']])if(p[flag]!==undefined)a[key]=p[flag];for(const [key,flag] of [['assetDrawerWidth','asset-drawer-width'],['explorerWidth','explorer-width'],['terminalHeight','terminal-height'],['pageZoom','page-zoom'],['sidebarWidth','sidebar-width']])if(p[flag]!==undefined)a[key]=Number(p[flag]);for(const [key,flag] of [['explorerCollapsed','explorer-collapsed'],['explorerTreeCollapsed','explorer-tree-collapsed'],['keepBackgroundTasksRunning','keep-background-tasks-running']])if(p[flag]!==undefined){if(!['on','off'].includes(p[flag]))throw new Error(`--${flag} accepts on|off`);a[key]=p[flag]==='on'}
+      const p=parse(rest),a={};if(p.language!==undefined)a.language=p.language;if(p.theme!==undefined)a.theme=p.theme;if(p['theme-color']!==undefined)a.themeColor=p['theme-color'];if(p['in-app-link-color']!==undefined)a.inAppLinkColor=p['in-app-link-color'];if(p['external-link-color']!==undefined)a.externalLinkColor=p['external-link-color'];if(p['default-permission']!==undefined)a.defaultPermissionMode=p['default-permission'];if(p['employee-workspaces-root']!==undefined)a.employeeWorkspacesRoot=p['employee-workspaces-root'];for(const [key,flag] of [['defaultCodexModel','default-codex-model'],['defaultClaudeModel','default-claude-model'],['defaultClineModel','default-cline-model'],['defaultPiModel','default-pi-model']])if(p[flag]!==undefined)a[key]=p[flag];for(const [key,flag] of [['assetDrawerWidth','asset-drawer-width'],['explorerWidth','explorer-width'],['terminalHeight','terminal-height'],['pageZoom','page-zoom'],['sidebarWidth','sidebar-width']])if(p[flag]!==undefined)a[key]=Number(p[flag]);for(const [key,flag] of [['explorerCollapsed','explorer-collapsed'],['explorerTreeCollapsed','explorer-tree-collapsed'],['keepBackgroundTasksRunning','keep-background-tasks-running']])if(p[flag]!==undefined){if(!['on','off'].includes(p[flag]))throw new Error(`--${flag} accepts on|off`);a[key]=p[flag]==='on'}
       if(p['message-wallpaper']!==undefined)a.messageWallpaper=jsonArgument(p['message-wallpaper'])
       if(p['library-item-order']!==undefined)a.libraryItemOrder=jsonArgument(p['library-item-order'])
       if(p['view-appearance']!==undefined)a.viewAppearance=jsonArgument(p['view-appearance'])
@@ -264,7 +280,7 @@ async function main() {
     }
     case 'management.global':if(!['on','off'].includes(rest[1]))throw Error('Use on or off');return out(await call('management.global',{id:rest[0],enabled:rest[1]==='on'}))
     case 'session.status':{const p=parse(rest);return out(await call('session.status',{employee:p.employee}))}
-    case 'view.select': {const p=parse(rest);if(p['toggle-navigation']!==undefined&&typeof p['toggle-navigation']!=='boolean')throw Error('Use --toggle-navigation without a value');if(p.subpage!==undefined&&!['web','dot-grok'].includes(String(p.subpage)))throw Error('--subpage accepts web or dot-grok');return out(await call('view.select',{id:p._[0],...(p.subpage!==undefined?{chatsSubpage:p.subpage}:{}),...(p.section?{librarySection:p.section}:{}),toggleNavigation:p['toggle-navigation']}))}
+    case 'view.select': {const p=parse(rest);if(p['toggle-navigation']!==undefined&&typeof p['toggle-navigation']!=='boolean')throw Error('Use --toggle-navigation without a value');if(p.subpage!==undefined&&!['web','dot-grok','board'].includes(String(p.subpage)))throw Error('--subpage accepts web, dot-grok or board');return out(await call('view.select',{id:p._[0],...(p.subpage!==undefined?{chatsSubpage:p.subpage}:{}),...(p.section?{librarySection:p.section}:{}),toggleNavigation:p['toggle-navigation']}))}
     case 'transfer.download-save':{const p=parse(rest);if(!p.path)throw Error('Provide --path on the Core host');return out(await call('transfer.download-save',{from:jsonArgument(p.from),path:p.path,overwrite:!!p.overwrite}))}
     case 'chat.file':{const p=parse(rest);return out(await call('chat.file',{id:p._[0],path:p.path,operation:p.operation,offset:Number(p.offset??0)}))}
     case 'messenger.draft':{const p=parse(rest),data=jsonArgument(p.data);if(!data||typeof data!=='object'||Array.isArray(data)||'conversation' in data)throw Error('Use a draft object without conversation');if(p.scope!==undefined&&data.scope!==undefined&&p.scope!==data.scope)throw Error('Draft scope options must agree');return out(await call('messenger.draft',{...data,...(p.scope!==undefined?{scope:p.scope}:{}),conversation:p._[0]}))}
@@ -273,12 +289,73 @@ async function main() {
     case 'channel.source-add':case 'channel.publish':case 'channel.media-put':case 'channel.source-avatar-put': {const p=parse(rest);return out(await call('channel.'+sub,jsonArgument(p.data)))}
     case 'channel.save': {if(!['on','off'].includes(rest[1]))throw Error('Use channel save POST_ID on|off');return out(await call('channel.save',{id:rest[0],saved:rest[1]==='on'}))}
     case 'channel.collector-add': {const p=parse(rest);return out(await call('channel.collector-add',{name:p.name,...(p.channel?{channelId:p.channel,...(p.sources!==undefined?{sourceIds:p.sources==='all'?'all':jsonArgument(p.sources)}:{})}:{sourceIds:p.sources===undefined||p.sources==='all'?'all':jsonArgument(p.sources)})}))}
+    case 'channel.migrate': {
+      const p=parse(rest)
+      const rawHost=p['host-id']??p.host
+      if(p.local!==undefined&&rawHost!==undefined)throw new Error('Cannot pass both --local and --host')
+      const hostId=p.local?null:rawHost==='null'?null:rawHost
+      return out(await call('channel.migrate',{
+        id:p._[0]??p.id??p.channel,
+        ...(hostId!==undefined?{hostId}:{}),
+        storageDir:p['storage-dir'],
+        directory:p.directory??p.dir,
+        folderName:p['folder-name'],
+        mode:p.mode,
+        ...(p['keep-source']!==undefined?{keepSource:p['keep-source']===true||String(p['keep-source'])==='true'}:{}),
+        ...(p['materialize-collector-assets']!==undefined?{materializeCollectorAssets:p['materialize-collector-assets']===true||String(p['materialize-collector-assets'])==='true'}:{}),
+        ...(p['expected-revision']!==undefined?{expectedRevision:Number(p['expected-revision'])}:{}),
+        ...(p['dry-run']!==undefined?{dryRun:p['dry-run']===true||String(p['dry-run'])==='true'}:{}),
+        ...(p.wait!==undefined?{wait:p.wait===true||String(p.wait)==='true'}:{}),
+        clientRequestId:p['client-request-id'],
+      }))
+    }
+    case 'channel.migrate-status': {
+      const p=parse(rest)
+      const pos=p._[0]
+      const jobId=p.job??p['job-id']??(pos&&pos.startsWith('cmig_')?pos:undefined)
+      const channelId=p.channel??p['channel-id']??(pos&&!pos.startsWith('cmig_')?pos:undefined)
+      return out(await call('channel.migrate-status',{
+        jobId,
+        id:p.id,
+        channelId,
+        entityId:p['entity-id'],
+        ...(p.cancel!==undefined?{cancel:p.cancel===true||String(p.cancel)==='true'}:{}),
+      }))
+    }
+    case 'chat.migrate': {
+      const p=parse(rest)
+      const rawHost=p['host-id']??p.host
+      if(p.local!==undefined&&rawHost!==undefined)throw new Error('Cannot pass both --local and --host')
+      const hostId=p.local?null:rawHost==='null'?null:rawHost
+      return out(await call('chat.migrate',{
+        id:p._[0]??p.id??p.group,
+        ...(hostId!==undefined?{hostId}:{}),
+        storageDir:p['storage-dir'],
+        directory:p.directory??p.dir,
+        folderName:p['folder-name'],
+        mode:p.mode,
+        ...(p['keep-source']!==undefined?{keepSource:p['keep-source']===true||String(p['keep-source'])==='true'}:{}),
+        ...(p['expected-revision']!==undefined?{expectedRevision:Number(p['expected-revision'])}:{}),
+        ...(p['dry-run']!==undefined?{dryRun:p['dry-run']===true||String(p['dry-run'])==='true'}:{}),
+        ...(p.wait!==undefined?{wait:p.wait===true||String(p.wait)==='true'}:{}),
+        clientRequestId:p['client-request-id'],
+      }))
+    }
+    case 'chat.migrate-status': {
+      const p=parse(rest)
+      return out(await call('chat.migrate-status',{
+        jobId:p.job??p['job-id']??p._[0],
+        id:p.id,
+        entityId:p['entity-id']??p.group,
+        ...(p.cancel!==undefined?{cancel:p.cancel===true||String(p.cancel)==='true'}:{}),
+      }))
+    }
     case 'chat.update': {const p=parse(rest),patch=jsonArgument(p.patch);if(!patch||typeof patch!=='object'||Array.isArray(patch)||'id' in patch)throw Error('Use a group patch without id');return out(await call('chat.update',{...patch,id:p._[0]}))}
     case 'chat.edit': {const p=parse(rest);return out(await call('chat.edit',{id:p._[0],messageId:p.message,text:p.file?readInputFile(p.file):p.text,expectedRevision:p['expected-revision']===undefined?undefined:Number(p['expected-revision'])}))}
     case 'chat.mute': {const p=parse(rest);return out(await call('chat.mute',{id:p._[0],member:p.member,muted:!p.off,durationSeconds:p.for===undefined?undefined:Number(p.for)}))}
-    case 'chat.send':case 'chat.post': {const p=parse(rest);if(p.silent!==undefined)throw Error('Silent publication is removed. To remain silent, do not call chat post');const a={id:p._[0],text:p.file?readInputFile(p.file):p.text,images:p.images===undefined?undefined:jsonArgument(p.images),files:p.files===undefined?undefined:jsonArgument(p.files),clientMessageId:p['client-message-id'],replyTo:p['reply-to'],replyConversation:p['reply-conversation'],replyTextOnly:p['reply-text-only']?true:undefined,replyQuote:p['reply-quote']===undefined?undefined:jsonArgument(p['reply-quote'])};if(sub==='send'){a.mentions=p.mentions===undefined?[]:p.mentions==='all'?'all':jsonArgument(p.mentions);if(p['composer-selections']!==undefined)a.composerSelections=jsonArgument(p['composer-selections'])}else{a.kind=p.kind;if(p.mentions!==undefined)a.mentions=jsonArgument(p.mentions)}return out(await call('chat.'+sub,a))}
+    case 'chat.send':case 'chat.post': {const p=parse(rest);if(p.silent!==undefined)throw Error('Silent publication is removed. To remain silent, do not call chat post');const a={id:p._[0],text:p.file?readInputFile(p.file):p.text,images:p.images===undefined?undefined:jsonArgument(p.images),files:p.files===undefined?undefined:jsonArgument(p.files),layout:p.layout===undefined?undefined:jsonArgument(p.layout),clientMessageId:p['client-message-id'],replyTo:p['reply-to'],replyConversation:p['reply-conversation'],replyTextOnly:p['reply-text-only']?true:undefined,replyQuote:p['reply-quote']===undefined?undefined:jsonArgument(p['reply-quote'])};if(sub==='send'){a.mentions=p.mentions===undefined?[]:p.mentions==='all'?'all':jsonArgument(p.mentions);if(p['composer-selections']!==undefined)a.composerSelections=jsonArgument(p['composer-selections'])}else{a.kind=p.kind;if(p.mentions!==undefined)a.mentions=jsonArgument(p.mentions)}return out(await call('chat.'+sub,a))}
     case 'view.open': {
-      const p=parse(rest);if(p.subpage!==undefined&&!['web','dot-grok'].includes(String(p.subpage)))throw Error('--subpage accepts web or dot-grok');return out(await call('view.open',{kind:p._[0],...(p.subpage!==undefined?{chatsSubpage:p.subpage}:{}),...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
+      const p=parse(rest);if(p.subpage!==undefined&&!['web','dot-grok','board'].includes(String(p.subpage)))throw Error('--subpage accepts web, dot-grok or board');return out(await call('view.open',{kind:p._[0],...(p.subpage!==undefined?{chatsSubpage:p.subpage}:{}),...(p.section?{librarySection:p.section}:{}),...(p['host-id']?{libraryHostId:p['host-id']}:{}),...(p.query?{libraryQuery:p.query}:{}),name:p.name,employee:p.employee,chatId:p.chat,channelId:p.channel,sourceId:p.source,pluginId:p.plugin,settings:p.mode?{mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}:undefined,details:!!p.details}))
     }
     case 'view.details': return out(await call('view.details',{enabled:rest[0]==='on'}))
     case 'remote.check': {const p=parse(rest);return out(await call('remote.check',{employee:p.employee,hostId:p['host-id'],directory:p['remote-dir']??p.directory,remote:remoteFlags(p)}))}
@@ -302,7 +379,10 @@ async function main() {
     case 'terminal.input': {const p=parse(rest),data=p.file?readInputFile(p.file):p.data??p._[1]??'';return out(await call('terminal.input',{id:p._[0],data:data+(p.enter?'\r':'')}))}
     case 'terminal.resize': {const p=parse(rest);return out(await call('terminal.resize',{id:p._[0],cols:Number(p.cols),rows:Number(p.rows)}))}
     case 'workspace.suggest':case 'workspace.choose': {
-      const p=parse(rest);return out(await call(`workspace.${sub}`,{title:p.title,folderName:p['folder-name'],path:p.path,hostId:p['host-id'],directory:p['remote-dir']??p.directory,mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}))
+      const p=parse(rest)
+      const rawHost=p['host-id']??p.host
+      const hostId=p.local?null:rawHost==='null'?null:rawHost
+      return out(await call(`workspace.${sub}`,{title:p.title,folderName:p['folder-name'],entityKind:p['entity-kind'],entityId:p['entity-id'],directoryMode:p['directory-mode'],path:p.path,...(hostId!==undefined?{hostId}:{}),remoteDir:p['remote-dir'],directory:p['remote-dir']??p.directory,mode:p.mode,pluginId:p.plugin,remote:remoteFlags(p)}))
     }
     case 'workspace.image':case 'workspace.list':case 'workspace.read':case 'workspace.write':case 'workspace.mkdir':case 'workspace.move':case 'workspace.trash':case 'workspace.restore': {
       const p=parse(rest),content=p.file?readInputFile(p.file):p.content
@@ -525,7 +605,85 @@ async function main() {
 
     case 'card.rename':
       return out(await call('card.rename', { cardId: rest[0], title: rest.slice(1).join(' ') }))
-    case 'card.clone': {const p=parse(rest);return out(await call('card.clone',{id:p._[0],title:p.title,folderName:p['folder-name'],cwd:p.cwd,directoryMode:p['directory-mode']}))}
+    case 'card.clone': {
+      const p=parse(rest)
+      if(p.thinking!==undefined&&!['on','off'].includes(String(p.thinking)))throw new Error('--thinking must be on or off')
+      if(p.local!==undefined&&p['host-id']!==undefined)throw new Error('Cannot pass both --local and --host-id')
+      if(p['no-workspace-memory']!==undefined&&p['include-workspace-memory']!==undefined)throw new Error('Cannot pass both --include-workspace-memory and --no-workspace-memory')
+      const includeWorkspaceMemory=p['no-workspace-memory']?false:p['include-workspace-memory']===undefined?undefined:p['include-workspace-memory']===true||String(p['include-workspace-memory'])==='true'||String(p['include-workspace-memory'])==='1'
+      const copyWorkspaceFiles=p['copy-workspace-files']===undefined?undefined:p['copy-workspace-files']===true||String(p['copy-workspace-files'])==='true'||String(p['copy-workspace-files'])==='1'
+      const hostId=p.local?null:p['host-id']
+      const model=p.model==='default'||p.model==='null'?null:p.model
+      return out(await call('card.clone',{
+        id:p._[0],
+        title:p.title,
+        folderName:p['folder-name'],
+        cwd:p.cwd,
+        directoryMode:p['directory-mode'],
+        engine:p.engine,
+        kind:p.kind,
+        ...(hostId!==undefined?{hostId}:{}),
+        remoteDir:p['remote-dir'],
+        ...(model!==undefined?{model}:{}),
+        effort:p.effort,
+        thinking:p.thinking===undefined?undefined:p.thinking==='on',
+        permissionMode:p['permission-mode']??p.permission,
+        accessMode:p['access-mode'],
+        contextMode:p['context-mode'],
+        ...(includeWorkspaceMemory!==undefined?{includeWorkspaceMemory}:{}),
+        ...(copyWorkspaceFiles!==undefined?{copyWorkspaceFiles}:{}),
+      }))
+    }
+    case 'card.clone-preview': {
+      const p=parse(rest)
+      if(p.local!==undefined&&p['host-id']!==undefined)throw new Error('Cannot pass both --local and --host-id')
+      const includeWorkspaceMemory=p['no-workspace-memory']?false:p['include-workspace-memory']===undefined?undefined:p['include-workspace-memory']===true||String(p['include-workspace-memory'])==='true'||String(p['include-workspace-memory'])==='1'
+      const hostId=p.local?null:p['host-id']
+      return out(await call('card.clone-preview',{
+        id:p._[0]??p.id,
+        engine:p.engine,
+        kind:p.kind,
+        ...(hostId!==undefined?{hostId}:{}),
+        remoteDir:p['remote-dir'],
+        title:p.title,
+        folderName:p['folder-name'],
+        directoryMode:p['directory-mode'],
+        cwd:p.cwd,
+        ...(includeWorkspaceMemory!==undefined?{includeWorkspaceMemory}:{}),
+      }))
+    }
+    case 'card.migrate': {
+      const p=parse(rest)
+      const rawHost=p['host-id']??p.host
+      if(p.local!==undefined&&rawHost!==undefined)throw new Error('Cannot pass both --local and --host-id')
+      const hostId=p.local?null:rawHost==='null'?null:rawHost
+      const preserveContext=p['no-preserve-context']?false:p['preserve-context']===undefined?undefined:p['preserve-context']===true||String(p['preserve-context'])==='true'||String(p['preserve-context'])==='1'
+      return out(await call('card.migrate',{
+        id:p._[0]??p.id,
+        ...(hostId!==undefined?{hostId}:{}),
+        kind:p.kind,
+        cwd:p.cwd,
+        remoteDir:p['remote-dir'],
+        folderName:p['folder-name'],
+        directoryMode:p['directory-mode'],
+        accessMode:p['access-mode'],
+        ...(preserveContext!==undefined?{preserveContext}:{}),
+        ...(p['keep-source']!==undefined?{keepSource:p['keep-source']===true||String(p['keep-source'])==='true'}:{}),
+        model:p.model==='null'?null:p.model,
+        ...(p['dry-run']!==undefined?{dryRun:p['dry-run']===true||String(p['dry-run'])==='true'}:{}),
+        ...(p.wait!==undefined?{wait:p.wait===true||String(p.wait)==='true'}:{}),
+        clientRequestId:p['client-request-id'],
+      }))
+    }
+    case 'card.migrate-status': {
+      const p=parse(rest)
+      return out(await call('card.migrate-status',{
+        jobId:p.job??p['job-id']??p._[0],
+        id:p.id,
+        entityId:p['entity-id']??p.employee,
+        ...(p.cancel!==undefined?{cancel:p.cancel===true||String(p.cancel)==='true'}:{}),
+      }))
+    }
     case 'card.initialize': {const p=parse(rest);return out(await call('card.initialize',{id:p._[0],model:p.model,effort:p.effort,...(p['skip-probe']!==undefined?{skipProbe:p['skip-probe']===true||String(p['skip-probe'])==='true'||String(p['skip-probe'])==='1'}:{})}))}
     case 'avatar.list': {const p=parse(rest);return out(await call('avatar.list',{query:p.query,style:p.style,status:p.status,all:!!p.all}))}
     case 'avatar.get': {const p=parse(rest);return out(await call('avatar.get',{id:p._[0]}))}

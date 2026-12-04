@@ -51,6 +51,7 @@
 .conversation-role-list{border:0;background:none;display:grid;gap:8px;overflow:visible}
 .conversation-role-list>.conversation-member-row{display:grid;grid-template-columns:38px minmax(110px,1fr) 126px auto;align-items:center;gap:10px;padding:12px;border:1px solid var(--border-soft);border-radius:12px;background:var(--bg-elev)}
 .conversation-member-avatar{display:block;flex:none;width:36px;height:36px;border-radius:11px;overflow:hidden}
+.conversation-member-avatar:has(.employee-portrait){border-radius:0;overflow:visible;background:transparent;border:0}
 .conversation-member-avatar .employee-portrait,.conversation-member-avatar .message-avatar{width:36px;height:36px;border-radius:11px}
 .conversation-controls-dialog .conversation-member-identity{padding:0;border:0;border-radius:0;background:none;text-align:left;color:var(--fg);min-height:0;min-width:0}
 .conversation-member-identity>strong{display:block;font-size:13px}.conversation-member-identity>small{display:block;color:var(--fg-dim);font-size:10px;margin-top:3px}.conversation-member-identity>em{font-size:9px;color:var(--red);font-style:normal}

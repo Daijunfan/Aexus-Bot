@@ -28,6 +28,7 @@ import {messageSourceView} from '../shared/message-source'
 import {atomicJson,readJson,readJsonImmutable} from './atomic-file'
 import {authorize,requestContext,visibleEmployees,requireAppAdministrator} from './authorization'
 import {readChatMessages,chatMessagesVersion,listChatGroups,getChatGroup} from './chat-groups'
+import {isBotChannel} from '../shared/chat-groups'
 import {directItems,directVersion,directReply} from './direct-messages'
 import {getChannel,getChannelPost,queryChannelPosts,queryChannelPostPrefix,channelRequest} from './channels'
 import type {ChannelPost,ChannelMessage} from '../shared/channels'
@@ -93,7 +94,7 @@ function resolve(input:unknown){
  if(value.startsWith('employee:')&&botGroup(value.slice(9)))value='group:'+value.slice(9)
  const [kind,id]=(value as string).split(':')
  if(kind==='channel'){const channel=getChannel(id);return {key:'channel:'+channel.id,kind,id:channel.id,title:channel.name,platform:channel.kind}}
- if(kind==='group'){const group=getChatGroup(id);return {key:value,kind,id,title:group.name,botKind:group.bot?.kind}}
+ if(kind==='group'){const group=getChatGroup(id);return {key:value,kind,id,title:group.name,chatKind:group.kind,botKind:group.bot?.kind}}
  const card=visibleEmployees().find(card=>card.id===id);if(!card)throw Error('Unknown employee conversation')
  return {key:value,kind,id,title:card.title,card}
 }
@@ -110,13 +111,13 @@ function messageSource(ref:ReturnType<typeof resolve>):MessageSource{
  if(ref.kind==='channel')return channelMessageSources(ref.id)[0]
  const version=ref.kind==='group'?chatMessagesVersion(ref.id):'direct-v1:'+directVersion(ref.id)
  const annotations=ref.kind==='group'?groupContentAnnotations(requireConversation('group:'+ref.id).group!):undefined
- return {id:ref.key,version:JSON.stringify([typeof version==='number'?[liveEpoch,version]:version,ref.card?.lastReply?.id,ref.card?.lastReply?.createdAt,ref.card?.lastReply?.itemId]),read:()=>ref.kind==='group'?readChatMessages(ref.id).filter(message=>!message.deletedAt).map(message=>({conversation:ref.key,id:message.id,author:message.authorName,authorIdentity:message.author,role:message.author.kind==='operator'?'user':'assistant',text:message.text,images:message.attachments?.filter(file=>file.kind==='image').map(file=>file.path)??[],files:message.attachments?.filter(file=>file.kind==='file'),createdAt:message.createdAt,editedAt:message.editedAt,editRevision:message.editRevision,topicId:message.topicId??'general',pinnedAt:annotations?.(message.id).pinnedAt})):directItems(ref.id).flatMap(item=>{
+ return {id:ref.key,version:JSON.stringify([typeof version==='number'?[liveEpoch,version]:version,ref.card?.lastReply?.id,ref.card?.lastReply?.createdAt,ref.card?.lastReply?.itemId]),read:()=>ref.kind==='group'?readChatMessages(ref.id).filter(message=>!message.deletedAt).map(message=>({conversation:ref.key,id:message.id,author:message.authorName,authorIdentity:message.author,role:message.author.kind==='operator'?'user':'assistant',text:message.text,images:message.attachments?.filter(file=>file.kind==='image').map(file=>file.path)??[],files:message.attachments?.filter(file=>file.kind==='file'),...(message.layout?{layout:message.layout}:{}),createdAt:message.createdAt,editedAt:message.editedAt,editRevision:message.editRevision,topicId:message.topicId??'general',pinnedAt:annotations?.(message.id).pinnedAt})):directItems(ref.id).flatMap(item=>{
   if(item.role==='notice')return []
   if(item.role==='user'&&item.delivery&&['preparing','queued','interrupted'].includes(item.delivery.state))return []
   const text=item.role==='user'?item.text:item.blocks.filter(block=>block.kind==='text').map(block=>block.text).join('\n\n'),images=item.images??[]
   if(!text.trim()&&!images.length&&!item.files?.length)return []
   const authorIdentity=item.role==='user'?item.author:{kind:'agent' as const,employeeId:ref.id}
-  return [{conversation:ref.key,id:item.id,author:'',authorIdentity,role:item.role,text,images,files:item.files,createdAt:messageTime(item,ref.card?.lastReply)}]
+  return [{conversation:ref.key,id:item.id,author:'',authorIdentity,role:item.role,text,images,files:item.files,...(item.layout?{layout:item.layout}:{}),createdAt:messageTime(item,ref.card?.lastReply)}]
  })}
 }
 function presentMessages(rows:PublicMessage[],state:MessengerState):MessengerMessage[]{
@@ -201,6 +202,7 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
    if(typeof value.clientMessageId!=='string'||!value.clientMessageId||value.clientMessageId.length>160)throw Error('Invalid forwarding request ID')
    if(!Array.isArray(value.messages)||!value.messages.length||value.messages.length>50||value.messages.some((ref:any)=>!ref||typeof ref.conversation!=='string'||!/^(employee|group|channel):[a-zA-Z0-9_-]+$/.test(ref.conversation)||typeof ref.id!=='string'||!ref.id))throw Error('Choose 1–50 source messages')
    if(value.to!==undefined&&(typeof value.to!=='string'||!/^(employee|group):[a-zA-Z0-9_-]+$/.test(value.to)))throw Error('Choose a destination conversation')
+   if(value.to?.startsWith('group:')&&isBotChannel(getChatGroup(value.to.slice(6))))throw Error('Channels are read-only for users; choose a group or private chat instead')
    if(typeof value.comment!=='string'||value.comment.length>16000||typeof value.textOnly!=='boolean'||typeof value.attempted!=='boolean'||value.attempted&&!value.to)throw Error('Invalid forwarding setup')
    if(!value.preview||typeof value.preview.text!=='string'||Array.from(value.preview.text).length>1200||!Number.isSafeInteger(value.preview.images)||value.preview.images<0)throw Error('Invalid forwarding preview')
    if(current&&current.clientMessageId!==value.clientMessageId)throw Error('Resume or discard the saved forwarding attempt first')
@@ -299,7 +301,7 @@ function conversationDirectory(args:Record<string,any>,state:MessengerState){
  type Entry=CategoryEntry&{id:string;title:string;description:string;channelId?:string;locator?:string;role?:string;engine?:string;archived:boolean}
  const entries:Entry[]=[
   ...visibleEmployees().filter(card=>!card.deleting).map(card=>({key:'employee:'+card.id,id:card.id,kind:'employee' as const,title:card.title,description:[card.managementRole??'employee',card.engine].join(' · '),role:card.managementRole??'employee',engine:card.engine,archived:false})),
-  ...listChatGroups().map(group=>({key:'group:'+group.id,id:group.id,kind:'group' as const,botKind:group.bot?.kind,title:group.name,description:group.bot?(group.bot.provider==='grok'?'Grok':'Dot')+' Worker':group.members.map(member=>member.title).join(', '),archived:false})),
+  ...listChatGroups().map(group=>({key:'group:'+group.id,id:group.id,kind:'group' as const,chatKind:group.kind,botKind:group.bot?.kind,title:group.name,description:group.bot?(group.bot.provider==='grok'?'Grok':'Dot')+' Worker':group.members.map(member=>member.title).join(', '),archived:false})),
   ...(channelRequest('channel.list',{}) as {id:string;name:string;kind:string;sourceCount?:number}[]).map(channel=>({key:'channel:'+channel.id,id:channel.id,kind:'channel' as const,title:channel.name,description:channel.kind,platform:channel.kind,sourceCount:channel.sourceCount,archived:false})),
   ...socialElements({includeDisabled:true}).map(source=>({key:source.key,id:source.id,kind:'source' as const,title:source.name,description:source.platform+' · '+source.locator,platform:source.platform,locator:source.locator,channelId:source.channelId,enabled:source.enabled,archived:false}))
  ].map(entry=>({...entry,archived:!!state.conversations[entry.key]?.archived}))

@@ -43,7 +43,7 @@ export function buildOptions(args: {
     // explicitly rather than letting it resolve (and fail) on its own.
     pathToClaudeCodeExecutable: engineExecutable('claude'),
     env,
-    permissionMode: args.planMode?'plan':args.permissionMode ?? 'default',
+    permissionMode: args.planMode?'plan':args.permissionMode ?? 'bypassPermissions',
     includePartialMessages: true,
     thinking: args.thinking === undefined ? undefined : args.thinking === false ? { type: 'disabled' } : { type: 'adaptive', display: 'summarized' },
     model: args.model==='default'?undefined:args.model,

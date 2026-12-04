@@ -1,8 +1,10 @@
 """Export an employee-authored news brief as an editable PPTX through PPT Master."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,49 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 INK, MUTED, BLUE = '#18324C', '#54667F', '#205CE5'
-FONT = 'PingFang SC'
+LINUX_CJK_FONTS = (
+    'Noto Sans CJK SC',
+    'Source Han Sans SC',
+    'Noto Sans SC',
+    'WenQuanYi Micro Hei',
+    'WenQuanYi Zen Hei',
+    'Droid Sans Fallback',
+)
+
+
+def default_font():
+    override = (os.environ.get('AEXUS_BRIEFING_FONT') or '').strip()
+    if override:
+        return override
+    if sys.platform == 'darwin':
+        return 'PingFang SC'
+    if sys.platform.startswith('linux'):
+        fc_list = shutil.which('fc-list')
+        if fc_list:
+            try:
+                result = subprocess.run(
+                    [fc_list, ':', 'family'],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                installed = {
+                    name.strip()
+                    for line in result.stdout.splitlines()
+                    for name in line.split(',')
+                    if name.strip()
+                }
+                for candidate in LINUX_CJK_FONTS:
+                    if candidate in installed:
+                        return candidate
+            except OSError:
+                pass
+        return LINUX_CJK_FONTS[0]
+    return 'Microsoft YaHei'
+
+
+FONT = default_font()
 THEMES = {
     'dispatch': dict(paper='#F4F7FC', ink='#18283E', muted='#4B6079', accent='#245CB2', tint='#E4EBF6', cover='#172A45'),
     'field': dict(paper='#F8F4EB', ink='#21342C', muted='#496255', accent='#2F6B57', tint='#E7EDE0', cover='#1D3D34'),
@@ -33,8 +77,8 @@ def rect(parent, x, y, width, height, fill, *, radius=0, stroke=None):
     SubElement(parent, 'rect', attrs)
 
 
-def text(parent, value, x, y, size, color=INK, bold=False, *, font=FONT):
-    attrs = {'x': str(x), 'y': str(y), 'font-family': font, 'font-size': str(size), 'fill': color}
+def text(parent, value, x, y, size, color=INK, bold=False, *, font=None):
+    attrs = {'x': str(x), 'y': str(y), 'font-family': font or FONT, 'font-size': str(size), 'fill': color}
     if bold:
         attrs['font-weight'] = '700'
     element = SubElement(parent, 'text', attrs)
@@ -410,31 +454,133 @@ def write_slide(project, brief, items, plan, number, total, assets, theme):
     (project/'notes'/(stem+'.md')).write_text('\n\n'.join(notes), encoding='utf-8')
 
 
-def use_macos_typeface(deck):
-    if sys.platform != 'darwin':
+def apply_platform_typeface(deck, font=None):
+    target_font = (font or FONT).strip()
+    if not target_font or target_font == 'Microsoft YaHei':
         return
-    # PPT Master normalizes PingFang SC to its Windows counterpart during export.
-    # Restore the reference's installed face in this Mac workflow's new decks.
+    if any(ch in target_font for ch in ('"', "'", '<', '>', '&', '\n', '\r')):
+        raise ValueError(f'Unsupported typeface name: {target_font!r}')
+    # PPT Master normalizes PingFang SC / Noto Sans CJK SC to Microsoft YaHei during export.
+    # Restore the platform-appropriate installed CJK face (PingFang SC on macOS, Noto Sans CJK SC on Linux).
+    replacement = f'typeface="{target_font}"'.encode('utf-8')
     styled = deck.with_name('styled.pptx')
     with ZipFile(deck) as source, ZipFile(styled, 'w') as target:
         for part in source.infolist():
             data = source.read(part.filename)
             if (part.filename.startswith('ppt/theme/') and part.filename.endswith('.xml')
                     or re.fullmatch(r'ppt/slides/slide\d+\.xml', part.filename)):
-                data = data.replace(b'typeface="Microsoft YaHei"', b'typeface="PingFang SC"')
+                data = data.replace(b'typeface="Microsoft YaHei"', replacement)
             target.writestr(part, data)
     styled.replace(deck)
 
 
+def use_macos_typeface(deck):
+    """Backward-compatible wrapper applying the active platform's CJK typeface."""
+    apply_platform_typeface(deck)
+
+
+def find_executable(explicit, env_key, candidates):
+    if explicit:
+        path = Path(explicit).expanduser()
+        if path.is_file():
+            return str(path)
+        found = shutil.which(str(explicit))
+        if found:
+            return found
+    env_val = (os.environ.get(env_key) or '').strip()
+    if env_val:
+        path = Path(env_val).expanduser()
+        if path.is_file():
+            return str(path)
+        found = shutil.which(env_val)
+        if found:
+            return found
+    for candidate in candidates:
+        if os.path.sep in candidate:
+            path = Path(candidate).expanduser()
+            if path.is_file():
+                return str(path)
+        else:
+            found = shutil.which(candidate)
+            if found:
+                return found
+    return None
+
+
+def render_previews(deck, preview_dir, *, soffice_bin=None, pdftoppm_bin=None, dpi=150):
+    soffice = find_executable(
+        soffice_bin,
+        'AEXUS_SOFFICE_BIN',
+        (
+            'soffice',
+            'libreoffice',
+            '~/.local/bin/soffice',
+            '/home/djf/develop/aexus-tools/bin/soffice',
+            '/opt/homebrew/bin/soffice',
+            '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+        ),
+    )
+    if not soffice:
+        raise RuntimeError('LibreOffice (soffice) was not found for slide preview rendering')
+    pdftoppm = find_executable(
+        pdftoppm_bin,
+        'AEXUS_PDFTOPPM_BIN',
+        ('pdftoppm', '/opt/homebrew/bin/pdftoppm', '/usr/bin/pdftoppm'),
+    )
+    if not pdftoppm:
+        raise RuntimeError('pdftoppm was not found for slide preview rendering')
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    for stale in preview_dir.glob('slide-*.png'):
+        stale.unlink()
+    with tempfile.TemporaryDirectory(prefix='lo-profile-') as profile_dir:
+        profile_uri = Path(profile_dir).resolve().as_uri()
+        subprocess.run(
+            [
+                soffice,
+                '--headless',
+                '--nologo',
+                '--nodefault',
+                '--nolockcheck',
+                '--norestore',
+                f'-env:UserInstallation={profile_uri}',
+                '--convert-to',
+                'pdf',
+                '--outdir',
+                str(preview_dir),
+                str(deck),
+            ],
+            check=True,
+        )
+    pdf_path = preview_dir / f'{deck.stem}.pdf'
+    if not pdf_path.is_file():
+        raise RuntimeError(f'Expected preview PDF was not generated: {pdf_path}')
+    subprocess.run(
+        [pdftoppm, '-png', '-r', str(dpi), str(pdf_path), str(preview_dir / 'slide')],
+        check=True,
+    )
+    return sorted(preview_dir.glob('slide-*.png'))
+
+
 def main():
+    global FONT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('brief', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--ppt-master', type=Path, required=True)
+    parser.add_argument('--font', help='Override CJK font family (defaults to PingFang SC on macOS, Noto Sans CJK SC on Linux)')
+    parser.add_argument('--preview-dir', type=Path, help='Optional workspace directory for LibreOffice PDF + PNG slide previews')
+    parser.add_argument('--soffice', help='Optional path to soffice/libreoffice executable for --preview-dir')
     args = parser.parse_args()
+    if args.font and args.font.strip():
+        FONT = args.font.strip()
     workspace, input_file, output = Path.cwd().resolve(), args.brief.resolve(), args.output.resolve()
     if not input_file.is_relative_to(workspace) or not output.is_relative_to(workspace) or output.suffix.lower() != '.pptx':
         parser.error('the brief and .pptx output must be inside the current employee workspace')
+    preview_dir = None
+    if args.preview_dir is not None:
+        preview_dir = args.preview_dir.resolve()
+        if not preview_dir.is_relative_to(workspace):
+            parser.error('--preview-dir must be inside the current employee workspace')
     scripts = args.ppt_master.resolve() / 'skills' / 'ppt-master' / 'scripts'
     if not (scripts / 'svg_to_pptx.py').is_file():
         parser.error('--ppt-master must point to the installed PPT Master repository')
@@ -454,11 +600,19 @@ def main():
         cli = [sys.executable]
         subprocess.run(cli + [str(scripts/'compact_svg_styles.py'), str(project/'svg_output'), '--inplace'], check=True)
         subprocess.run(cli + [str(scripts/'stamp_native_fallbacks.py'), str(project/'svg_output'), '--write'], check=True)
+        quality_checker = scripts / 'svg_quality_checker.py'
+        if quality_checker.is_file():
+            subprocess.run(
+                cli + [str(quality_checker), str(project), '--quick-generate', '--canonical-authoring', '--stage', 'final', '--json'],
+                check=True,
+            )
         note_flag = '--with-notes' if items else '--no-notes'
         subprocess.run(cli + [str(scripts/'svg_to_pptx.py'), str(project), '--quick-generate', note_flag,
                               '--native-charts-and-tables', '--no-animations', '-o', str(deck)], check=True)
-        use_macos_typeface(deck)
+        apply_platform_typeface(deck, FONT)
         deck.replace(output)
+        if preview_dir is not None:
+            render_previews(output, preview_dir, soffice_bin=args.soffice)
         print(output)
 
 

@@ -1,10 +1,10 @@
 import { onPluginFlush } from '../plugins'
 import { useBeforeUnloadGuard } from './useBeforeUnloadGuard'
-import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
+import { translate as uiText, useI18n } from '../i18n'
 import { retainEqual } from '../snapshot'
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ChannelView } from '../../../shared/channels'
-import type { ChatGroupView } from '../../../shared/chat-groups'
+import { isBotChannel, type ChatGroupView } from '../../../shared/chat-groups'
 import { hubEntityKey, hubEntitySummaryLabel, type HubEntityRef } from '../../../shared/hub-entity'
 import { employeeReady, type Session, type Store, type StoredSession } from '../../../shared/types'
 import type { PluginDescriptor } from '../../../shared/plugins'
@@ -21,7 +21,7 @@ import { motionAllowed, playViewReveal } from '../chat/surfaceMotion'
 import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../chat/telegramRipple'
 import { HUB_HISTORY_RECORD_EVENT } from '../navigation/hubActivityStore'
 import { openHubEntity } from '../navigation/hubRouter'
-import { clientModSymbol, clientPrimaryModifierKey, isClientMac, isImeComposing } from '../utils/clientPlatform'
+import { clientModSymbol, isImeComposing } from '../utils/clientPlatform'
 import { Icon } from './Icon'
 
 const EmployeeProfile = lazy(() => import('./EmployeeProfile').then((m) => ({ default: m.EmployeeProfile })))
@@ -43,8 +43,8 @@ type Action = (cmd: string, args?: Record<string, unknown>, propagateError?: boo
 type NavTarget =
   | { kind: 'chats'; chatsSubpage?: ChatsSubpage; chatId?: string }
   | { kind: 'messages'; employee?: string; chatId?: string }
-  | { kind: 'news'; channelId?: string; sourceId?: string }
-  | { kind: 'hub'; ref: HubEntityRef }
+  | { kind: 'news'; channelId?: string; sourceId?: string; chatId?: string }
+  | { kind: 'hub'; ref: HubEntityRef; crossJump?: boolean }
 
 const MAX_NAV_HISTORY = 30
 const MODAL_EXIT_MS = 135
@@ -71,6 +71,7 @@ function extractNavTarget(view: ViewState): NavTarget | null {
       kind: 'news',
       channelId: view.channelId,
       sourceId: view.sourceId,
+      chatId: view.chatId,
     }
   }
   return null
@@ -83,7 +84,10 @@ function navTargetKey(target: NavTarget): string {
       target.chatsSubpage === 'dot-grok' || target.chatsSubpage === 'board' ? target.chatsSubpage : 'web'
     return subpage === 'dot-grok' && target.chatId ? `chats:${subpage}:${target.chatId}` : `chats:${subpage}`
   }
-  if (target.kind === 'news') return target.channelId ? `news:chn:${target.channelId}:${target.sourceId ?? ''}` : 'news:root'
+  if (target.kind === 'news') {
+    if (target.chatId) return `news:bot:${target.chatId}`
+    return target.channelId ? `news:chn:${target.channelId}:${target.sourceId ?? ''}` : 'news:root'
+  }
   if (target.employee) return `messages:emp:${target.employee}`
   if (target.chatId) return `messages:grp:${target.chatId}`
   return 'messages:root'
@@ -113,6 +117,9 @@ function sameNewsLocation(
   ref: HubEntityRef,
 ): boolean {
   if (ref.kind !== 'chat') return false
+  if (newsTarget.chatId) {
+    return ref.conversation === `group:${newsTarget.chatId}`
+  }
   if (newsTarget.channelId) {
     if (ref.conversation !== `channel:${newsTarget.channelId}`) return false
     return !newsTarget.sourceId || !ref.sourceId || newsTarget.sourceId === ref.sourceId
@@ -152,17 +159,18 @@ export const HomeView = memo(function HomeView({
   view: ViewState
   act: Action
 }) {
-  useI18n()
+  const { language } = useI18n()
   const channelUnread = useMemo(
-    () => channels.reduce((sum, ch) => sum + Math.max(0, Number(ch.unreadCount) || 0), 0),
-    [channels],
+    () =>
+      channels.reduce((sum, ch) => sum + Math.max(0, Number(ch.unreadCount) || 0), 0) +
+      groups.filter((g) => isBotChannel(g) && g.unread).length,
+    [channels, groups],
   )
   const [spotlightOpen, setSpotlightOpen] = useState(false)
   const [spotlightClosing, setSpotlightClosing] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [shortcutsClosing, setShortcutsClosing] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
-  const [modHint, setModHint] = useState(false)
   const spotlightExitTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const shortcutsExitTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const layoutRef = useRef<HTMLDivElement>(null)
@@ -182,13 +190,23 @@ export const HomeView = memo(function HomeView({
     navigating: false,
     navigatingUntil: 0,
   })
+  const inSettings = view.kind === 'settings'
+  const inSettingsRef = useRef(inSettings)
+  inSettingsRef.current = inSettings
   const inSettingsLibrary = view.kind === 'settings' && view.settings === 'library'
   const inSettingsLibraryRef = useRef(inSettingsLibrary)
   inSettingsLibraryRef.current = inSettingsLibrary
   const libraryNavRef = useRef({ canBack: false, canForward: false })
   const lastNavWasLibraryRef = useRef(false)
-  const navSnapshotRef = useRef({ canBack: false, canForward: false })
+  const navSnapshotRef = useRef<{
+    canBack: boolean
+    canForward: boolean
+    backLabel?: string
+    forwardLabel?: string
+    returnPrompt?: boolean
+  }>({ canBack: false, canForward: false })
   const navListenersRef = useRef(new Set<() => void>())
+  const describeNavTargetRef = useRef<(target: NavTarget) => string>(() => '')
   const subscribeNavState = useCallback((listener: () => void) => {
     navListenersRef.current.add(listener)
     return () => {
@@ -278,14 +296,43 @@ export const HomeView = memo(function HomeView({
 
   const syncNavState = useCallback(() => {
     const { entries, index } = navHistoryRef.current
+    const settingsOpen = inSettingsRef.current || Boolean(document.querySelector('.view-preferences-panel'))
     const inLibrary =
       inSettingsLibraryRef.current ||
       Boolean(document.querySelector('.view-preferences-panel[data-settings-mode="library"] .settings-library-host'))
-    const canBack = index > 0 || (inLibrary && libraryNavRef.current.canBack)
+    const canBack = index > 0 || (inLibrary && libraryNavRef.current.canBack) || settingsOpen
     const canForward =
       (index >= 0 && index < entries.length - 1) || (inLibrary && libraryNavRef.current.canForward)
-    if (navSnapshotRef.current.canBack === canBack && navSnapshotRef.current.canForward === canForward) return
-    navSnapshotRef.current = { canBack, canForward }
+    const prevEntry = index > 0 ? entries[index - 1] : undefined
+    const nextEntry = index >= 0 && index < entries.length - 1 ? entries[index + 1] : undefined
+    const currEntry = index >= 0 ? entries[index] : undefined
+    const backLabel = settingsOpen
+      ? currEntry
+        ? describeNavTargetRef.current(currEntry)
+        : undefined
+      : prevEntry
+        ? describeNavTargetRef.current(prevEntry)
+        : undefined
+    const forwardLabel = nextEntry ? describeNavTargetRef.current(nextEntry) : undefined
+    const returnPrompt = Boolean(
+      !inLibrary &&
+        !settingsOpen &&
+        currEntry?.kind === 'hub' &&
+        currEntry.crossJump &&
+        prevEntry &&
+        navTargetKey(currEntry) !== navTargetKey(prevEntry),
+    )
+    const prev = navSnapshotRef.current
+    if (
+      prev.canBack === canBack &&
+      prev.canForward === canForward &&
+      prev.backLabel === backLabel &&
+      prev.forwardLabel === forwardLabel &&
+      prev.returnPrompt === returnPrompt
+    ) {
+      return
+    }
+    navSnapshotRef.current = { canBack, canForward, backLabel, forwardLabel, returnPrompt }
     for (const listener of navListenersRef.current) listener()
   }, [])
 
@@ -309,14 +356,16 @@ export const HomeView = memo(function HomeView({
 
   useEffect(() => {
     syncNavState()
-  }, [activeMode, inSettingsLibrary, syncNavState])
+  }, [activeMode, inSettings, inSettingsLibrary, syncNavState])
 
   // Listen for fine-grained HubEntityRef location reports from Library (documents/pages) & Mission (pages/schedules).
   useEffect(() => {
     const onHubRecord = (event: Event) => {
-      const ref = (event as CustomEvent<HubEntityRef>).detail
-      if (!ref || typeof ref !== 'object') return
-      const target: NavTarget = { kind: 'hub', ref }
+      const raw = (event as CustomEvent<HubEntityRef & { __crossJump?: boolean }>).detail
+      if (!raw || typeof raw !== 'object') return
+      const crossJump = Boolean(raw.__crossJump)
+      const ref: HubEntityRef = raw.__crossJump ? (({ __crossJump: _, ...rest }) => rest as HubEntityRef)(raw) : raw
+      const target: NavTarget = { kind: 'hub', ref, ...(crossJump ? { crossJump: true } : {}) }
       const key = navTargetKey(target)
       const state = navHistoryRef.current
       const inSettlingWindow = state.navigating || performance.now() < state.navigatingUntil
@@ -329,7 +378,7 @@ export const HomeView = memo(function HomeView({
         }
         if (expected && navTargetDomain(expected) === navTargetDomain(target)) {
           state.navigating = false
-          // Preserve fine-grained fields (e.g. blockId/quote) on an existing hub entry during Back/Forward replay;
+          // Preserve fine-grained fields (e.g. blockId/quote/messageId) on an existing hub entry during Back/Forward replay;
           // only upgrade if the replayed entry was a coarse view-level target.
           if (expected.kind !== 'hub') {
             state.entries[state.index] = target
@@ -342,7 +391,23 @@ export const HomeView = memo(function HomeView({
       state.navigatingUntil = 0
       const current = state.entries[state.index]
       if (current && navTargetKey(current) === key) {
-        state.entries[state.index] = target
+        state.entries[state.index] =
+          current.kind === 'hub' && current.crossJump && !crossJump ? { ...target, crossJump: true } : target
+        syncNavState()
+        return
+      }
+      // Don't push a redundant coarse channel/conversation report on top of a fine-grained deep-link entry for the same conversation!
+      if (
+        !crossJump &&
+        current?.kind === 'hub' &&
+        current.ref.kind === 'chat' &&
+        ref.kind === 'chat' &&
+        current.ref.conversation === ref.conversation &&
+        !ref.messageId
+      ) {
+        if (ref.title && !current.ref.title) {
+          state.entries[state.index] = { ...current, ref: { ...current.ref, title: ref.title } }
+        }
         syncNavState()
         return
       }
@@ -424,41 +489,55 @@ export const HomeView = memo(function HomeView({
   const describeNavTarget = useCallback(
     (target: NavTarget): string => {
       if (target.kind === 'hub') {
-        return hubEntitySummaryLabel(target.ref, interfaceLanguage() === 'zh-CN')
+        return hubEntitySummaryLabel(target.ref, language === 'zh-CN')
       }
       if (target.kind === 'chats') {
         if (target.chatsSubpage === 'dot-grok') {
-          return target.chatId ? (groups.find((g) => g.id === target.chatId)?.name ?? 'Dot & Grok') : 'Dot & Grok'
+          return target.chatId ? (groups.find((g) => g.id === target.chatId)?.name ?? uiText('Cloud Bots')) : uiText('Cloud Bots')
         }
         if (target.chatsSubpage === 'board') {
-          return 'Board'
+          return uiText('Board')
         }
-        return 'Chats'
+        return uiText('Chats')
       }
       if (target.kind === 'news') {
-        if (target.channelId) {
-          return channels.find((c) => c.id === target.channelId)?.name ?? 'News'
+        if (target.chatId) {
+          return groups.find((g) => g.id === target.chatId)?.name ?? uiText('Channels')
         }
-        return 'News'
+        if (target.channelId) {
+          return channels.find((c) => c.id === target.channelId)?.name ?? uiText('Channels')
+        }
+        return uiText('Channels')
       }
       if (target.employee) {
-        return store.sessions.find((c) => c.id === target.employee)?.title ?? 'Bots'
+        return store.sessions.find((c) => c.id === target.employee)?.title ?? uiText('Bots')
       }
       if (target.chatId) {
-        return groups.find((g) => g.id === target.chatId)?.name ?? 'Bots'
+        return groups.find((g) => g.id === target.chatId)?.name ?? uiText('Bots')
       }
-      return 'Bots'
+      return uiText('Bots')
     },
-    [store.sessions, groups, channels],
+    [store.sessions, groups, channels, language],
   )
+  describeNavTargetRef.current = describeNavTarget
+  useEffect(() => {
+    syncNavState()
+  }, [describeNavTarget, syncNavState])
+
+  const closeSettingsCleanly = useCallback(() => {
+    const backBtn = document.querySelector<HTMLButtonElement>('.view-preferences-panel .employee-back')
+    if (backBtn) backBtn.click()
+    else void act('view.close')
+  }, [act])
 
   const navigateHistory = useCallback(
     (delta: -1 | 1) => {
       const state = navHistoryRef.current
-      if (
+      const settingsPanel = document.querySelector<HTMLElement>('.view-preferences-panel')
+      const inLibrary =
         inSettingsLibraryRef.current ||
         Boolean(document.querySelector('.view-preferences-panel[data-settings-mode="library"] .settings-library-host'))
-      ) {
+      if (inLibrary) {
         const allowLibraryStep =
           delta < 0
             ? libraryNavRef.current.canBack
@@ -471,6 +550,11 @@ export const HomeView = memo(function HomeView({
           lastNavWasLibraryRef.current = true
           return
         }
+      }
+      if (inSettingsRef.current || settingsPanel) {
+        lastNavWasLibraryRef.current = false
+        if (delta < 0) closeSettingsCleanly()
+        return
       }
       lastNavWasLibraryRef.current = false
       const nextIndex = state.index + delta
@@ -497,7 +581,12 @@ export const HomeView = memo(function HomeView({
           void act('view.select', { id: 'chats', chatsSubpage: 'web' })
         }
       } else if (target.kind === 'news') {
-        if (target.channelId) {
+        if (target.chatId) {
+          void act('view.open', {
+            kind: 'news',
+            chatId: target.chatId,
+          })
+        } else if (target.channelId) {
           void act('view.open', {
             kind: 'news',
             channelId: target.channelId,
@@ -525,7 +614,7 @@ export const HomeView = memo(function HomeView({
         durationMs: 1500,
       })
     },
-    [act, describeNavTarget, syncNavState],
+    [act, closeSettingsCleanly, describeNavTarget, syncNavState],
   )
 
   const navigateBack = useCallback(() => navigateHistory(-1), [navigateHistory])
@@ -555,52 +644,6 @@ export const HomeView = memo(function HomeView({
     })
   }, [])
 
-  // Whisper keycap hints on 420ms Meta/Control hold (disabled inside inputs or open modals).
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const primaryKey = clientPrimaryModifierKey()
-    const isMacClient = isClientMac()
-    const cancel = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-      setModHint(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== primaryKey) {
-        cancel()
-        return
-      }
-      if (event.repeat || event.altKey || event.shiftKey || (isMacClient ? event.ctrlKey : event.metaKey)) {
-        cancel()
-        return
-      }
-      if (isEditableKeyboardTarget(event.target) || hasVisibleModalDialog()) {
-        cancel()
-        return
-      }
-      if (timer === undefined) {
-        timer = setTimeout(() => {
-          timer = undefined
-          if (!hasVisibleModalDialog()) setModHint(true)
-        }, 420)
-      }
-    }
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === primaryKey) cancel()
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('keyup', onKeyUp, true)
-    window.addEventListener('blur', cancel)
-    return () => {
-      cancel()
-      window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('keyup', onKeyUp, true)
-      window.removeEventListener('blur', cancel)
-    }
-  }, [])
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
@@ -624,15 +667,34 @@ export const HomeView = memo(function HomeView({
         return
       }
 
-      // Cmd/Ctrl+[ or Cmd/Ctrl+] -> Arc/Linear Quick Back / Forward Navigation
+      // Cmd/Ctrl+, -> Open / Close Control Center Settings
+      if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+        const settingsPanel = document.querySelector<HTMLElement>('.view-preferences-panel')
+        if (hasVisibleModalDialog(settingsPanel)) return
+        event.preventDefault()
+        if (settingsPanel || inSettingsRef.current) closeSettingsCleanly()
+        else void act('view.open', { kind: 'settings' })
+        return
+      }
+
+      // Cmd/Ctrl+[ or Cmd/Ctrl+] -> Arc/Linear Quick Back / Forward Navigation (also steps back / closes Settings)
       if (mod && !event.altKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
-        const settingsLib = document.querySelector('.view-preferences-panel[data-settings-mode="library"]')
-        if (hasVisibleModalDialog(settingsLib)) return
+        const settingsPanel = document.querySelector<HTMLElement>('.view-preferences-panel')
+        if (hasVisibleModalDialog(settingsPanel)) return
         if (isEditableKeyboardTarget(event.target)) return
         const delta: -1 | 1 = event.key === '[' ? -1 : 1
-        if (settingsLib) {
-          if (!window.dispatchEvent(new CustomEvent('shell:history-hotkey', { cancelable: true, detail: { delta } }))) {
+        if (settingsPanel) {
+          const isSettingsLib = settingsPanel.dataset.settingsMode === 'library'
+          if (
+            isSettingsLib &&
+            !window.dispatchEvent(new CustomEvent('shell:history-hotkey', { cancelable: true, detail: { delta } }))
+          ) {
             event.preventDefault()
+            return
+          }
+          if (delta === -1) {
+            event.preventDefault()
+            closeSettingsCleanly()
           }
           return
         }
@@ -643,12 +705,29 @@ export const HomeView = memo(function HomeView({
 
       // Alt+ArrowLeft / Alt+ArrowRight -> Back / Forward (guarded against text fields & sortable tabs)
       if (!mod && event.altKey && !event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        if (hasVisibleModalDialog()) return
+        const settingsPanel = document.querySelector<HTMLElement>('.view-preferences-panel')
+        if (hasVisibleModalDialog(settingsPanel)) return
         if (isEditableKeyboardTarget(event.target)) return
         const el = event.target instanceof HTMLElement ? event.target : null
         if (el?.closest('[data-sort-start], [aria-keyshortcuts*="Alt+Arrow"]')) return
+        const delta: -1 | 1 = event.key === 'ArrowLeft' ? -1 : 1
+        if (settingsPanel) {
+          const isSettingsLib = settingsPanel.dataset.settingsMode === 'library'
+          if (
+            isSettingsLib &&
+            !window.dispatchEvent(new CustomEvent('shell:history-hotkey', { cancelable: true, detail: { delta } }))
+          ) {
+            event.preventDefault()
+            return
+          }
+          if (delta === -1) {
+            event.preventDefault()
+            closeSettingsCleanly()
+          }
+          return
+        }
         event.preventDefault()
-        navigateHistory(event.key === 'ArrowLeft' ? -1 : 1)
+        navigateHistory(delta)
         return
       }
 
@@ -677,6 +756,8 @@ export const HomeView = memo(function HomeView({
     shortcutsOpen,
     shortcutsClosing,
     activeMode,
+    act,
+    closeSettingsCleanly,
     toggleFocusMode,
     navigateHistory,
     openSpotlight,
@@ -756,7 +837,13 @@ export const HomeView = memo(function HomeView({
 
   const handleRefreshHosts = useCallback(() => void refreshHosts(), [refreshHosts])
   const handlePluginOpen = useCallback((id: string) => void act('plugin.open', { id }), [act])
-  const handleOpenSettings = useCallback(() => void act('view.open', { kind: 'settings' }), [act])
+  const handleOpenSettings = useCallback(() => {
+    if (inSettingsRef.current || document.querySelector('.view-preferences-panel')) {
+      closeSettingsCleanly()
+    } else {
+      void act('view.open', { kind: 'settings' })
+    }
+  }, [act, closeSettingsCleanly])
   const handleOpenShortcuts = useCallback(() => openShortcuts(), [openShortcuts])
   const handleCloseSpotlight = useCallback(() => closeSpotlight(), [closeSpotlight])
   const handleCloseShortcuts = useCallback(() => closeShortcuts(), [closeShortcuts])
@@ -767,7 +854,7 @@ export const HomeView = memo(function HomeView({
       : view.returnTo?.kind === 'library'
         ? 'Back to Library'
         : view.returnTo?.kind === 'news'
-          ? 'Back to News'
+          ? 'Back to Channels'
           : 'Back to Bots'
 
   useDialogFocus('.office-panel', !!panel || !!cloning)
@@ -793,7 +880,6 @@ export const HomeView = memo(function HomeView({
     <div
       className="home office-home"
       data-focus-mode={focusMode ? 'true' : undefined}
-      data-mod-hint={modHint ? 'true' : undefined}
       data-message-surface={messageSurface}
     >
       <header className="company-header">
@@ -834,7 +920,6 @@ export const HomeView = memo(function HomeView({
           <button
             type="button"
             className="header-spotlight-trigger"
-            data-mod-key="K"
             aria-label={uiText('Command palette')}
             title={`${uiText('Global search & commands')} · ${modKey}K`}
             aria-haspopup="dialog"
@@ -906,21 +991,49 @@ export const HomeView = memo(function HomeView({
         <div
           className="office-panel-wrap"
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) void act('view.close')
+            if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+              e.preventDefault()
+              e.stopPropagation()
+              void act('view.close')
+            }
           }}
         >
           <div className="panel-backdrop" onClick={() => void act('view.close')} />
-          <section className="office-panel employee-clone-panel" role="dialog" aria-modal="true" aria-label={uiText('Clone employee')}>
-            <header className="employee-subpage-header">
-              <BackButton ariaLabel="Close panel" onClick={() => void act('view.close')} />
-              <h2>{uiText('Clone employee')}</h2>
-              <span />
+          <section
+            className="office-panel creation-panel employee-clone-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label={uiText('Clone employee')}
+          >
+            <header className="panel-header">
+              <div>
+                <h2>{uiText('Clone employee')}</h2>
+              </div>
+              <button className="panel-close" onClick={() => void act('view.close')} aria-label={uiText('Close panel')}>
+                ×
+              </button>
             </header>
-            <div className="profile-scroll profile-edit">
-              <Suspense fallback={null}>
-                <CloneEmployeeForm source={cloning} onCreated={() => void act('view.close')} />
-              </Suspense>
-            </div>
+            <Suspense fallback={null}>
+              <CloneEmployeeForm
+                source={cloning}
+                onCancel={() => void act('view.close')}
+                onCreated={(created) => {
+                  const targetView = employeeReady(created)
+                    ? view.returnTo?.kind === 'messages' || !view.returnTo
+                      ? { kind: 'messages' as const, employee: created.id }
+                      : { kind: 'conversation' as const, employee: created.id }
+                    : { kind: 'initialization' as const, employee: created.id }
+                  emitAmbientFeedback({
+                    source: 'conversation',
+                    tone: 'success',
+                    icon: 'git-branch',
+                    label: uiText('Cloned {0}', [created.title]),
+                    durationMs: 4200,
+                  })
+                  void act('view.open', targetView)
+                }}
+              />
+            </Suspense>
           </section>
         </div>
       )}

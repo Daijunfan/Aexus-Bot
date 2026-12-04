@@ -53,6 +53,28 @@ function openAIRoute(model?:string){return !!model&&nativeJson(path.join(claudeC
 export function claudeModelCatalog(models:ModelInfo[]):ModelInfo[]{
  return models.map(model=>openAIRoute(model.resolvedModel??model.value)?{...model,supportedEffortLevels:model.supportedEffortLevels?.map(e=>e==='max'?'xhigh':e),defaultEffort:model.defaultEffort==='max'?'xhigh':model.defaultEffort}:model)
 }
+
+let localClaudeCatalogCache:{key:string;models:ModelInfo[]}|undefined
+function localClaudeCatalogKey():string{
+  const settings=claudeUserSettings()
+  const env=engineProcessEnvironment('claude',{...settings.env,...process.env})
+  return JSON.stringify({
+    root:claudeConfigRoot(),
+    native:usesNativeConfiguration('claude'),
+    model:settings.model??null,
+    picker:settings.modelPicker??null,
+    baseUrl:env.ANTHROPIC_BASE_URL??null,
+    anthropicModel:env.ANTHROPIC_MODEL??null,
+  })
+}
+export function cachedLocalClaudeModels():ModelInfo[]{
+  if(!localClaudeCatalogCache)return []
+  return localClaudeCatalogCache.key===localClaudeCatalogKey()?localClaudeCatalogCache.models:[]
+}
+export function rememberLocalClaudeModels(models:ModelInfo[]):void{
+  if(!models.length)return
+  localClaudeCatalogCache={key:localClaudeCatalogKey(),models}
+}
 export function claudeWireEffort(provider:DeepSeekProvider|undefined,model:string|undefined,effort?:EffortLevel|null):EffortLevel|undefined{
  if(effort==null)return undefined
  if(provider?.customPicker)return openAIRoute(model)&&effort==='xhigh'?'max':effort

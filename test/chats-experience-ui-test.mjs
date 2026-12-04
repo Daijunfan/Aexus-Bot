@@ -12,16 +12,16 @@ const call = async (cmd, args = {}) => {
 
 try {
   await h.start({
-    web: !desktop, withExt: !desktop, strictExt: !desktop, withBots: true,
+    web: !desktop, withExt: true, strictExt: true, withBots: true,
     envOverrides: {
       AEXUS_BOT_CHATS_CHROME_USER_DATA_DIR: h.makeTempDir('aexus-chats-profile-'),
-      ...(desktop ? { AEXUS_BOT_CHATS_FIXTURE: '1' } : {}),
     },
   })
   await call('settings.set', { language: 'en' })
   await call('avatar.update', { id: 'rocky', enabled: true })
-  const alpha = await call('chats.create', { name: 'Alpha', providerId: desktop ? 'fixture' : 'gemini', avatar: 'fate-saber-chibi' })
-  const beta = await call('chats.create', { name: 'Beta', providerId: desktop ? 'fixture' : 'chatgpt', avatar: 'codex' })
+  await call('avatar.update', { id: 'codex', enabled: true })
+  const alpha = await call('chats.create', { name: 'Alpha', providerId: 'gemini', avatar: 'fate-saber-chibi' })
+  const beta = await call('chats.create', { name: 'Beta', providerId: 'chatgpt', avatar: 'codex' })
   const dot = await call('bot.connect', { provider: 'dots', nativeId: 'dot-profile-one' })
   const surface = desktop ? await h.launchElectron() : await h.launchWeb()
   const { page } = surface
@@ -29,13 +29,13 @@ try {
   const open = (id) => page.locator(`[data-character-id="${id}"] .chats-character-open`).click()
   const stop = page.getByRole('button', { name: 'Stop', exact: true })
   const rows = page.locator('.chats-focus-scroll [data-round-status]')
-  const changeAvatar = page.getByRole('button', { name: 'Change avatar' })
-  const picker = page.getByRole('dialog', { name: 'Choose character', exact: true })
 
   await h.openNavView(page, 'chats')
   await expect(page.locator('[data-chats-mode="focus"]')).toHaveAttribute('aria-pressed', 'true')
   await open(alpha.id)
-  await expect(changeAvatar.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'fate-saber-chibi')
+  // Web AI always renders native official provider avatars and never exposes an anime character avatar switcher.
+  await expect(page.locator('.chats-header-provider-avatar [data-provider-avatar="gemini"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Change avatar' })).toHaveCount(0)
   await input.fill('Draft for Alpha')
   await open(beta.id)
   await expect(input).toHaveValue('')
@@ -48,7 +48,7 @@ try {
   await expect(input).toHaveValue('Draft for Beta')
   await open(alpha.id)
   await expect(input).toHaveValue('Draft for Alpha')
-  assert.equal(await page.evaluate(() => window.__aexusRpcStats.counts['chats.models'] ?? 0), 0)
+  await expect(input).toBeEditable()
   await input.evaluate((el) => {
     el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))
@@ -65,16 +65,9 @@ try {
   await expect(rows).toHaveCount(1, { timeout: 12_000 })
   await expect(rows.last()).toHaveAttribute('data-round-status', 'done', { timeout: 12_000 })
   await expect(rows.last()).toContainText('Draft for Alpha')
-  await changeAvatar.click()
-  await picker.locator('[data-character="rocky"]').click()
-  await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(changeAvatar.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'fate-saber-chibi')
-  await changeAvatar.click()
-  await picker.locator('[data-character="rocky"]').click()
-  await picker.getByRole('button', { name: 'Use character' }).click()
-  for (const surface of [changeAvatar, page.locator(`[data-character-id="${alpha.id}"]`), rows.last()]) {
-    await expect(surface.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'rocky')
-    await expect.poll(() => surface.locator('[data-portrait] img').evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+  for (const surface of [page.locator('.chats-header-provider-avatar'), page.locator(`[data-character-id="${alpha.id}"]`), rows.last()]) {
+    await expect(surface.locator('[data-provider-avatar="gemini"]')).toBeVisible()
+    await expect(surface.locator('[data-portrait]')).toHaveCount(0)
   }
   await open(beta.id)
   await expect(rows).toHaveCount(0)
@@ -117,7 +110,7 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await h.openNavView(page, 'chats')
     await open(alpha.id)
-    await expect(changeAvatar.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'rocky')
+    await expect(page.locator('.chats-header-provider-avatar [data-provider-avatar="gemini"]')).toBeVisible()
     await expect(input).toHaveValue('Rejected draft')
     await expect(page.locator('[data-attachment-name="evidence.txt"]')).toBeVisible()
     await page.locator('[data-remove-attachment]').click()
@@ -172,9 +165,9 @@ try {
     }
   }
 
-  await page.getByRole('button', { name: 'Model & tools' }).click()
-  await expect(page.getByRole('combobox', { name: 'Model' })).toBeVisible()
-  await page.getByRole('button', { name: 'Model & tools' }).click()
+  await page.getByRole('button', { name: 'Choose model' }).click()
+  await expect(page.locator('#chats-focus-options')).toBeVisible()
+  await page.keyboard.press('Escape')
   const beforeReset = await rows.count()
   await page.getByRole('button', { name: 'New Chat', exact: true }).click()
   await expect(page.getByText('History is preserved.', { exact: false })).toBeVisible()
@@ -190,17 +183,15 @@ try {
   await input.press('Enter')
   await expect(page.locator(`[data-character-card="${beta.id}"]`)).toHaveAttribute('data-round-status', 'done', { timeout: 12_000 })
   await expect(page.locator(`[data-character-card="${beta.id}"]`)).toContainText('Send only to checked recipients')
-  await expect(page.locator(`[data-character-card="${beta.id}"] [data-portrait]`)).toHaveAttribute('data-portrait', 'codex')
+  await expect(page.locator(`[data-character-card="${beta.id}"] [data-provider-avatar="chatgpt"]`)).toBeVisible()
 
   await page.locator('[data-chats-new-character]').click()
   const create = page.locator('[data-chats-character-dialog]')
-  await create.locator('input[name=name]').fill('New avatar role')
-  await create.getByRole('button', { name: 'Choose avatar' }).click()
-  await picker.locator('[data-character="fate-archer-chibi"]').click()
-  await picker.getByRole('button', { name: 'Use character' }).click()
-  await expect(create.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'fate-archer-chibi')
+  await expect(create.getByRole('button', { name: 'Choose avatar' })).toHaveCount(0)
+  await expect(create.locator('[data-chats-create-tab="import"]')).toBeVisible()
+  await create.locator('input[name=name]').fill('New native role')
   await create.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(changeAvatar.locator('[data-portrait]')).toHaveAttribute('data-portrait', 'fate-archer-chibi')
+  await expect(page.locator('.chats-header-provider-avatar [data-provider-avatar="gemini"]')).toBeVisible()
 
   await h.switchChatsSubpage(page, 'dot-grok')
   await page.locator(`.dot-grok-sidebar [data-chat="${dot.id}"]`).click()

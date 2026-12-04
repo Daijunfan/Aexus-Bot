@@ -57,7 +57,7 @@ export const tests = [
       await h.apiCall(ts, 'library.search', { query: 'Sec' })
       await h.apiCall(ts, 'bot.sync', {})
       await h.apiCall(ts, 'host.list', {})
-      await h.apiCall(ts, 'channel.access', { id: ch.id, employeeIds: [employee.id] })
+      await h.apiCall(ts, 'channel.access', { id: ch.id, employeeIds: [employee.id], expectedRevision: (await h.apiCall(ts, 'channel.access', { id: ch.id })).revision })
       await h.apiCall(ts, 'chat.update', { id: group.id, name: 'Sec Updated Group' })
       const gov = await h.cliAs(ts, 'card', 'create', '--title', 'SecGov2', '--management-role', 'governor', '--engine', 'codex', '--model', 'gpt-6-luna', '--effort', 'low')
       assert.equal(gov.managementRole, 'governor')
@@ -241,14 +241,16 @@ export const tests = [
     surfaces: ['web'],
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true, web: true })
-      await h.apiCall(null, 'chats.create', { name: 'SlashDS', providerId: 'deepseek' })
+      await h.apiCall(null, 'chats.create', { name: 'SlashChat', providerId: 'chatgpt' })
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
 
       const input = page.locator('.chats-composer textarea, #prompt-input').first()
       await input.waitFor({ state: 'visible', timeout: 4_000 })
       await input.fill('/think')
+      await expect(page.locator('#chats-command-think')).toBeVisible()
       await input.press('Enter')
+      await expect(page.locator('.chats-cap-inline-strip [data-tool-id="think"]')).toHaveAttribute('aria-pressed','true')
       await input.fill('/translate Hello world')
       await input.press('Enter')
       await expect.poll(
@@ -265,7 +267,7 @@ export const tests = [
     title: 'Decoupled Dot & Grok + Bots exclusion + Chats subpage + Direct ledger isolation',
     surfaces: ['cli', 'web'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
+      await h.start({ withExt: true, withBots: true, web: true })
       const emp = await h.core.create('LedgerEmp', 'employee')
       await h.cli('chat', 'create', '--name', 'LedgerGrp', '--members', JSON.stringify([emp.id]))
       await h.cli('bot', 'sync')
@@ -335,7 +337,7 @@ export const tests = [
         await h.mockExt.disconnectTemporarily()
         release()
         const failed = await sendPromise
-        assert.equal(failed.ok, false)
+        assert.ok(!failed.ok || failed.data.results.every(row=>!row.ok),'Every disconnected target must fail')
 
         await h.mockExt.reconnectNow()
         await h.cli('chats', 'sync')

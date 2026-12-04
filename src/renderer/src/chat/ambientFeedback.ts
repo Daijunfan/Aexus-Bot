@@ -1,3 +1,5 @@
+import { onInterfaceLanguageChange } from '../i18n';
+
 export type AmbientFeedbackTone = 'accent' | 'success' | 'info' | 'warning' | 'error';
 
 export type AmbientFeedbackSource =
@@ -199,6 +201,20 @@ export function dismissAmbientFeedbackForConversation(conversation: string): voi
   }
   if (changed) notifyListeners();
 }
+
+export function clearAmbientFeedback(): void {
+  if (!current && pendingQueue.length === 0) return;
+  const dismissedCurrent = current;
+  const dismissedQueued = pendingQueue.splice(0, pendingQueue.length);
+  current = null;
+  notifyListeners();
+  safeOnDismiss(dismissedCurrent);
+  for (const item of dismissedQueued) safeOnDismiss(item);
+}
+
+onInterfaceLanguageChange(() => {
+  clearAmbientFeedback();
+});
 
 export function getAmbientFeedbackSnapshot(): AmbientFeedbackSnapshot {
   return { item: current, queueCount: pendingQueue.length };

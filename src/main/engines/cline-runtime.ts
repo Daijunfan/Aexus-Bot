@@ -50,9 +50,11 @@ export async function openCline(context:EngineStart){
     const nativeAgent=/^(Agent|Task|spawn_agent|team)(:|$)/i.test(tool.title??'')
     if((!context.remote||remoteTool)&&!nativeAgent&&!(state.planMode&&!readOnly)){
       if(state.permissionMode==='bypassPermissions'||readOnly||state.permissionMode==='acceptEdits'&&(context.remote?['write_file','edit_file'].includes(remoteTool??''):tool.kind==='edit'))allow=true
-      else if(state.permissionMode!=='dontAsk')allow=(await approve(tool.title??tool.kind??'Cline tool',tool.rawInput??{},{signal:state.abort!.signal,toolUseID:tool.toolCallId,requestId:tool.toolCallId,title:tool.title}))?.behavior==='allow'
+      else if(state.permissionMode!=='dontAsk')allow=(await approve(tool.title??tool.kind??'Cline tool',tool.rawInput??{},{signal:state.abort?.signal??new AbortController().signal,toolUseID:tool.toolCallId,requestId:tool.toolCallId,title:tool.title}))?.behavior==='allow'
     }
-    const option=request.options.find(o=>o.kind===(allow?'allow_once':'reject_once'))
+    const option=allow
+      ?(request.options.find(o=>o.kind==='allow_once')??request.options.find(o=>o.kind==='allow_always')??request.options.find(o=>String(o.kind??'').startsWith('allow')))
+      :(request.options.find(o=>o.kind==='reject_once')??request.options.find(o=>o.kind==='reject_always')??request.options.find(o=>String(o.kind??'').startsWith('reject')))
     if(allow&&option&&remoteTool){const key=signature(remoteTool,tool.rawInput??{});approved.set(key,(approved.get(key)??0)+1)}
     return {outcome:option?{outcome:'selected',optionId:option.optionId}:{outcome:'cancelled'}}
   }

@@ -1,21 +1,113 @@
+import type { ChatsDraftFile } from './composer-attachments'
+import { chatModelLabel, getProviderProfile, getProviderShortLabel } from '../../../../shared/chats-capabilities'
+import { isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from '../../../../shared/chats'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatGroupView, ChatHistory, ChatMessage } from '../../../../shared/chat-groups'
 import type {
   ChatCharacterSummary,
+  ChatCitation,
+  ChatImageGenState,
+  ChatInteractiveAction,
   ChatProviderId,
+  ChatProviderModelOption,
+  ChatReplyDocument,
+  ChatRound,
   ChatStatusSnapshot,
+  ChatsResearchState,
   ChatsStreamEvent,
+  ChatToolCall,
   ChatTransportMode,
 } from '../../../../shared/chats'
 import { api } from '../../api'
+import { translate as uiText, useI18n } from '../../i18n'
+import { useBoardHistory } from './useBoardHistory'
+import type { NativeBotProfile } from '../../../../shared/bot-management'
+import type { MessageAttachment } from '../../../../shared/message-attachments'
 
 const STORAGE_KEY = 'aexus.chats-boards'
+
+export type BoardGridCols = 'auto' | '1' | '2' | '3'
+
+export type BoardIconId =
+  | 'broadcast'
+  | 'lightbulb'
+  | 'sparkle'
+  | 'layers'
+  | 'graph'
+  | 'code'
+  | 'book'
+  | 'zap'
+  | 'target'
+  | 'globe'
+  | 'robot'
+
+export type BoardAccentId =
+  | 'indigo'
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'violet'
+  | 'teal'
+  | 'slate'
+
+export const BOARD_ICON_OPTIONS: readonly { id: BoardIconId; labelEn: string; labelZh: string }[] = [
+  { id: 'broadcast', labelEn: 'Broadcast', labelZh: '广播' },
+  { id: 'lightbulb', labelEn: 'Ideas', labelZh: '灵感' },
+  { id: 'layers', labelEn: 'Compare', labelZh: '对比' },
+  { id: 'graph', labelEn: 'Analysis', labelZh: '分析' },
+  { id: 'code', labelEn: 'Code', labelZh: '代码' },
+  { id: 'book', labelEn: 'Research', labelZh: '研究' },
+  { id: 'zap', labelEn: 'Fast', labelZh: '快讯' },
+  { id: 'target', labelEn: 'Focus', labelZh: '聚焦' },
+  { id: 'globe', labelEn: 'World', labelZh: '全球' },
+  { id: 'robot', labelEn: 'Agents', labelZh: '智能体' },
+]
+
+export const BOARD_ACCENT_OPTIONS: readonly { id: BoardAccentId; hex: string; labelEn: string; labelZh: string }[] = [
+  { id: 'indigo', hex: '#4f6ef7', labelEn: 'Indigo', labelZh: '靛蓝' },
+  { id: 'blue', hex: '#2563eb', labelEn: 'Blue', labelZh: '海蓝' },
+  { id: 'emerald', hex: '#10b981', labelEn: 'Emerald', labelZh: '翡翠' },
+  { id: 'teal', hex: '#0d9488', labelEn: 'Teal', labelZh: '青碧' },
+  { id: 'amber', hex: '#d97706', labelEn: 'Amber', labelZh: '琥珀' },
+  { id: 'rose', hex: '#e11d48', labelEn: 'Rose', labelZh: '玫瑰' },
+  { id: 'violet', hex: '#7c3aed', labelEn: 'Violet', labelZh: '紫罗兰' },
+  { id: 'slate', hex: '#475569', labelEn: 'Slate', labelZh: '石墨' },
+]
+
+const VALID_ICONS = new Set<string>(BOARD_ICON_OPTIONS.map((o) => o.id))
+const VALID_ACCENTS = new Set<string>(BOARD_ACCENT_OPTIONS.map((o) => o.id))
+const VALID_COLS = new Set<string>(['auto', '1', '2', '3'])
+
+export function boardAccentHex(accent?: BoardAccentId): string {
+  return BOARD_ACCENT_OPTIONS.find((item) => item.id === accent)?.hex ?? '#4f6ef7'
+}
 
 export type BoardDefinition = {
   id: string
   name: string
+  description?: string
+  icon: BoardIconId
+  accent: BoardAccentId
   targetKeys: string[]
+  mutedKeys?: string[]
+  columns: BoardGridCols
+  systemPrefix?: string
+  pinned?: boolean
   createdAt: number
+  updatedAt: number
+}
+
+export type BoardPatch = {
+  name?: string
+  description?: string
+  icon?: BoardIconId
+  accent?: BoardAccentId
+  targetKeys?: string[]
+  mutedKeys?: string[]
+  columns?: BoardGridCols
+  systemPrefix?: string
+  pinned?: boolean
 }
 
 type StoredBoardsState = {
@@ -34,29 +126,70 @@ export type BoardTarget = {
   vendorLabel: string
   accentColor: string
   model?: string
+  rawModel?: string
+  availableModels?: ChatProviderModelOption[]
+  supportsModelSwitch?: boolean
   transport?: ChatTransportMode
   character?: ChatCharacterSummary
   group?: ChatGroupView
 }
 
-export type BoardTargetStatus = 'idle' | 'sending' | 'streaming' | 'done' | 'error'
+export type BoardTargetStatus = 'idle' | 'sending' | 'streaming' | 'done' | 'error' | 'stopped'
 
 export type BoardTargetResult = {
   status: BoardTargetStatus
   text: string
+  thinkingText?: string
+  toolCalls?: ChatToolCall[]
+  citations?: ChatCitation[]
+  interactiveActions?: ChatInteractiveAction[]
+  nativeSelections?: string[]
   statusText?: string
   error?: string
   roundId?: string
   runId?: string
   latencyMs?: number
   sentAfterSequence?: number
+  uploadedImages?: Record<string, string>
   sentMessageId?: string
+  replyMessageId?: string
+  attachments?: MessageAttachment[]
+  replyDocuments?: ChatReplyDocument[]
+  researchState?: ChatsResearchState
+  imageGen?: ChatImageGenState
   updatedAt: number
 }
+
+export type BoardSynthesisMode = 'compare' | 'best' | 'code_review' | 'custom'
+
+export type BoardSynthesisState = {
+  id: string
+  boardId: string
+  turnId: string
+  synthesizerKey: string
+  synthesizerId: string
+  synthesizerName: string
+  mode: BoardSynthesisMode
+  status: BoardTargetStatus
+  text: string
+  thinkingText?: string
+  latencyMs?: number
+  error?: string
+  runId?: string
+  roundId?: string
+  createdAt: number
+}
+
+type WebRun = { boardId: string; turnId: string; roundIds: Record<string, string> }
+type SynthRun = { boardId: string; synthId: string; characterId: string; roundId: string }
+type Follow = { active: boolean; events: ChatsStreamEvent[] }
+const busyResult = (result: BoardTargetResult) => result.status === 'sending' || result.status === 'streaming'
 
 export type BoardTurn = {
   id: string
   prompt: string
+  images?: ChatsDraftFile[]
+  appliedPrefix?: string
   createdAt: number
   targetKeys: string[]
   results: Record<string, BoardTargetResult>
@@ -65,6 +198,7 @@ export type BoardTurn = {
 const VENDOR_META: Record<string, { label: string; color: string }> = {
   chatgpt: { label: 'ChatGPT', color: '#10a37f' },
   claude: { label: 'Claude', color: '#d97757' },
+  claude_code: { label: 'Claude', color: '#d97757' },
   gemini: { label: 'Gemini', color: '#4285f4' },
   grok: { label: 'Grok', color: '#64748b' },
   deepseek: { label: 'DeepSeek', color: '#4d6bfe' },
@@ -73,8 +207,28 @@ const VENDOR_META: Record<string, { label: string; color: string }> = {
   kimi: { label: 'Kimi', color: '#0ea5e9' },
   perplexity: { label: 'Perplexity', color: '#20b2aa' },
   aistudio: { label: 'AI Studio', color: '#1a73e8' },
-  fixture: { label: 'Fixture', color: '#8b5cf6' },
   dots: { label: 'Dot', color: '#8b5cf6' },
+}
+
+const CANONICAL_VENDOR_GROUP: Record<string, string> = {
+  chatgpt: 'openai',
+  dots: 'openai',
+  gemini: 'google',
+  aistudio: 'google',
+  grok: 'xai',
+  grokbot: 'xai',
+  claude: 'anthropic',
+  claude_code: 'anthropic',
+  deepseek: 'deepseek',
+  doubao: 'doubao',
+  qwen: 'qwen',
+  kimi: 'kimi',
+  perplexity: 'perplexity',
+}
+
+export function canonicalBoardVendor(vendorId: string): string {
+  const key = String(vendorId || '').trim().toLowerCase()
+  return CANONICAL_VENDOR_GROUP[key] ?? (key || 'other')
 }
 
 function makeId(prefix: string): string {
@@ -82,11 +236,49 @@ function makeId(prefix: string): string {
 }
 
 function defaultBoard(): BoardDefinition {
+  const now = Date.now()
   return {
     id: 'default-board',
     name: 'Default Board',
+    description: '',
+    icon: 'broadcast',
+    accent: 'indigo',
     targetKeys: [],
-    createdAt: Date.now(),
+    mutedKeys: [],
+    columns: 'auto',
+    systemPrefix: '',
+    pinned: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+function normalizeBoard(item: Partial<BoardDefinition>): BoardDefinition | null {
+  if (!item || typeof item.id !== 'string' || item.id.length === 0 || typeof item.name !== 'string') {
+    return null
+  }
+  const now = Date.now()
+  const createdAt = typeof item.createdAt === 'number' ? item.createdAt : now
+  const targetKeys = Array.isArray(item.targetKeys)
+    ? Array.from(new Set(item.targetKeys.filter((k): k is string => typeof k === 'string')))
+    : []
+  const targetSet = new Set(targetKeys)
+  const mutedKeys = Array.isArray(item.mutedKeys)
+    ? Array.from(new Set(item.mutedKeys.filter((k): k is string => typeof k === 'string' && targetSet.has(k))))
+    : []
+  return {
+    id: item.id,
+    name: item.name.trim() || 'Untitled Board',
+    description: typeof item.description === 'string' ? item.description.trim() : '',
+    icon: typeof item.icon === 'string' && VALID_ICONS.has(item.icon) ? (item.icon as BoardIconId) : 'broadcast',
+    accent: typeof item.accent === 'string' && VALID_ACCENTS.has(item.accent) ? (item.accent as BoardAccentId) : 'indigo',
+    targetKeys,
+    mutedKeys,
+    columns: typeof item.columns === 'string' && VALID_COLS.has(item.columns) ? (item.columns as BoardGridCols) : 'auto',
+    systemPrefix: typeof item.systemPrefix === 'string' ? item.systemPrefix.trim() : '',
+    pinned: Boolean(item.pinned),
+    createdAt,
+    updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : createdAt,
   }
 }
 
@@ -99,19 +291,9 @@ function loadStoredState(): StoredBoardsState {
     }
     const parsed = JSON.parse(raw) as Partial<StoredBoardsState> | null
     const boards = Array.isArray(parsed?.boards)
-      ? parsed.boards.filter(
-          (item): item is BoardDefinition =>
-            Boolean(item) &&
-            typeof item.id === 'string' &&
-            item.id.length > 0 &&
-            typeof item.name === 'string' &&
-            Array.isArray(item.targetKeys),
-        ).map((item) => ({
-          id: item.id,
-          name: item.name.trim() || 'Untitled Board',
-          targetKeys: Array.from(new Set(item.targetKeys.filter((k): k is string => typeof k === 'string'))),
-          createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
-        }))
+      ? parsed.boards
+          .map((item) => normalizeBoard(item))
+          .filter((item): item is BoardDefinition => Boolean(item))
       : []
     if (boards.length === 0) {
       const board = defaultBoard()
@@ -136,10 +318,126 @@ function saveStoredState(state: StoredBoardsState): void {
   }
 }
 
+function cleanupDeletedBoardStorage(boardId: string): void {
+  try {
+    const draftSuffix = `:${boardId}`
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const key = localStorage.key(i)
+      if (!key) continue
+      if (key.startsWith('aexus.board-draft:') && key.endsWith(draftSuffix)) {
+        localStorage.removeItem(key)
+      } else if (key.startsWith('aexus.board-images:')) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) || '{}')
+          if (parsed && typeof parsed === 'object' && boardId in parsed) {
+            delete parsed[boardId]
+            localStorage.setItem(key, JSON.stringify(parsed))
+          }
+        } catch {
+          // ignore malformed entry
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function isBotReplyMessage(msg: ChatMessage, groupId: string): boolean {
   if (msg.bot?.delivery) return false
   if (msg.bot?.remoteId) return true
   return msg.author.kind === 'agent' && msg.author.employeeId === groupId
+}
+
+function buildSynthesisPrompt(
+  turn: BoardTurn,
+  targetsByKey: Map<string, BoardTarget>,
+  mode: BoardSynthesisMode,
+  isZh: boolean,
+  customPrompt?: string,
+): string {
+  const answers = turn.targetKeys
+    .map((key) => {
+      const res = turn.results[key]
+      const target = targetsByKey.get(key)
+      if (!res?.text?.trim()) return null
+      const name = target ? `${target.name} (${target.vendorLabel}${target.model ? ` · ${target.model}` : ''})` : key
+      return `### ${name}\n${res.text.trim()}`
+    })
+    .filter((item): item is string => Boolean(item))
+
+  const instruction =
+    mode === 'custom' && customPrompt?.trim()
+      ? customPrompt.trim()
+      : mode === 'best'
+        ? isZh
+          ? '请综合以下多位 AI 的回答，取长补短，直接输出一份最准确、完整、可直接采用的最终答案，并在末尾简述你采纳了哪些亮点、排除了哪些错误或遗漏。'
+          : 'Synthesize the following AI responses into a single strongest, most accurate final answer, then briefly note which insights you kept and which errors or gaps you filtered out.'
+        : mode === 'code_review'
+          ? isZh
+            ? '请作为首席工程师审阅以下多位 AI 的技术方案/代码回答：1) 指出共同认可的正确实现；2) 指出潜在 Bug、性能或边界缺陷；3) 给出推荐的最终工程方案。'
+            : 'Act as a Staff Engineer reviewing the following AI answers: 1) highlight consensus best practices, 2) flag bugs, edge cases, or performance risks, and 3) recommend the strongest final engineering solution.'
+          : isZh
+            ? '请系统对比以下多位 AI 对同一问题的回答，结构化输出：1) 核心共识；2) 关键分歧与各自论据；3) 各自盲区或错误；4) 综合结论与行动建议。'
+            : 'Systematically compare the following AI responses to the same prompt: 1) Core consensus, 2) Key disagreements & reasoning, 3) Blind spots or inaccuracies, and 4) Overall verdict & recommendation.'
+
+  const header = isZh
+    ? `${instruction}\n\n【原始问题】\n${turn.prompt || '（附件提问）'}\n\n【各 AI 回答】\n`
+    : `${instruction}\n\n[Original Prompt]\n${turn.prompt || '(Attachment prompt)'}\n\n[AI Responses]\n`
+
+  return `${header}${answers.join('\n\n---\n\n')}`
+}
+
+export function displayBoardName(board: Pick<BoardDefinition, 'name'>, isZh: boolean): string {
+  return isZh && board.name === 'Default Board' ? '默认讨论板' : board.name
+}
+
+export function formatBoardLatency(latencyMs?: number): string {
+  if (typeof latencyMs !== 'number' || latencyMs <= 0) return ''
+  if (latencyMs < 100) return '<0.1s'
+  return `${(latencyMs / 1000).toFixed(1)}s`
+}
+
+export function formatBoardMarkdown(
+  board: BoardDefinition,
+  turns: BoardTurn[],
+  targetsByKey: Map<string, BoardTarget>,
+  isZh: boolean,
+  synthesis?: BoardSynthesisState | null,
+): string {
+  const lines: string[] = [`# ${displayBoardName(board, isZh)}`]
+  if (board.description) lines.push('', `> ${board.description}`)
+  lines.push('')
+  turns.forEach((turn, idx) => {
+    const timeStr = new Date(turn.createdAt).toLocaleString()
+    lines.push(`## ${isZh ? `第 ${idx + 1} 轮` : `Turn ${idx + 1}`} · ${timeStr}`)
+    lines.push('', `**${isZh ? '提问' : 'Prompt'}:** ${turn.prompt || (isZh ? '（附件）' : '(Attachment)')}`, '')
+    for (const key of turn.targetKeys) {
+      const res = turn.results[key]
+      if (!res) continue
+      const target = targetsByKey.get(key)
+      const label = target ? `${target.name} (${target.vendorLabel}${target.model ? ` · ${target.model}` : ''})` : key
+      const latencyStr = formatBoardLatency(res.latencyMs)
+      const latency = latencyStr ? ` · ${latencyStr}` : ''
+      lines.push(`### ${label}${latency}`)
+      if (res.text?.trim()) {
+        lines.push('', res.text.trim())
+      } else if (res.error) {
+        lines.push('', `> ${isZh ? '错误' : 'Error'}: ${res.error}`)
+      }
+      if (res.citations?.length) {
+        lines.push('', `**${isZh ? '引用来源' : 'Sources'}:**`)
+        for (const c of res.citations) {
+          lines.push(`- [${c.title || c.url}](${c.url})`)
+        }
+      }
+      lines.push('')
+    }
+    if (synthesis && synthesis.turnId === turn.id && synthesis.text.trim()) {
+      lines.push(`### ${isZh ? 'AI 综合对比结论' : 'Cross-AI Synthesis'} (${synthesis.synthesizerName})`, '', synthesis.text.trim(), '')
+    }
+  })
+  return lines.join('\n').trim() + '\n'
 }
 
 export function useChatsBoard(
@@ -147,16 +445,30 @@ export function useChatsBoard(
   status: ChatStatusSnapshot | null,
   groups: ChatGroupView[],
 ) {
+  const { language } = useI18n()
+  const isZh = language === 'zh-CN'
   const [stored, setStored] = useState<StoredBoardsState>(loadStoredState)
   const [characters, setCharacters] = useState<ChatCharacterSummary[]>([])
-  const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [catalogError, setCatalogError] = useState('')
-  const [turnsByBoard, setTurnsByBoard] = useState<Record<string, BoardTurn[]>>({})
+  const [synthesisByBoard, setSynthesisByBoard] = useState<Record<string, BoardSynthesisState | null>>({})
+  const [triggeringActionKey, setTriggeringActionKey] = useState<string | null>(null)
+  const [confirmingResearchKey, setConfirmingResearchKey] = useState<string | null>(null)
+  const {
+    history: turnsByBoard,
+    setHistory: setTurnsByBoard,
+    loaded: historyLoaded,
+    error: historyError,
+    clearBoardHistory,
+    deleteBoardTurn,
+  } = useBoardHistory()
 
   const catalogReqRef = useRef(0)
-  const activeRunsRef = useRef(new Map<string, { boardId: string; turnId: string; targetKeys: string[] }>())
+  const activeRunsRef = useRef(new Map<string, WebRun>())
+  const synthRunsRef = useRef(new Map<string, SynthRun>())
   const macAxWaitersRef = useRef(new Map<string, () => void>())
-  const macAxCancelledRef = useRef(new Set<string>())
+  const dispatches = useRef(new Set<{ boardId: string; stopped: boolean }>())
+  const streamClock = useRef(0)
+  const receivedAt = useRef(new Map<string, number>())
   const turnsByBoardRef = useRef(turnsByBoard)
   turnsByBoardRef.current = turnsByBoard
 
@@ -170,7 +482,6 @@ export function useChatsBoard(
       const res = await api.call<{ characters: ChatCharacterSummary[] }>('chats.list')
       if (req !== catalogReqRef.current) return
       setCharacters(res.characters ?? [])
-      setCatalogLoaded(true)
       setCatalogError('')
     } catch (cause) {
       if (req === catalogReqRef.current) {
@@ -184,31 +495,38 @@ export function useChatsBoard(
   }, [active, loadCharacters])
 
   const providerLookup = useMemo(() => {
-    const map = new Map<ChatProviderId, { name: string; accentHex: string }>()
+    const map = new Map<ChatProviderId, { name: string; accentHex: string; models?: ChatProviderModelOption[] }>()
     for (const p of status?.providers ?? []) {
-      map.set(p.id, { name: p.name, accentHex: p.accentHex })
+      map.set(p.id, { name: p.name, accentHex: p.accentHex, models: p.models })
     }
     return map
   }, [status?.providers])
 
   const webTargets = useMemo<BoardTarget[]>(() => {
-    return characters.map((char) => {
-      const pInfo = providerLookup.get(char.providerId)
-      const fallback = VENDOR_META[char.providerId] ?? { label: char.providerId, color: '#6366f1' }
-      return {
-        key: `web:${char.id}`,
-        kind: 'web',
-        id: char.id,
-        name: char.name,
-        vendorId: char.providerId,
-        vendorLabel: pInfo?.name ?? fallback.label,
-        accentColor: char.color || pInfo?.accentHex || fallback.color,
-        model: char.model,
-        transport: char.transport,
-        character: char,
-      }
-    })
-  }, [characters, providerLookup])
+    return characters
+      .filter((char) => !isRetiredChatProvider(char.providerId) && char.providerId !== 'fixture')
+      .map((char) => {
+        const pInfo = providerLookup.get(char.providerId)
+        const cap = getProviderProfile(char.providerId)
+        const fallback = VENDOR_META[char.providerId] ?? { label: char.providerId, color: '#6366f1' }
+        const localizedVendor = getProviderShortLabel(cap, isZh) || fallback.label
+        return {
+          key: `web:${char.id}`,
+          kind: 'web',
+          id: char.id,
+          name: char.name,
+          vendorId: char.providerId,
+          vendorLabel: char.accountId ? `Copilot · ${char.accountId}` : localizedVendor,
+          accentColor: char.color || pInfo?.accentHex || fallback.color,
+          model: chatModelLabel(char.providerId, char.model),
+          rawModel: char.model,
+          availableModels: pInfo?.models ?? [],
+          supportsModelSwitch: cap.supportsModelSwitch && (pInfo?.models?.length ?? 0) > 1,
+          transport: char.transport,
+          character: char,
+        }
+      })
+  }, [characters, isZh, providerLookup])
 
   const botTargets = useMemo<BoardTarget[]>(() => {
     return groups
@@ -242,6 +560,8 @@ export function useChatsBoard(
     [stored],
   )
 
+  const mutedKeySet = useMemo(() => new Set(activeBoard.mutedKeys ?? []), [activeBoard.mutedKeys])
+
   const selectedTargets = useMemo(
     () =>
       activeBoard.targetKeys
@@ -250,28 +570,47 @@ export function useChatsBoard(
     [activeBoard.targetKeys, targetsByKey],
   )
 
+  const enabledTargets = useMemo(
+    () => selectedTargets.filter((t) => !mutedKeySet.has(t.key)),
+    [mutedKeySet, selectedTargets],
+  )
+
+  const sameVendorGroups = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const t of enabledTargets) {
+      const v = canonicalBoardVendor(t.vendorId)
+      counts.set(v, (counts.get(v) ?? 0) + 1)
+    }
+    return [...counts.entries()].filter(([, count]) => count > 1)
+  }, [enabledTargets])
+
   const activeTurns = useMemo(
     () => turnsByBoard[activeBoard.id] ?? [],
     [turnsByBoard, activeBoard.id],
   )
 
+  const activeSynthesis = synthesisByBoard[activeBoard.id] ?? null
+
   const isStreaming = useMemo(
     () =>
       activeTurns.some((turn) =>
         Object.values(turn.results).some((r) => r.status === 'sending' || r.status === 'streaming'),
-      ),
-    [activeTurns],
+      ) || Boolean(activeSynthesis && (activeSynthesis.status === 'sending' || activeSynthesis.status === 'streaming')),
+    [activeSynthesis, activeTurns],
   )
 
   const updateTurnResult = useCallback(
-    (boardId: string, turnId: string, targetKey: string, updater: (prev: BoardTargetResult | undefined) => BoardTargetResult) => {
+    (boardId: string, turnId: string, targetKey: string, updater: (prev: BoardTargetResult) => BoardTargetResult) => {
       setTurnsByBoard((prev) => {
         const boardTurns = prev[boardId]
         if (!boardTurns) return prev
         const idx = boardTurns.findIndex((t) => t.id === turnId)
         if (idx === -1) return prev
         const turn = boardTurns[idx]
-        const nextResult = updater(turn.results[targetKey])
+        const old = turn.results[targetKey]
+        if (!old) return prev
+        const nextResult = updater(old)
+        if (old === nextResult) return prev
         const nextTurns = boardTurns.slice()
         nextTurns[idx] = {
           ...turn,
@@ -280,362 +619,536 @@ export function useChatsBoard(
         return { ...prev, [boardId]: nextTurns }
       })
     },
-    [],
+    [setTurnsByBoard],
   )
 
-  const refreshBotReplies = useCallback(async (groupId: string) => {
-    const targetKey = `bot:${groupId}`
-    // Find any pending turn for this bot group across all boards
-    const pending: Array<{ boardId: string; turnId: string; sentAfterSequence: number; sentMessageId?: string }> = []
-    for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
-      for (const turn of turns) {
-        const res = turn.results[targetKey]
-        if (res && (res.status === 'sending' || res.status === 'streaming')) {
-          pending.push({
-            boardId,
-            turnId: turn.id,
-            sentAfterSequence: res.sentAfterSequence ?? 0,
-            sentMessageId: res.sentMessageId,
-          })
-        }
+  // Read ALL bot replies belonging to this user message (supports multi-bot Grok Groups without dropping Bot #2/#3).
+  const refreshBotReply = useCallback(async (boardId: string, turnId: string, groupId: string, sentId: string) => {
+    const history = await api.call<ChatHistory>('chat.history', { id: groupId, around: sentId, limit: 50 })
+    const index = history.messages.findIndex((m) => m.id === sentId)
+    if (index < 0) return
+    const sent = history.messages[index]
+    const sentCreatedAt = typeof sent.createdAt === 'number' ? sent.createdAt : 0
+    const sentTextNorm = (sent.text || '').trim()
+    const replies: ChatMessage[] = []
+    let interruptedByDistinctUserMsg = false
+    for (const msg of history.messages.slice(index + 1)) {
+      if (msg.kind !== 'message') continue
+      // Ignore historical backfilled entries whose timestamp is clearly older than our sent message
+      // (e.g. Dot catchUp syncing older history after a broadcast send).
+      if (sentCreatedAt > 0 && typeof msg.createdAt === 'number' && msg.createdAt < sentCreatedAt - 15_000) {
+        continue
       }
+      if (isBotReplyMessage(msg, groupId)) {
+        if (!msg.deletedAt) replies.push(msg)
+        continue
+      }
+      // Ignore duplicate identical echoes of this exact outgoing prompt within 60s instead of failing the turn.
+      const isDuplicateEcho =
+        msg.author.kind === 'operator' &&
+        sentTextNorm.length > 0 &&
+        (msg.text || '').trim() === sentTextNorm &&
+        Math.abs((msg.createdAt || 0) - sentCreatedAt) < 60_000
+      if (isDuplicateEcho) continue
+      interruptedByDistinctUserMsg = true
+      break
     }
-    if (pending.length === 0) return
+    const targetGroup = targetsByKey.get(`bot:${groupId}`)?.group
+    const isMultiBotGroup = targetGroup?.bot?.kind === 'group'
 
-    try {
-      const history = await api.call<ChatHistory>('chat.history', { id: groupId, limit: 15 })
-      const messages = history.messages ?? []
-      for (const item of pending) {
-        // Check if delivery failed on the sent message
-        if (item.sentMessageId) {
-          const sent = messages.find((m) => m.id === item.sentMessageId)
-          if (sent?.bot?.delivery === 'rejected') {
-            updateTurnResult(item.boardId, item.turnId, targetKey, (prev) => ({
-              status: 'error',
-              text: prev?.text ?? '',
-              error: sent.bot?.error || sent.bot?.failure?.message || 'Bot delivery rejected',
-              sentAfterSequence: item.sentAfterSequence,
-              sentMessageId: item.sentMessageId,
-              updatedAt: Date.now(),
-            }))
-            continue
-          }
-        }
-
-        // Look for bot reply after sentAfterSequence
-        const reply = [...messages]
-          .reverse()
-          .find(
-            (m) =>
-              m.sequence > item.sentAfterSequence &&
-              (isBotReplyMessage(m, groupId) || (m.author.kind !== 'operator' && Boolean(m.text?.trim()))),
-          )
-        if (reply) {
-          updateTurnResult(item.boardId, item.turnId, targetKey, (prev) => ({
-            status: 'done',
-            text: reply.text || prev?.text || '',
+    updateTurnResult(boardId, turnId, 'bot:' + groupId, (current) => {
+      if (current.sentMessageId !== sentId || current.status === 'stopped') return current
+      if (sent.bot?.delivery === 'rejected' || sent.bot?.delivery === 'uncertain') {
+        return { ...current, status: 'error', error: sent.bot.error || 'Check delivery in the provider conversation.' }
+      }
+      if (!replies.length) {
+        if (busyResult(current) && interruptedByDistinctUserMsg) {
+          return {
+            ...current,
+            status: 'error',
+            error: 'Another message was sent before a reply could be matched.',
             statusText: undefined,
-            error: undefined,
-            sentAfterSequence: item.sentAfterSequence,
-            sentMessageId: item.sentMessageId,
-            updatedAt: Date.now(),
-          }))
+          }
         }
+        return current
       }
-    } catch {
-      // Ignore transient history fetch errors
-    }
-  }, [updateTurnResult])
 
-  // Subscribe to live Web AI stream events and Dot & Grok chat:changed events
-  useEffect(() => {
-    return api.onEvent((event) => {
-      if (event.channel === 'chats:stream') {
-        const stream = event.payload as ChatsStreamEvent
-        if (stream.event === 'complete') {
-          const runInfo = activeRunsRef.current.get(stream.runId)
-          activeRunsRef.current.delete(stream.runId)
-          const waiter = macAxWaitersRef.current.get(stream.runId)
-          if (waiter) {
-            macAxWaitersRef.current.delete(stream.runId)
-            waiter()
-          }
-          if (runInfo) {
-            setTurnsByBoard((prev) => {
-              const boardTurns = prev[runInfo.boardId]
-              if (!boardTurns) return prev
-              const idx = boardTurns.findIndex((t) => t.id === runInfo.turnId)
-              if (idx === -1) return prev
-              const turn = boardTurns[idx]
-              let changed = false
-              const nextResults = { ...turn.results }
-              for (const tk of runInfo.targetKeys) {
-                const cur = nextResults[tk]
-                if (!cur) continue
-                if (cur.status === 'sending' || cur.status === 'streaming') {
-                  changed = true
-                  nextResults[tk] = stream.aborted
-                    ? { ...cur, status: 'error', statusText: undefined, error: cur.error || 'Stopped', updatedAt: Date.now() }
-                    : { ...cur, status: 'done', statusText: undefined, updatedAt: Date.now() }
-                }
-              }
-              if (!changed) return prev
-              const nextTurns = boardTurns.slice()
-              nextTurns[idx] = { ...turn, results: nextResults }
-              return { ...prev, [runInfo.boardId]: nextTurns }
-            })
-          }
-          if (active) void loadCharacters()
-          return
-        }
+      const combinedText =
+        replies.length === 1 && !isMultiBotGroup
+          ? replies[0].text
+          : replies
+              .map((m) => {
+                const who = m.authorName || m.bot?.authorAgentId || ''
+                return who && (replies.length > 1 || isMultiBotGroup) ? `**${who}**\n${m.text}` : m.text
+              })
+              .join('\n\n---\n\n')
 
-        const targetKey = `web:${stream.characterId}`
-        setTurnsByBoard((prev) => {
-          // Find matching board + turn by roundId or runId or active status
-          let matchedBoardId: string | null = null
-          let matchedTurnIdx = -1
-
-          const runInfo = activeRunsRef.current.get(stream.runId)
-          if (runInfo) {
-            const turns = prev[runInfo.boardId]
-            if (turns) {
-              const idx = turns.findIndex((t) => t.id === runInfo.turnId)
-              if (idx !== -1 && turns[idx].results[targetKey]) {
-                matchedBoardId = runInfo.boardId
-                matchedTurnIdx = idx
-              }
-            }
-          }
-
-          if (matchedBoardId === null) {
-            outer: for (const [boardId, turns] of Object.entries(prev)) {
-              for (let i = turns.length - 1; i >= 0; i--) {
-                const res = turns[i].results[targetKey]
-                if (!res) continue
-                if (
-                  res.roundId === stream.roundId ||
-                  res.runId === stream.runId ||
-                  res.status === 'sending' ||
-                  res.status === 'streaming'
-                ) {
-                  matchedBoardId = boardId
-                  matchedTurnIdx = i
-                  break outer
-                }
-              }
-            }
-          }
-
-          if (matchedBoardId === null || matchedTurnIdx === -1) return prev
-          const boardTurns = prev[matchedBoardId]
-          const turn = boardTurns[matchedTurnIdx]
-          const cur = turn.results[targetKey]
-          if (!cur) return prev
-          if (cur.status === 'done' || cur.status === 'error') {
-            // Only ignore if it's the same round already finalized
-            if (cur.roundId === stream.roundId) return prev
-          }
-
-          let next: BoardTargetResult
-          switch (stream.event) {
-            case 'start':
-              next = {
-                ...cur,
-                status: 'streaming',
-                statusText: 'Starting…',
-                roundId: stream.roundId,
-                runId: stream.runId,
-                error: undefined,
-                updatedAt: Date.now(),
-              }
-              break
-            case 'status':
-              next = {
-                ...cur,
-                status: 'streaming',
-                statusText: stream.phase,
-                roundId: stream.roundId,
-                runId: stream.runId,
-                updatedAt: Date.now(),
-              }
-              break
-            case 'chunk':
-              next = {
-                ...cur,
-                status: 'streaming',
-                text: stream.fullText,
-                statusText: undefined,
-                roundId: stream.roundId,
-                runId: stream.runId,
-                updatedAt: Date.now(),
-              }
-              break
-            case 'done':
-              next = {
-                ...cur,
-                status: 'done',
-                text: stream.fullText,
-                statusText: undefined,
-                error: undefined,
-                roundId: stream.roundId,
-                runId: stream.runId,
-                latencyMs: stream.latencyMs,
-                updatedAt: Date.now(),
-              }
-              break
-            case 'error':
-              next = {
-                ...cur,
-                status: 'error',
-                statusText: undefined,
-                error: stream.error,
-                roundId: stream.roundId,
-                runId: stream.runId,
-                updatedAt: Date.now(),
-              }
-              break
-          }
-
-          const nextTurns = boardTurns.slice()
-          nextTurns[matchedTurnIdx] = {
-            ...turn,
-            results: { ...turn.results, [targetKey]: next },
-          }
-          return { ...prev, [matchedBoardId]: nextTurns }
-        })
-      } else if (event.channel === 'chat:changed') {
-        const groupId = event.payload?.id as string | undefined
-        if (groupId) void refreshBotReplies(groupId)
-      } else if (event.channel === 'chats:changed') {
-        if (active) void loadCharacters()
-      } else if (event.channel === 'client:connected') {
-        if (active) void loadCharacters()
+      const combinedAttachments = replies.flatMap((m) => m.attachments ?? [])
+      const anyGenerating = replies.some((m) => Boolean(m.bot?.generating))
+      const status: BoardTargetStatus = anyGenerating ? 'streaming' : 'done'
+      const primaryReply = replies[replies.length - 1]
+      if (
+        current.status === status &&
+        current.text === combinedText &&
+        current.replyMessageId === primaryReply.id &&
+        JSON.stringify(current.attachments ?? []) === JSON.stringify(combinedAttachments)
+      ) {
+        return current
+      }
+      return {
+        ...current,
+        status,
+        replyMessageId: primaryReply.id,
+        attachments: combinedAttachments,
+        text: combinedText,
+        error: undefined,
+        statusText: undefined,
+        updatedAt: Date.now(),
       }
     })
-  }, [active, loadCharacters, refreshBotReplies])
+  }, [targetsByKey, updateTurnResult])
+
+  const refreshBotReplies = useCallback(
+    (groupId: string) => {
+      for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
+        const latest = [...turns].reverse().find((turn) => turn.results['bot:' + groupId]?.sentMessageId)
+        for (const turn of turns) {
+          const r = turn.results['bot:' + groupId]
+          if (!r?.sentMessageId || (!busyResult(r) && turn !== latest)) continue
+          void refreshBotReply(boardId, turn.id, groupId, r.sentMessageId).catch(() => {})
+        }
+      }
+    },
+    [refreshBotReply],
+  )
+
+  const applyStream = useCallback(
+    (info: WebRun, stream: Exclude<ChatsStreamEvent, { event: 'complete' }>) => {
+      if (info.roundIds[stream.characterId] !== stream.roundId) return
+      updateTurnResult(info.boardId, info.turnId, 'web:' + stream.characterId, (current) => {
+        if (current.runId !== stream.runId || current.roundId !== stream.roundId || !busyResult(current)) return current
+        const next: BoardTargetResult = {
+          ...current,
+          updatedAt: Date.now(),
+          ...('thinkingText' in stream && stream.thinkingText ? { thinkingText: stream.thinkingText } : {}),
+          ...('researchState' in stream && stream.researchState ? { researchState: stream.researchState } : {}),
+          ...('toolCalls' in stream && stream.toolCalls?.length ? { toolCalls: stream.toolCalls } : {}),
+          ...('citations' in stream && stream.citations?.length ? { citations: stream.citations } : {}),
+          ...('interactiveActions' in stream && stream.interactiveActions?.length
+            ? { interactiveActions: stream.interactiveActions }
+            : {}),
+          ...('nativeSelections' in stream && stream.nativeSelections?.length
+            ? { nativeSelections: stream.nativeSelections }
+            : {}),
+          ...('imageGen' in stream && stream.imageGen
+            ? { imageGen: stream.imageGen }
+            : {}),
+        }
+        switch (stream.event) {
+          case 'start':
+            return { ...next, status: 'streaming', statusText: 'Starting…' }
+          case 'status':
+            return { ...next, status: 'streaming', statusText: stream.phase }
+          case 'chunk':
+            return { ...next, status: 'streaming', text: stream.fullText, statusText: undefined }
+          case 'done':
+            return {
+              ...next,
+              status: 'done',
+              text: stream.fullText,
+              latencyMs: stream.latencyMs,
+              statusText: undefined,
+              error: undefined,
+              imageGen: undefined,
+              replyDocuments: replyDocumentsForRound({
+                assistantText: stream.fullText,
+                sessionUrl: stream.currentUrl,
+                replyDocuments: stream.replyDocuments,
+              }),
+            }
+          case 'error':
+            return { ...next, status: 'error', error: stream.error, statusText: undefined, imageGen: undefined }
+        }
+      })
+    },
+    [updateTurnResult],
+  )
+
+  const applySynthStream = useCallback((info: SynthRun, stream: Exclude<ChatsStreamEvent, { event: 'complete' }>) => {
+    if (info.characterId !== stream.characterId || info.roundId !== stream.roundId) return
+    setSynthesisByBoard((prev) => {
+      const cur = prev[info.boardId]
+      if (!cur || cur.id !== info.synthId || (cur.status !== 'sending' && cur.status !== 'streaming')) return prev
+      const base: BoardSynthesisState = {
+        ...cur,
+        ...('thinkingText' in stream && stream.thinkingText ? { thinkingText: stream.thinkingText } : {}),
+      }
+      switch (stream.event) {
+        case 'start':
+        case 'status':
+          return { ...prev, [info.boardId]: { ...base, status: 'streaming' } }
+        case 'chunk':
+          return { ...prev, [info.boardId]: { ...base, status: 'streaming', text: stream.fullText } }
+        case 'done':
+          return {
+            ...prev,
+            [info.boardId]: { ...base, status: 'done', text: stream.fullText, latencyMs: stream.latencyMs, error: undefined },
+          }
+        case 'error':
+          return { ...prev, [info.boardId]: { ...base, status: 'error', error: stream.error } }
+      }
+    })
+  }, [])
+
+  const finishRun = useCallback((runId: string) => {
+    const info = activeRunsRef.current.get(runId)
+    if (info) for (const round of Object.values(info.roundIds)) receivedAt.current.delete(round)
+    activeRunsRef.current.delete(runId)
+    synthRunsRef.current.delete(runId)
+    macAxWaitersRef.current.get(runId)?.()
+    macAxWaitersRef.current.delete(runId)
+  }, [])
+
+  const reconcileRun = useCallback(
+    async (runId: string, info: WebRun) => {
+      const sequence = streamClock.current
+      let snapshot: Follow | null = null
+      try {
+        snapshot = await api.call<Follow>('chats.follow', { runId })
+      } catch {
+        snapshot = null
+      }
+      if (snapshot) {
+        for (const event of snapshot.events) {
+          if (event.event === 'complete' || (receivedAt.current.get(event.roundId) ?? 0) > sequence) continue
+          applyStream(info, event)
+        }
+        if (snapshot.active) return
+      }
+      // Core restart, pruned event buffer, or missing run: the stored round is authoritative.
+      await Promise.all(
+        Object.entries(info.roundIds).map(async ([id, roundId]) => {
+          try {
+            const round = await api.call<ChatRound>('chats.round', { id, roundId })
+            updateTurnResult(info.boardId, info.turnId, 'web:' + id, (current) => {
+              if (current.runId !== runId || current.roundId !== roundId || current.status === 'stopped') return current
+              return {
+                ...current,
+                text: round.assistantText,
+                thinkingText: round.thinkingText || current.thinkingText,
+                toolCalls: round.toolCalls?.length ? round.toolCalls : current.toolCalls,
+                citations: round.citations?.length ? round.citations : current.citations,
+                interactiveActions: round.interactiveActions?.length ? round.interactiveActions : current.interactiveActions,
+                nativeSelections: round.nativeSelections?.length ? round.nativeSelections : current.nativeSelections,
+                latencyMs: round.latencyMs,
+                error: round.error,
+                replyDocuments: replyDocumentsForRound(round),
+                researchState: round.researchState,
+                status: round.status === 'interrupted' ? 'stopped' : round.status,
+                statusText: undefined,
+                updatedAt: Date.now(),
+              }
+            })
+          } catch {
+            // Character deleted or round missing — prevent permanent stuck spinner!
+            updateTurnResult(info.boardId, info.turnId, 'web:' + id, (current) => {
+              if (current.runId !== runId || current.roundId !== roundId || !busyResult(current)) return current
+              return {
+                ...current,
+                status: 'error',
+                error: 'Session could not be resumed. Please retry.',
+                statusText: undefined,
+                updatedAt: Date.now(),
+              }
+            })
+          }
+        }),
+      )
+      finishRun(runId)
+    },
+    [applyStream, finishRun, updateTurnResult],
+  )
+
+  const resumeTurns = useCallback(() => {
+    const runs = new Map<string, WebRun>()
+    for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
+      for (const turn of turns) {
+        for (const [key, result] of Object.entries(turn.results)) {
+          if (!busyResult(result)) continue
+          if (result.runId && result.roundId && key.startsWith('web:')) {
+            const info = runs.get(result.runId) ?? { boardId, turnId: turn.id, roundIds: {} }
+            info.roundIds[key.slice(4)] = result.roundId
+            runs.set(result.runId, info)
+          } else if (result.sentMessageId && key.startsWith('bot:')) {
+            void refreshBotReply(boardId, turn.id, key.slice(4), result.sentMessageId).catch(() => {
+              updateTurnResult(boardId, turn.id, key, (r) =>
+                busyResult(r) ? { ...r, status: 'error', error: 'Bot reply stream could not be resumed.', statusText: undefined } : r,
+              )
+            })
+          } else if (![...dispatches.current].some((task) => task.boardId === boardId)) {
+            updateTurnResult(boardId, turn.id, key, (r) => ({
+              ...r,
+              status: 'error',
+              error: uiText('Delivery was not confirmed. Check the conversation before retrying.'),
+            }))
+          }
+        }
+      }
+    }
+    for (const [runId, info] of runs) {
+      activeRunsRef.current.set(runId, info)
+      void reconcileRun(runId, info).catch(() => {})
+    }
+  }, [refreshBotReply, reconcileRun, updateTurnResult])
+
+  const restoreSavedReply = useCallback(
+    async (id: string, roundId: string) => {
+      const key = 'web:' + id
+      const matches = Object.entries(turnsByBoardRef.current).flatMap(([boardId, turns]) =>
+        turns.filter((turn) => turn.results[key]?.roundId === roundId).map((turn) => ({ boardId, turnId: turn.id })),
+      )
+      if (!matches.length) return
+      const round = await api.call<ChatRound>('chats.round', { id, roundId })
+      if (round.status !== 'done' || !round.assistantText || mayHaveLateReply(round.assistantText)) return
+      const hasRecoveredImage = round.tools?.includes('image') && round.assistantText.includes('![')
+      for (const { boardId, turnId } of matches) {
+        updateTurnResult(boardId, turnId, key, (old) =>
+          old.roundId === roundId &&
+          old.status !== 'stopped' &&
+          (mayHaveLateReply(old.text, old.error) || (hasRecoveredImage && !old.text.includes('![')))
+            ? {
+                ...old,
+                status: 'done',
+                text: round.assistantText,
+                thinkingText: round.thinkingText || old.thinkingText,
+                toolCalls: round.toolCalls?.length ? round.toolCalls : old.toolCalls,
+                citations: round.citations?.length ? round.citations : old.citations,
+                interactiveActions: round.interactiveActions?.length ? round.interactiveActions : old.interactiveActions,
+                error: undefined,
+                statusText: undefined,
+                updatedAt: Date.now(),
+                replyDocuments: replyDocumentsForRound(round),
+                researchState: round.researchState,
+              }
+            : old,
+        )
+      }
+    },
+    [updateTurnResult],
+  )
+
+  useEffect(() => {
+    if (!active || !historyLoaded) return
+    const turns = turnsByBoardRef.current[stored.activeBoardId] ?? []
+    for (const turn of turns) {
+      for (const [key, row] of Object.entries(turn.results ?? {})) {
+        if (key.startsWith('web:') && row.roundId && mayHaveLateReply(row.text, row.error)) {
+          void restoreSavedReply(key.slice(4), row.roundId).catch(() => {})
+        }
+      }
+    }
+  }, [active, historyLoaded, stored.activeBoardId, restoreSavedReply])
+
+  useEffect(() => {
+    if (historyLoaded) resumeTurns()
+  }, [historyLoaded, resumeTurns])
+
+  useEffect(
+    () =>
+      api.onEvent((event) => {
+        if (event.channel === 'chats:stream') {
+          const stream = event.payload as ChatsStreamEvent
+          const synthInfo = synthRunsRef.current.get(stream.runId)
+          if (synthInfo) {
+            if (stream.event === 'complete') finishRun(stream.runId)
+            else applySynthStream(synthInfo, stream)
+            return
+          }
+          const info = activeRunsRef.current.get(stream.runId)
+          if (!info) return
+          if (stream.event === 'complete') {
+            finishRun(stream.runId)
+            if (active) void loadCharacters()
+          } else {
+            receivedAt.current.set(stream.roundId, ++streamClock.current)
+            applyStream(info, stream)
+          }
+        } else if (event.channel === 'chat:changed' && event.payload?.id) {
+          refreshBotReplies(event.payload.id)
+        } else if (event.channel === 'bot:stream' && event.payload?.botId) {
+          const payload = event.payload as { botId: string; kind?: string; error?: string }
+          const groupId = payload.botId
+          if (payload.kind === 'message' || payload.kind === 'done') {
+            refreshBotReplies(groupId)
+          } else if (payload.kind === 'thinking') {
+            for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
+              const latest = [...turns].reverse().find((turn) => busyResult(turn.results['bot:' + groupId]))
+              if (!latest) continue
+              updateTurnResult(boardId, latest.id, 'bot:' + groupId, (cur) =>
+                busyResult(cur) && !cur.text ? { ...cur, status: 'streaming', statusText: 'thinking' } : cur,
+              )
+            }
+          } else if (payload.kind === 'error' && payload.error) {
+            for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
+              const latest = [...turns].reverse().find((turn) => busyResult(turn.results['bot:' + groupId]))
+              if (!latest) continue
+              updateTurnResult(boardId, latest.id, 'bot:' + groupId, (cur) =>
+                busyResult(cur) && cur.sentMessageId
+                  ? { ...cur, status: 'error', error: payload.error, statusText: undefined, updatedAt: Date.now() }
+                  : cur,
+              )
+            }
+          }
+        } else if (event.channel === 'chats:changed') {
+          if (active) void loadCharacters()
+          const change = event.payload as { recovered?: boolean; characterId?: string; roundId?: string }
+          if (change?.recovered && change.characterId && change.roundId) {
+            void restoreSavedReply(change.characterId, change.roundId).catch(() => {})
+          }
+        } else if (event.channel === 'client:connected') {
+          if (active) void loadCharacters()
+          resumeTurns()
+        }
+      }),
+    [active, applyStream, applySynthStream, finishRun, loadCharacters, refreshBotReplies, resumeTurns, restoreSavedReply, updateTurnResult],
+  )
+
+  // Safety reconciler while any Board card is streaming/sending so dropped WS events never leave a card stuck.
+  useEffect(() => {
+    if (!isStreaming) return
+    const timer = window.setInterval(() => {
+      for (const [runId, info] of activeRunsRef.current.entries()) {
+        void reconcileRun(runId, info).catch(() => {})
+      }
+      for (const [boardId, turns] of Object.entries(turnsByBoardRef.current)) {
+        for (const turn of turns) {
+          for (const [key, res] of Object.entries(turn.results)) {
+            if (!busyResult(res)) continue
+            if (key.startsWith('bot:') && res.sentMessageId) {
+              void refreshBotReply(boardId, turn.id, key.slice(4), res.sentMessageId).catch(() => {})
+            }
+          }
+        }
+      }
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [isStreaming, reconcileRun, refreshBotReply])
 
   const dispatchTargets = useCallback(
-    async (boardId: string, turnId: string, targets: BoardTarget[], prompt: string) => {
+    async (boardId: string, turnId: string, targets: BoardTarget[], prompt: string, files: ChatsDraftFile[]) => {
       const webNormal = targets.filter((t) => t.kind === 'web' && t.transport !== 'mac_ax')
       const webMacAx = targets.filter((t) => t.kind === 'web' && t.transport === 'mac_ax')
       const bots = targets.filter((t) => t.kind === 'bot')
 
-      // 1. Non-mac_ax Web AI targets in one parallel chats.send call
-      const normalPromise = (async () => {
-        if (webNormal.length === 0) return
+      const dispatch = { boardId, stopped: false }
+      dispatches.current.add(dispatch)
+      const sendWeb = async (members: BoardTarget[], waitForCompletion: boolean, allowAttachments: boolean) => {
+        if (!members.length || dispatch.stopped) return
+        const effectiveAttachments = allowAttachments ? files : []
+        if (!prompt.trim() && !effectiveAttachments.length) {
+          for (const t of members) {
+            updateTurnResult(boardId, turnId, t.key, (current) => ({
+              ...current,
+              status: 'error',
+              error: 'Mac Accessibility mode supports text prompts only.',
+              statusText: undefined,
+              updatedAt: Date.now(),
+            }))
+          }
+          return
+        }
         try {
-          const res = await api.call<{ runId: string; roundIds: Record<string, string> }>('chats.send', {
-            characterIds: webNormal.map((t) => t.id),
+          const { runId, roundIds } = await api.call<{ runId: string; roundIds: Record<string, string> }>('chats.send', {
+            characterIds: members.map((t) => t.id),
             prompt,
             async: true,
+            ...(effectiveAttachments.length ? { attachments: effectiveAttachments.map((file) => file.id) } : {}),
           })
-          activeRunsRef.current.set(res.runId, {
-            boardId,
-            turnId,
-            targetKeys: webNormal.map((t) => t.key),
-          })
-          for (const t of webNormal) {
-            const roundId = res.roundIds?.[t.id]
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: prev?.status === 'done' || prev?.status === 'error' ? prev.status : 'streaming',
-              text: prev?.text ?? '',
-              statusText: prev?.text ? undefined : prev?.statusText ?? 'Sending…',
-              roundId: roundId ?? prev?.roundId,
-              runId: res.runId,
+          if (dispatch.stopped) {
+            await api.call('chats.stop', { runId }).catch(() => {})
+            return
+          }
+          const info: WebRun = { boardId, turnId, roundIds }
+          activeRunsRef.current.set(runId, info)
+          for (const t of members) {
+            updateTurnResult(boardId, turnId, t.key, (current) => ({
+              ...current,
+              status: 'streaming',
+              runId,
+              roundId: roundIds[t.id],
+              statusText: 'Waiting for reply…',
               updatedAt: Date.now(),
             }))
           }
+          const complete = waitForCompletion
+            ? new Promise<void>((resolve) => macAxWaitersRef.current.set(runId, resolve))
+            : undefined
+          await reconcileRun(runId, info).catch(() => {})
+          if (dispatch.stopped) {
+            await api.call('chats.stop', { runId }).catch(() => {})
+            finishRun(runId)
+            return
+          }
+          await complete
         } catch (cause) {
-          const message = cause instanceof Error ? cause.message : String(cause)
-          for (const t of webNormal) {
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: 'error',
-              text: prev?.text ?? '',
-              error: message,
-              updatedAt: Date.now(),
-            }))
+          for (const t of members) {
+            updateTurnResult(boardId, turnId, t.key, (current) =>
+              busyResult(current)
+                ? { ...current, status: 'error', error: (cause as Error).message, statusText: undefined, updatedAt: Date.now() }
+                : current,
+            )
           }
         }
-      })()
-
-      // 2. mac_ax Web AI targets sequentially (relay-engine rejects >1 mac_ax at once)
+      }
+      const normalPromise = sendWeb(webNormal, false, true)
       const macAxPromise = (async () => {
-        if (webMacAx.length === 0) return
-        const queueKey = `${boardId}:${turnId}`
-        macAxCancelledRef.current.delete(queueKey)
-        for (const t of webMacAx) {
-          if (macAxCancelledRef.current.has(queueKey)) {
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: 'error',
-              text: prev?.text ?? '',
-              error: 'Stopped',
-              updatedAt: Date.now(),
-            }))
-            continue
-          }
-          try {
-            const res = await api.call<{ runId: string; roundIds: Record<string, string> }>('chats.send', {
-              characterIds: [t.id],
-              prompt,
-              async: true,
-            })
-            activeRunsRef.current.set(res.runId, {
-              boardId,
-              turnId,
-              targetKeys: [t.key],
-            })
-            const roundId = res.roundIds?.[t.id]
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: prev?.status === 'done' || prev?.status === 'error' ? prev.status : 'streaming',
-              text: prev?.text ?? '',
-              statusText: prev?.text ? undefined : 'Sending (Mac AX)…',
-              roundId: roundId ?? prev?.roundId,
-              runId: res.runId,
-              updatedAt: Date.now(),
-            }))
-            // Wait for this mac_ax run to finish before starting the next
-            await new Promise<void>((resolve) => {
-              const timer = setTimeout(() => {
-                macAxWaitersRef.current.delete(res.runId)
-                resolve()
-              }, 120_000)
-              macAxWaitersRef.current.set(res.runId, () => {
-                clearTimeout(timer)
-                resolve()
-              })
-            })
-          } catch (cause) {
-            const message = cause instanceof Error ? cause.message : String(cause)
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: 'error',
-              text: prev?.text ?? '',
-              error: message,
-              updatedAt: Date.now(),
-            }))
-          }
-        }
-        macAxCancelledRef.current.delete(queueKey)
+        for (const t of webMacAx) await sendWeb([t], true, false)
       })()
 
-      // 3. Dot & Grok targets concurrently via chat.send
+      // Cloud Bots (Dot & Grok Bots/Groups) concurrently via chat.send — split images vs generic files!
       const botsPromise = Promise.allSettled(
         bots.map(async (t) => {
           try {
-            const sent = await api.call<ChatMessage>('chat.send', { id: t.id, text: prompt })
-            updateTurnResult(boardId, turnId, t.key, (prev) => ({
-              status: prev?.status === 'done' ? 'done' : 'streaming',
-              text: prev?.text ?? '',
-              statusText: prev?.status === 'done' ? undefined : 'Waiting for reply…',
-              sentAfterSequence: sent?.sequence ?? 0,
-              sentMessageId: sent?.id,
+            const previous = turnsByBoardRef.current[boardId]?.find((turn) => turn.id === turnId)?.results[t.key]
+            const uploadedMap = { ...previous?.uploadedImages }
+            for (const file of files) {
+              if (dispatch.stopped) return
+              if (uploadedMap[file.id]) continue
+              const upload = await api.call<{ destination: string }>('chats.attachment-to-bot', {
+                groupId: t.id,
+                attachmentId: file.id,
+              })
+              uploadedMap[file.id] = upload.destination
+              updateTurnResult(boardId, turnId, t.key, (current) => ({ ...current, uploadedImages: { ...uploadedMap } }))
+            }
+            if (dispatch.stopped) return
+            const imageDestinations = files.filter((f) => f.isImage).map((f) => uploadedMap[f.id]).filter(Boolean)
+            const fileDestinations = files.filter((f) => !f.isImage).map((f) => uploadedMap[f.id]).filter(Boolean)
+            const sent = await api.call<ChatMessage>('chat.send', {
+              id: t.id,
+              text: prompt,
+              ...(imageDestinations.length ? { images: imageDestinations } : {}),
+              ...(fileDestinations.length ? { files: fileDestinations } : {}),
+            })
+            if (dispatch.stopped) return
+            updateTurnResult(boardId, turnId, t.key, (current) => ({
+              ...current,
+              status: 'streaming',
+              statusText: 'Waiting for reply…',
+              sentAfterSequence: sent.sequence,
+              sentMessageId: sent.id,
               updatedAt: Date.now(),
             }))
+            await refreshBotReply(boardId, turnId, t.id, sent.id).catch(() => {})
           } catch (cause) {
+            if (dispatch.stopped) return
             const message = cause instanceof Error ? cause.message : String(cause)
             updateTurnResult(boardId, turnId, t.key, (prev) => ({
+              ...prev,
               status: 'error',
               text: prev?.text ?? '',
               error: message,
+              statusText: undefined,
               updatedAt: Date.now(),
             }))
           }
@@ -643,19 +1156,32 @@ export function useChatsBoard(
       )
 
       await Promise.allSettled([normalPromise, macAxPromise, botsPromise])
+      dispatches.current.delete(dispatch)
     },
-    [updateTurnResult],
+    [finishRun, reconcileRun, refreshBotReply, updateTurnResult],
   )
 
   const sendPrompt = useCallback(
-    async (rawPrompt: string) => {
+    async (
+      rawPrompt: string,
+      options?: { usePrefix?: boolean; images?: ChatsDraftFile[]; targetKeysOverride?: string[] },
+    ) => {
       const prompt = rawPrompt.trim()
-      if (!prompt || selectedTargets.length === 0) return
+      const files = options?.images ?? []
+      const targets =
+        options?.targetKeysOverride && options.targetKeysOverride.length > 0
+          ? options.targetKeysOverride
+              .map((k) => targetsByKey.get(k))
+              .filter((t): t is BoardTarget => Boolean(t))
+          : enabledTargets
+      if ((!prompt && !files.length) || targets.length === 0) return
       const boardId = activeBoard.id
+      const prefix = options?.usePrefix === false ? '' : (activeBoard.systemPrefix?.trim() ?? '')
+      const dispatchedPrompt = prefix ? `${prefix}\n\n${prompt}` : prompt
       const turnId = makeId('turn')
       const now = Date.now()
       const initialResults: Record<string, BoardTargetResult> = {}
-      for (const t of selectedTargets) {
+      for (const t of targets) {
         initialResults[t.key] = {
           status: 'sending',
           text: '',
@@ -666,30 +1192,38 @@ export function useChatsBoard(
       const turn: BoardTurn = {
         id: turnId,
         prompt,
+        ...(files.length ? { images: files } : {}),
+        appliedPrefix: prefix || undefined,
         createdAt: now,
-        targetKeys: selectedTargets.map((t) => t.key),
+        targetKeys: targets.map((t) => t.key),
         results: initialResults,
       }
       setTurnsByBoard((prev) => ({
         ...prev,
         [boardId]: [...(prev[boardId] ?? []), turn],
       }))
-      await dispatchTargets(boardId, turnId, selectedTargets, prompt)
+      await dispatchTargets(boardId, turnId, targets, dispatchedPrompt, files)
     },
-    [activeBoard.id, dispatchTargets, selectedTargets],
+    [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, enabledTargets, setTurnsByBoard, targetsByKey],
   )
 
   const retryTarget = useCallback(
     async (targetKey: string, prompt: string, turnId?: string) => {
       const target = targetsByKey.get(targetKey)
       const trimmed = prompt.trim()
-      if (!target || !trimmed) return
+      if (!target) return
       const boardId = activeBoard.id
       const now = Date.now()
       const resolvedTurnId = turnId ?? makeId('turn')
+      const existingTurn = turnId ? (turnsByBoardRef.current[boardId] ?? []).find((t) => t.id === turnId) : undefined
+      const files = existingTurn?.images ?? []
+      if (!trimmed && !files.length) return
+      const prefix = existingTurn ? (existingTurn.appliedPrefix ?? '') : (activeBoard.systemPrefix?.trim() ?? '')
+      const dispatchedPrompt = prefix ? `${prefix}\n\n${trimmed}` : trimmed
 
       if (turnId) {
-        updateTurnResult(boardId, turnId, targetKey, () => ({
+        updateTurnResult(boardId, turnId, targetKey, (old) => ({
+          uploadedImages: old.uploadedImages,
           status: 'sending',
           text: '',
           statusText: 'Retrying…',
@@ -700,6 +1234,7 @@ export function useChatsBoard(
         const turn: BoardTurn = {
           id: resolvedTurnId,
           prompt: trimmed,
+          appliedPrefix: prefix || undefined,
           createdAt: now,
           targetKeys: [targetKey],
           results: {
@@ -717,18 +1252,108 @@ export function useChatsBoard(
         }))
       }
 
-      await dispatchTargets(boardId, resolvedTurnId, [target], trimmed)
+      await dispatchTargets(boardId, resolvedTurnId, [target], dispatchedPrompt, files)
+    },
+    [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, setTurnsByBoard, targetsByKey, updateTurnResult],
+  )
+
+  const retryFailed = useCallback(
+    async (turnId?: string) => {
+      const boardId = activeBoard.id
+      const turns = turnsByBoardRef.current[boardId] ?? []
+      const turn = turnId ? turns.find((t) => t.id === turnId) : turns[turns.length - 1]
+      if (!turn) return
+      const failedTargets = turn.targetKeys
+        .filter((k) => {
+          const st = turn.results[k]?.status
+          return st === 'error' || st === 'stopped'
+        })
+        .map((k) => targetsByKey.get(k))
+        .filter((t): t is BoardTarget => Boolean(t))
+      if (!failedTargets.length) return
+      const now = Date.now()
+      for (const t of failedTargets) {
+        updateTurnResult(boardId, turn.id, t.key, (old) => ({
+          uploadedImages: old.uploadedImages,
+          status: 'sending',
+          text: '',
+          statusText: 'Retrying…',
+          error: undefined,
+          updatedAt: now,
+        }))
+      }
+      const dispatchedPrompt = turn.appliedPrefix ? `${turn.appliedPrefix}\n\n${turn.prompt}` : turn.prompt
+      await dispatchTargets(boardId, turn.id, failedTargets, dispatchedPrompt, turn.images ?? [])
     },
     [activeBoard.id, dispatchTargets, targetsByKey, updateTurnResult],
   )
 
+  const stopTarget = useCallback(
+    async (targetKey: string, turnId?: string) => {
+      const boardId = activeBoard.id
+      const turns = turnsByBoardRef.current[boardId] ?? []
+      const matchingTurns = turnId ? turns.filter((t) => t.id === turnId) : turns
+      const busyMatches = matchingTurns
+        .map((turn) => ({ turnId: turn.id, result: turn.results[targetKey] }))
+        .filter((m): m is { turnId: string; result: BoardTargetResult } => Boolean(m.result && busyResult(m.result)))
+      if (!busyMatches.length) return
+
+      for (const { turnId: tid } of busyMatches) {
+        updateTurnResult(boardId, tid, targetKey, (r) => ({
+          ...r,
+          status: 'stopped',
+          statusText: undefined,
+          updatedAt: Date.now(),
+        }))
+      }
+
+      if (targetKey.startsWith('web:')) {
+        const characterId = targetKey.slice(4)
+        const runIds = Array.from(new Set(busyMatches.map((m) => m.result.runId).filter((r): r is string => Boolean(r))))
+        await Promise.allSettled(
+          runIds.map(async (runId) => {
+            await api.call('chats.stop', { runId, characterId }).catch(() => {})
+            const info = activeRunsRef.current.get(runId)
+            if (info) {
+              delete info.roundIds[characterId]
+              if (Object.keys(info.roundIds).length === 0) finishRun(runId)
+            }
+          }),
+        )
+      } else if (targetKey.startsWith('bot:')) {
+        const groupId = targetKey.slice(4)
+        await api.call('bot.stop', { id: groupId }).catch(() => {})
+      }
+    },
+    [activeBoard.id, finishRun, updateTurnResult],
+  )
+
+  const stopSynthesis = useCallback(async () => {
+    const boardId = activeBoard.id
+    const current = synthesisByBoard[boardId]
+    if (!current || (current.status !== 'sending' && current.status !== 'streaming')) return
+    setSynthesisByBoard((prev) => {
+      const cur = prev[boardId]
+      if (!cur) return prev
+      return { ...prev, [boardId]: { ...cur, status: 'stopped' } }
+    })
+    if (current.runId) {
+      await api.call('chats.stop', { runId: current.runId }).catch(() => {})
+      finishRun(current.runId)
+    }
+  }, [activeBoard.id, finishRun, synthesisByBoard])
+
+  const clearSynthesis = useCallback(() => {
+    setSynthesisByBoard((prev) => ({ ...prev, [activeBoard.id]: null }))
+  }, [activeBoard.id])
+
   const stopAll = useCallback(async () => {
     const boardId = activeBoard.id
+    for (const task of dispatches.current) if (task.boardId === boardId) task.stopped = true
     const runsToStop: string[] = []
     for (const [runId, info] of activeRunsRef.current.entries()) {
       if (info.boardId === boardId) {
         runsToStop.push(runId)
-        macAxCancelledRef.current.add(`${info.boardId}:${info.turnId}`)
         const waiter = macAxWaitersRef.current.get(runId)
         if (waiter) {
           macAxWaitersRef.current.delete(runId)
@@ -736,44 +1361,290 @@ export function useChatsBoard(
         }
       }
     }
+    void stopSynthesis()
 
-    await Promise.allSettled(runsToStop.map((runId) => api.call('chats.stop', { runId })))
+    const affected = (turnsByBoardRef.current[boardId] ?? []).flatMap((turn) =>
+      Object.entries(turn.results)
+        .filter(([, r]) => busyResult(r))
+        .map(([key, result]) => ({ turnId: turn.id, key, result })),
+    )
+    for (const { turnId, key } of affected) {
+      updateTurnResult(boardId, turnId, key, (r) => ({
+        ...r,
+        status: 'stopped',
+        statusText: undefined,
+        error: key.startsWith('bot:') ? 'Stopped following this reply in Board.' : undefined,
+        updatedAt: Date.now(),
+      }))
+    }
 
-    setTurnsByBoard((prev) => {
-      const boardTurns = prev[boardId]
-      if (!boardTurns) return prev
-      let changed = false
-      const nextTurns = boardTurns.map((turn) => {
-        let turnChanged = false
-        const nextResults = { ...turn.results }
-        for (const [tk, res] of Object.entries(nextResults)) {
-          if (res.status === 'sending' || res.status === 'streaming') {
-            turnChanged = true
-            changed = true
-            nextResults[tk] = {
-              ...res,
-              status: res.text ? 'done' : 'error',
-              statusText: undefined,
-              error: res.text ? undefined : 'Stopped',
-              updatedAt: Date.now(),
+    await Promise.allSettled(
+      runsToStop.map(async (runId) => {
+        try {
+          await api.call('chats.stop', { runId })
+        } catch (cause) {
+          for (const { turnId, key, result } of affected.filter((x) => x.result.runId === runId)) {
+            updateTurnResult(boardId, turnId, key, (r) =>
+              r.runId === result.runId ? { ...r, status: 'error', error: (cause as Error).message } : r,
+            )
+          }
+        } finally {
+          finishRun(runId)
+        }
+      }),
+    )
+    await Promise.allSettled(
+      affected.map(async ({ turnId, key, result }) => {
+        const target = targetsByKey.get(key)
+        const bot = target?.group?.bot
+        if (!target || !bot || !result.sentMessageId) return
+        try {
+          await api.call('bot.stop', { id: target.id })
+          updateTurnResult(boardId, turnId, key, (r) =>
+            r.status === 'stopped' && r.sentMessageId === result.sentMessageId ? { ...r, error: undefined } : r,
+          )
+          return
+        } catch {
+          // Fallback to legacy bot.control interrupt
+        }
+        if (!bot.nativeId) return
+        const history = await api.call<ChatHistory>('chat.history', { id: target.id, limit: 15 })
+        if ([...history.messages].reverse().find((m) => !isBotReplyMessage(m, target.id))?.id !== result.sentMessageId) return
+        const profile = await api.call<NativeBotProfile>('bot.profile', { provider: bot.provider, nativeId: bot.nativeId })
+        if (!profile.actions.includes('interrupt')) return
+        await api.call('bot.control', {
+          provider: bot.provider,
+          nativeId: bot.nativeId,
+          action: 'interrupt',
+          expectedVersion: profile.version,
+          clientRequestId: crypto.randomUUID(),
+        })
+        updateTurnResult(boardId, turnId, key, (r) =>
+          r.status === 'stopped' && r.sentMessageId === result.sentMessageId ? { ...r, error: undefined } : r,
+        )
+      }),
+    )
+  }, [activeBoard.id, finishRun, stopSynthesis, targetsByKey, updateTurnResult])
+
+  const newChatAll = useCallback(async () => {
+    const webIds = enabledTargets.filter((t) => t.kind === 'web').map((t) => t.id)
+    if (!webIds.length) return 0
+    const results = await Promise.allSettled(
+      webIds.map((id) => api.call('chats.new-chat', { id, keepHistory: true })),
+    )
+    await loadCharacters()
+    return results.filter((r) => r.status === 'fulfilled').length
+  }, [enabledTargets, loadCharacters])
+
+  const setTargetModel = useCallback(
+    async (characterId: string, model: string) => {
+      await api.call('chats.model-set', { characterId, model })
+      await loadCharacters()
+    },
+    [loadCharacters],
+  )
+
+  const confirmTargetResearch = useCallback(
+    async (targetKey: string, turnId: string) => {
+      if (!targetKey.startsWith('web:')) return
+      const characterId = targetKey.slice(4)
+      const boardId = activeBoard.id
+      const busyKey = `${turnId}:${targetKey}`
+      setConfirmingResearchKey(busyKey)
+      try {
+        const res = await api.call<{ ok?: boolean; confirmed?: boolean; runId?: string; roundId?: string; error?: string }>(
+          'chats.confirm-research',
+          { characterId },
+        )
+        if (res?.runId && res?.roundId) {
+          const info: WebRun = { boardId, turnId, roundIds: { [characterId]: res.roundId } }
+          activeRunsRef.current.set(res.runId, info)
+          updateTurnResult(boardId, turnId, targetKey, (cur) => ({
+            ...cur,
+            status: 'streaming',
+            runId: res.runId,
+            roundId: res.roundId,
+            statusText: 'Starting…',
+            error: undefined,
+            updatedAt: Date.now(),
+          }))
+          void reconcileRun(res.runId, info).catch(() => {})
+        }
+      } catch (cause) {
+        updateTurnResult(boardId, turnId, targetKey, (cur) => ({
+          ...cur,
+          error: cause instanceof Error ? cause.message : String(cause),
+          updatedAt: Date.now(),
+        }))
+      } finally {
+        setConfirmingResearchKey((cur) => (cur === busyKey ? null : cur))
+      }
+    },
+    [activeBoard.id, reconcileRun, updateTurnResult],
+  )
+
+  const triggerTargetAction = useCallback(
+    async (targetKey: string, turnId: string, roundId: string, action: ChatInteractiveAction) => {
+      if (!targetKey.startsWith('web:')) return
+      const characterId = targetKey.slice(4)
+      const boardId = activeBoard.id
+      const key = `${roundId}:${action.id}`
+      setTriggeringActionKey(key)
+      try {
+        updateTurnResult(boardId, turnId, targetKey, (cur) => ({
+          ...cur,
+          interactiveActions: cur.interactiveActions?.map((a) => (a.id === action.id ? { ...a, selected: true } : a)),
+          updatedAt: Date.now(),
+        }))
+        const res = await api.call<{
+          ok?: boolean
+          triggered?: boolean
+          runId?: string
+          roundId?: string
+          error?: string
+        }>('chats.round-action', {
+          characterId,
+          roundId,
+          actionId: action.id,
+          label: action.label,
+        })
+        if (res?.runId && res?.roundId) {
+          const info: WebRun = { boardId, turnId, roundIds: { [characterId]: res.roundId } }
+          activeRunsRef.current.set(res.runId, info)
+          updateTurnResult(boardId, turnId, targetKey, (cur) => ({
+            ...cur,
+            status: 'streaming',
+            runId: res.runId,
+            roundId: res.roundId,
+            statusText: 'Waiting for reply…',
+            error: undefined,
+            updatedAt: Date.now(),
+          }))
+          void reconcileRun(res.runId, info).catch(() => {})
+        }
+      } catch (cause) {
+        updateTurnResult(boardId, turnId, targetKey, (cur) => ({
+          ...cur,
+          error: cause instanceof Error ? cause.message : String(cause),
+          updatedAt: Date.now(),
+        }))
+      } finally {
+        setTriggeringActionKey((cur) => (cur === key ? null : cur))
+      }
+    },
+    [activeBoard.id, reconcileRun, updateTurnResult],
+  )
+
+  const synthesizeTurn = useCallback(
+    async (opts: {
+      turnId?: string
+      synthesizerKey: string
+      mode: BoardSynthesisMode
+      isZh: boolean
+      customPrompt?: string
+    }) => {
+      const boardId = activeBoard.id
+      const turns = turnsByBoardRef.current[boardId] ?? []
+      const turn = opts.turnId ? turns.find((t) => t.id === opts.turnId) : turns[turns.length - 1]
+      const synthTarget = targetsByKey.get(opts.synthesizerKey)
+      if (!turn || !synthTarget || synthTarget.kind !== 'web') return
+
+      const digestPrompt = buildSynthesisPrompt(turn, targetsByKey, opts.mode, opts.isZh, opts.customPrompt)
+      const synthId = makeId('synth')
+      const now = Date.now()
+      setSynthesisByBoard((prev) => ({
+        ...prev,
+        [boardId]: {
+          id: synthId,
+          boardId,
+          turnId: turn.id,
+          synthesizerKey: synthTarget.key,
+          synthesizerId: synthTarget.id,
+          synthesizerName: synthTarget.name,
+          mode: opts.mode,
+          status: 'sending',
+          text: '',
+          createdAt: now,
+        },
+      }))
+
+      try {
+        const { runId, roundIds } = await api.call<{ runId: string; roundIds: Record<string, string> }>('chats.send', {
+          characterIds: [synthTarget.id],
+          prompt: digestPrompt,
+          async: true,
+        })
+        const roundId = roundIds[synthTarget.id]
+        const synthInfo: SynthRun = { boardId, synthId, characterId: synthTarget.id, roundId }
+        synthRunsRef.current.set(runId, synthInfo)
+        setSynthesisByBoard((prev) => {
+          const cur = prev[boardId]
+          if (!cur || cur.id !== synthId) return prev
+          return { ...prev, [boardId]: { ...cur, status: 'streaming', runId, roundId } }
+        })
+        // Reconcile any events that raced ahead of IPC receipt
+        const snap = await api.call<Follow>('chats.follow', { runId }).catch(() => null)
+        if (snap) {
+          for (const ev of snap.events) {
+            if (ev.event !== 'complete') applySynthStream(synthInfo, ev)
+          }
+          if (!snap.active) {
+            const round = await api.call<ChatRound>('chats.round', { id: synthTarget.id, roundId }).catch(() => null)
+            if (round) {
+              setSynthesisByBoard((prev) => {
+                const cur = prev[boardId]
+                if (!cur || cur.id !== synthId) return prev
+                return {
+                  ...prev,
+                  [boardId]: {
+                    ...cur,
+                    status: round.status === 'interrupted' ? 'stopped' : round.status,
+                    text: round.assistantText || cur.text,
+                    thinkingText: round.thinkingText || cur.thinkingText,
+                    latencyMs: round.latencyMs,
+                    error: round.error,
+                  },
+                }
+              })
             }
+            finishRun(runId)
           }
         }
-        return turnChanged ? { ...turn, results: nextResults } : turn
-      })
-      return changed ? { ...prev, [boardId]: nextTurns } : prev
-    })
-  }, [activeBoard.id])
+      } catch (cause) {
+        setSynthesisByBoard((prev) => {
+          const cur = prev[boardId]
+          if (!cur || cur.id !== synthId) return prev
+          return {
+            ...prev,
+            [boardId]: { ...cur, status: 'error', error: cause instanceof Error ? cause.message : String(cause) },
+          }
+        })
+      }
+    },
+    [activeBoard.id, applySynthStream, finishRun, targetsByKey],
+  )
 
-  const createBoard = useCallback((name?: string) => {
+  const createBoard = useCallback((input?: string | BoardPatch) => {
     const id = makeId('board')
+    const patch: BoardPatch = typeof input === 'string' ? { name: input } : (input ?? {})
+    const now = Date.now()
     setStored((prev) => {
-      const boardName = name?.trim() || `Board ${prev.boards.length + 1}`
+      const boardName = patch.name?.trim() || (isZh ? `讨论板 ${prev.boards.length + 1}` : `Board ${prev.boards.length + 1}`)
       const nextBoard: BoardDefinition = {
         id,
         name: boardName,
-        targetKeys: [],
-        createdAt: Date.now(),
+        description: patch.description?.trim() ?? '',
+        icon: patch.icon && VALID_ICONS.has(patch.icon) ? patch.icon : 'broadcast',
+        accent: patch.accent && VALID_ACCENTS.has(patch.accent) ? patch.accent : 'indigo',
+        targetKeys: Array.isArray(patch.targetKeys)
+          ? Array.from(new Set(patch.targetKeys.filter((k): k is string => typeof k === 'string')))
+          : [],
+        mutedKeys: [],
+        columns: patch.columns && VALID_COLS.has(patch.columns) ? patch.columns : 'auto',
+        systemPrefix: patch.systemPrefix?.trim() ?? '',
+        pinned: Boolean(patch.pinned),
+        createdAt: now,
+        updatedAt: now,
       }
       return {
         boards: [...prev.boards, nextBoard],
@@ -781,50 +1652,114 @@ export function useChatsBoard(
       }
     })
     return id
-  }, [])
+  }, [isZh])
 
-  const renameBoard = useCallback((id: string, name: string) => {
-    const trimmed = name.trim()
-    if (!trimmed) return
+  const updateBoard = useCallback((id: string, patch: BoardPatch) => {
+    const now = Date.now()
     setStored((prev) => ({
       ...prev,
-      boards: prev.boards.map((b) => (b.id === id ? { ...b, name: trimmed } : b)),
+      boards: prev.boards.map((b) => {
+        if (b.id !== id) return b
+        const nextTargets =
+          patch.targetKeys !== undefined
+            ? Array.from(new Set(patch.targetKeys.filter((k): k is string => typeof k === 'string')))
+            : b.targetKeys
+        const targetSet = new Set(nextTargets)
+        const nextMuted =
+          patch.mutedKeys !== undefined
+            ? Array.from(new Set(patch.mutedKeys.filter((k): k is string => typeof k === 'string' && targetSet.has(k))))
+            : (b.mutedKeys ?? []).filter((k) => targetSet.has(k))
+        return {
+          ...b,
+          ...(patch.name !== undefined ? { name: patch.name.trim() || b.name } : {}),
+          ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+          ...(patch.icon !== undefined && VALID_ICONS.has(patch.icon) ? { icon: patch.icon } : {}),
+          ...(patch.accent !== undefined && VALID_ACCENTS.has(patch.accent) ? { accent: patch.accent } : {}),
+          targetKeys: nextTargets,
+          mutedKeys: nextMuted,
+          ...(patch.columns !== undefined && VALID_COLS.has(patch.columns) ? { columns: patch.columns } : {}),
+          ...(patch.systemPrefix !== undefined ? { systemPrefix: patch.systemPrefix.trim() } : {}),
+          ...(patch.pinned !== undefined ? { pinned: Boolean(patch.pinned) } : {}),
+          updatedAt: now,
+        }
+      }),
     }))
   }, [])
 
-  const deleteBoard = useCallback((id: string) => {
-    setStored((prev) => {
-      const remaining = prev.boards.filter((b) => b.id !== id)
-      if (remaining.length === 0) {
-        const fresh = defaultBoard()
-        return { boards: [fresh], activeBoardId: fresh.id }
-      }
-      const activeBoardId = prev.activeBoardId === id ? remaining[0].id : prev.activeBoardId
-      return { boards: remaining, activeBoardId }
-    })
-    setTurnsByBoard((prev) => {
-      if (!(id in prev)) return prev
-      const { [id]: _removed, ...rest } = prev
-      return rest
-    })
-  }, [])
-
-  const selectBoard = useCallback((id: string) => {
-    setStored((prev) => (prev.boards.some((b) => b.id === id) ? { ...prev, activeBoardId: id } : prev))
-  }, [])
-
-  const toggleTarget = useCallback((targetKey: string) => {
+  const toggleMuteTarget = useCallback((targetKey: string) => {
     setStored((prev) => ({
       ...prev,
       boards: prev.boards.map((b) => {
         if (b.id !== prev.activeBoardId) return b
-        const exists = b.targetKeys.includes(targetKey)
+        const current = b.mutedKeys ?? []
+        const isMuted = current.includes(targetKey)
         return {
           ...b,
-          targetKeys: exists ? b.targetKeys.filter((k) => k !== targetKey) : [...b.targetKeys, targetKey],
+          mutedKeys: isMuted ? current.filter((k) => k !== targetKey) : [...current, targetKey],
+          updatedAt: Date.now(),
         }
       }),
     }))
+  }, [])
+
+  const duplicateBoard = useCallback((id: string, copySuffix = 'Copy') => {
+    const nextId = makeId('board')
+    const now = Date.now()
+    setStored((prev) => {
+      const source = prev.boards.find((b) => b.id === id)
+      if (!source) return prev
+      const clone: BoardDefinition = {
+        ...source,
+        id: nextId,
+        name: `${source.name} (${copySuffix})`,
+        targetKeys: source.targetKeys.slice(),
+        mutedKeys: (source.mutedKeys ?? []).slice(),
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+      }
+      const idx = prev.boards.findIndex((b) => b.id === id)
+      const nextBoards = prev.boards.slice()
+      nextBoards.splice(idx + 1, 0, clone)
+      return {
+        boards: nextBoards,
+        activeBoardId: nextId,
+      }
+    })
+    return nextId
+  }, [])
+
+  const togglePinBoard = useCallback((id: string) => {
+    setStored((prev) => ({
+      ...prev,
+      boards: prev.boards.map((b) => (b.id === id ? { ...b, pinned: !b.pinned, updatedAt: Date.now() } : b)),
+    }))
+  }, [])
+
+  const deleteBoard = useCallback(
+    (id: string) => {
+      cleanupDeletedBoardStorage(id)
+      void clearBoardHistory(id)
+      setStored((prev) => {
+        const remaining = prev.boards.filter((b) => b.id !== id)
+        if (remaining.length === 0) {
+          const fresh = defaultBoard()
+          return { boards: [fresh], activeBoardId: fresh.id }
+        }
+        const activeBoardId = prev.activeBoardId === id ? remaining[0].id : prev.activeBoardId
+        return { boards: remaining, activeBoardId }
+      })
+      setSynthesisByBoard((prev) => {
+        if (!(id in prev)) return prev
+        const { [id]: _removed, ...rest } = prev
+        return rest
+      })
+    },
+    [clearBoardHistory],
+  )
+
+  const selectBoard = useCallback((id: string) => {
+    setStored((prev) => (prev.boards.some((b) => b.id === id) ? { ...prev, activeBoardId: id } : prev))
   }, [])
 
   const selectAllTargets = useCallback(
@@ -841,25 +1776,41 @@ export function useChatsBoard(
     [allTargets],
   )
 
-  const clearTargets = useCallback((kind?: BoardTargetKind) => {
-    setStored((prev) => ({
-      ...prev,
-      boards: prev.boards.map((b) => {
-        if (b.id !== prev.activeBoardId) return b
-        return {
-          ...b,
-          targetKeys: kind ? b.targetKeys.filter((k) => !k.startsWith(`${kind}:`)) : [],
-        }
-      }),
-    }))
-  }, [])
-
   const clearTurns = useCallback(() => {
-    setTurnsByBoard((prev) => {
-      if (!prev[activeBoard.id]?.length) return prev
-      return { ...prev, [activeBoard.id]: [] }
-    })
-  }, [activeBoard.id])
+    clearSynthesis()
+    void clearBoardHistory(activeBoard.id)
+  }, [activeBoard.id, clearBoardHistory, clearSynthesis])
+
+  const deleteTurn = useCallback(
+    (turnId: string) => {
+      void deleteBoardTurn(activeBoard.id, turnId)
+      setSynthesisByBoard((prev) =>
+        prev[activeBoard.id]?.turnId === turnId ? { ...prev, [activeBoard.id]: null } : prev,
+      )
+    },
+    [activeBoard.id, deleteBoardTurn],
+  )
+
+  const streamingBoardIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const [boardId, turns] of Object.entries(turnsByBoard)) {
+      if (turns.some((turn) => Object.values(turn.results).some((r) => r.status === 'sending' || r.status === 'streaming'))) {
+        set.add(boardId)
+      }
+    }
+    for (const [boardId, synth] of Object.entries(synthesisByBoard)) {
+      if (synth && (synth.status === 'sending' || synth.status === 'streaming')) set.add(boardId)
+    }
+    return set
+  }, [synthesisByBoard, turnsByBoard])
+
+  const turnCountsByBoard = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const [boardId, turns] of Object.entries(turnsByBoard)) {
+      counts[boardId] = turns.length
+    }
+    return counts
+  }, [turnsByBoard])
 
   return {
     boards: stored.boards,
@@ -868,21 +1819,41 @@ export function useChatsBoard(
     botTargets,
     allTargets,
     selectedTargets,
+    enabledTargets,
+    mutedKeySet,
+    sameVendorGroups,
+    targetsByKey,
     activeTurns,
+    activeSynthesis,
     isStreaming,
-    catalogLoaded,
-    catalogError,
+    streamingBoardIds,
+    turnCountsByBoard,
+    catalogError: catalogError || historyError,
+    historyLoaded,
+    triggeringActionKey,
+    confirmingResearchKey,
     loadCharacters,
     createBoard,
-    renameBoard,
+    updateBoard,
+    duplicateBoard,
+    togglePinBoard,
+    toggleMuteTarget,
     deleteBoard,
     selectBoard,
-    toggleTarget,
     selectAllTargets,
-    clearTargets,
     sendPrompt,
     retryTarget,
+    retryFailed,
+    stopTarget,
     stopAll,
     clearTurns,
+    deleteTurn,
+    newChatAll,
+    setTargetModel,
+    confirmTargetResearch,
+    triggerTargetAction,
+    synthesizeTurn,
+    stopSynthesis,
+    clearSynthesis,
   }
 }

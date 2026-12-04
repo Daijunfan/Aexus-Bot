@@ -34,7 +34,7 @@ enabled entry, enabling a replacement before archiving the last current entry.
 Availability applies immediately to open pickers and all views. The API changes
 registered artwork availability, not source files or native Agent configuration.
 
-The default picker includes 21 Fate, 19 Attack on Titan, six Hunter × Hunter and 14 Demon Slayer portraits.
+The default picker includes 21 Fate, 19 Attack on Titan, six Hunter × Hunter, 14 Demon Slayer and ten The Garden of Sinners portraits.
 Other available artwork can be re-enabled from the archive. The collection upgrade
 assigns anime artwork once for retired defaults and keeps existing anime assignments.
 Employee identities, native sessions, workspaces and histories are independent of appearances. An archived assignment displays its
@@ -65,7 +65,7 @@ and licenses are backed up in `Archive/Avatars/2026-11-07`. The manifest records
 file's SHA-256. Archiving does not establish additional redistribution permissions.
 
 
-The four active series use individually redrawn, two-frame chibi head portraits.
+The five active series use individually drawn, two-frame chibi head portraits.
 The approved Levi portrait and the selected Gilgamesh, Giyu and Gon sheet guide
 their facial perspective, ink, cel shading and scale. Each 512-pixel cell includes the complete
 silhouette with transparent space around hair and accessories. The static chat

@@ -21,7 +21,7 @@
 .company-navigation button:focus-visible,.company-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .company-view-menu button:focus-visible{outline-offset:-2px}
 .nav-unread{display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--accent);color:var(--button-ink);font-size:10px;font-variant-numeric:tabular-nums}
-.company-navigation .app-view-button .nav-unread{position:static;margin-left:2px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;box-shadow:none}
+.company-navigation .app-view-button .nav-unread{position:static;margin-left:1px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4.5px;border-radius:999px;font-size:9.5px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;box-shadow:none}
 .company-navigation .app-view-button .nav-activity-dot{display:inline-block;flex-shrink:0;width:6px;height:6px;margin-left:1px;border-radius:50%;background:var(--accent);animation:nav-dot-pulse 1.8s ease-in-out infinite}
 .company-navigation .app-view-button .nav-activity-dot[data-tone="attention"]{background:#d97706}
 .company-navigation .app-view-button .nav-channel-dot{opacity:.82;animation:none}
@@ -33,7 +33,8 @@
 .company-view-menu{position:absolute;z-index:150;top:calc(100% + 13px);left:0;display:flex;flex-direction:column;width:320px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--company-header-height,76px) - 22px);padding:9px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--surface-border-subtle,var(--border));border-radius:17px;box-shadow:var(--shadow-popover,0 18px 55px #15213920),var(--surface-specular,none);overflow:hidden}
 .view-menu-heading{display:flex;align-items:center;justify-content:space-between;flex-shrink:0;padding:10px 10px 13px;color:var(--fg-faint);font-size:10px;letter-spacing:1.4px}
 .view-menu-heading small{letter-spacing:0;font-size:11px}
-.company-view-list{min-height:0;max-height:min(440px,55vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.company-view-list{min-height:0;max-height:min(440px,55vh);overflow-y:auto;overscroll-behavior:contain}
+@supports not selector(::-webkit-scrollbar){.company-view-list{scrollbar-width:thin}}
 .company-view-list .team-view-tab{position:relative;gap:3px;padding:1px 0}
 .company-view-option{display:flex;align-items:center;gap:13px;flex:1;min-width:0;border:0;border-radius:9px;padding:11px 10px;background:none;color:var(--fg);text-align:left;font-size:13px;transition:background .15s,color .15s}
 .company-view-option>span:not(.codicon){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

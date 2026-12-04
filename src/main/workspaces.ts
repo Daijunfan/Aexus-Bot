@@ -1,6 +1,13 @@
 import { applicationRoot } from './resources'
 import {storageFolderName} from '../shared/storage-folder'
-import {directoryName} from '../shared/directory-names'
+import {
+  allocateUniqueSlugSync,
+  directoryName,
+  employeeFolderSlug,
+  normalizeFolderSlug,
+  RESERVED_WORKSPACE_CONTAINERS,
+} from '../shared/directory-names'
+import type { MigrationEntityKind } from '../shared/storage-migration'
 import {remoteTarget} from '../shared/remote'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { posix,win32,dirname, isAbsolute, parse, relative, resolve, sep,join } from 'node:path'
@@ -8,9 +15,27 @@ import {homedir} from 'node:os'
 import {employeeDirectoryName} from '../shared/office'
 import { APP_HOME } from '../shared/protocol'
 import {requirePlugin} from './plugins/registry'
+import { cloudHostTarget } from './cloud-hosts'
+import { catalogReadOnly as chatGroupsReadOnly } from './chat-group-store'
 import type { Store, StoredSession, TeamSettings } from '../shared/types'
 import { employeeSettings } from '../shared/types'
 export { employeeDirectoryName as workspaceName } from '../shared/office'
+
+export function entityBucketSubdir(entityKind: MigrationEntityKind): string | undefined {
+  if (entityKind === 'group') return 'groups'
+  if (entityKind === 'bot-channel') return 'bot-channels'
+  if (entityKind === 'channel') return 'channels'
+  return undefined
+}
+
+export function defaultLocalEntityRoot(
+  store: Pick<Store, 'preferences'> | undefined,
+  entityKind: MigrationEntityKind,
+): string {
+  const base = centralizedWorkspacesRoot(store)
+  const sub = entityBucketSubdir(entityKind)
+  return sub ? resolve(base, sub) : base
+}
 
 export function centralizedWorkspacesRoot(store?: Pick<Store, 'preferences'>): string {
   const configured = store?.preferences?.employeeWorkspacesRoot?.trim()
@@ -174,9 +199,10 @@ export function employeeWorkspace(
     return cached
   }
   const appHome=canonical(APP_HOME),userHome=canonical(homedir()),central=canonical(base),sourceRoot=canonical(applicationRoot())
+  const reservedContainers = RESERVED_WORKSPACE_CONTAINERS.map((name) => canonical(resolve(base, name)))
   if(work&&existing?.pluginId&&prospective!==root&&!inside(pluginWorkspaceBase(existing.pluginId),prospective))throw new Error('工作目录超出插件工作区范围')
   if((prospective===appHome||inside(appHome,prospective))&&!(work&&existing?.pluginId&&inside(pluginWorkspaceBase(existing.pluginId),prospective))) throw new Error('员工工作空间不能使用应用数据目录')
-  if(prospective===parse(prospective).root||prospective===userHome||prospective===central||prospective===sourceRoot||inside(sourceRoot,prospective)) throw new Error('员工必须使用独立的专属工作子目录')
+  if(prospective===parse(prospective).root||prospective===userHome||prospective===central||prospective===sourceRoot||inside(sourceRoot,prospective)||reservedContainers.includes(prospective)) throw new Error('员工必须使用独立的专属工作子目录')
   if (ownerByCanonicalCwd) {
     const owner = ownerByCanonicalCwd.get(prospective)
     if (owner !== undefined && owner !== id) {
@@ -262,17 +288,177 @@ export function workspaceStatuses(store: Store): StoredSession[] {
   return result
 }
 
-/** Creation defaults to <workspacesRoot>/<name>; explicit folderName or bind remains supported. */
+/** Creation defaults to <workspacesRoot>/<english-slug>; explicit folderName or bind remains supported. */
 export function chooseEmployeeWorkspace(store:Store,title:string,folderName?:string,input?:string,mode?:string,id?:string,preview=false):string {
   if(mode!==undefined&&!['default','bind','create','existing'].includes(mode))throw new Error('请选择默认生成或绑定已有文件夹')
   if(mode==='default'||(!mode&&!input)) {
-    const rawName=folderName?.trim()?storageFolderName(folderName.trim()):directoryName(String(title??''),'employee')
+    const root=centralizedWorkspacesRoot(store)
+    const explicitName=folderName?.trim()
+    let rawName:string
+    if(explicitName){
+      rawName=storageFolderName(explicitName)
+    }else{
+      const baseSlug=employeeFolderSlug(String(title??''))
+      const ownCard=id?store.sessions.find(c=>c.id===id):undefined
+      const activePaths=new Set(
+        store.sessions
+          .filter(c=>c.id!==id&&!c.deleting&&employeeSettings(store,c).mode!=='cloud')
+          .map(c=>existsSync(c.cwd)?realpathSync(c.cwd):resolve(c.cwd)),
+      )
+      rawName=allocateUniqueSlugSync(
+        baseSlug,
+        candidate=>{
+          const candPath=resolve(root,candidate)
+          if(ownCard&&ownCard.cwd===candPath)return false
+          if(activePaths.has(candPath))return true
+          return existsSync(candPath)
+        },
+        id??title,
+      )
+    }
     if(!rawName||rawName==='.'||rawName==='..'||/[\\/\0]/.test(rawName))throw new Error('默认文件夹名称不能含路径分隔符，请修改员工或文件夹名称')
-    const root=centralizedWorkspacesRoot(store),target=resolve(root,rawName)
+    const target=resolve(root,rawName)
     if(input&&resolve(root,input)!==target)throw new Error('默认工作目录由集中工作区和文件夹名生成，不能同时指定其他路径')
     const own=id&&store.sessions.find(c=>c.id===id)?.cwd===target
     return employeeWorkspace(store,target,id,preview?'preview':true,own?'existing':'create')
   }
   const existing=mode==='bind'||mode==='existing'
   return employeeWorkspace(store,input||'',id,preview?'preview':!existing,existing?'existing':mode==='create'?'create':undefined)
+}
+
+/** Suggest a collision-safe normalized path for employees, groups, bot-channels, or news channels (local or cloud). */
+export function suggestStoragePath(
+  store: Store,
+  args: {
+    title?: string
+    name?: string
+    folderName?: string
+    path?: string
+    cwd?: string
+    directory?: string
+    remoteDir?: string
+    directoryMode?: string
+    mode?: string
+    hostId?: string | null
+    entityKind?: MigrationEntityKind
+    entityId?: string
+  },
+): { path: string; folderName: string; parentDirectory: string; hostId?: string; kind: 'local' | 'remote' } {
+  const entityKind: MigrationEntityKind = args.entityKind ?? 'employee'
+  const label = String(args.title ?? args.name ?? entityKind).trim() || entityKind
+  const explicitFolder = args.folderName?.trim()
+  const dirMode = args.directoryMode ?? args.mode
+  const hostId = typeof args.hostId === 'string' && args.hostId.trim() ? args.hostId.trim() : undefined
+  const bucket = entityBucketSubdir(entityKind)
+  const fallback =
+    entityKind === 'employee' ? 'employee' : entityKind === 'group' ? 'group' : entityKind === 'bot-channel' ? 'channel' : 'channel'
+
+  const baseSlug = explicitFolder
+    ? storageFolderName(explicitFolder)
+    : entityKind === 'employee'
+      ? employeeFolderSlug(label)
+      : normalizeFolderSlug(label, fallback, 64)
+
+  if (hostId) {
+    const remoteBaseInput = args.remoteDir?.trim() || args.directory?.trim() || (dirMode === 'bind' ? args.path?.trim() : undefined)
+    const targetHost = cloudHostTarget(hostId, remoteBaseInput || undefined)
+    const paths = targetHost.os === 'windows' ? win32 : posix
+    if (dirMode === 'bind') {
+      const boundPath = args.path?.trim() || args.remoteDir?.trim() || args.directory?.trim() || targetHost.directory
+      return {
+        path: boundPath,
+        folderName: paths.basename(boundPath) || baseSlug,
+        parentDirectory: paths.dirname(boundPath),
+        hostId,
+        kind: 'remote',
+      }
+    }
+    const parentDir = remoteBaseInput
+      ? paths.resolve(targetHost.directory)
+      : bucket
+        ? paths.join(paths.resolve(targetHost.directory), bucket)
+        : paths.resolve(targetHost.directory)
+
+    const usedRemote = new Set<string>()
+    for (const card of store.sessions) {
+      if (!card.deleting && card.id !== args.entityId && employeeSettings(store, card).hostId === hostId) {
+        usedRemote.add(paths.resolve(card.cwd))
+      }
+    }
+    try {
+      for (const grp of chatGroupsReadOnly().groups) {
+        if (grp.id !== args.entityId && grp.storage?.kind === 'remote' && grp.storage.hostId === hostId) {
+          usedRemote.add(paths.resolve(grp.storage.directory))
+        }
+      }
+    } catch {
+      /* ignore catalog read errors in suggestion preview */
+    }
+    const chosenName = explicitFolder
+      ? baseSlug
+      : allocateUniqueSlugSync(
+          baseSlug,
+          (candidate) => usedRemote.has(paths.resolve(parentDir, candidate)),
+          args.entityId ?? label,
+        )
+    const full = cloudDirectory({ mode: 'cloud', hostId, directory: parentDir, remote: { ...targetHost, directory: parentDir } }, chosenName)
+    return { path: full, folderName: chosenName, parentDirectory: parentDir, hostId, kind: 'remote' }
+  }
+
+  if (entityKind === 'employee' && dirMode === 'bind') {
+    const chosen = chooseEmployeeWorkspace(store, label, args.folderName, args.path ?? args.cwd, 'bind', args.entityId, true)
+    return { path: chosen, folderName: chosen.split(sep).pop() || baseSlug, parentDirectory: dirname(chosen), kind: 'local' }
+  }
+
+  const explicitParent = args.directory?.trim() || (dirMode === 'bind' ? (args.path ?? args.cwd)?.trim() : undefined)
+  if (dirMode === 'bind' && explicitParent) {
+    const resolvedDir = resolve(explicitParent)
+    return {
+      path: resolvedDir,
+      folderName: resolvedDir.split(sep).pop() || baseSlug,
+      parentDirectory: dirname(resolvedDir),
+      kind: 'local',
+    }
+  }
+
+  const parentDir = explicitParent ? resolve(explicitParent) : defaultLocalEntityRoot(store, entityKind)
+  const usedLocal = new Set<string>()
+  let selfCurrentLocal: string | undefined
+  for (const card of store.sessions) {
+    if (card.deleting || employeeSettings(store, card).mode === 'cloud') continue
+    const cardPath = existsSync(card.cwd) ? realpathSync(card.cwd) : resolve(card.cwd)
+    if (card.id === args.entityId) {
+      if (entityKind === 'employee') selfCurrentLocal = cardPath
+    } else {
+      usedLocal.add(cardPath)
+    }
+  }
+  try {
+    for (const grp of chatGroupsReadOnly().groups) {
+      if (grp.storage?.kind !== 'local' || !grp.storage.directory) continue
+      const grpPath = existsSync(grp.storage.directory) ? realpathSync(grp.storage.directory) : resolve(grp.storage.directory)
+      if (grp.id === args.entityId) {
+        if (entityKind === 'group' || entityKind === 'bot-channel') selfCurrentLocal = grpPath
+      } else {
+        usedLocal.add(grpPath)
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  const chosenName = explicitFolder
+    ? baseSlug
+    : allocateUniqueSlugSync(
+        baseSlug,
+        (candidate) => {
+          const candPath = resolve(parentDir, candidate)
+          const exists = existsSync(candPath)
+          const canonical = exists ? realpathSync(candPath) : candPath
+          if (selfCurrentLocal && canonical === selfCurrentLocal) return false
+          return usedLocal.has(canonical) || exists
+        },
+        args.entityId ?? label,
+      )
+  const full = resolve(parentDir, chosenName)
+  return { path: full, folderName: chosenName, parentDirectory: parentDir, kind: 'local' }
 }

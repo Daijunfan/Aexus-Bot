@@ -1,11 +1,12 @@
 import '../styles/library-modals.css';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen, RotateCcw, Save, WrapText } from 'lucide-react';
+import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Code2, Eye, PanelLeftClose, PanelLeftOpen, RotateCcw, Save, WrapText, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../api';
 import { emitAmbientFeedback } from '../chat/ambientFeedback';
 import { Icon } from '../components/Icon';
 import { downloadFile, revealFile } from '../file-actions';
 import { translate as uiText } from '../i18n';
+import { activeDialog } from '../office/useDialogFocus';
 import { onPluginFlush } from '../plugins';
 import { consumeInspectorPrefill } from './libraryCache';
 import { formatBytes, isLibrarySurfaceActive, lt, useI18n } from './libraryText';
@@ -22,7 +23,126 @@ type LoadedFile = {
 };
 
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+const MARKDOWN_FILE_RE = /\.(md|markdown)$/i;
 const WORD_RE = /[\u4e00-\u9fff\u3400-\u4dbf]|[A-Za-z0-9_'-]+/g;
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[([^\]]+)\]\((https?:\/\/[^)]+)\))/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    const token = match[0];
+    if (token.startsWith('**')) {
+      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('`')) {
+      nodes.push(<code key={key++}>{token.slice(1, -1)}</code>);
+    } else if (token.startsWith('*')) {
+      nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    } else if (match[2] && match[3]) {
+      nodes.push(
+        <a key={key++} href={match[3]} target="_blank" rel="noreferrer">
+          {match[2]}
+        </a>,
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function renderInspectorMarkdown(content: string): ReactNode[] {
+  const lines = content.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let i = 0;
+  let key = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    if (line.trim().startsWith('```')) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        <pre key={key++}>
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      );
+      continue;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      const body = renderInlineMarkdown(heading[2]);
+      blocks.push(
+        level === 1 ? <h1 key={key++}>{body}</h1> : level === 2 ? <h2 key={key++}>{body}</h2> : <h3 key={key++}>{body}</h3>,
+      );
+      i += 1;
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
+        i += 1;
+      }
+      blocks.push(<blockquote key={key++}>{renderInlineMarkdown(quoteLines.join(' '))}</blockquote>);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <ul key={key++}>
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <ol key={key++}>
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+    const para: string[] = [line];
+    i += 1;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,3}\s|```|\s*>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i])
+    ) {
+      para.push(lines[i]);
+      i += 1;
+    }
+    blocks.push(<p key={key++}>{renderInlineMarkdown(para.join(' '))}</p>);
+  }
+  return blocks;
+}
 const LINE_HEIGHT_PX = 23;
 const GUTTER_PADDING_TOP_PX = 20;
 const GUTTER_OVERSCAN_LINES = 20;
@@ -84,6 +204,10 @@ export function LibraryFileInspector({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [softWrap, setSoftWrap] = useState(false);
+  const [markdownMode, setMarkdownMode] = useState<'preview' | 'source'>('preview');
+  const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [imageZoom, setImageZoom] = useState<number>(1);
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const readSeqRef = useRef(0);
   const userEditedRef = useRef(false);
   const pendingSaveRef = useRef<Promise<boolean> | null>(null);
@@ -96,6 +220,7 @@ export function LibraryFileInspector({
     typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
   const readOnly = Boolean(target.readOnly);
   const isImage = IMAGE_FILE_RE.test(target.initialFileName || target.initialFile);
+  const isMarkdown = MARKDOWN_FILE_RE.test(target.initialFileName || target.initialFile);
   const dirty = !readOnly && Boolean(doc) && !doc?.binary && !doc?.data && draft !== (doc?.content ?? '');
 
   const lines = useMemo(() => countTextLines(draft), [draft]);
@@ -353,18 +478,6 @@ export function LibraryFileInspector({
     [],
   );
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isLibrarySurfaceActive(textareaRef.current) || event.defaultPrevented || event.isComposing) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        void latestSaveRef.current({ notifyIfClean: true });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
   const handleBack = useCallback(async () => {
     if (dirty) {
       const ok = await saveFile();
@@ -372,6 +485,36 @@ export function LibraryFileInspector({
     }
     onBack();
   }, [dirty, onBack, saveFile]);
+
+  const handleBackRef = useRef(handleBack);
+  handleBackRef.current = handleBack;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isLibrarySurfaceActive(shellRef.current) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void latestSaveRef.current({ notifyIfClean: true });
+        return;
+      }
+      if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        const topDialog = activeDialog();
+        if (
+          topDialog &&
+          !topDialog.classList.contains('view-preferences-panel') &&
+          (!shellRef.current || !topDialog.contains(shellRef.current))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        void handleBackRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   const handleSelectParentTrail = useCallback(
     async (trailIndex: number) => {
@@ -407,7 +550,7 @@ export function LibraryFileInspector({
       : target.folderName || '';
 
   return (
-    <div className="library-inspect-shell">
+    <div ref={shellRef} className="library-inspect-shell">
       <header className="library-shelf-topbar library-inspect-topbar">
         <div className="library-topbar-group">
           {onToggleSidebar && (
@@ -497,11 +640,6 @@ export function LibraryFileInspector({
         <div className="library-inspect-status-cluster">
           {canEditText && (
             <>
-              <span
-                className="library-studio-editor-dot"
-                data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'}
-                aria-hidden="true"
-              />
               <small className="file-save-state">
                 {readOnly
                   ? uiText('Read only')
@@ -527,16 +665,39 @@ export function LibraryFileInspector({
         <div className="library-topbar-actions">
           {canEditText && (
             <>
-              <button
-                type="button"
-                className={`library-topbar-action${softWrap ? ' is-primary' : ''}`}
-                aria-pressed={softWrap}
-                title={lt('Toggle soft word wrap', '切换自动换行')}
-                onClick={() => setSoftWrap((cur) => !cur)}
-              >
-                <WrapText size={13} />
-                <span>{lt('Wrap', '换行')}</span>
-              </button>
+              {isMarkdown && (
+                <button
+                  type="button"
+                  className={`library-topbar-action${markdownMode === 'preview' ? ' is-primary' : ''}`}
+                  data-inspector-md-toggle="true"
+                  aria-pressed={markdownMode === 'preview'}
+                  title={
+                    markdownMode === 'preview'
+                      ? lt('Switch to Markdown source', '切换为 Markdown 源码')
+                      : lt('Switch to rendered preview', '切换为渲染预览')
+                  }
+                  onClick={() => setMarkdownMode((cur) => (cur === 'preview' ? 'source' : 'preview'))}
+                >
+                  {markdownMode === 'preview' ? <Code2 size={13} /> : <Eye size={13} />}
+                  <span>
+                    {markdownMode === 'preview'
+                      ? lt('Source', '源码')
+                      : lt('Preview', '预览')}
+                  </span>
+                </button>
+              )}
+              {(!isMarkdown || markdownMode === 'source') && (
+                <button
+                  type="button"
+                  className={`library-topbar-action${softWrap ? ' is-primary' : ''}`}
+                  aria-pressed={softWrap}
+                  title={lt('Toggle soft word wrap', '切换自动换行')}
+                  onClick={() => setSoftWrap((cur) => !cur)}
+                >
+                  <WrapText size={13} />
+                  <span>{lt('Wrap', '换行')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="library-topbar-action"
@@ -569,6 +730,8 @@ export function LibraryFileInspector({
             <button
               type="button"
               className="library-topbar-action"
+              title={lt('Reveal', '定位文件')}
+              aria-label={lt('Reveal', '定位文件')}
               onClick={() =>
                 void revealFile({
                   asset: target.assetRoot,
@@ -583,6 +746,8 @@ export function LibraryFileInspector({
             <button
               type="button"
               className="library-topbar-action"
+              title={lt('Download', '下载')}
+              aria-label={lt('Download', '下载')}
               onClick={() =>
                 void downloadFile({
                   asset: target.assetRoot,
@@ -629,12 +794,69 @@ export function LibraryFileInspector({
                     ))}
                   </div>
                 ) : doc?.mimeType && doc?.data ? (
-                  <div className="library-inspect-image-stage">
-                    <img
-                      className="file-preview-image"
-                      alt={target.initialFile}
-                      src={`data:${doc.mimeType};base64,${doc.data}`}
-                    />
+                  <div className="library-inspect-image-wrap">
+                    <div className="library-inspect-image-toolbar">
+                      <span className="library-inspect-image-meta">
+                        {imageDimensions
+                          ? `${imageDimensions.width} × ${imageDimensions.height} px · ${formatBytes(doc.bytes)}`
+                          : formatBytes(doc.bytes)}
+                      </span>
+                      <div className="library-inspect-image-controls">
+                        <button
+                          type="button"
+                          className="library-topbar-action"
+                          aria-label={lt('Zoom out', '缩小')}
+                          onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+                        >
+                          <ZoomOut size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="library-topbar-action"
+                          title={lt('Reset zoom', '重置缩放')}
+                          onClick={() => setImageZoom(1)}
+                        >
+                          <span>{`${Math.round(imageZoom * 100)}%`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="library-topbar-action"
+                          aria-label={lt('Zoom in', '放大')}
+                          onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+                        >
+                          <ZoomIn size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="library-topbar-action"
+                          title={lt('Download', '下载')}
+                          aria-label={lt('Download', '下载')}
+                          onClick={() =>
+                            void downloadFile({
+                              asset: target.assetRoot,
+                              path: target.initialFile,
+                            })
+                          }
+                        >
+                          <Icon name="cloud-download" />
+                          <span>{lt('Download', '下载')}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="library-inspect-image-stage">
+                      <img
+                        className="file-preview-image"
+                        alt={target.initialFile}
+                        src={`data:${doc.mimeType};base64,${doc.data}`}
+                        style={imageZoom !== 1 ? { transform: `scale(${imageZoom})`, transformOrigin: 'center center' } : undefined}
+                        onLoad={(e) => {
+                          const img = e.currentTarget;
+                          if (img.naturalWidth && img.naturalHeight) {
+                            setImageDimensions({ width: img.naturalWidth, height: img.naturalHeight });
+                          }
+                        }}
+                      />
+                    </div>
                   </div>
                 ) : doc?.binary ? (
                   <div className="file-empty library-empty-state">
@@ -646,6 +868,10 @@ export function LibraryFileInspector({
                       {uiText('Text preview is not available for this file.')} · {formatBytes(doc.bytes)}
                     </span>
                   </div>
+                ) : isMarkdown && markdownMode === 'preview' ? (
+                  <article className="library-inspect-md-preview" data-inspector-md-preview="true">
+                    {renderInspectorMarkdown(draft)}
+                  </article>
                 ) : (
                   <div className={`library-code-editor-surface${softWrap ? ' is-wrapped' : ''}`}>
                     <div

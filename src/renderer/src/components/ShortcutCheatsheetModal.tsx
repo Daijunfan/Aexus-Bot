@@ -104,7 +104,7 @@ export function ShortcutCheatsheetModal({
           { id: 'cmdk', label: uiText('Global search & commands'), keys: [mod, 'K'], keywords: 'spotlight omni search find jump' },
           { id: 'view-chats', label: uiText('Switch to Chats'), keys: [mod, '1'], keywords: 'chats web ai dot grok' },
           { id: 'view-bots', label: uiText('Switch to Bots'), keys: [mod, '2'], keywords: 'chat messages groups' },
-          { id: 'view-news', label: uiText('Switch to News'), keys: [mod, '3'], keywords: 'channels feeds news' },
+          { id: 'view-news', label: uiText('Switch to Channels'), keys: [mod, '3'], keywords: 'channels feeds news' },
           { id: 'nav-back', label: uiText('Navigate back'), keys: [mod, '['], keywords: 'history previous alt left' },
           { id: 'nav-fwd', label: uiText('Navigate forward'), keys: [mod, ']'], keywords: 'history next alt right' },
           { id: 'zen', label: uiText('Toggle focus mode'), keys: [mod, '⇧', '\\'], keywords: 'zen distraction free fullscreen' },
@@ -113,7 +113,7 @@ export function ShortcutCheatsheetModal({
       },
       {
         id: 'triage',
-        title: bi('News Triage & Hub Flow', '资讯分拣与跨视图流转'),
+        title: bi('Channels', '频道操作'),
         icon: 'radio-tower',
         matchesViews: ['news'],
         rows: [
@@ -140,12 +140,12 @@ export function ShortcutCheatsheetModal({
       },
       {
         id: 'library',
-        title: uiText('Library (Settings)'),
+        title: uiText('Library'),
         icon: 'library',
         matchesViews: [],
         rows: [
           { id: 'quick-look', label: uiText('Quick Look selected file'), keys: ['Space'], keywords: 'preview pdf image asset' },
-          { id: 'prov-peek', label: bi('Peek or jump provenance pill', '速览或跳转双向溯源胶囊'), keys: [bi('Click', '单击'), `${mod}+Click`], keywords: 'aexus trace source backlink' },
+          { id: 'prov-peek', label: bi('Preview or open source link', '预览或跳转来源链接'), keys: [bi('Click', '单击'), `${mod}+Click`], keywords: 'aexus trace source backlink' },
           { id: 'lib-sidebar', label: uiText('Toggle sidebar'), keys: [mod, '\\'], keywords: 'collapse tree shelf' },
           { id: 'zoom', label: uiText('Zoom in / out / reset'), keys: [mod, '+ / - / 0'], keywords: 'scale font size' },
           { id: 'esc', label: uiText('Close panel or dialog'), keys: ['Esc'], keywords: 'dismiss cancel modal' },
@@ -181,8 +181,10 @@ export function ShortcutCheatsheetModal({
 
   if (!open) return null
 
-  const activeViewLabel =
-    presentation === 'chats' ? 'Chats' : presentation === 'news' ? 'News' : 'Bots'
+  const activeViewLabelEn =
+    presentation === 'chats' ? 'Chats' : presentation === 'news' ? 'Channels' : 'Bots'
+  const activeViewLabelZh =
+    presentation === 'chats' ? uiText('Chats') : presentation === 'news' ? uiText('Channels') : uiText('Bots')
 
   return (
     <div
@@ -199,7 +201,7 @@ export function ShortcutCheatsheetModal({
         role="dialog"
         aria-modal={closing ? undefined : true}
         aria-label={uiText('Keyboard shortcuts')}
-        style={{ width: 'min(740px, 100%)', maxHeight: 'min(640px, calc(100vh - 72px))' }}
+        style={{ width: 'min(740px, calc(100vw - 32px))', height: 'auto', maxHeight: 'min(640px, 100%)' }}
       >
         <header className="shortcuts-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <span className="shortcuts-title">
@@ -283,7 +285,7 @@ export function ShortcutCheatsheetModal({
           </div>
         </header>
 
-        <div className="shortcuts-grid">
+        <div className="shortcuts-grid" style={{ gap: 10, padding: '12px 16px 14px' }}>
           {filteredGroups.length === 0 ? (
             <div
               data-shortcuts-empty="true"
@@ -306,40 +308,43 @@ export function ShortcutCheatsheetModal({
                   className="shortcuts-section"
                   data-shortcut-group={group.id}
                   data-contextual-active={isContextual ? 'true' : undefined}
-                  style={
-                    isContextual
+                  style={{
+                    padding: '10px 12px',
+                    ...(isContextual
                       ? {
                           borderColor: 'color-mix(in srgb, var(--accent) 32%, var(--border-soft))',
                         }
-                      : undefined
-                  }
+                      : {}),
+                  }}
                 >
-                  <h3 style={{ justifyContent: 'space-between' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <h3 style={{ justifyContent: 'space-between', marginBottom: 7, gap: 8 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <Icon name={group.icon} />
                       {group.title}
                     </span>
                     {isContextual && (
                       <span
-                        data-active-view-badge={activeViewLabel}
+                        data-active-view-badge={activeViewLabelEn}
                         style={{
-                          padding: '1px 6px',
+                          padding: '1px 7px',
                           borderRadius: 999,
                           fontSize: 10,
                           fontWeight: 620,
                           letterSpacing: '0.02em',
                           textTransform: 'none',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
                           background: 'color-mix(in srgb, var(--accent) 14%, transparent)',
                           color: 'var(--accent)',
                         }}
                       >
-                        {bi(`${activeViewLabel} · Active`, `${activeViewLabel} · 当前视图`)}
+                        {bi(`${activeViewLabelEn} · Active`, `${activeViewLabelZh} · 当前视图`)}
                       </span>
                     )}
                   </h3>
-                  <dl>
+                  <dl style={{ gap: 2 }}>
                     {group.rows.map((row) => (
-                      <div key={row.id} className="shortcuts-row">
+                      <div key={row.id} className="shortcuts-row" style={{ padding: '2.5px 6px' }}>
                         <dt>{row.label}</dt>
                         <dd>
                           {row.keys.map((key) => (

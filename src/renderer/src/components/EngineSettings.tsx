@@ -7,6 +7,27 @@ import {isSurfaceNodeActive} from '../chat/useMessageSurfaceVisible'
 import type {EngineProviderCatalog} from '../../../shared/engine-providers'
 import type {EngineHealth,EngineId} from '../../../shared/engines'
 type Descriptor={engine:EngineId;label:string;target:string;configuration:{inheritNative?:boolean;path?:string;baseUrl?:string;model?:string;hasApiKey:boolean}}
+function localizeProtocol(protocol:string|undefined):string{
+  const zh=interfaceLanguage()==='zh-CN'
+  switch(protocol){
+    case 'compatible': return uiText('Compatible')==='Compatible'?(zh?'兼容':'Compatible'):uiText('Compatible')
+    case 'incompatible': return uiText('Incompatible')==='Incompatible'?(zh?'不兼容':'Incompatible'):uiText('Incompatible')
+    case 'unchecked': return uiText('Unchecked')==='Unchecked'?(zh?'未检测':'Unchecked'):uiText('Unchecked')
+    case 'native': return uiText('Native')==='Native'?(zh?'原生':'Native'):uiText('Native')
+    default: return protocol?uiText(protocol):'—'
+  }
+}
+function localizeAuthStatus(status:string|undefined):string{
+  const zh=interfaceLanguage()==='zh-CN'
+  switch(status){
+    case 'configured': return uiText('Configured')==='Configured'?(zh?'已配置':'Configured'):uiText('Configured')
+    case 'not-signed-in': return uiText('Not signed in')==='Not signed in'?(zh?'未登录':'Not signed in'):uiText('Not signed in')
+    case 'signed-in': return uiText('Signed in')==='Signed in'?(zh?'已登录':'Signed in'):uiText('Signed in')
+    case 'ready': return uiText('Ready')==='Ready'?(zh?'就绪':'Ready'):uiText('Ready')
+    case 'unknown': return uiText('Unknown')==='Unknown'?(zh?'未知':'Unknown'):uiText('Unknown')
+    default: return status?uiText(status):'—'
+  }
+}
 export function EngineSettings(){
   useI18n()
 
@@ -62,19 +83,40 @@ function EngineCard({descriptor,refreshTick}:{descriptor:Descriptor;refreshTick:
     setSaving(true);setError('');setTestResult(undefined)
     try{await api.call('engine.configure',{engine:descriptor.engine,patch:{path:executable,inheritNative:true}});setEditing(false);await check(true)}catch(cause){setError((cause as Error).message)}finally{setSaving(false)}
   }
+  const statusTone = checking
+    ? 'checking'
+    : testResult || health?.ready
+      ? 'ready'
+      : health?.installed
+        ? 'warn'
+        : 'missing'
   return <article ref={cardRef} data-engine-health={descriptor.engine}>
-    <header><EngineMark engine={descriptor.engine} size={24}/><strong>{descriptor.label}</strong><span>{checking?uiText("Checking…"):testResult?uiText("Test call passed"):health?.ready?uiText("Configured · Call not yet verified"):health?.installed?health.protocol==='incompatible'?uiText("Incompatible version or protocol"):health.authentication==='not-signed-in'?uiText("Not authenticated"):uiText("Authentication needs checking"):uiText("Not installed")}</span></header>
-    <EngineProviders engine={descriptor.engine} refreshTick={refreshTick + providerTick} onChanged={connectionChanged}/><small>{uiText("Execution host:")} {descriptor.target}</small>{health?.path&&<code>{health.path}</code>}{health?.version&&<small>{health.version}</small>}
-    {health&&<small>{uiText("Protocol:")} {health.protocol}  {uiText("· Authentication:")}{health.authentication}  {uiText("· Checked at")} {new Date(health.checkedAt).toLocaleString(interfaceLocale())}</small>}
-    {(error||health?.error)&&<small className="warn" role="alert">{error||health?.error}</small>}
-    <div className="actions"><button type="button" className="btn" disabled={checking} onClick={()=>void check(true)}>{uiText("Check again")}</button><button type="button" className="btn" onClick={()=>setEditing(!editing)}>{uiText("Engine settings")}</button><button type="button" className="btn" disabled={job?.state==='running'} onClick={()=>void api.call('engine.install-plan',{engine:descriptor.engine}).then(setPlan).catch(cause=>setError(cause.message))}>{uiText("Download / install")}</button>{descriptor.engine==='codex'&&<button type="button" className="btn" disabled={!health?.installed||login?.state==='running'} onClick={()=>void api.call('engine.login',{engine:'codex'}).then(setLogin).catch(cause=>setError(cause.message))}>{uiText("Official device-code sign-in")}</button>}</div>
-    <div className="actions"><button type="button" className="btn" disabled={testing||!health?.installed} onClick={()=>setTestPlan(true)}>{testing?uiText("Testing…"):uiText("Test call")}</button></div>
-    {testPlan&&<div><p>{uiText("This will send to")} {descriptor.target}  {uiText("one real model request asking only for OK. Charges may apply.")}</p><label>{uiText("Test model (leave empty for default)")}<input value={testModel} onChange={event=>setTestModel(event.target.value)}/></label><button type="button" className="btn" onClick={()=>void probe()}>{uiText("Confirm test call")}</button><button type="button" className="btn" onClick={()=>setTestPlan(false)}>{uiText("Cancel")}</button></div>}
-    {testResult&&<p role="status">{uiText("Test passed ·")} {testResult.model} · {testResult.elapsedMs}  {uiText("ms · Reply:")}{testResult.text}</p>}
-    {editing&&<div><label>{uiText("Backend executable path (leave empty to detect)")}<input aria-label={uiText("{0} executable path",[descriptor.label])} value={executable} onChange={event=>setExecutable(event.target.value)}/></label><p><button type="button" className="btn" disabled={saving} onClick={()=>void save()}>{saving?uiText("Saving…"):uiText("Save configuration")}</button></p></div>}
-    {plan&&<div><p>{uiText("Install")} {plan.package}@{plan.version}  {uiText("to the backend application directory without changing the global PATH.")}</p><code>{plan.directory}</code>{!!plan.requires?.length&&<small>{uiText("Requirements:")}{plan.requires.join('；')}</small>}<p><button type="button" className="btn" disabled={job?.state==='running'} onClick={()=>{setPlan(undefined);void api.call('engine.install',{engine:descriptor.engine,confirm:true}).then(setJob).catch(cause=>setError(cause.message))}}>{uiText("Confirm download and installation")}</button><button type="button" className="btn" onClick={()=>setPlan(undefined)}>{uiText("Cancel")}</button></p></div>}
-    {job&&<div><small>{uiText("Installation:")}{job.state}{job.error?' · '+job.error:''}</small><pre>{job.log}</pre>{job.state==='running'&&<button type="button" className="btn" onClick={()=>void api.call('engine.cancel-install',{id:job.id}).then(setJob).catch(cause=>setError(cause.message))}>{uiText("Cancel installation")}</button>}</div>}
-    {login&&<div><small>{uiText("Codex sign-in:")}{login.state}</small><pre>{login.log||uiText("Requesting a device code…")}</pre>{login.url&&<button type="button" className="btn" onClick={()=>void api.openExternal(login.url)}>{uiText("Open the official authorization page")}</button>}{login.state==='running'&&<button type="button" className="btn" onClick={()=>void api.call('engine.cancel-login',{id:login.id}).then(setLogin)}>{uiText("Cancel sign-in")}</button>}</div>}
+    <header>
+      <EngineMark engine={descriptor.engine} size={24}/>
+      <strong>{descriptor.label}</strong>
+      <span className="engine-status-pill" data-status={statusTone}>{checking?uiText("Checking…"):testResult?uiText("Test call passed"):health?.ready?uiText("Configured · Call not yet verified"):health?.installed?health.protocol==='incompatible'?uiText("Incompatible version or protocol"):health.authentication==='not-signed-in'?uiText("Not authenticated"):uiText("Authentication needs checking"):uiText("Not installed")}</span>
+    </header>
+    <EngineProviders engine={descriptor.engine} refreshTick={refreshTick + providerTick} onChanged={connectionChanged}/>
+    <div className="engine-meta-strip">
+      <small>{uiText("Execution host:")} {descriptor.target}</small>
+      {health?.version&&<small>{health.version}</small>}
+      {health?.path&&<code>{health.path}</code>}
+      {health&&<small>{uiText("Protocol:")} {localizeProtocol(health.protocol)} · {uiText("Authentication:")} {localizeAuthStatus(health.authentication)} · {uiText("Checked at")} {new Date(health.checkedAt).toLocaleString(interfaceLocale())}</small>}
+    </div>
+    {(error||health?.error)&&<small className="warn engine-error-note" role="alert">{error||health?.error}</small>}
+    <div className="actions">
+      <button type="button" className="btn settings-tonal-btn" onClick={()=>setEditing(!editing)}>{uiText("Engine settings")}</button>
+      <button type="button" className="btn" disabled={checking} onClick={()=>void check(true)}>{uiText("Check again")}</button>
+      <button type="button" className="btn" disabled={testing||!health?.installed} onClick={()=>setTestPlan(true)}>{testing?uiText("Testing…"):uiText("Test call")}</button>
+      {!health?.installed&&<button type="button" className="btn" disabled={job?.state==='running'} onClick={()=>void api.call('engine.install-plan',{engine:descriptor.engine}).then(setPlan).catch(cause=>setError(cause.message))}>{uiText("Download / install")}</button>}
+      {descriptor.engine==='codex'&&<button type="button" className="btn" disabled={!health?.installed||login?.state==='running'} onClick={()=>void api.call('engine.login',{engine:'codex'}).then(setLogin).catch(cause=>setError(cause.message))}>{uiText("Official device-code sign-in")}</button>}
+    </div>
+    {testPlan&&<div className="engine-inline-drawer"><p>{uiText("This will send to")} {descriptor.target} {uiText("one real model request asking only for OK. Charges may apply.")}</p><label>{uiText("Test model (leave empty for default)")}<input value={testModel} onChange={event=>setTestModel(event.target.value)}/></label><div className="engine-drawer-actions"><button type="button" className="btn primary" onClick={()=>void probe()}>{uiText("Confirm test call")}</button><button type="button" className="btn" onClick={()=>setTestPlan(false)}>{uiText("Cancel")}</button></div></div>}
+    {testResult&&<p className="engine-test-passed" role="status">{uiText("Test passed ·")} {testResult.model} · {testResult.elapsedMs} {uiText("ms · Reply:")}{testResult.text}</p>}
+    {editing&&<div className="engine-inline-drawer"><label>{uiText("Backend executable path (leave empty to detect)")}<input aria-label={uiText("{0} executable path",[descriptor.label])} value={executable} onChange={event=>setExecutable(event.target.value)}/></label><div className="engine-drawer-actions"><button type="button" className="btn primary" disabled={saving} onClick={()=>void save()}>{saving?uiText("Saving…"):uiText("Save configuration")}</button><button type="button" className="btn" disabled={saving} onClick={()=>setEditing(false)}>{uiText("Cancel")}</button></div></div>}
+    {plan&&<div className="engine-inline-drawer"><p>{uiText("Install")} {plan.package}@{plan.version} {uiText("to the backend application directory without changing the global PATH.")}</p><code>{plan.directory}</code>{!!plan.requires?.length&&<small>{uiText("Requirements:")}{plan.requires.join('；')}</small>}<div className="engine-drawer-actions"><button type="button" className="btn primary" disabled={job?.state==='running'} onClick={()=>{setPlan(undefined);void api.call('engine.install',{engine:descriptor.engine,confirm:true}).then(setJob).catch(cause=>setError(cause.message))}}>{uiText("Confirm download and installation")}</button><button type="button" className="btn" onClick={()=>setPlan(undefined)}>{uiText("Cancel")}</button></div></div>}
+    {job&&<div className="engine-inline-drawer"><small>{uiText("Installation:")}{job.state}{job.error?' · '+job.error:''}</small><pre>{job.log}</pre>{job.state==='running'&&<div className="engine-drawer-actions"><button type="button" className="btn" onClick={()=>void api.call('engine.cancel-install',{id:job.id}).then(setJob).catch(cause=>setError(cause.message))}>{uiText("Cancel installation")}</button></div>}</div>}
+    {login&&<div className="engine-inline-drawer"><small>{uiText("Codex sign-in:")}{login.state}</small><pre>{login.log||uiText("Requesting a device code…")}</pre><div className="engine-drawer-actions">{login.url&&<button type="button" className="btn primary" onClick={()=>void api.openExternal(login.url)}>{uiText("Open the official authorization page")}</button>}{login.state==='running'&&<button type="button" className="btn" onClick={()=>void api.call('engine.cancel-login',{id:login.id}).then(setLogin)}>{uiText("Cancel sign-in")}</button>}</div></div>}
   </article>
 }
 

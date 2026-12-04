@@ -112,6 +112,17 @@
         "src/shared/demon-slayer-avatars.ts"
       ],
       "resolution": "Generated for the maintainer-requested local avatar collection."
+    },
+    {
+      "id": "garden-of-sinners-fan-art",
+      "status": "pending",
+      "scope": "Ten The Garden of Sinners fan-illustrated chibi head portraits and blink frames",
+      "required": "Complete a redistribution assessment or obtain appropriate permission before public release.",
+      "evidence": [
+        "src/renderer/src/assets/pets/portraits/companion-sources.json",
+        "src/shared/garden-of-sinners-avatars.ts"
+      ],
+      "resolution": "Generated for the maintainer-requested local avatar collection."
     }
   ]
 }

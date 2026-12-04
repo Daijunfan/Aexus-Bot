@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {readStore} from './store'
 import {employeeSettings,type Engine,type NativeOrigin,type StoredSession,type Item} from '../shared/types'
 import {cloudHostTarget,getCloudHost} from './cloud-hosts'
@@ -6,6 +7,16 @@ import {remoteAgentCommand,readRemoteClaudeSession,listRemoteClaudeSessions} fro
 import {withCodexSessionApi} from './native-sessions'
 import {cloudDirectory} from './workspaces'
 import type {RemoteTarget} from '../shared/remote'
+
+function resolveCloudNativeDirectory(hostId:string,directory?:string):RemoteTarget{
+  const trimmed=directory?.trim()
+  if(!trimmed)return cloudHostTarget(hostId)
+  const base=cloudHostTarget(hostId)
+  const paths=base.os==='windows'?path.win32:path.posix
+  if(paths.isAbsolute(trimmed))return cloudHostTarget(hostId,trimmed)
+  const resolved=cloudDirectory({mode:'cloud',hostId,directory:base.directory,remote:base},trimmed)
+  return cloudHostTarget(hostId,resolved)
+}
 
 export function cloudNativeTarget(card:StoredSession):{target:RemoteTarget;origin:NativeOrigin}{
   const settings=employeeSettings(readStore(),card),hostId=settings.hostId??card.hostId
@@ -16,24 +27,113 @@ export function cloudNativeTarget(card:StoredSession):{target:RemoteTarget;origi
   return {target,origin}
 }
 
-export async function checkCloudNative(hostId:string,engine:Engine,directory?:string){
-  if(!hostId)throw new Error('请先选择已注册的云主机')
-  if(engine!=='codex'&&engine!=='claude')throw new Error('请选择 Codex 或 Claude Code')
-  const host=getCloudHost(hostId),target=cloudHostTarget(hostId,directory)
-  const scope=await remoteFiles(hostConnectionId(hostId),target,'directory',{path:'.'})
-  const version=await remoteAgentCommand({...target,directory:scope.path},engine,['--version'])
-  if(version.code!==0)throw new Error(`该云主机未找到 ${engine==='codex'?'Codex':'Claude Code'}：${version.stderr||version.stdout||'CLI 不可执行'}`)
-  if(engine==='codex')await withCodexSessionApi(call=>call('model/list',{limit:1}),{nativeRemote:{...target,directory:scope.path}})
-  else{
-    const help=await remoteAgentCommand({...target,directory:scope.path},'claude',['--help'])
-    if(help.code!==0||!help.stdout.includes('stream-json'))throw new Error('云端 Claude Code 版本不支持 SDK 所需的 stream-json 协议')
+const CLOUD_NATIVE_PROBE_TTL_MS = 60_000
+type CloudNativeProbeResult = {
+  version: string
+  authentication: 'configured' | 'unknown'
+}
+const probeCache = new Map<string, { result: CloudNativeProbeResult; expiresAt: number }>()
+const probeInflight = new Map<string, Promise<CloudNativeProbeResult>>()
+
+export function invalidateCloudNativeProbeCache(hostId?: string) {
+  if (!hostId) {
+    probeCache.clear()
+    probeInflight.clear()
+    return
   }
-  const auth=await remoteAgentCommand({...target,directory:scope.path},engine,engine==='codex'?['login','status']:['auth','status','--json'])
-  let authentication:'configured'|'not-signed-in'|'unknown'='unknown'
-  if(auth.code===0){try{const value=JSON.parse(auth.stdout);authentication=value.loggedIn===false?'not-signed-in':'configured'}catch{authentication='configured'}}
-  else if(/not logged|not authenticated|未登录|not signed|login required/i.test(auth.stdout+' '+auth.stderr))authentication='not-signed-in'
-  if(authentication==='not-signed-in')throw new Error(`云端 ${engine==='codex'?'Codex':'Claude Code'} 尚未登录；请在该主机配置认证`)
-  return {hostId,host:host.name,engine,version:version.stdout||version.stderr,directory:scope.path,authentication,protocol:'stdio'}
+  const prefix = `${hostId}:`
+  for (const key of [...probeCache.keys()]) {
+    if (key.startsWith(prefix)) probeCache.delete(key)
+  }
+  for (const key of [...probeInflight.keys()]) {
+    if (key.startsWith(prefix)) probeInflight.delete(key)
+  }
+}
+
+async function probeCloudNativeCli(hostId: string, engine: 'codex' | 'claude', target: RemoteTarget): Promise<CloudNativeProbeResult> {
+  const cacheKey = `${hostId}:${engine}`
+  const cached = probeCache.get(cacheKey)
+  if (cached && Date.now() < cached.expiresAt) return cached.result
+  const inflight = probeInflight.get(cacheKey)
+  if (inflight) return inflight
+
+  const probePromise = (async (): Promise<CloudNativeProbeResult> => {
+    const version = await remoteAgentCommand(target, engine, ['--version'])
+    if (version.code !== 0) {
+      throw new Error(`该云主机未找到 ${engine === 'codex' ? 'Codex' : 'Claude Code'}：${version.stderr || version.stdout || 'CLI 不可执行'}`)
+    }
+    if (engine === 'codex') {
+      await withCodexSessionApi((call) => call('model/list', { limit: 1 }), { nativeRemote: target })
+    } else {
+      const help = await remoteAgentCommand(target, 'claude', ['--help'])
+      if (help.code !== 0 || !help.stdout.includes('stream-json')) {
+        throw new Error('云端 Claude Code 版本不支持 SDK 所需的 stream-json 协议')
+      }
+    }
+    const auth = await remoteAgentCommand(target, engine, engine === 'codex' ? ['login', 'status'] : ['auth', 'status', '--json'])
+    let authentication: 'configured' | 'not-signed-in' | 'unknown' = 'unknown'
+    if (auth.code === 0) {
+      try {
+        const value = JSON.parse(auth.stdout)
+        authentication = value.loggedIn === false ? 'not-signed-in' : 'configured'
+      } catch {
+        authentication = 'configured'
+      }
+    } else if (/not logged|not authenticated|未登录|not signed|login required/i.test(auth.stdout + ' ' + auth.stderr)) {
+      authentication = 'not-signed-in'
+    }
+    if (authentication === 'not-signed-in') {
+      throw new Error(`云端 ${engine === 'codex' ? 'Codex' : 'Claude Code'} 尚未登录；请在该主机配置认证`)
+    }
+    return {
+      version: version.stdout || version.stderr,
+      authentication,
+    }
+  })()
+
+  probeInflight.set(cacheKey, probePromise)
+  try {
+    const result = await probePromise
+    if (probeInflight.get(cacheKey) === probePromise) {
+      probeCache.set(cacheKey, { result, expiresAt: Date.now() + CLOUD_NATIVE_PROBE_TTL_MS })
+    }
+    return result
+  } catch (error) {
+    probeCache.delete(cacheKey)
+    throw error
+  } finally {
+    if (probeInflight.get(cacheKey) === probePromise) {
+      probeInflight.delete(cacheKey)
+    }
+  }
+}
+
+export async function checkCloudNative(hostId: string, engine: Engine, directory?: string) {
+  if (!hostId) throw new Error('请先选择已注册的云主机')
+  if (engine !== 'codex' && engine !== 'claude') throw new Error('请选择 Codex 或 Claude Code')
+  const host = getCloudHost(hostId)
+  const baseTarget = cloudHostTarget(hostId)
+  const target = resolveCloudNativeDirectory(hostId, directory)
+  const paths = baseTarget.os === 'windows' ? path.win32 : path.posix
+  const rel = paths.relative(baseTarget.directory, target.directory)
+  const insideBase =
+    rel === '' ||
+    (!paths.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + paths.sep) && !rel.startsWith('../'))
+  const scope = insideBase
+    ? await remoteFiles(hostConnectionId(hostId), baseTarget, 'directory', {
+        path: rel === '' ? '.' : baseTarget.os === 'windows' ? rel.replace(/\\/g, '/') : rel,
+      })
+    : await remoteFiles(hostConnectionId(hostId), target, 'directory', { path: '.' })
+  const probed = await probeCloudNativeCli(hostId, engine, { ...target, directory: scope.path })
+  return {
+    hostId,
+    host: host.name,
+    engine,
+    version: probed.version,
+    directory: scope.path,
+    authentication: probed.authentication,
+    protocol: 'stdio',
+  }
 }
 
 export async function listCloudNativeSessions(hostId:string,engine:Engine,directory?:string){

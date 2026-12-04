@@ -7,9 +7,12 @@ import {startScriptMonitors,stopScriptMonitors} from './script-monitors'
 import {startScheduler,stopScheduler,reconcileSchedules,wakeScheduler,notifyScheduleEvent,notifySessionSchedule} from './scheduler/service'
 import {catalogReadOnly as chatStoredGroupsReadOnly,chatMessageIndex,flushAllPendingChatGroups} from './chat-group-store'
 import {startBotWorkers,stopBotWorkers} from './bot-workers'
-import {startChatsRuntime,stopChatsRuntime} from './chats'
+import {connectChatsChrome,startChatsRuntime,stopChatsRuntime} from './chats'
 import {ensureChannelContent} from './channel-content'
 import {channelStorageSettings,closeChannelStorageTransport} from './channel-storage-transport'
+import {closeChannelStoragePool} from './channel-storage'
+import {recoverInterruptedChannelMigrations} from './channel-migration'
+import {recoverInterruptedMigrations} from './storage-migration'
 import {setConversationPolicyEmitter} from './conversation-policy'
 import {setConversationFilesEmitter} from './conversation-workspaces'
 import {startConversationNotices,stopConversationNotices,reconcileConversationNotices} from './conversation-notices'
@@ -74,6 +77,53 @@ const SESSION_BARRIER_CHANNELS = new Set([
   'session:user',
 ])
 
+const patchFieldFingerprintCache = new WeakMap<object, string>()
+
+function cachedFingerprint(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object') return String(value)
+  let fp = patchFieldFingerprintCache.get(value)
+  if (fp === undefined) {
+    fp = JSON.stringify(value)
+    patchFieldFingerprintCache.set(value, fp)
+  }
+  return fp
+}
+
+export function sessionPatchSignature(summary: ReturnType<typeof sessionSnapshot>): string {
+  return JSON.stringify({
+    busy: summary.busy,
+    acknowledging: summary.acknowledging,
+    error: summary.error,
+    activityPreview: summary.activityPreview,
+    currentTask: summary.currentTask,
+    approvals: summary.approvals?.map((item) => item.id).join(',') ?? '',
+    model: summary.model,
+    effort: summary.effort,
+    thinking: summary.thinking,
+    thinkingSupported: summary.thinkingSupported,
+    thinkingManaged: summary.thinkingManaged,
+    planMode: summary.planMode,
+    fastMode: summary.fastMode,
+    fastModeState: summary.fastModeState,
+    fastModeDisabledReason: summary.fastModeDisabledReason,
+    remoteAdmin: summary.remoteAdmin,
+    permissionMode: summary.permissionMode,
+    pendingMessages: summary.pendingMessages?.length ?? 0,
+    lastReply: summary.lastReply,
+    models: cachedFingerprint(summary.models),
+    commands: cachedFingerprint(summary.commands),
+    terminalCommands: summary.terminalCommands,
+    goal: summary.goal,
+    usage: summary.usage,
+    initialization: summary.initialization,
+    claudeSessionId: summary.claudeSessionId,
+    threadId: summary.threadId,
+    clineSessionId: summary.clineSessionId,
+    piSessionId: summary.piSessionId,
+  })
+}
+
 export function mergeStoreChangesLossless(earlier: StoreChanges, later: StoreChanges): StoreChanges {
   return {
     baseRevision: earlier.baseRevision,
@@ -86,9 +136,14 @@ export function mergeStoreChangesLossless(earlier: StoreChanges, later: StoreCha
   }
 }
 
+function wakeDesktopChromeRelay() {
+  if (process.versions.electron && !process.env.ELECTRON_RUN_AS_NODE) void connectChatsChrome().catch(() => {})
+}
+
 /** Wake background schedulers and remote channel sync immediately after host resume/unlock. */
 export function wakeRuntime() {
   wakeScheduler()
+  wakeDesktopChromeRelay()
   if (channelStorageSettings()) {
     void ensureChannelContent().catch(error => console.error('[Channel storage]', error.message))
   }
@@ -127,6 +182,8 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   setMessengerEmitter(payload=>publishEvent('messenger:changed',payload))
   recoverChatDeliveries()
   recoverChannelDeliveries()
+  recoverInterruptedMigrations()
+  recoverInterruptedChannelMigrations()
   setManagementActivityEmitter(state=>publishEvent('management:activity',state))
   migrateEmployeePermissionDefaults()
   migrateAvatarCollection()
@@ -156,22 +213,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     if (!state) return
     try {
       const summary = sessionSnapshot(sessionId, true, readStoreReadOnly())
-      const sig = JSON.stringify({
-        busy: summary.busy,
-        acknowledging: summary.acknowledging,
-        error: summary.error,
-        activityPreview: summary.activityPreview,
-        currentTask: summary.currentTask,
-        approvals: summary.approvals?.length ?? 0,
-        model: summary.model,
-        effort: summary.effort,
-        thinking: summary.thinking,
-        planMode: summary.planMode,
-        fastMode: summary.fastMode,
-        permissionMode: summary.permissionMode,
-        pendingMessages: summary.pendingMessages?.length ?? 0,
-        lastReply: summary.lastReply,
-      })
+      const sig = sessionPatchSignature(summary)
       if (sessionPatchSignatures.get(sessionId) === sig) return
       sessionPatchSignatures.set(sessionId, sig)
       publishEvent('session:patch', { sessionId, cardId: state.cardId, summary })
@@ -302,7 +344,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
         sessionPatchSignatures.delete(id)
         publishEvent('session:patch', { sessionId: id, cardId, closed: true })
       } else if (
-        ['session:turn-start', 'session:turn-end', 'session:interrupted', 'session:error', 'session:changed', 'session:user', 'session:receipt'].includes(channel)
+        ['session:turn-start', 'session:turn-end', 'session:interrupted', 'session:error', 'session:changed', 'session:meta', 'session:resolved', 'session:user', 'session:receipt'].includes(channel)
       ) {
         if (SESSION_BARRIER_CHANNELS.has(channel)) {
           flushSessionStreamFrames(id, true)
@@ -356,7 +398,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
   })
   const unwindows=onPluginWindows(windows=>broadcast('plugin:windows',windows))
   const unview = onViewChange((state,clientId) => publishEvent('view:changed',state,clientId))
-  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startScheduler(broadcast);startQuestions(broadcast);startBotWorkers();void startChatsRuntime(publishEvent).catch(error=>console.error('[Chats runtime]',error));startScriptMonitors(notifyScheduleEvent,()=>{reconcileSchedules(false);publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention()})
+  startServer(() => {if(channelStorageSettings())void ensureChannelContent().catch(error=>console.error('[Channel storage]',error.message));startInitializations();startScheduler(broadcast);startQuestions(broadcast);startBotWorkers();void startChatsRuntime(publishEvent).then(wakeDesktopChromeRelay).catch(error=>console.error('[Chats runtime]',error));startScriptMonitors(notifyScheduleEvent,()=>{reconcileSchedules(false);publishEvent('monitor:changed',{})});startConversationNotices(broadcast);startGroupRetention()})
   return async (saved?:()=>void) => {
     // Save guards run before teardown. After they pass, cancel every producer
     // before awaiting drains: those drains may themselves be waiting on an engine.
@@ -377,7 +419,7 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
     // first close was in flight. No producers remain after the drain above.
     await Promise.all([closeWorkers(),closeAll(),closeTerminals()])
     setWorkerEmitter();closeAllMedia();closeEngineLogins();closeConversationDownloads();resetManagementActivity()
-    closeRemoteFiles();closeChannelStorageTransport()
+    closeRemoteFiles();closeChannelStorageTransport();closeChannelStoragePool()
     await Promise.all([
       closeChannelIngress(),
       closeInstallations(),

@@ -151,7 +151,7 @@ async function buildLibraryOverview(refresh: boolean): Promise<LibraryOverview> 
       description: 'Shared group project folders, published attachments & channel archives',
       section: 'files',
       assetRootId: 'messages',
-      path: path.join(APP_HOME, 'conversation-workspaces'),
+      path: path.join(store.preferences?.employeeWorkspacesRoot || '~/Aexus-bot-workspaces', 'groups'),
       bytes: domainBytes.groupsAndChannels,
       fileCount: domainFiles.groupsAndChannels,
       itemCount: groupCount,

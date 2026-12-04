@@ -21,6 +21,7 @@
 
     /* Core Semantic Palette (mapped to shell tokens) */
     --bg: var(--surface-canvas);
+    --canvas: var(--surface-canvas);
     --bg-alt: var(--surface-sidebar);
     --bg-elev: var(--surface-card);
     --bg-elevated: var(--surface-card);
@@ -101,6 +102,7 @@
 
     /* Core Semantic Palette (mapped to shell tokens) */
     --bg: var(--surface-canvas);
+    --canvas: var(--surface-canvas);
     --bg-alt: var(--surface-sidebar);
     --bg-elev: var(--surface-card);
     --bg-elevated: var(--surface-card);

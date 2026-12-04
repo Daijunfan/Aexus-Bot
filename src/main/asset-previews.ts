@@ -144,14 +144,15 @@ export async function assetPreview(id:string,call:(command:string,args:Record<st
  if(!isAppAdministrator())throw Error('Only the user or Secretary may preview all company assets')
  if(closed)return fallback('Preview service is closed')
  const catalog=assetCatalog(),ref=assetReference(id)
- if(catalog.mounts.find(mount=>mount.id===ref.asset)?.remote&&!ref.asset.startsWith('group:'))return fallback('Remote original not fetched for a thumbnail')
+ const allowRemoteAsset=ref.asset.startsWith('group:')||ref.asset.startsWith('channel:')||ref.asset.startsWith('published:channel:')
+ if(catalog.mounts.find(mount=>mount.id===ref.asset)?.remote&&!allowRemoteAsset)return fallback('Remote original not fetched for a thumbnail')
  const {node}=await locateAsset(id,catalog,call)
  let location=node.location,format=inferFormat(node.name,path.extname(node.name).slice(1).toLowerCase())
  if(node.document){const post=liveChannelPost(node.document.postId),file=projectChannelDocuments(post).find(file=>file.id===node.document!.fileId);if(!file?.thumbnailMediaId)return fallback('No cached cover; the cloud original was not downloaded');location={channel:post.channel_id,path:post.id+'/'+file.thumbnailMediaId};format='png'}
  if(node.directory||!location)return fallback('Folder or virtual collection')
  if(isSensitivePreviewTarget(node.name))return fallback('Sensitive file content is not rendered in thumbnails')
  const end=resolve(location,false)
- return previewEndpoint(end,format,ref.asset.startsWith('group:'))
+ return previewEndpoint(end,format,allowRemoteAsset)
 }
 async function previewEndpoint(end:FileEndpoint,format:string,allowRemote=false):Promise<AssetPreview>{
  if(isSensitivePreviewTarget(end.path))return fallback('Sensitive file content is not rendered in thumbnails')

@@ -25,6 +25,19 @@ export function LibraryDialogs({
     if (folderDialog) setFolderValue(folderDialog.initialValue);
   }, [folderDialog]);
 
+  useEffect(() => {
+    if (!folderDialog) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !busyAction) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseFolderDialog();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [folderDialog, busyAction, onCloseFolderDialog]);
+
   useDialogFocus('.library-modal-backdrop > .library-modal-card', Boolean(folderDialog));
 
   if (!folderDialog) return null;
@@ -56,12 +69,28 @@ export function LibraryDialogs({
           void onSubmitFolderDialog(folderDialog, folderValue);
         }}
       >
-        <h2>
-          {folderDialog.kind === 'mkdir' ? lt('New Folder', '新建文件夹') : lt('Rename', '重命名')}
-        </h2>
+        <div className="library-folder-dialog-header">
+          <h2>
+            {folderDialog.kind === 'mkdir' ? lt('New Folder', '新建文件夹') : lt('Rename', '重命名')}
+          </h2>
+          <button
+            type="button"
+            className="library-folder-dialog-close"
+            aria-label={lt('Close', '关闭')}
+            disabled={busyAction}
+            onClick={onCloseFolderDialog}
+          >
+            ×
+          </button>
+        </div>
         <input
           autoFocus
           required
+          placeholder={
+            folderDialog.kind === 'mkdir'
+              ? lt('Folder name', '文件夹名称')
+              : lt('New name', '新名称')
+          }
           value={folderValue}
           onFocus={(e) => {
             if (folderDialog.kind === 'rename' && !folderDialog.node?.directory) {

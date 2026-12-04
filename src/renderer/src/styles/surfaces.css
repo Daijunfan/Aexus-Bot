@@ -11,6 +11,38 @@
     cursor: pointer;
   }
 
+  /* Temporary relative anchor while universal Telegram ripple layer is mounted on static hosts */
+  [data-tg-ripple-positioned="true"] {
+    position: relative;
+  }
+
+  /* Crisp, low-specificity GPU-composited transitions for shared modal/dialog/popover/form buttons */
+  :where(
+    [role="dialog"] button,
+    .office-panel button,
+    .messenger-menu button,
+    .app-select-menu button,
+    .appearance-actions button,
+    form button
+  ):not(:disabled):not(.channel-jump-latest):not(.message-jump-latest) {
+    transition:
+      background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 150ms ease,
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :where(
+    [role="dialog"] button,
+    .office-panel button,
+    .appearance-actions button,
+    form button
+  ):not(:disabled):not(.channel-jump-latest):not(.message-jump-latest):active {
+    transform: scale(0.97);
+  }
+
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
@@ -483,8 +515,25 @@
 
   @media (prefers-reduced-motion: reduce) {
     .company-navigation .nav-active-pill,
-    .surface-presence {
+    .surface-presence,
+    :where(
+      [role="dialog"] button,
+      .office-panel button,
+      .messenger-menu button,
+      .app-select-menu button,
+      .appearance-actions button,
+      form button
+    ) {
       transition: none !important;
+    }
+
+    :where(
+      [role="dialog"] button,
+      .office-panel button,
+      .appearance-actions button,
+      form button
+    ):active {
+      transform: none !important;
     }
 
     .bot-avatar-ring {

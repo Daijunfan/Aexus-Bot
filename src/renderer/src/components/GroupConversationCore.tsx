@@ -7,17 +7,21 @@ import {GroupStickerPicker} from './GroupStickerPicker'
 import {GroupThread} from './GroupThread'
 import {GroupPollCard,GroupChecklistCard,GroupCardComposer} from './GroupCards'
 import {forwardRef,Fragment,memo,useCallback,useEffect,useImperativeHandle,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
+import {createPortal} from 'react-dom'
 import {GroupHub} from './GroupHub'
 import {hasVisibleModalDialog} from './TeamViews'
 import {GROUP_COLORS,groupDetails,groupMessagePolicy,type GroupTopic} from '../../../shared/group-collaboration'
 import {ChatQuestionCard,PendingQuestions} from './ChatQuestions'
 import {formatMessageClock,formatMessageDateTime} from '../message-time'
-import {MessageAuthorAvatar} from './MessageIdentity'
+import {MessageAuthorAvatar,resolveChannelPublisherFallback} from './MessageIdentity'
 import {MessageListAvatar} from './MessageListAvatar'
 import {GroupLiveSituationBar,resolveSessionPresence} from '../chat/LivePresenceBar'
 import {AgentLivePeekDrawer} from '../chat/AgentLivePeekDrawer'
 import {emitAmbientFeedback} from '../chat/ambientFeedback'
+import {motionAllowed} from '../chat/surfaceMotion'
 import {employeeReady} from '../../../shared/types'
+import {engineDefinition} from '../../../shared/engines'
+import {isClientMac} from '../utils/clientPlatform'
 import '../styles/group-message-layout.css'
 import '../styles/group-chat.css'
 import '../styles/group-cards.css'
@@ -49,7 +53,7 @@ import {MotionStrip} from '../chat/MotionStrip'
 import {messageGroups,messageLayout,useMessageMotion} from '../chat/messagePresentation'
 import {ConversationNoticeBadge} from './ConversationNotice'
 import {interfaceLanguage,translate as uiText,useI18n} from '../i18n'
-import type {ChatGroupView,ChatHistory,ChatMessage} from '../../../shared/chat-groups'
+import {isBotChannel,type ChatGroupView,type ChatHistory,type ChatMessage} from '../../../shared/chat-groups'
 import type {Store,Session} from '../../../shared/types'
 import {api} from '../api'
 import {createRefreshQueue} from '../snapshot'
@@ -76,15 +80,19 @@ export type GroupConversationProps={group:ChatGroupView;store:Store;sessions:Ses
 export type BotConversationAdapter={
  bot:NonNullable<ChatGroupView['bot']>
  providerLabel:string
- renderGroupAvatar:(group:ChatGroupView,store:Store,large?:boolean)=>ReactNode
- renderAuthorAvatar:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
- renderHeaderAvatar:(waiting:boolean,onOpenAppearance:()=>void,groupAvatar:ReactNode)=>ReactNode
+ webviewOpen?:boolean
+ onToggleWebview?:()=>void
+ renderWebview?:(overlayBlocked:boolean)=>ReactNode
+ renderGroupAvatar:(group:ChatGroupView,store:Store,large?:boolean,opts?:{state?:'idle'|'working'|'responding';activeMemberId?:string})=>ReactNode
+ renderAuthorAvatar:(bot:NonNullable<ChatGroupView['bot']>,opts?:{authorAgentId?:string;authorName?:string;state?:'idle'|'working'|'responding'})=>ReactNode
+ renderHeaderAvatar:(waiting:boolean,onOpenAppearance:()=>void,groupAvatar:ReactNode,activeMemberId?:string,state?:'idle'|'working'|'responding')=>ReactNode
  renderHeaderSubtitle:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
  renderBanner:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
  renderRowNotice:(message:ChatMessage)=>ReactNode
- renderPresence:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
+ renderPresence:(bot:NonNullable<ChatGroupView['bot']>,opts?:{activeAgentId?:string;authorName?:string;activity?:string;liveState?:'idle'|'thinking'|'searching'|'working'|'streaming'})=>ReactNode
  renderDialogs:(opts:{group:ChatGroupView;appearanceOpen:boolean;accessOpen:boolean;onCloseAppearance:()=>void;onCloseAccess:()=>void})=>ReactNode
  onManageNative?:()=>void
+ onManageMembers?:()=>void
 }
 
 const MAX_GROUP_CACHE=24
@@ -156,7 +164,7 @@ type GroupMessageRowProps={
  botMode:boolean
  bot:ChatGroupView['bot']
  botProviderName?:string
- renderBotAuthorAvatar?:()=>ReactNode
+ renderBotAuthorAvatar?:(opts?:{authorAgentId?:string;authorName?:string;state?:'idle'|'working'|'responding'})=>ReactNode
  renderBotRowNotice?:(message:ChatMessage)=>ReactNode
  isBotReplyFlag:boolean
  bubbleGroup?:BubbleGroup
@@ -194,10 +202,15 @@ type GroupMessageRowProps={
 const GroupMessageRow=memo(function GroupMessageRow({
  message,group,store,conversation,botMode,bot,botProviderName,renderBotAuthorAvatar,renderBotRowNotice,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onHandoff,
 }:GroupMessageRowProps){
+ useI18n()
  const imagePaths=useMemo(()=>{
   const cardImages=new Set((message.visualCards??[]).flatMap(c=>(c.images??[]).map(img=>img.path).filter(Boolean)))
   return (message.attachments??[]).filter(file=>file.kind==='image'&&!cardImages.has(file.path)).map(file=>file.path)
  },[message.attachments,message.visualCards])
+ const imageDimensions=useMemo(()=>{
+  const entries=(message.attachments??[]).filter(file=>file.kind==='image'&&typeof file.width==='number'&&typeof file.height==='number').map(file=>[file.path,{width:file.width!,height:file.height!}] as const)
+  return entries.length?Object.fromEntries(entries):undefined
+ },[message.attachments])
  const allImagePaths=useMemo(()=>(message.attachments??[]).filter(file=>file.kind==='image').map(file=>file.path),[message.attachments])
  const fileAttachments=useMemo(()=>(message.attachments??[]).filter(file=>file.kind==='file'),[message.attachments])
  const canOpenAgent=message.author.kind==='agent'&&store.sessions.some(card=>card.id===(message.author as {employeeId:string}).employeeId&&!card.deleting)
@@ -205,15 +218,17 @@ const GroupMessageRow=memo(function GroupMessageRow({
  if(hidden){
   return <div className="message-hidden" data-chat-item={message.id}><Icon name="eye-closed"/>{uiText("Message hidden for you")}<button onClick={()=>onUnhide(message.id)}>{uiText("Show message")}</button></div>
  }
+ const channelModeRow=isBotChannel(group)
+ const channelFallback=channelModeRow&&message.author.kind==='agent'?resolveChannelPublisherFallback(group,store,message.authorName):undefined
  return <Fragment>
   {showDate&&<MessageDate value={message.createdAt}/>}
   {isFirstUnread&&<UnreadDivider earlier={hasEarlierUnread?onLoadOlder:undefined} loading={older}/>}
   {message.deletedAt?<div className="group-message-withdrawn" data-chat-item={message.id} data-group-message={message.id} title={formatMessageDateTime(message.deletedAt,true)}><span>{uiText(message.deletedBy?'Message withdrawn':'Message expired')}</span>{isNewest&&<span className="reply-seen-marker" data-group-read={message.id}/>}</div>:<div className={`group-message-row ${isBotReplyFlag?'is-incoming':'is-outgoing'}`} data-bubble-group={bubbleGroup}>
-   {botMode&&isBotReplyFlag&&renderBotAuthorAvatar?renderBotAuthorAvatar():<MessageAuthorAvatar author={message.author} authorName={message.authorName} store={store} profile={profile}/>}
+   {botMode&&isBotReplyFlag&&renderBotAuthorAvatar?renderBotAuthorAvatar({authorAgentId:message.bot?.authorAgentId,authorName:message.authorName,state:message.bot?.generating?'responding':'idle'}):<MessageAuthorAvatar author={message.author} authorName={message.authorName} authorAvatar={message.authorAvatar} authorColor={message.authorColor} fallbackEmployee={channelFallback} store={store} profile={profile}/>}
    <article data-message-layout={messageLayout(message.text)} data-sticker={!message.text&&message.attachments?.length===1&&message.attachments[0].kind==='image'&&message.attachments[0].name.startsWith('sticker-')||undefined} data-emoji-count={!message.reply&&!message.replyTo&&!message.attachments?.length&&!message.mentions.length?emojiCount(message.text):undefined} data-bubble-group={bubbleGroup} data-selecting={selecting||undefined} data-selected={selected||undefined} onClickCapture={event=>{if(selecting&&event.currentTarget.contains(event.target as Node)&&!(event.target as Element).closest('.message-select-toggle')){event.preventDefault();event.stopPropagation();onToggleSelection(message.id)}}} data-chat-item={message.id} className={`group-message ${isBotReplyFlag?'from-employee':'from-user'}`} data-group-message={message.id}>
     <MessageBubbleTail/><MessageCheckbox conversation={conversation} id={message.id}/><div className="group-message-heading"><strong>{botMode&&isBotReplyFlag?(bot!.kind==='group'?message.authorName:botProviderName):message.author.kind==='operator'?uiText('You'):message.authorName}</strong>{!['message','summary'].includes(message.kind)&&!message.pollId&&!message.checklistId&&<span className={`group-kind kind-${message.kind}`}>{uiText(message.kind)}</span>}</div>
     {message.reply?<ReplyPreview reply={message.reply} author={replyAuthor(message.reply,'',names)} onNavigate={()=>onNavigateReply(message.reply!,message.id)}/>:message.replyTo&&(()=>{const quotedSnippet=message.replyQuote?.text??(replyTargetMessage?.text?plainMessagePreview(replyTargetMessage.text):'');const targetAuthor=replyTargetMessage?(replyTargetMessage.author.kind==='operator'?uiText('You'):replyTargetMessage.authorName):undefined;return <button className="group-reply-link" onClick={()=>onJumpReply(message)}><strong>{uiText("Replying to")} {targetAuthor??uiText("an earlier message")}</strong>{quotedSnippet&&<small>{quotedSnippet}</small>}</button>})()}
-    <ConversationNoticeBadge notice={message.notice}/>{message.pollId?<GroupPollCard groupId={group.id} id={message.pollId}/>:message.checklistId?<GroupChecklistCard group={group} id={message.checklistId}/>:message.questionId?<ChatQuestionCard id={message.questionId} fallback={message.text}/>:<MessageRichBody group={group.id} text={message.text} paths={imagePaths} messageId={message.id}/>}{!message.deletedAt&&!!message.visualCards?.length&&<MessageVisualCards cards={message.visualCards} group={group.id} messageId={message.id}/>}{!message.deletedAt&&(message.pollId||message.checklistId||message.questionId)&&<MessageImages group={group.id} paths={allImagePaths} messageId={message.id} caption={message.text}/>}{!message.deletedAt&&fileAttachments.map(file=><MessageFile messageId={message.id} key={file.path} conversation={conversation} file={file}/>)}
+    <ConversationNoticeBadge notice={message.notice}/>{message.pollId?<GroupPollCard groupId={group.id} id={message.pollId}/>:message.checklistId?<GroupChecklistCard group={group} id={message.checklistId}/>:message.questionId?<ChatQuestionCard id={message.questionId} fallback={message.text}/>:<MessageRichBody group={group.id} text={message.text} paths={imagePaths} layout={message.layout} dimensions={imageDimensions} messageId={message.id}/>}{!message.deletedAt&&!!message.visualCards?.length&&<MessageVisualCards cards={message.visualCards} group={group.id} messageId={message.id}/>}{!message.deletedAt&&(message.pollId||message.checklistId||message.questionId)&&<MessageImages group={group.id} paths={allImagePaths} messageId={message.id} caption={message.text}/>}{!message.deletedAt&&fileAttachments.map(file=><MessageFile messageId={message.id} key={file.path} conversation={conversation} file={file}/>)}
     {botMode&&message.bot?.delivery==='uncertain'&&<p className="bot-delivery-uncertain" role="status">{uiText('Delivery unconfirmed. Check history before resending.')}</p>}
     {botMode&&renderBotRowNotice?.(message)}
     <div className="message-time message-time-with-receipt">{message.editedAt&&<time className="message-edited" dateTime={new Date(message.editedAt).toISOString()} title={formatMessageDateTime(message.editedAt,true)}>{uiText('Edited')}</time>}<time dateTime={new Date(message.createdAt).toISOString()} title={formatMessageDateTime(message.createdAt,true)}>{formatMessageClock(message.createdAt)}</time><MessageReceipt deliveries={message.deliveries} members={deliveryMembers} onRetry={employeeIds=>onRetryDeliveries(message.id,employeeIds)} onReassign={!botMode?(fromId,toId)=>onReassignDelivery(message.id,fromId,toId):undefined} onPeekRecipient={!botMode?onPeekEmployee:undefined} memberName={memberName} onOpenRecipient={onPrivate} canOpenRecipient={id=>store.sessions.some(card=>card.id===id&&!card.deleting)}/></div>
@@ -262,15 +277,19 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  onSavedEdit:(updated:ChatMessage)=>void
  onSendStart:()=>void
  onSendingChange:(sending:boolean)=>void
+ onOptimisticSend?:(draft:GroupDraft)=>void
+ onOptimisticResult?:(clientMessageId:string,message?:ChatMessage)=>void
  floatingRail:ReactNode
 }>(function GroupComposer({
- group,store,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,floatingRail,
+ group,store,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,onOptimisticSend,onOptimisticResult,floatingRail,
 },ref){
+ useI18n()
  const actions=useMessengerActions()!,meta=useMessengerMeta()!,ui=useMessengerUI()!
  const topicQuery=topicId==='all'?{}:{topicId}
  const scopeKey=group.id+':'+topicId
  const surfaceVisibleRef=useRef(surfaceVisible);surfaceVisibleRef.current=surfaceVisible
- const composeBoxRef=useRef<HTMLDivElement>(null),playbookWrapRef=useRef<HTMLSpanElement>(null),mentionTriggerRef=useRef<HTMLButtonElement>(null)
+ const composeBoxRef=useRef<HTMLDivElement>(null),playbookWrapRef=useRef<HTMLSpanElement>(null),playbookMenuRef=useRef<HTMLDivElement>(null),mentionTriggerRef=useRef<HTMLButtonElement>(null)
+ const [playbookPos,setPlaybookPos]=useState<{left:number;bottom:number}|null>(null)
  const handoffRafRef=useRef(0),playbookFocusRafRef=useRef(0)
  const cancelComposerRafs=useCallback(()=>{
   if(handoffRafRef.current){cancelAnimationFrame(handoffRafRef.current);handoffRafRef.current=0}
@@ -324,7 +343,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  const draftFor=(value:Omit<GroupDraft,'clientMessageId'>):GroupDraft=>reuseDraft({...(botMode&&composerSelections.length?{composerSelections}:{}),...value},actions.getDraft(draftKey)??drafts[draftSlot],'group')
  const persistDraft=(value:Omit<GroupDraft,'clientMessageId'>)=>{const draft=draftFor(value);drafts[draftSlot]=draft;actions.scheduleDraft(draftKey,draft)}
  const saveDraft=(value:string,targets:string[]|'all',reply=replyTo,quote:MessageQuote|null=replyQuote??null,origin=replyOrigin)=>persistDraft({text:value,...attachments.current,mentions:targets,replyTo:reply,replyQuote:quote??undefined,replyConversation:origin.conversation,replyTextOnly:origin.textOnly})
- const nativeTarget=botMode&&group.bot?.browserUrl&&surfaceVisible?{id:group.id,binding:group.bot.browserUrl,command:'bot.composer-options' as const}:undefined
+ const nativeTarget=botMode&&surfaceVisible&&(group.bot?.browserUrl||group.bot?.transport!=='chrome_extension')?{id:group.id,binding:group.bot?.browserUrl||`native:${group.bot?.provider||'bot'}:${group.id}`,command:'bot.composer-options' as const}:undefined
  const nativePicker=useNativeComposerPicker({target:nativeTarget,input:composer,text,selections:composerSelections,update:(value,selections)=>{
   setText(value);setComposerSelections(selections)
   persistDraft({text:value,...attachments.current,mentions,composerSelections:selections,replyTo,replyQuote,replyConversation:replyOrigin.conversation,replyTextOnly:replyOrigin.textOnly})
@@ -342,13 +361,25 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  editReady.current=!messageToEdit&&!sending&&!mentionMenu&&text===''&&!replyTo&&mentions!=='all'&&!mentions.length&&!images.length&&!files.length&&!uploads.jobs.length
  useLayoutEffect(()=>{cancelComposerRafs();setPlaybooksOpen(false);picker.close()},[scopeKey,cancelComposerRafs,picker.close])
  useEffect(()=>{if(!surfaceVisible||topicUnavailable||messageToEdit){cancelComposerRafs();setPlaybooksOpen(false);picker.close()}},[surfaceVisible,topicUnavailable,messageToEdit,cancelComposerRafs,picker.close])
+ useLayoutEffect(()=>{
+  if(!playbooksOpen){setPlaybookPos(null);return}
+  const updatePos=()=>{
+   const rect=playbookWrapRef.current?.getBoundingClientRect()
+   if(!rect)return
+   setPlaybookPos({left:Math.max(12,Math.min(rect.left,window.innerWidth-324)),bottom:Math.max(12,window.innerHeight-rect.top+8)})
+  }
+  updatePos()
+  window.addEventListener('resize',updatePos)
+  window.addEventListener('scroll',updatePos,true)
+  return()=>{window.removeEventListener('resize',updatePos);window.removeEventListener('scroll',updatePos,true)}
+ },[playbooksOpen])
  useEffect(()=>{
   if(!playbooksOpen&&!mentionMenu)return
   const closeAll=()=>{setPlaybooksOpen(false);picker.close()}
   if(!surfaceVisible||hasVisibleModalDialog()){closeAll();return}
   const onPointerDown=(event:PointerEvent)=>{
    const target=event.target as Node|null
-   if(playbooksOpen&&!playbookWrapRef.current?.contains(target))setPlaybooksOpen(false)
+   if(playbooksOpen&&!playbookWrapRef.current?.contains(target)&&!playbookMenuRef.current?.contains(target))setPlaybooksOpen(false)
    if(mentionMenu&&!composeBoxRef.current?.contains(target)&&!mentionTriggerRef.current?.contains(target))picker.close()
   }
   const onKeyDown=(event:KeyboardEvent)=>{
@@ -443,12 +474,41 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  },[historyRef.current,botMode])
  const send=async()=>{
   if(nativePicker.open&&nativePicker.selected){nativePicker.pick(nativePicker.selected);return}
-  if(topicUnavailable||!text.trim()&&!images.length&&!files.length||uploads.pending||sendingRef.current||crossReference.loading)return
+  if(topicUnavailable||!text.trim()&&!images.length&&!files.length||uploads.pending||(!botMode&&sendingRef.current)||crossReference.loading)return
   if(localQuoteChanged){setError(uiText('Selected text changed. Choose a new quote.'));return}
   if(replyOrigin.conversation&&!crossReference.reply){setError(uiText('Original message unavailable'));return}
   if(!botMode&&picker.active){setError('Choose a member from the mention menu before sending.');return}
-  sendingRef.current=true;onSendingChange(true);setSending(true);setPreparing(true);setError('');onSendStart()
   const draft=draftFor({text,images,files,mentions,replyTo,replyQuote,replyConversation:replyOrigin.conversation,replyTextOnly:replyOrigin.textOnly});drafts[draftSlot]=draft
+  if(botMode){
+   // 0ms optimistic send for Dot / Grok bots: show bubble & clear/refocus composer immediately!
+   setError('');onSendStart()
+   onOptimisticSend?.(draft)
+   setText('');setImages([]);setFiles([]);setMentions([]);setComposerSelections([]);setReplyTo(undefined);setReplyQuote(undefined);setReplyOrigin({})
+   attachments.current={images:[],files:[]}
+   if(drafts[draftSlot]?.clientMessageId===draft.clientMessageId)delete drafts[draftSlot]
+   void actions.clearDraft(draftKey,draft.clientMessageId).catch(()=>{})
+   requestAnimationFrame(()=>composer.current?.focus({preventScroll:true}))
+   try{
+    const message=await api.call<ChatMessage>('chat.send',{id:group.id,...topicQuery,...draft,text:draft.text.trim()})
+    onOptimisticResult?.(draft.clientMessageId,message)
+    if(drafts[draftSlot]?.clientMessageId===draft.clientMessageId)delete drafts[draftSlot]
+    void actions.clearDraft(draftKey,draft.clientMessageId).catch(()=>{})
+   }catch(cause){
+    onOptimisticResult?.(draft.clientMessageId)
+    const composerStillEmpty=!composer.current?.value && !attachments.current.images.length && !attachments.current.files.length
+    if(composerStillEmpty){
+     const restoredImages=draft.images??[],restoredFiles=draft.files??[],restoredSelections=draft.composerSelections??[]
+     attachments.current={images:restoredImages,files:restoredFiles}
+     setText(draft.text);setImages(restoredImages);setFiles(restoredFiles);setMentions(draft.mentions)
+     setComposerSelections(restoredSelections);setReplyTo(draft.replyTo);setReplyQuote(draft.replyQuote)
+     setReplyOrigin({conversation:draft.replyConversation,textOnly:draft.replyTextOnly})
+     persistDraft({text:draft.text,images:restoredImages,files:restoredFiles,mentions:draft.mentions,composerSelections:restoredSelections,replyTo:draft.replyTo,replyQuote:draft.replyQuote,replyConversation:draft.replyConversation,replyTextOnly:draft.replyTextOnly})
+    }
+    setError((cause as Error).message)
+   }
+   return
+  }
+  sendingRef.current=true;onSendingChange(true);setSending(true);setPreparing(true);setError('');onSendStart()
   const attempt:GroupSend={draft,accepted:false};pendingSend.current=attempt
   let cancelMotion:(()=>void)|undefined
   try{
@@ -456,7 +516,6 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
    if(pendingSend.current===attempt)setPreparing(false)
    cancelMotion=prepareMessageSend(draft.text)
    const message=await api.call<ChatMessage>('chat.send',{id:group.id,...topicQuery,...draft,text:draft.text.trim()})
-   if(botMode&&!attempt.accepted&&message.bot?.delivery!=='accepted')throw Error(uiText('Delivery unconfirmed. Check history before resending.'))
    cancelMotion=undefined;acceptSend(attempt)
   }catch(cause){if(!attempt.accepted){cancelMotion?.();setError((cause as Error).message)}}finally{if(pendingSend.current===attempt&&sendingRef.current){sendingRef.current=false;onSendingChange(false);restoreComposer.current=true;setSending(false);setPreparing(false)}}
  }
@@ -474,12 +533,13 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
    if(surfaceVisibleRef.current&&el&&isSurfaceNodeActive(el)&&!hasVisibleModalDialog())el.focus({preventScroll:true})
   })
  }
+ const isZh=interfaceLanguage()==='zh-CN'
  const playbooks=[
-  {id:'roundtable',title:interfaceLanguage()==='zh-CN'?'多 Bot 圆桌辩论（三角色）':'Multi-Bot Roundtable (3 Roles)',desc:interfaceLanguage()==='zh-CN'?'乐观派分析师 + 红队审稿人 + 主编汇总员，一键收敛为行动清单':'Optimist Analyst + Red-Team Reviewer + Chief Editor',prompt:'请开启【多 Bot 圆桌研判】并按以下三个角色依次发言：\n1. 【乐观派分析师】：提炼最大机会、上行催化与核心论据；\n2. 【红队审稿人】：针锋相对指出逻辑盲区、反证与最大风险；\n3. 【主编汇总员】：收敛共识与关键分歧，输出 3 条可验证的今日可执行行动项。\n\n议题：',mentionAll:true},
-  {id:'brainstorm',title:uiText('Brainstorm @All'),desc:uiText('Ask every member for independent ideas & trade-offs'),prompt:'请各位结合各自专业视角，独立给出 3 条核心思路与关键权衡，避免重复彼此结论：',mentionAll:true},
-  {id:'review',title:uiText('Parallel code review'),desc:uiText('Split architecture, security & test review across teammates'),prompt:'请各位并行评审当前改动：分别聚焦架构解耦、权限/安全边界与测试覆盖，列出必须修复的问题与建议。',mentionAll:true},
-  {id:'debate',title:uiText('Red-team debate'),desc:uiText('Challenge assumptions with pros, cons & risks'),prompt:'请针对该方案展开正反辩论：指出最容易被忽视的 2 个风险点、替代方案以及最低成本验证方式。',mentionAll:true},
-  {id:'synthesize',title:uiText('Synthesize decisions'),desc:uiText('Turn the discussion into crisp decisions & next actions'),prompt:'请将上述讨论收敛为：1）已达成结论；2）待确认分歧；3）可执行行动清单（含负责人）。',mentionAll:false},
+  {id:'roundtable',title:isZh?'多 Bot 圆桌辩论（三角色）':'Multi-Bot Roundtable (3 Roles)',desc:isZh?'乐观派分析师 + 红队审稿人 + 主编汇总员，一键收敛为行动清单':'Optimist Analyst + Red-Team Reviewer + Chief Editor',prompt:isZh?'请开启【多 Bot 圆桌研判】并按以下三个角色依次发言：\n1. 【乐观派分析师】：提炼最大机会、上行催化与核心论据；\n2. 【红队审稿人】：针锋相对指出逻辑盲区、反证与最大风险；\n3. 【主编汇总员】：收敛共识与关键分歧，输出 3 条可验证的今日可执行行动项。\n\n议题：':'Let’s run a 3-role roundtable discussion in order:\n1. Optimist Analyst: highlight the strongest opportunities, upside catalysts, and supporting evidence;\n2. Red-Team Reviewer: challenge blind spots, counter-evidence, and top risks;\n3. Chief Editor: synthesize consensus and key disagreements into 3 verifiable action items for today.\n\nTopic: ',mentionAll:true},
+  {id:'brainstorm',title:uiText('Brainstorm @All'),desc:uiText('Ask every member for independent ideas & trade-offs'),prompt:isZh?'请各位结合各自专业视角，独立给出 3 条核心思路与关键权衡，避免重复彼此结论：':'Please share 3 independent ideas and key trade-offs from your own perspective without repeating each other: ',mentionAll:true},
+  {id:'review',title:uiText('Parallel code review'),desc:uiText('Split architecture, security & test review across teammates'),prompt:isZh?'请各位并行评审当前改动：分别聚焦架构解耦、权限/安全边界与测试覆盖，列出必须修复的问题与建议。':'Please review the current changes in parallel—focusing on architecture, security/permission boundaries, and test coverage—and list must-fix issues and recommendations.',mentionAll:true},
+  {id:'debate',title:uiText('Red-team debate'),desc:uiText('Challenge assumptions with pros, cons & risks'),prompt:isZh?'请针对该方案展开正反辩论：指出最容易被忽视的 2 个风险点、替代方案以及最低成本验证方式。':'Please debate this proposal from both sides: call out the 2 most overlooked risks, viable alternatives, and the lowest-cost way to validate.',mentionAll:true},
+  {id:'synthesize',title:uiText('Synthesize decisions'),desc:uiText('Turn the discussion into crisp decisions & next actions'),prompt:isZh?'请将上述讨论收敛为：1）已达成结论；2）待确认分歧；3）可执行行动清单（含负责人）。':'Please synthesize the discussion above into: 1) Agreed decisions; 2) Open questions; 3) Actionable next steps with owners.',mentionAll:false},
  ]
  return <div className="group-composer" onDragOver={event=>{if([...event.dataTransfer.items].some(item=>item.kind==='file')){event.preventDefault();event.dataTransfer.dropEffect=messageToEdit?'none':'copy'}}} onDrop={event=>{const selected=[...event.dataTransfer.files];if(selected.length){event.preventDefault();event.stopPropagation();if(!messageToEdit)attachFiles(selected)}}}>
   {floatingRail}
@@ -491,20 +551,20 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   {!botMode&&groupMessagePolicy(group.details?.messagePolicy).userMessages==='mentioned'&&<div className="group-audience-note" role="status"><Icon name="lock"/>{uiText(mentions==='all'?'Visible to everyone':mentions.length?'{0} mentioned employees can read this':'Visible to you · @mention to share',[mentions.length])}</div>}
   <div ref={composeBoxRef} className="group-compose-box" aria-busy={sending}>
    <NativeComposerOptions picker={nativePicker} isZh={nativePickerZh}/>
-   <input ref={attachmentInput} type="file" multiple hidden aria-label={uiText('Choose attachments')} onChange={event=>{const selected=[...event.target.files??[]];event.target.value='';attachFiles(selected)}}/><button className="message-attach" aria-label={uiText('Attach files')} title={uiText('Attach files')} disabled={sending||topicUnavailable} onClick={()=>attachmentInput.current?.click()}><Icon name="attach"/></button><VoiceRecorder conversation={conversation} disabled={sending||topicUnavailable} onRecorded={file=>uploads.add([file])}/>
-   {!botMode&&mentionMenu&&<div className="group-mention-menu" role="listbox" aria-label={uiText("Mention group members")}><div className="group-mention-options">{choices.map((member,index)=>{const card=member.id==='all'?undefined:store.sessions.find(item=>item.id===member.id);return <button role="option" aria-selected={index===mentionIndex} key={member.id} onMouseEnter={()=>setMentionIndex(index)} onMouseDown={event=>event.preventDefault()} onClick={()=>selectMention(member.id)}><span className={`group-mention-avatar${member.id==='all'?' is-all':''}`} aria-hidden="true">{card?<MessageListAvatar avatar={card.avatar??(card.engine==='codex'?'robot':'cat')} color={card.color} state="idle"/>:<Icon name={member.id==='all'?'organization':'person'}/>}</span><span className="group-mention-copy"><strong>{member.id==='all'?uiText('All members'):member.title}</strong><small>{member.id==='all'?uiText("{0} employees",[group.members.length]):uiText('Existing conversation')}</small></span></button>})}{!choices.length&&<p>{uiText("No matching members.")}</p>}</div>{choices.length>0&&<div className="group-mention-footer" aria-hidden="true"><kbd>↑↓</kbd><kbd>↵</kbd><kbd>Esc</kbd></div>}</div>}
-   <textarea ref={setComposerRef} {...picker.inputProps} onPaste={event=>{const selected=[...event.clipboardData.items].filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(selected.length){event.preventDefault();attachFiles(selected)}}} aria-label={uiText("Group message")} placeholder={botMode?uiText("Message {0}…",[group.name]):uiText('Message the group…')} value={text} rows={1} disabled={preparing} readOnly={topicUnavailable} onChange={event=>{changeText(event.currentTarget.value);if(botMode)nativePicker.sync(event.currentTarget);else picker.sync(event.currentTarget)}} onSelect={botMode?event=>nativePicker.sync(event.currentTarget):picker.inputProps.onSelect} onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(nativePicker.onKeyDown(event))return;if(!botMode&&mentionMenu&&['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();event.stopPropagation();if(event.key==='Escape')picker.close();else if((event.key==='Enter'||event.key==='Tab')&&choices[mentionIndex])selectMention(choices[mentionIndex].id);else setMentionIndex(index=>(index+(event.key==='ArrowUp'?-1:1)+choices.length)%Math.max(1,choices.length));return}if(event.key==='Escape'&&replyTo){event.preventDefault();event.stopPropagation();cancelGroupReply();return}if(!botMode&&event.key==='ArrowUp'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&editReady.current){event.preventDefault();void editLatest();return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
+   <input ref={attachmentInput} type="file" multiple hidden aria-label={uiText('Choose attachments')} onChange={event=>{const selected=[...event.target.files??[]];event.target.value='';attachFiles(selected)}}/><button className="message-attach" aria-label={uiText('Attach files')} title={uiText('Attach files')} disabled={sending||topicUnavailable} onClick={()=>attachmentInput.current?.click()}><Icon name="attach"/></button><VoiceRecorder conversation={conversation} disabled={sending||topicUnavailable} onRecorded={file=>uploads.add([file])}/>{nativeTarget&&<><button type="button" className="native-composer-trigger" data-open={nativePicker.open?'true':undefined} aria-label={nativePickerZh?'选择应用和技能':'Choose apps and skills'} title={nativePickerZh?'选择应用和技能 (@)':'Choose apps and skills (@)'} onClick={()=>nativePicker.openWith('@')}>@</button><span className="native-composer-divider" aria-hidden="true"/></>}
+   {!botMode&&mentionMenu&&<div className="group-mention-menu" role="listbox" aria-label={uiText("Mention group members")}><div className="group-mention-options">{choices.map((member,index)=>{const card=member.id==='all'?undefined:store.sessions.find(item=>item.id===member.id);return <button role="option" aria-selected={index===mentionIndex} key={member.id} onMouseEnter={()=>setMentionIndex(index)} onMouseDown={event=>event.preventDefault()} onClick={()=>selectMention(member.id)}><span className={`group-mention-avatar${member.id==='all'?' is-all':''}`} aria-hidden="true">{card?<MessageListAvatar avatar={card.avatar??(card.engine==='codex'?'robot':'cat')} color={card.color} state="idle"/>:<Icon name={member.id==='all'?'organization':'person'}/>}</span><span className="group-mention-copy"><strong>{member.id==='all'?uiText('All members'):member.title}</strong><small>{member.id==='all'?uiText("{0} employees",[group.members.length]):card?(card.role||engineDefinition(card.engine).label):''}</small></span></button>})}{!choices.length&&<p>{uiText("No matching members.")}</p>}</div>{choices.length>0&&<div className="group-mention-footer" aria-hidden="true"><kbd>↑↓</kbd><kbd>↵</kbd><kbd>Esc</kbd></div>}</div>}
+   <textarea ref={setComposerRef} {...picker.inputProps} onPaste={event=>{const selected=[...event.clipboardData.items].filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(selected.length){event.preventDefault();attachFiles(selected)}}} aria-label={uiText(isBotChannel(group)?"Channel message":"Group message")} placeholder={botMode?uiText("Message {0}…",[group.name]):isBotChannel(group)?uiText('Message the channel…'):uiText('Message the group…')} value={text} rows={1} disabled={preparing} readOnly={topicUnavailable} onChange={event=>{changeText(event.currentTarget.value);if(botMode)nativePicker.sync(event.currentTarget);else picker.sync(event.currentTarget)}} onSelect={botMode?event=>nativePicker.sync(event.currentTarget):picker.inputProps.onSelect} onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(nativePicker.onKeyDown(event))return;if(!botMode&&mentionMenu&&['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();event.stopPropagation();if(event.key==='Escape')picker.close();else if((event.key==='Enter'||event.key==='Tab')&&choices[mentionIndex])selectMention(choices[mentionIndex].id);else setMentionIndex(index=>(index+(event.key==='ArrowUp'?-1:1)+choices.length)%Math.max(1,choices.length));return}if(event.key==='Escape'&&replyTo){event.preventDefault();event.stopPropagation();cancelGroupReply();return}if(!botMode&&event.key==='ArrowUp'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&editReady.current){event.preventDefault();void editLatest();return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
    {text.length>=240&&<span className="composer-char-counter" aria-hidden="true">{text.length.toLocaleString()}</span>}
    <button className="group-send" aria-busy={sending} aria-label={uiText("Send group message")} disabled={sending||topicUnavailable||uploads.pending||crossReference.loading||localQuoteChanged||!!(replyOrigin.conversation&&!crossReference.reply)||!text.trim()&&!images.length&&!files.length} onClick={()=>void send()}>{sending?<span className="spinner"/>:<Icon name="arrow-up"/>}</button>
   </div>
-  <footer><ComposerTools input={composer} value={text} onChange={changeText} disabled={sending||topicUnavailable}/>{nativeTarget&&<button type="button" className="native-composer-trigger" aria-label={nativePickerZh?'选择应用和技能':'Choose apps and skills'} onClick={()=>nativePicker.openWith('@')}>@</button>}{!botMode&&<span className="group-collaboration-tools"><span ref={playbookWrapRef} className="group-playbook-wrap"><button type="button" data-group-playbooks-trigger="true" aria-expanded={playbooksOpen} aria-label={uiText('Multi-Agent playbooks')} title={uiText('Multi-Agent playbooks')} disabled={sending||topicUnavailable} onClick={()=>setPlaybooksOpen(v=>!v)}><Icon name="sparkle"/><span>{uiText('Templates')}</span></button>{playbooksOpen&&<div className="group-playbook-menu" data-group-playbooks-menu="true" role="menu"><div className="group-playbook-head">{uiText('Multi-Agent playbooks')}</div>{playbooks.map(pb=><button key={pb.id} type="button" role="menuitem" className="group-playbook-item" data-group-playbook={pb.id} onClick={()=>applyPlaybook(pb.prompt,pb.mentionAll)}><strong>{pb.title}</strong><small>{pb.desc}</small></button>)}</div>}</span><button aria-label={uiText('Stickers')} title={uiText('Local stickers')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenStickers()}}><Icon name="sparkle"/><span>{uiText('Stickers')}</span></button><button aria-label={uiText('New poll')} title={uiText('New poll')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('poll')}}><Icon name="graph"/><span>{uiText('Poll')}</span></button><button aria-label={uiText('New checklist')} title={uiText('New checklist')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('checklist')}}><Icon name="checklist"/><span>{uiText('Checklist')}</span></button></span>}{!botMode&&<><button ref={mentionTriggerRef} className="group-mention-action" aria-label={uiText("Mention a member")} title={uiText("Mention a member")} onClick={()=>{setPlaybooksOpen(false);picker.toggle()}}><span className="group-mention-glyph" aria-hidden="true">@</span><span className="group-mention-label">{uiText("@ Mention")}</span></button><button className="group-mention-action" aria-label={uiText("@ All")} title={uiText("@ All")} onClick={()=>{setPlaybooksOpen(false);selectMention('all')}}><Icon name="organization"/><span className="group-mention-label">{uiText("@ All")}</span></button></>}</footer>
+  <footer><ComposerTools input={composer} value={text} onChange={changeText} disabled={sending||topicUnavailable}/>{!botMode&&<span className="group-collaboration-tools"><span ref={playbookWrapRef} className="group-playbook-wrap"><button type="button" data-group-playbooks-trigger="true" aria-expanded={playbooksOpen} aria-label={uiText('Multi-Agent playbooks')} title={uiText('Multi-Agent playbooks')} disabled={sending||topicUnavailable} onClick={()=>setPlaybooksOpen(v=>!v)}><Icon name="book"/><span>{uiText('Templates')}</span></button>{playbooksOpen&&playbookPos&&createPortal(<div ref={playbookMenuRef} className="group-playbook-menu" data-group-playbooks-menu="true" role="menu" style={{position:'fixed',left:playbookPos.left,bottom:playbookPos.bottom,zIndex:220}}><div className="group-playbook-head">{uiText('Multi-Agent playbooks')}</div>{playbooks.map(pb=><button key={pb.id} type="button" role="menuitem" className="group-playbook-item" data-group-playbook={pb.id} onClick={()=>applyPlaybook(pb.prompt,pb.mentionAll)}><strong>{pb.title}</strong><small>{pb.desc}</small></button>)}</div>,document.body)}</span><button aria-label={uiText('Stickers')} title={uiText('Local stickers')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenStickers()}}><Icon name="sticker"/><span>{uiText('Stickers')}</span></button><button aria-label={uiText('New poll')} title={uiText('New poll')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('poll')}}><Icon name="graph"/><span>{uiText('Poll')}</span></button><button aria-label={uiText('New checklist')} title={uiText('New checklist')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('checklist')}}><Icon name="checklist"/><span>{uiText('Checklist')}</span></button></span>}{!botMode&&<><button ref={mentionTriggerRef} className="group-mention-action" aria-label={uiText("Mention a member")} title={uiText("Mention a member")} onClick={()=>{setPlaybooksOpen(false);picker.toggle()}}><span className="group-mention-glyph" aria-hidden="true">@</span><span className="group-mention-label">{uiText("@ Mention")}</span></button><button className="group-mention-action" aria-label={uiText("@ All")} title={uiText("@ All")} onClick={()=>{setPlaybooksOpen(false);selectMention('all')}}><Icon name="organization"/><span className="group-mention-label">{uiText("@ All")}</span></button></>}</footer>
   </>}
  </div>
 }))
 
 function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,topicId,onTopic,botAdapter}:GroupConversationProps&{topicId:string;onTopic:(id:string)=>Promise<void>;botAdapter?:BotConversationAdapter}){
   useI18n()
- const bot=botAdapter?.bot,botMode=!!botAdapter
+ const bot=botAdapter?.bot,botMode=!!botAdapter,channelMode=isBotChannel(group)
  const thinkingMembers=useMemo(()=>bot?[]:group.members.flatMap(member=>{
   const session=sessions.find(item=>{
    const context=item.currentTask?.chat
@@ -537,8 +597,10 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const prependAnchor=useRef<{id:string;top:number}|null>(null)
  const [search,setSearch]=useState(false),[awayFromLatest,setAwayFromLatest]=useState(false),[unseenBelow,setUnseenBelow]=useState(0)
  const unseenAnchor=useRef<string|undefined>(initialCached?.messages.at(-1)?.id)
- const [messageToEdit,setMessageToEdit]=useState<ChatMessage|null>(null),[sendingBusy,setSendingBusy]=useState(false)
+ const [messageToEdit,setMessageToEdit]=useState<ChatMessage|null>(null),[withdrawTarget,setWithdrawTarget]=useState<ChatMessage|null>(null),[withdrawBusy,setWithdrawBusy]=useState(false),[sendingBusy,setSendingBusy]=useState(false)
  const [history,setHistory]=useState<ChatMessage[]>(()=>initialCached?.messages??[]),[before,setBefore]=useState<number|null>(()=>initialCached?.nextBefore??null),[loading,setLoading]=useState(()=>!initialHasAnchor),[loadError,setLoadError]=useState(''),[editing,setEditing]=useState(false),[older,setOlder]=useState(false)
+ const [optimisticMessages,setOptimisticMessages]=useState<ChatMessage[]>([])
+ const [liveBotStream,setLiveBotStream]=useState<{thinking?:boolean;text:string;status?:string;liveState?:'thinking'|'searching'|'working'|'streaming';messageId?:string;activeAgentId?:string;authorName?:string;activity?:string}|null>(null)
  const beforeRef=useRef(before);beforeRef.current=before
  const unreadAfterRef=useRef(unreadAfter);unreadAfterRef.current=unreadAfter
  const loadedHistory=useRef(history),readOrder=useRef(0),messageReadOrder=useRef(new Map<string,number>());loadedHistory.current=history
@@ -561,7 +623,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
     activeJumpHighlightRef.current=null
     setJump(current=>current===landedTarget?null:current)
    }
-   setPeekEmployeeId(null);setThreadId(null);setStickersOpen(false);setCardComposer(null);setGroupInfoOpen(null);setEditing(false);setAppearanceOpen(false);setAccessOpen(false);setFilterOpen(false)
+   setPeekEmployeeId(null);setThreadId(null);setStickersOpen(false);setCardComposer(null);setGroupInfoOpen(null);setEditing(false);setAppearanceOpen(false);setAccessOpen(false);setFilterOpen(false);setWithdrawTarget(null)
   }
  },[surfaceVisible,setJump])
  useChatTargetJump(conversation,transcript)
@@ -587,7 +649,8 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   loadedHistory.current=nextMsgs
   beforeRef.current=nextBefore;unreadAfterRef.current=nextUnreadAfter
   setHistory(nextMsgs);setBefore(nextBefore);setLoading(!hasAnchor);setUnreadAfter(nextUnreadAfter)
-  setAwayFromLatest(false);setUnseenBelow(0);setSearch(false);setFilterOpen(false);setThreadId(null);setGroupInfoOpen(null);setCardComposer(null);setMessageToEdit(null);setReturnToMessage(undefined);setLoadError('');setOlder(false);setSendingBusy(false)
+  setOptimisticMessages([]);setLiveBotStream(null)
+  setAwayFromLatest(false);setUnseenBelow(0);setSearch(false);setFilterOpen(false);setThreadId(null);setGroupInfoOpen(null);setCardComposer(null);setMessageToEdit(null);setWithdrawTarget(null);setReturnToMessage(undefined);setLoadError('');setOlder(false);setSendingBusy(false)
  }
  const namesRef=useRef<Record<string,string>>({})
  const names=useMemo(()=>{const next=Object.fromEntries(store.sessions.map(card=>[card.id,card.title]));const retained=retainEqual(namesRef.current,next);namesRef.current=retained;return retained},[store.sessions])
@@ -608,9 +671,15 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  },[])
  useMessageChrome(transcript,draftKey,true,()=>follow.current,()=>{follow.current=false},top=>{scrollTarget.current=top})
  const filterActive=!botMode&&(messageFilter!=='all'||!!memberFilter)
+ const combinedHistory=useMemo(()=>{
+  if(!optimisticMessages.length)return history
+  const confirmedClientIds=new Set(history.map(m=>m.clientMessageId).filter(Boolean))
+  const pending=optimisticMessages.filter(m=>!m.clientMessageId||!confirmedClientIds.has(m.clientMessageId))
+  return pending.length?[...history,...pending]:history
+ },[history,optimisticMessages])
  const displayedHistory=useMemo(()=>{
-  if(!filterActive)return history
-  return history.filter(message=>{
+  if(!filterActive)return combinedHistory
+  return combinedHistory.filter(message=>{
    if(memberFilter){
     if(memberFilter==='operator'){if(message.author.kind!=='operator')return false}
     else if(message.author.kind!=='agent'||message.author.employeeId!==memberFilter)return false
@@ -627,8 +696,8 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    }
    return true
   })
- },[history,filterActive,messageFilter,memberFilter])
- const reading=useReadingPosition({identity:draftKey,initial:savedReading,ready:surfaceVisible&&!loading,items:history,root:transcript,viewport,skip:ui.jump?.conversation===conversation,onRestore:following=>{positioned.current=true;follow.current=following}})
+ },[combinedHistory,filterActive,messageFilter,memberFilter])
+ const reading=useReadingPosition({identity:draftKey,initial:savedReading,ready:surfaceVisible&&!loading,items:history,root:transcript,viewport,skip:ui.jump?.conversation===conversation,onRestore:following=>{positioned.current=true;follow.current=following;const el=transcript.current;setAwayFromLatest(!following&&!!el&&el.scrollHeight-el.clientHeight-el.scrollTop>80)}})
  useEffect(()=>{const el=transcript.current;if(!el)return;const observer=new ResizeObserver(()=>{if(follow.current)viewport.current?.scrollToEnd();setAwayFromLatest(el.scrollHeight-el.clientHeight-el.scrollTop>80)});observer.observe(el);return()=>observer.disconnect()},[group.id,topicId])
  const conversationJump=ui.jump?.conversation===conversation?ui.jump:undefined
  const jumpInHistory=!!conversationJump&&history.some(message=>message.id===conversationJump.id)
@@ -724,6 +793,16 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   }finally{withdrawals.current.delete(message.id)}
   setMessageToEdit(current=>current?.id===message.id?null:current)
  },[group.id,topicId,scopeKey,mergeHistory])
+ const confirmWithdraw=useCallback(async()=>{
+  if(!withdrawTarget||withdrawBusy)return
+  setWithdrawBusy(true)
+  try{
+   await withdraw(withdrawTarget)
+   setWithdrawTarget(null)
+  }finally{
+   setWithdrawBusy(false)
+  }
+ },[withdrawTarget,withdrawBusy,withdraw])
  const selectTopic=async(id:string)=>{if(composerHandle.current?.hasPendingUploads())throw Error('Wait for attachments to finish uploading before switching topics.');if(id!==topicId&&activeJumpHighlightRef.current)interruptGroupJump();await onTopic(id)}
  useEffect(()=>{
   const myScope=scopeKey,myGroupId=group.id,myTopic=topicId,myTopicQuery=myTopic==='all'?{}:{topicId:myTopic}
@@ -783,16 +862,45 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   })
   return()=>{alive=false;scopeEpochRef.current++;off();clearTimeout(timer);clearTimeout(messageTimer)}
  },[group.id,topicId])
+ useEffect(()=>{
+  if(!botMode)return
+  const myGroupId=group.id
+  return api.onEvent(event=>{
+   if(event.channel!=='bot:stream')return
+   const payload=event.payload as {botId?:string;kind?:string;text?:string;messageId?:string;status?:string;error?:string;activeAgentId?:string;authorName?:string;activity?:string}
+   if(!payload||payload.botId!==myGroupId)return
+   const isActiveStatus=payload.kind==='thinking'||(payload.kind==='status'&&(payload.status==='thinking'||payload.status==='searching'||payload.status==='working'||payload.status==='streaming'))
+   if(isActiveStatus){
+    const nextLiveState=(payload.status==='searching'||payload.status==='working'||payload.status==='streaming'||payload.status==='thinking')?payload.status:undefined
+    // Never latch outgoing user messageId or transport connection statuses (`connected` / `reconnecting`) as thinking.
+    setLiveBotStream(prev=>({thinking:payload.status!=='streaming',text:prev?.text??'',status:payload.activity||payload.status,liveState:nextLiveState??prev?.liveState,messageId:prev?.messageId,activeAgentId:payload.activeAgentId??prev?.activeAgentId,authorName:payload.authorName??prev?.authorName,activity:payload.activity!==undefined?payload.activity:(prev?.thinking?prev.activity:undefined)}))
+   }else if(payload.kind==='delta'){
+    setLiveBotStream(prev=>({thinking:false,text:(prev?.text??'')+(payload.text??''),status:payload.status,liveState:'streaming',messageId:payload.messageId??prev?.messageId,activeAgentId:payload.activeAgentId??prev?.activeAgentId,authorName:payload.authorName??prev?.authorName,activity:payload.activity??prev?.activity}))
+   }else if(payload.kind==='message'){
+    setLiveBotStream({thinking:false,text:payload.text??'',status:payload.status,liveState:'streaming',messageId:payload.messageId,activeAgentId:payload.activeAgentId,authorName:payload.authorName})
+   }else if(payload.kind==='done'||payload.kind==='error'){
+    setLiveBotStream(null)
+   }
+  })
+ },[botMode,group.id])
+ // Native replies carry no outgoing delivery marker; employee messages sent through Aexus do not.
+ const isBotReply=useCallback((message:ChatMessage)=>!!botMode&&!message.bot?.delivery&&(!!message.bot?.remoteId||message.author.kind==='agent'&&message.author.employeeId===group.id),[botMode,group.id])
+ useEffect(()=>{
+  if(!liveBotStream?.messageId)return
+  if(history.some(m=>isBotReply(m)&&(m.id===liveBotStream.messageId||m.bot?.remoteId===liveBotStream.messageId))){
+   setLiveBotStream(null)
+  }
+ },[history,liveBotStream?.messageId,isBotReply])
  const firstUnread=unreadAfter===null?undefined:history.find(message=>message.sequence>Math.max(unreadAfter,scopeReadSequence)&&message.author.kind==='agent'&&!meta.state.messages[messageKey(conversation,message.id)]?.hidden)?.id
  useEffect(()=>{if(loadedInitial.current&&unreadAfter===null&&group.unread&&!follow.current){unreadAfterRef.current=group.readSequence;setUnreadAfter(group.readSequence)}},[group.unread,group.lastIncomingSequence,group.readSequence,unreadAfter])
  useLayoutEffect(()=>{
   if(!surfaceVisible||loading||positioned.current||!history.length)return
   if(!firstUnread||conversationJump){positioned.current=true;reading.remember();return}
   const controller=new AbortController();follow.current=false
-  void viewport.current?.scrollToMessage(firstUnread,{block:'start',signal:controller.signal}).then(row=>{const el=transcript.current;if(controller.signal.aborted||!row||!el)return;const marker=(row.closest('.group-message-row')??row).previousElementSibling;if(marker?.matches('[data-unread-boundary]')){const box=el.getBoundingClientRect(),style=getComputedStyle(el),scale=box.height/el.offsetHeight||1;el.scrollTop+=(marker.getBoundingClientRect().top-box.top)/scale-(parseFloat(style.getPropertyValue('--message-read-inset'))||0)-14}scrollTarget.current=el.scrollTop;positioned.current=true;setAwayFromLatest(el.scrollHeight-el.clientHeight-el.scrollTop>80);reading.remember()})
+  void viewport.current?.scrollToMessage(firstUnread,{block:'start',signal:controller.signal}).then(row=>{const el=transcript.current;if(controller.signal.aborted||!row||!el)return;const marker=(row.closest('.group-message-row')??row).previousElementSibling;if(marker?.matches('[data-unread-boundary]')){const box=el.getBoundingClientRect(),style=getComputedStyle(el),scale=box.height/el.offsetHeight||1;el.scrollTop+=(marker.getBoundingClientRect().top-box.top)/scale-(parseFloat(style.paddingTop)||0)-14}scrollTarget.current=el.scrollTop;positioned.current=true;setAwayFromLatest(el.scrollHeight-el.clientHeight-el.scrollTop>80);reading.remember()})
   return()=>controller.abort()
  },[surfaceVisible,loading,firstUnread,!!history.length,conversationJump])
- useLayoutEffect(()=>{const el=transcript.current;if(!el||!surfaceVisible)return;if(follow.current&&!conversationJump)viewport.current?.scrollToEnd();setAwayFromLatest(el.scrollHeight-el.clientHeight-el.scrollTop>80)},[history,loading,surfaceVisible,conversationJump])
+ useLayoutEffect(()=>{const el=transcript.current;if(!el||!surfaceVisible)return;if(follow.current&&!conversationJump)viewport.current?.scrollToEnd();setAwayFromLatest(el.scrollHeight-el.clientHeight-el.scrollTop>80)},[combinedHistory,liveBotStream?.text,loading,surfaceVisible,conversationJump])
  useEffect(()=>{
   const lastId=history.at(-1)?.id
   if(!awayFromLatest){unseenAnchor.current=lastId;setUnseenBelow(0);return}
@@ -803,18 +911,18 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    unseenAnchor.current=lastId
   }else if(lastId&&!prevId){unseenAnchor.current=lastId}
  },[awayFromLatest,history])
- const bubbleGroups=useMemo(()=>messageGroups(history.map(message=>({id:message.id,author:(message.author.kind==='agent'?message.author.employeeId:'operator')+':'+message.kind,time:message.createdAt,breakBefore:message.id===firstUnread,break:!!message.deletedAt||!!meta.state.messages[messageKey(conversation,message.id)]?.hidden||!!message.replyTo}))),[history,meta.state.messages,conversation,firstUnread])
+ const bubbleGroups=useMemo(()=>messageGroups(combinedHistory.map(message=>({id:message.id,author:(message.author.kind==='agent'?(botMode&&bot?.kind==='group'?(message.bot?.authorAgentId||message.authorName||message.author.employeeId):message.author.employeeId):'operator')+':'+message.kind,time:message.createdAt,breakBefore:message.id===firstUnread,break:!!message.deletedAt||!!meta.state.messages[messageKey(conversation,message.id)]?.hidden||!!message.replyTo}))),[combinedHistory,meta.state.messages,conversation,firstUnread,botMode,bot?.kind])
  const motionItems=useMemo(()=>history.map(message=>({id:message.id,outgoing:message.author.kind==='operator',text:message.text})),[history])
  const markLatestRead=async(passive=false)=>{const last=loadedHistory.current.at(-1);if(last){const result=await api.call<{acknowledged:boolean}>('chat.acknowledge',{id:group.id,...topicQuery,messageId:last.id});if(!result.acknowledged){if(passive)return;throw Error(uiText('Activate this window before marking messages as read.'))}}if(!await actions.conversations([conversation],{unread:false}) )throw Error(uiText('Could not update the unread reminder. Try again.'));unreadAfterRef.current=null;setUnreadAfter(null)}
  const bottomReadError=useReadAtBottom(transcript,group.id+':'+topicId,!loading&&!reading.restoring&&!threadId&&!groupInfoOpen&&!editing&&!search&&!ui.library&&!ui.forward&&!conversationJump&&!!(scopeUnread||meta.state.conversations[conversation]?.unread),markLatestRead)
  const prepareMessageSend=useMessageMotion({conversation,ready:!loading,items:motionItems,transcript,composer:composerProxy,following:()=>follow.current})
- const galleryImages=useMemo(()=>history.filter(message=>!message.deletedAt&&!meta.state.messages[messageKey(conversation,message.id)]?.hidden).flatMap(message=>messageGalleryItems({group:group.id,messageId:message.id},(message.attachments??[]).filter(file=>file.kind==='image').map(file=>file.path),message.text,Object.fromEntries((message.attachments??[]).filter(file=>file.kind==='image').map(file=>[file.path,file.name])))),[history,group.id,meta.state.messages])
+ const galleryImages=useMemo(()=>history.filter(message=>!message.deletedAt&&!meta.state.messages[messageKey(conversation,message.id)]?.hidden).flatMap(message=>messageGalleryItems({group:group.id,messageId:message.id},(message.attachments??[]).filter(file=>file.kind==='image').map(file=>file.path),message.text,Object.fromEntries((message.attachments??[]).filter(file=>file.kind==='image').map(file=>[file.path,file.name])),message.layout)),[history,group.id,meta.state.messages])
  const galleryValue=useMemo(()=>({images:galleryImages,history:{conversation}}),[galleryImages,conversation])
  const searchItems=useMemo(()=>history.map(message=>({id:message.id,text:message.text,images:message.attachments?.map(file=>file.path)})),[history])
  const newest=history.at(-1)
- // Native replies carry no outgoing delivery marker; employee messages sent through Aexus do not.
- const isBotReply=useCallback((message:ChatMessage)=>!!botMode&&!message.bot?.delivery&&(!!message.bot?.remoteId||message.author.kind==='agent'&&message.author.employeeId===group.id),[botMode,group.id])
- const botWaiting=(()=>{if(!botMode||bot?.issue?.code==='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')return false;const outgoing=[...history].reverse().find(message=>!isBotReply(message)&&(message.author.kind==='operator'||message.author.kind==='agent'));if(!outgoing||outgoing.bot?.failure||(outgoing.bot?.delivery!=='accepted'&&outgoing.bot?.delivery!=='sending'))return false;return !history.some(message=>isBotReply(message)&&(outgoing.bot?.turnId&&message.bot?.turnId?message.bot.turnId===outgoing.bot.turnId:message.sequence>outgoing.sequence))})()
+ const hasGeneratingBotReply=Boolean(botMode&&combinedHistory.some(message=>isBotReply(message)&&message.bot?.generating))
+ const botActiveFromBinding=Boolean(botMode&&bot?.liveState&&bot.liveState!=='idle'&&bot?.issue?.code!=='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')
+ const botWaiting=Boolean(liveBotStream?.thinking||liveBotStream?.text||hasGeneratingBotReply||botActiveFromBinding)||(()=>{if(!botMode||bot?.issue?.code==='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')return false;const outgoing=[...combinedHistory].reverse().find(message=>!isBotReply(message)&&(message.author.kind==='operator'||message.author.kind==='agent'));if(!outgoing||outgoing.bot?.failure||(outgoing.bot?.delivery!=='accepted'&&outgoing.bot?.delivery!=='sending'))return false;return !combinedHistory.some(message=>isBotReply(message)&&(outgoing.bot?.turnId&&message.bot?.turnId?message.bot.turnId===outgoing.bot.turnId:message.sequence>outgoing.sequence))})()
  useVisibleReceipt(transcript,newest&&scopeUnread?{key:group.id+':'+topicId+':'+newest.id,selector:`[data-group-read="${newest.id}"]`,command:'chat.acknowledge',args:{id:group.id,...topicQuery,messageId:newest.id}}:undefined,meta.ready&&!reading.restoring&&!threadId&&!groupInfoOpen&&!editing&&!ui.library,group.id+':'+topicId)
  // Prefixes can move out of the old first row; retain its visible message after measurements settle.
  useLayoutEffect(()=>{
@@ -839,7 +947,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   const off=api.onEvent(event=>{if(event.channel==='chat:changed'&&event.payload.id===myGroupId)void refresh().catch(cause=>{if(active)setLoadError(cause.message)})})
   return()=>{active=false;off()}
  },[group.id,botMode])
- const groupDrop=useChatFileDrop({enabled:!messageToEdit&&!topicUnavailable,onDropFiles:selected=>composerHandle.current?.attachFiles(selected)})
+ const groupDrop=useChatFileDrop({enabled:!channelMode&&!messageToEdit&&!topicUnavailable,onDropFiles:selected=>composerHandle.current?.attachFiles(selected)})
  const handleUnhide=useCallback((id:string)=>{void actions.message(conversation,id,{hidden:false})},[actions,conversation])
  const handleToggleSelection=useCallback((id:string)=>{selectionSlice?.toggleSelection?.(conversation,id)},[selectionSlice,conversation])
  const handleNavigateReply=useCallback((reply:NonNullable<ChatMessage['reply']>,messageId:string)=>{void actions.navigate({conversation:reply.conversation!,id:reply.id,quote:reply.quote},{conversation,id:messageId})},[actions,conversation])
@@ -854,8 +962,34 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const deliveryMembersRef=useRef<DeliveryMemberInfo[]>([])
  const deliveryMembers=useMemo<DeliveryMemberInfo[]>(()=>{const next=group.members.map(member=>{const card=store.sessions.find(item=>item.id===member.id&&!item.deleting);const live=sessions.find(item=>(item.cardId??item.id)===member.id);return {id:member.id,title:card?.title??member.title,color:card?.color,ready:card?employeeReady(card):false,busy:!!(live?.busy||live?.acknowledging)}});const retained=retainEqual(deliveryMembersRef.current,next);deliveryMembersRef.current=retained;return retained},[group.members,store.sessions,sessions])
  const handlePeekRowEmployee=useCallback((id:string)=>setPeekEmployeeId(id),[])
- const handleQuote=useCallback((id:string,quote:MessageQuote)=>{const message=historyByIdRef.current.get(id);if(message)composerHandle.current?.setReply(message,quote)},[])
+ const handleQuote=useCallback((id:string,quote:MessageQuote)=>{const message=historyByIdRef.current.get(id);if(!message)return;if(channelMode){actions.setReplyTarget({conversation,id,quote,text:quote.text||message.text,images:message.attachments?.length??0});return}composerHandle.current?.setReply(message,quote)},[actions,channelMode,conversation])
  const handleSendStart=useCallback(()=>{follow.current=true;viewport.current?.scrollToEnd()},[])
+ const handleOptimisticSend=useCallback((draft:GroupDraft)=>{
+  const lastSeq=loadedHistory.current.at(-1)?.sequence??0
+  const now=Date.now()
+  const optimistic:ChatMessage={
+   id:`optimistic:${draft.clientMessageId}`,
+   sequence:lastSeq+0.5,
+   kind:'message',
+   author:{kind:'operator'},
+   authorName:uiText('You'),
+   text:draft.text.trim(),
+   mentions:[],
+   deliveries:[],
+   fingerprint:draft.clientMessageId,
+   createdAt:now,
+   clientMessageId:draft.clientMessageId,
+   bot:{delivery:'sending',remoteId:'',revision:'0'},
+  }
+  setOptimisticMessages(prev=>[...prev,optimistic])
+  requestAnimationFrame(()=>{if(follow.current)viewport.current?.scrollToEnd()})
+ },[group.id])
+ const handleOptimisticResult=useCallback((clientMessageId:string,message?:ChatMessage)=>{
+  if(message){
+   mergeHistory([message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current)
+  }
+  setOptimisticMessages(prev=>prev.filter(item=>item.clientMessageId!==clientMessageId))
+ },[mergeHistory,scopeKey])
  const handleSavedEdit=useCallback((updated:ChatMessage)=>{
   setHistory(previous=>{
    const next=previous.map(message=>message.id===updated.id&&(message.editRevision??0)<=(updated.editRevision??0)?updated:message)
@@ -879,18 +1013,34 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   return()=>{window.removeEventListener('keydown',onKeyDown);window.removeEventListener('shell:overlay-open',closeFilter)}
  },[filterOpen,filterActive,search,selecting])
  const selectedIds=useMemo(()=>selecting?new Set(selectionSlice?.selection?.ids??[]):new Set<string>(),[selecting,selectionSlice?.selection?.ids])
+ const hasLiveBotReply=Boolean(botMode&&(liveBotStream?.text||hasGeneratingBotReply))
  const showFloatingRail=botWaiting||ui.navigationReturn?.viewing===conversation||!!returnToMessage||history.length>0||awayFromLatest
  const floatingRailNode=showFloatingRail?<div className="composer-floating-rail" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-jump-latest, .live-presence-pill')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-jump-latest, .live-presence-pill')}>
-  {botWaiting&&bot&&botAdapter?botAdapter.renderPresence(bot):null}
-  {ui.navigationReturn?.viewing===conversation?<button className="message-jump-latest message-return-reply" onClick={()=>void actions.navigate(ui.navigationReturn!.from,undefined,conversation)}><Icon name="arrow-left"/> {uiText('Back to reply')}</button>:returnToMessage?<button className="message-jump-latest message-return-reply" onClick={()=>{actions.setJump({conversation,id:returnToMessage});setReturnToMessage(undefined)}}><Icon name="arrow-left"/> {uiText('Back to reply')}</button>:<button className="message-jump-latest" data-visible={awayFromLatest?'true':'false'} aria-hidden={!awayFromLatest||undefined} tabIndex={awayFromLatest?0:-1} disabled={!awayFromLatest} data-has-unread={unseenBelow>0?'true':undefined} onClick={()=>{follow.current=true;viewport.current?.scrollToEnd();setAwayFromLatest(false);setUnseenBelow(0);void bottomReadError.acknowledge()}}><Icon name="arrow-down"/><span>{uiText("Latest messages")}</span>{unseenBelow>0&&<span className="message-jump-badge" aria-hidden="true">{unseenBelow>99?'99+':unseenBelow}</span>}</button>}
+  {botWaiting&&bot&&botAdapter?(
+   <>
+    {!hasLiveBotReply&&botAdapter.renderPresence(bot,{activeAgentId:liveBotStream?.activeAgentId||bot.activeGroupMemberId,authorName:liveBotStream?.authorName,activity:liveBotStream?.activity??bot.liveActivity,liveState:liveBotStream?.liveState??bot.liveState})}
+    <button
+     type="button"
+     className="message-jump-latest bot-stop-btn"
+     data-bot-stop-generating="true"
+     onClick={()=>{void api.call('bot.stop',{id:group.id}).catch(()=>{})}}
+    >
+     <Icon name="debug-stop"/>
+     <span>{interfaceLanguage()==='zh-CN'?'停止生成':'Stop'}</span>
+    </button>
+   </>
+  ):null}
+  {ui.navigationReturn?.viewing===conversation?<button className="message-jump-latest message-return-reply" onClick={()=>void actions.navigate(ui.navigationReturn!.from,undefined,conversation)}><Icon name="arrow-left"/> {uiText('Back to reply')}</button>:returnToMessage?<button className="message-jump-latest message-return-reply" onClick={()=>{actions.setJump({conversation,id:returnToMessage});setReturnToMessage(undefined)}}><Icon name="arrow-left"/> {uiText('Back to reply')}</button>:<button className="message-jump-latest" data-visible={awayFromLatest?'true':'false'} aria-hidden={!awayFromLatest||undefined} tabIndex={awayFromLatest?0:-1} disabled={!awayFromLatest} data-has-unread={unseenBelow>0?'true':undefined} onClick={()=>{follow.current=true;viewport.current?.scrollToEnd(motionAllowed()?{behavior:'smooth'}:undefined);setAwayFromLatest(false);setUnseenBelow(0);void bottomReadError.acknowledge()}}><Icon name="arrow-down"/><span>{uiText("Latest messages")}</span>{unseenBelow>0&&<span className="message-jump-badge" aria-hidden="true">{unseenBelow>99?'99+':unseenBelow}</span>}</button>}
  </div>:null
- const renderBotAuthorAvatar=useMemo(()=>bot&&botAdapter?()=>botAdapter.renderAuthorAvatar(bot):undefined,[bot,botAdapter])
- const renderGroupOrBotAvatar=useCallback((large=false)=>botAdapter?botAdapter.renderGroupAvatar(group,store,large):<GroupAvatar group={group} store={store} large={large}/>,[botAdapter,group,store])
+ const activeBotSpeakerId=liveBotStream?.activeAgentId||bot?.activeGroupMemberId
+ const activeBotAvatarState:'idle'|'working'|'responding'=hasLiveBotReply?'responding':(botWaiting||bot?.liveState==='thinking'||bot?.liveState==='searching'||bot?.liveState==='working')?'working':bot?.liveState==='streaming'?'responding':'idle'
+ const renderBotAuthorAvatar=useMemo(()=>bot&&botAdapter?(opts?:{authorAgentId?:string;authorName?:string;state?:'idle'|'working'|'responding'})=>botAdapter.renderAuthorAvatar(bot,opts):undefined,[bot,botAdapter])
+ const renderGroupOrBotAvatar=useCallback((large=false)=>botAdapter?botAdapter.renderGroupAvatar(group,store,large,{state:activeBotAvatarState,activeMemberId:activeBotSpeakerId}):<GroupAvatar group={group} store={store} large={large}/>,[botAdapter,group,store,activeBotAvatarState,activeBotSpeakerId])
 
- return <div className="group-conversation" data-group-id={group.id} data-dragging={groupDrop.dragging?'true':undefined} style={!botMode?{'--group-accent':GROUP_COLORS[groupDetails(group.details,group.id).color]} as CSSProperties:undefined} {...groupDrop.dropProps}>
+ return <div className={`group-conversation${channelMode?' is-bot-channel':''}`} data-group-id={group.id} data-chat-kind={botMode?'bot':channelMode?'channel':'group'} data-dragging={groupDrop.dragging?'true':undefined} style={!botMode?{'--group-accent':GROUP_COLORS[groupDetails(group.details,group.id).color]} as CSSProperties:undefined} {...groupDrop.dropProps}>
   <ChatDropOverlay active={groupDrop.dragging} targetName={group.name}/>
   <FloatingScrollDate scrollRef={transcript} active={!loading&&history.length>0}/>
-  <header className="message-thread-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-thread-actions > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-thread-actions > button')}><button className="message-back" aria-label={uiText("Back to conversations")} onClick={onBack}><Icon name="arrow-left"/></button>{botAdapter?botAdapter.renderHeaderAvatar(botWaiting,()=>setAppearanceOpen(true),renderGroupOrBotAvatar(false)):<button className="group-header-profile" aria-label={uiText('Group info')} title={uiText('Group info')} onClick={()=>setGroupInfoOpen('overview')}><GroupAvatar group={group} store={store}/></button>}<button className="group-title" title={botMode?undefined:uiText(group.details?.messagePolicy?.employeeMessages==='user-and-author'||group.details?.messagePolicy?.userMessages==='mentioned'?'This group uses advanced message visibility':"Everyone receives every message. Replies and mentions identify the main participants; public replies are optional.")} onClick={()=>{if(botMode){if(bot!.kind==='group'&&botAdapter?.onManageNative)botAdapter.onManageNative();else setAccessOpen(true)}else setGroupInfoOpen('overview')}}><strong>{group.name}</strong><small>{botAdapter?botAdapter.renderHeaderSubtitle(bot!):<><span className="group-header-meta">{uiText("{0} members",[group.members.length])}{group.ownerId&&<> · {uiText("Group owner")}: {store.sessions.find(card=>card.id===group.ownerId)?.title??"—"}</>}</span>{thinkingMembers.length>0&&<span className="group-header-live"><i aria-hidden="true"/>{thinkingMembers.length===1?uiText('{0} is thinking',[thinkingMembers[0].employee.title]):uiText('{0} thinking',[thinkingMembers.length])}</span>}</>}</small></button><div className="message-thread-actions">{botAdapter?.onManageNative&&<button aria-label={uiText('Native bot settings')} title={uiText('Native bot settings')} onClick={botAdapter.onManageNative}><Icon name="settings-gear"/></button>}{!botMode&&<button type="button" data-group-filter-toggle="true" aria-pressed={filterOpen||filterActive} aria-label={uiText('Filter messages')} title={uiText('Filter messages')} onClick={()=>setFilterOpen(v=>!v)}><Icon name="filter"/></button>}<button data-message-search-trigger aria-label={uiText("Search conversation")} title={uiText("Search conversation · {0} F",[api.platform==='macos'?'⌘':uiText("Ctrl")])} aria-expanded={search} onClick={()=>setSearch(!search)}><Icon name="search"/></button><button aria-label={uiText("Group shared content")} title={uiText("Shared media, files and links")} onClick={()=>actions.setLibrary({conversation,filter:'files'})}><Icon name="file-text"/></button>{botMode?<button aria-label={uiText('Authorized people')} title={uiText('Employee access permissions')} aria-expanded={accessOpen} aria-haspopup="dialog" onClick={()=>setAccessOpen(true)}><Icon name="organization"/></button>:<button type="button" className="group-manage" aria-label={uiText("Manage group")} title={uiText("Group settings")} aria-expanded={editing} aria-haspopup="dialog" onClick={()=>setEditing(true)}><Icon name="settings-gear"/></button>}</div></header>
+  <header className="message-thread-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.message-thread-actions > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.message-thread-actions > button')}><button className="message-back" aria-label={uiText("Back to conversations")} onClick={onBack}><Icon name="arrow-left"/></button>{botAdapter?botAdapter.renderHeaderAvatar(botWaiting||activeBotAvatarState!=='idle',()=>setAppearanceOpen(true),renderGroupOrBotAvatar(false),activeBotSpeakerId,activeBotAvatarState):<button className="group-header-profile" aria-label={uiText(channelMode?'Channel info':'Group info')} title={uiText(channelMode?'Channel info':'Group info')} onClick={()=>setGroupInfoOpen('overview')}><GroupAvatar group={group} store={store}/></button>}<button className="group-title" title={botMode?(bot!.kind==='group'?(interfaceLanguage()==='zh-CN'?'点击管理 Grok 群组成员与设置':'Click to manage Grok group members & settings'):undefined):channelMode?uiText('Channel · Publishers post independently without seeing each other’s messages'):uiText(group.details?.messagePolicy?.employeeMessages==='user-and-author'||group.details?.messagePolicy?.userMessages==='mentioned'?'This group uses advanced message visibility':"Everyone receives every message. Replies and mentions identify the main participants; public replies are optional.")} onClick={()=>{if(botMode){if(bot!.kind==='group'&&(botAdapter?.onManageMembers||botAdapter?.onManageNative))(botAdapter.onManageMembers??botAdapter.onManageNative)!();else setAccessOpen(true)}else setGroupInfoOpen('overview')}}><strong>{group.name}</strong><small>{botAdapter?botAdapter.renderHeaderSubtitle(bot!):<><span className="group-header-meta">{channelMode?`${uiText('Channel')} · ${uiText(group.members.length===1?"{0} publisher":"{0} publishers",[group.members.length])}`:uiText(group.members.length===1?"{0} member":"{0} members",[group.members.length])}{group.ownerId&&<> · {uiText(channelMode?"Channel owner":"Group owner")}: {store.sessions.find(card=>card.id===group.ownerId)?.title??"—"}</>}</span>{thinkingMembers.length>0&&<span className="group-header-live"><i aria-hidden="true"/>{thinkingMembers.length===1?uiText('{0} is thinking',[thinkingMembers[0].employee.title]):uiText('{0} thinking',[thinkingMembers.length])}</span>}</>}</small></button><div className="message-thread-actions">{botAdapter?.onManageMembers&&<button type="button" className="chats-toolbar-btn dot-grok-group-members-btn" data-grok-group-members="true" aria-label={interfaceLanguage()==='zh-CN'?'管理群组成员':'Manage group members'} title={interfaceLanguage()==='zh-CN'?'添加或移除 Grok 群组成员':'Add or remove Grok group members'} onClick={botAdapter.onManageMembers}><Icon name="organization"/><span>{interfaceLanguage()==='zh-CN'?'成员':'Members'}</span></button>}{botAdapter?.onToggleWebview&&<button type="button" className={`chats-toolbar-btn dot-grok-webview-btn${botAdapter.webviewOpen?' is-active':''}`} aria-pressed={botAdapter.webviewOpen} title={interfaceLanguage()==='zh-CN'?'切换内置官方网页端视图':'Toggle embedded official web view'} onClick={botAdapter.onToggleWebview}><Icon name="globe"/><span>{interfaceLanguage()==='zh-CN'?'网页端':'Web'}</span></button>}{botAdapter?.onManageNative&&<button aria-label={uiText('Native bot settings')} title={uiText('Native bot settings')} onClick={botAdapter.onManageNative}><Icon name="settings-gear"/></button>}{!botMode&&<button type="button" data-group-filter-toggle="true" aria-pressed={filterOpen||filterActive} aria-label={uiText('Filter messages')} title={uiText('Filter messages')} onClick={()=>setFilterOpen(v=>!v)}><Icon name="filter"/></button>}<button data-message-search-trigger aria-label={uiText("Search conversation")} title={uiText("Search conversation · {0} F",[isClientMac()?'⌘':uiText("Ctrl")])} aria-expanded={search} onClick={()=>setSearch(!search)}><Icon name="search"/></button><button aria-label={uiText("Group shared content")} title={uiText("Shared media, files and links")} onClick={()=>actions.setLibrary({conversation,filter:'files'})}><Icon name="file-text"/></button>{botMode?<button aria-label={uiText('Authorized people')} title={uiText('Employee access permissions')} aria-expanded={accessOpen} aria-haspopup="dialog" onClick={()=>setAccessOpen(true)}><Icon name="person"/></button>:<button type="button" className="group-manage" aria-label={uiText(channelMode?"Manage channel":"Manage group")} title={uiText(channelMode?"Channel settings":"Group settings")} aria-expanded={editing} aria-haspopup="dialog" onClick={()=>setEditing(true)}><Icon name="settings-gear"/></button>}</div></header>
   {!botMode&&presenceEntries.length>0&&<GroupLiveSituationBar entries={presenceEntries} peekEmployeeId={peekEmployeeId} onPeekEmployee={id=>setPeekEmployeeId(current=>current===id?null:id)} onInterruptAll={handleInterruptAll}/>}
   {!botMode&&(filterOpen||filterActive)&&<div className="group-filter-bar" data-group-filter-bar="true" role="toolbar" aria-label={uiText('Filter messages')}>
    {([['all','All'],['decisions','Decisions & results'],['blockers','Blockers & questions'],['media','Cards & files']] as const).map(([key,label])=><button key={key} type="button" className={`group-filter-chip${messageFilter===key?' is-active':''}`} data-group-filter-chip={key} onClick={()=>setMessageFilter(key)}>{uiText(label)}</button>)}
@@ -906,12 +1056,14 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   {!botMode&&(group.details?.topicsEnabled||topicId!=='all')&&<nav className="group-topic-bar" aria-label={uiText('Group topics')} onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.group-topic-bar > button')} onClickCapture={event=>handleTelegramRippleClick(event,'.group-topic-bar > button')}><button aria-pressed={topicId==='all'} onClick={()=>void selectTopic('all').catch(cause=>setLoadError(cause.message))}><Icon name="list-unordered"/>{uiText('All topics')}</button>{topics.filter(topic=>!topic.archived||topic.id===topicId).map(topic=><button key={topic.id} aria-label={topic.id==='general'&&topic.name==='General'?uiText('General'):topic.name} aria-pressed={topicId===topic.id} style={{'--topic-color':GROUP_COLORS[topic.color]} as CSSProperties} onClick={()=>void selectTopic(topic.id).catch(cause=>setLoadError(cause.message))}><span>{topic.icon}</span>{topic.id==='general'&&topic.name==='General'?uiText('General'):topic.name}{topic.closed&&<Icon name="lock"/>}{topic.unread&&<i aria-label={uiText('Unread')}/>}</button>)}<button className="group-topic-manage" type="button" aria-label={uiText('Manage topics')} title={uiText('Manage topics')} onClick={()=>setGroupInfoOpen('topics')}><Icon name="add"/></button></nav>}
   {topicUnavailable&&<div className="group-context-note"><Icon name="lock"/><span>{uiText('This topic is archived. Reopen it from Group info to reply.')}</span><button onClick={()=>setGroupInfoOpen('overview')}>{uiText('Group info')}</button></div>}
   {botAdapter?botAdapter.renderBanner(bot!):null}
+  {botAdapter?.webviewOpen && botAdapter.renderWebview ? botAdapter.renderWebview(editing||!!groupInfoOpen||stickersOpen||!!cardComposer||accessOpen||appearanceOpen||!!threadId||search||!!peekEmployeeId||!!withdrawTarget||!!ui.library||!!ui.forward||!!ui.replyTarget) : null}
+  <div style={{ display: botAdapter?.webviewOpen && botAdapter.renderWebview ? 'none' : 'contents' }}>
   <ConversationSearch key={scopeKey} topicId={topicId!=='all'?topicId:undefined} conversation={conversation} open={search} onOpen={setSearch} items={searchItems} transcript={transcript} onReveal={async(id,signal)=>{follow.current=false;return await viewport.current?.scrollToMessage(id,{block:'center',signal})??null}} onNavigate={gap=>{follow.current=gap<5;if(gap<5)scrollTarget.current=transcript.current?.scrollTop??null;setAwayFromLatest(gap>80)}}/>
-  <MessageGalleryContext.Provider value={galleryValue}><div className="group-transcript" data-reading-key={draftKey} aria-busy={loading||reading.restoring} ref={transcript} tabIndex={0} onPointerDown={event=>{if((event.target as Element|null)?.closest('button, a, input, textarea, select, [role="button"], .message-actions, .message-annotations, .message-photo, .group-reply-link, .group-thread-link'))return;follow.current=false;interruptGroupJump()}} onTouchStart={()=>{follow.current=false;interruptGroupJump()}} onKeyDown={event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)&&!(event.target as Element).closest('input,textarea,[contenteditable=true]')){if(['ArrowUp','PageUp','Home'].includes(event.key))follow.current=false;else if(event.key==='End')follow.current=true;interruptGroupJump()}}} aria-label={uiText('Group messages')} onScroll={event=>{const el=event.currentTarget;const gap=el.scrollHeight-el.clientHeight-el.scrollTop;if(!reading.restoring&&!conversationJump&&positioned.current&&Math.abs(el.scrollTop-(scrollTarget.current??-Infinity))>1)follow.current=gap<5;if(gap<5&&follow.current)scrollTarget.current=el.scrollTop;setAwayFromLatest(gap>80);reading.remember()}} onWheel={event=>{interruptGroupJump();if(event.deltaY<0)follow.current=false}}>
+  <MessageGalleryContext.Provider value={galleryValue}><div className="group-transcript" data-reading-key={draftKey} aria-busy={loading||reading.restoring} ref={transcript} tabIndex={0} onPointerDown={event=>{if((event.target as Element|null)?.closest('button, a, input, textarea, select, [role="button"], .message-actions, .message-annotations, .message-photo, .group-reply-link, .group-thread-link'))return;follow.current=false;interruptGroupJump()}} onTouchStart={()=>{follow.current=false;interruptGroupJump()}} onKeyDown={event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)&&!(event.target as Element).closest('input,textarea,[contenteditable=true]')){if(['ArrowUp','PageUp','Home'].includes(event.key))follow.current=false;else if(event.key==='End')follow.current=true;interruptGroupJump()}}} aria-label={uiText('Group messages')} onScroll={event=>{const el=event.currentTarget;const gap=el.scrollHeight-el.clientHeight-el.scrollTop;if(!reading.restoring&&!conversationJump&&positioned.current&&Math.abs(el.scrollTop-(scrollTarget.current??-Infinity))>1)follow.current=gap<5;if(gap<5&&follow.current)scrollTarget.current=el.scrollTop;setAwayFromLatest(!follow.current&&gap>80);reading.remember()}} onWheel={event=>{interruptGroupJump();if(event.deltaY<0)follow.current=false}}>
    {before&&<button className="group-load-older" disabled={older} onClick={()=>void loadOlder()}>{older?uiText("Loading…"):uiText("Load earlier messages")}</button>}
-   {!history.length&&<div className="group-empty">{renderGroupOrBotAvatar(true)}<h2>{loading?uiText("Loading conversation…"):uiText("Welcome to {0}",[group.name])}</h2><p>{botMode?uiText('No messages yet. Send a message to start.'):<>{uiText("Share an update, ask a question, or mention a teammate.")}<br/>{uiText("Everyone stays informed. Reply or @mention to address someone.")}</>}</p></div>}
-   {history.length>0&&filterActive&&!displayedHistory.length&&<div className="group-filter-empty"><p>{uiText('No matching messages')}</p><button type="button" className="group-filter-chip is-active" onClick={()=>{setMessageFilter('all');setMemberFilter(null)}}>{uiText('Clear filter')}</button></div>}
-   <MessageViewport key={scopeKey} items={displayedHistory} scrollRef={transcript} apiRef={viewport} renderAllBelow={24} following={()=>follow.current} onProgrammaticScroll={top=>{scrollTarget.current=top;reading.remember()}} renderItem={(message,index)=>{
+   {!combinedHistory.length&&!liveBotStream&&<div className="group-empty">{renderGroupOrBotAvatar(true)}<h2>{loading?uiText("Loading conversation…"):uiText("Welcome to {0}",[group.name])}</h2><p>{botMode?uiText('No messages yet. Send a message to start.'):channelMode?uiText('Channel · Publishers post independently without seeing each other’s messages'):<>{uiText("Share an update, ask a question, or mention a teammate.")}<br/>{uiText("Everyone stays informed. Reply or @mention to address someone.")}</>}</p></div>}
+   {combinedHistory.length>0&&filterActive&&!displayedHistory.length&&<div className="group-filter-empty"><p>{uiText('No matching messages')}</p><button type="button" className="group-filter-chip is-active" onClick={()=>{setMessageFilter('all');setMemberFilter(null)}}>{uiText('Clear filter')}</button></div>}
+   <MessageViewport key={scopeKey} items={displayedHistory} scrollRef={transcript} apiRef={viewport} renderAllBelow={24} following={()=>follow.current} onProgrammaticScroll={top=>{scrollTarget.current=top;const el=transcript.current;if(el)setAwayFromLatest(!follow.current&&el.scrollHeight-el.clientHeight-el.scrollTop>80);reading.remember()}} renderItem={(message,index)=>{
     const msgHidden=!!meta.state.messages[messageKey(conversation,message.id)]?.hidden
     const showDate=!index||new Date(displayedHistory[index-1].createdAt).toDateString()!==new Date(message.createdAt).toDateString()
     const replyTargetMessage=message.replyTo?historyById.get(message.replyTo):undefined
@@ -939,15 +1091,15 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      replyTargetMessage={replyTargetMessage}
      names={names}
      profile={meta.state.profile}
-     canEdit={!sendingBusy&&!messageToEdit}
-     canReply={!messageToEdit}
+     canEdit={!channelMode&&!sendingBusy&&!messageToEdit}
+     canReply={!channelMode&&!messageToEdit}
      onLoadOlder={handleLoadOlder}
      onUnhide={handleUnhide}
      onToggleSelection={handleToggleSelection}
      onNavigateReply={handleNavigateReply}
      onJumpReply={handleJumpReply}
      onOpenThread={setThreadId}
-     onWithdraw={withdraw}
+     onWithdraw={setWithdrawTarget}
      onChooseReply={handleChooseReply}
      onStartEdit={setMessageToEdit}
      onPrivate={onPrivate}
@@ -956,12 +1108,29 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      memberName={memberName}
      onRetryDeliveries={handleRetryDeliveries}
      onReassignDelivery={handleReassignDelivery}
-     onHandoff={botMode?undefined:handleHandoff}
+     onHandoff={botMode||channelMode?undefined:handleHandoff}
     />
    }}/>
+   {botMode&&liveBotStream&&liveBotStream.text&&(
+    <div className="group-message-row is-incoming is-live-stream" data-bot-live-stream="true">
+     {renderBotAuthorAvatar?.({authorAgentId:liveBotStream.activeAgentId,authorName:liveBotStream.authorName,state:'responding'})}
+     <article className="group-message from-employee is-streaming">
+      <MessageBubbleTail/>
+      <div className="group-message-heading">
+       <strong>{liveBotStream.authorName || (bot?.kind==='private'?group.name:botAdapter?.providerLabel)}</strong>
+       <span className="chats-streaming-dot" aria-hidden="true"/>
+      </div>
+      <MessageRichBody group={group.id} text={liveBotStream.text} paths={[]}/>
+     </article>
+    </div>
+   )}
   </div></MessageGalleryContext.Provider>
-  {!messageToEdit&&<QuoteSelection container={transcript} messages={quoteMessages} conversation={conversation} sourceTitle={group.name} identity={group.id} enabled={surfaceVisible&&!group.details?.protectedContent&&!editing&&!groupInfoOpen&&!stickersOpen&&!cardComposer&&!accessOpen&&!appearanceOpen&&!threadId&&!peekEmployeeId&&!ui.library&&!ui.forward&&!ui.replyTarget} onQuote={handleQuote}/>}
-  <GroupComposer
+  {!messageToEdit&&<QuoteSelection container={transcript} messages={quoteMessages} conversation={conversation} sourceTitle={group.name} identity={group.id} enabled={surfaceVisible&&!group.details?.protectedContent&&!editing&&!groupInfoOpen&&!stickersOpen&&!cardComposer&&!accessOpen&&!appearanceOpen&&!threadId&&!peekEmployeeId&&!withdrawTarget&&!ui.library&&!ui.forward&&!ui.replyTarget} onQuote={handleQuote}/>}
+  {channelMode?<div className="group-composer is-channel-readonly" data-channel-readonly="true">
+   {floatingRailNode}
+   {(loadError||bottomReadError.error)&&<p className="group-error" role="alert">{uiText(loadError||bottomReadError.error)}{bottomReadError.error&&<button type="button" onClick={()=>void bottomReadError.acknowledge()}>{uiText('Retry')}</button>}</p>}
+   <div className="channel-readonly-bar" role="status"><Icon name="megaphone"/><span>{uiText('Channel · Only publishers post here. Use a group or private chat to message them.')}</span></div>
+  </div>:<GroupComposer
    ref={composerHandle}
    group={group}
    store={store}
@@ -977,7 +1146,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    loadError={loadError}
    bottomReadErrorText={bottomReadError.error}
    surfaceVisible={surfaceVisible}
-   blockedFocus={editing||!!groupInfoOpen||stickersOpen||!!cardComposer||accessOpen||appearanceOpen||!!threadId||search||!!peekEmployeeId}
+   blockedFocus={editing||!!groupInfoOpen||stickersOpen||!!cardComposer||accessOpen||appearanceOpen||!!threadId||search||!!peekEmployeeId||!!withdrawTarget}
    composerElRef={composerProxy}
    historyRef={historyRef}
    historyByIdRef={historyByIdRef}
@@ -992,14 +1161,29 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    onSavedEdit={handleSavedEdit}
    onSendStart={handleSendStart}
    onSendingChange={setSendingBusy}
+   onOptimisticSend={handleOptimisticSend}
+   onOptimisticResult={handleOptimisticResult}
    floatingRail={floatingRailNode}
-  />
+  />}
+  </div>
   {surfaceVisible&&!botMode&&peekEmployeeId&&<AgentLivePeekDrawer employeeId={peekEmployeeId} employees={store.sessions} sessions={sessions} groupMembers={group.memberIds} onSelectEmployee={setPeekEmployeeId} onOpenPrivate={onPrivate} onOpenWorkbench={id=>void api.call('view.open',{kind:'conversation',employee:id})} onClose={()=>setPeekEmployeeId(null)}/>}
   {surfaceVisible&&threadId&&<GroupThread key={threadId} group={group} messageId={threadId} store={store} onClose={()=>setThreadId(null)}/>}
-  {surfaceVisible&&stickersOpen&&<GroupStickerPicker onClose={()=>setStickersOpen(false)} onSelect={file=>composerHandle.current?.attachFiles([file])}/>}
-  {surfaceVisible&&cardComposer&&<GroupCardComposer group={group} kind={cardComposer} topicId={topicId} onClose={()=>setCardComposer(null)}/>}
+  {surfaceVisible&&!channelMode&&stickersOpen&&<GroupStickerPicker onClose={()=>setStickersOpen(false)} onSelect={file=>composerHandle.current?.attachFiles([file])}/>}
+  {surfaceVisible&&!channelMode&&cardComposer&&<GroupCardComposer group={group} kind={cardComposer} topicId={topicId} onClose={()=>setCardComposer(null)}/>}
   {surfaceVisible&&!botMode&&groupInfoOpen&&<GroupHub group={group} store={store} initialTab={groupInfoOpen} onClose={()=>setGroupInfoOpen(null)} onManage={()=>setEditing(true)} onPrivate={onPrivate} onTopic={selectTopic}/>}
   {surfaceVisible&&!botMode&&editing&&<GroupEditor group={group} store={store} onClose={()=>setEditing(false)} onSaved={()=>setEditing(false)}/>}
+  {surfaceVisible&&withdrawTarget&&createPortal(<div className="office-panel-wrap message-withdraw-layer" onClick={()=>{if(!withdrawBusy)setWithdrawTarget(null)}} onKeyDown={event=>{if(event.key==='Escape'&&!withdrawBusy){event.preventDefault();event.stopPropagation();setWithdrawTarget(null)}}}>
+   <div className="panel-backdrop"/>
+   <section className="office-panel message-withdraw-dialog" role="alertdialog" aria-modal="true" aria-labelledby="message-withdraw-title" aria-describedby="message-withdraw-desc" onClick={event=>event.stopPropagation()}>
+    <h2 id="message-withdraw-title">{interfaceLanguage()==='zh-CN'?'确认撤回此消息？':'Withdraw message?'}</h2>
+    <p id="message-withdraw-desc">{interfaceLanguage()==='zh-CN'?'此操作将为会话中的所有成员永久撤回该消息，且无法恢复。':'This permanently removes the message for everyone in this conversation. This action cannot be undone.'}</p>
+    {!!plainMessagePreview(withdrawTarget.text)&&<div className="message-withdraw-preview">{plainMessagePreview(withdrawTarget.text)}</div>}
+    <div className="message-withdraw-footer">
+     <button type="button" autoFocus disabled={withdrawBusy} onClick={()=>setWithdrawTarget(null)}>{uiText('Cancel')}</button>
+     <button type="button" className="message-withdraw-confirm" data-danger="true" disabled={withdrawBusy} onClick={()=>void confirmWithdraw()}>{withdrawBusy?(interfaceLanguage()==='zh-CN'?'正在撤回…':'Withdrawing…'):(interfaceLanguage()==='zh-CN'?'确认撤回':'Withdraw message')}</button>
+    </div>
+   </section>
+  </div>,document.body)}
   {surfaceVisible&&botAdapter?.renderDialogs({group,appearanceOpen,accessOpen,onCloseAppearance:()=>setAppearanceOpen(false),onCloseAccess:()=>setAccessOpen(false)})}
  </div>
 }

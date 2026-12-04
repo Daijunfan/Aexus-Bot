@@ -958,7 +958,7 @@ export const PrivateComposer = memo(function PrivateComposer({
             )}
           </span>
           <span>
-            {ENGINE_DEFINITIONS[active.engine].label} · {active.cwd || uiText('Independent workspace')}
+            {ENGINE_DEFINITIONS[active.engine].label}
           </span>
         </div>
       )}

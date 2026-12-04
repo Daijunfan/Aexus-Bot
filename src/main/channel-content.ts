@@ -6,6 +6,7 @@ import {db,one,all,run,changed,mediaDirectory,transaction,archiveSources,archive
 import {CHANNEL_CONTENT_KEYS,contentChanges,hasContentChanges,acknowledgeContent,hydrateContent,markChannelContent,purgeUnsavedDiskContent,persistSavedPost,persistSavedChannelMessage,forgetCachedPosts,readPersistedReads} from './channel-persistence'
 import {clearEphemeralChannelEntryAccess,ephemeralProtectedPostIds} from './channel-content-policy'
 import {channelStorageSettings,channelStorageRpc} from './channel-storage-transport'
+import {channelMediaRelPath,getAssetLocation,getChannelStorage,mimeExtension,putChannelAssetBytes,readChannelAssetBytes,setAssetLocation} from './channel-storage'
 import {readJson} from './atomic-file'
 
 const bytes=new Map<string,{data:Buffer;mimeType:string}>(),pendingAssets=new Map<string,{data:Buffer;mimeType:string}>()
@@ -71,28 +72,87 @@ export function ensureChannelContent(){
  })()
 }
 export async function loadChannelAsset(id:string,maxEdge?:number){
- const key=id+(maxEdge?'@'+maxEdge:''),existing=channelAsset(key)??(!channelStorageSettings()?channelAsset(id):undefined);if(existing)return existing
+ const key=id+(maxEdge?'@'+maxEdge:'')
+ const row=one('SELECT m.*,s.channel_id FROM media m LEFT JOIN sources s ON s.id=m.source_id WHERE m.id=?',id)
+ const loc=getAssetLocation('media',id)
+ const channelId=row?.channel_id?String(row.channel_id):loc?.channelId
+ const chStorage=channelId?getChannelStorage(channelId):undefined
+ const existing=channelAsset(key)??(!channelStorageSettings()&&chStorage?.kind!=='remote'?channelAsset(id):undefined)
+ if(existing)return existing
  const pending=imageRequests.get(key);if(pending)return pending
  const request=(async()=>{
- const row=one('SELECT * FROM media WHERE id=?',id)
- if(row){const saved=one('SELECT id FROM posts WHERE id=? AND saved_at IS NOT NULL',row.post_id),file=path.resolve(mediaDirectory,row.file);if(saved&&(!maxEdge||!channelStorageSettings())&&path.dirname(file)===path.resolve(mediaDirectory)&&fs.existsSync(file)){const asset={data:fs.readFileSync(file),mimeType:row.mime_type};cacheChannelAsset(id,asset.data,asset.mimeType);return asset}}
- const remote=await channelStorageRpc<{data:string;mimeType:string}>('asset-read',{id,...(maxEdge?{maxEdge}:{})}),data=Buffer.from(remote.data,'base64');cacheChannelAsset(key,data,remote.mimeType);return {data,mimeType:remote.mimeType}
- })().finally(()=>imageRequests.delete(key));imageRequests.set(key,request);return request
+  // 1. Per-channel dedicated storage (Local folder or Cloud Host via pooled SSH + optional remote WebP resize)
+  if(chStorage&&loc){
+   try{
+    const asset=await readChannelAssetBytes(chStorage,loc.storageRel,{
+     ...(maxEdge?{maxEdge}:{}),
+     mimeType:row?.mime_type?String(row.mime_type):loc.mimeType,
+     sha256:row?.sha256?String(row.sha256):loc.sha256,
+    })
+    cacheChannelAsset(key,asset.data,asset.mimeType)
+    return asset
+   }catch{
+    /* Fall through to legacy mediaDirectory or global collector archive if absent */
+   }
+  }
+  // 2. Legacy local mediaDirectory (saved posts or unmigrated local channels)
+  if(row){
+   const saved=one('SELECT id FROM posts WHERE id=? AND saved_at IS NOT NULL',row.post_id)
+   const file=path.resolve(mediaDirectory,row.file)
+   if((saved||!channelStorageSettings())&&(!maxEdge||!channelStorageSettings())&&path.dirname(file)===path.resolve(mediaDirectory)&&fs.existsSync(file)){
+    const asset={data:fs.readFileSync(file),mimeType:row.mime_type}
+    cacheChannelAsset(id,asset.data,asset.mimeType)
+    return asset
+   }
+  }
+  // 3. Global xhs_publisher content_storage RPC archive
+  if(!channelStorageSettings()){
+   const cachedOriginal=channelAsset(id)
+   if(cachedOriginal)return cachedOriginal
+   throw Object.assign(Error('News image is unavailable'),{code:'MEDIA_NOT_FOUND',status:404})
+  }
+  try{
+   const remote=await channelStorageRpc<{data:string;mimeType:string}>('asset-read',{id,...(maxEdge?{maxEdge}:{})}),data=Buffer.from(remote.data,'base64')
+   cacheChannelAsset(key,data,remote.mimeType)
+   return {data,mimeType:remote.mimeType}
+  }catch(error){
+   const cachedOriginal=channelAsset(id)
+   if(cachedOriginal)return cachedOriginal
+   throw error
+  }
+ })().finally(()=>imageRequests.delete(key))
+ imageRequests.set(key,request)
+ return request
 }
 export async function saveChannelContent(id:string){
  const post=one('SELECT * FROM posts WHERE id=?',id);if(!post)throw Error('Unknown channel item')
+ const src=one('SELECT channel_id FROM sources WHERE id=?',post.source_id)
+ const channelId=src?String(src.channel_id):undefined
+ const chStorage=channelId?getChannelStorage(channelId):undefined
  if(post.saved_at!==null){
   if(channelStorageSettings())await channelStorageRpc('pin',{table:'posts',key:id,saved:true})
   if(archiveAvatars.has(post.source_id)||one('SELECT 1 FROM source_avatars WHERE source_id=?',post.source_id))await loadChannelSourceAvatar(post.source_id)
-  for(const media of all('SELECT * FROM media WHERE post_id=?',id)){const asset=await loadChannelAsset(media.id);const file=path.resolve(mediaDirectory,media.file);if(path.dirname(file)!==path.resolve(mediaDirectory))throw Error('Invalid saved image path');fs.writeFileSync(file,asset.data,{mode:0o600})}
+  for(const media of all('SELECT * FROM media WHERE post_id=?',id)){
+   if(chStorage&&channelId){
+    const existingLoc=getAssetLocation('media',String(media.id))
+    if(!existingLoc){
+     const asset=await loadChannelAsset(media.id)
+     const rel=channelMediaRelPath(String(media.id),String(media.sha256),mimeExtension(String(media.mime_type)))
+     await putChannelAssetBytes(chStorage,rel,asset.data,String(media.sha256))
+     setAssetLocation({kind:'media',assetId:String(media.id),channelId,storageRel:rel,sha256:String(media.sha256),bytes:asset.data.length,mimeType:String(media.mime_type),name:String(media.name)})
+    }
+   }else{
+    const asset=await loadChannelAsset(media.id);const file=path.resolve(mediaDirectory,media.file);if(path.dirname(file)!==path.resolve(mediaDirectory))throw Error('Invalid saved image path');fs.writeFileSync(file,asset.data,{mode:0o600})
+   }
+  }
  }
  else if(channelStorageSettings())await channelStorageRpc('pin',{table:'posts',key:id,saved:false})
- persistSavedPost(db(),id,mediaDirectory);await flushChannelContent()
+ persistSavedPost(db(),id,chStorage?undefined:mediaDirectory);await flushChannelContent()
 }
 export async function saveChannelMessageContent(id:string,saved:boolean){persistSavedChannelMessage(db(),id,saved);if(channelStorageSettings())await channelStorageRpc('pin',{table:'channel_messages',key:id,saved});await flushChannelContent()}
 export async function beforeChannelRequest(command:string,args:Record<string,any>){
  if(typeof args.channelId==='string')args.channelId=canonicalChannelId(args.channelId)
- if(!command.startsWith('channel.')||['channel.access','channel.settings','channel.storage','channel.sources','channel.source-add','channel.source-update','channel.source-remove','channel.collectors','channel.collector-add','channel.collector-revoke','channel.collector-config','channel.subscription-status','channel.list','channel.get','channel.update','channel.create','channel.connection'].includes(command))return
+ if(!command.startsWith('channel.')||['channel.access','channel.settings','channel.storage','channel.storage-info','channel.migrate','channel.migrate-status','channel.sources','channel.source-add','channel.source-update','channel.source-remove','channel.collectors','channel.collector-add','channel.collector-revoke','channel.collector-config','channel.subscription-status','channel.list','channel.get','channel.update','channel.create','channel.connection'].includes(command))return
  await ensureChannelContent()
  if(!channelStorageSettings())return
  const id=args.postId??(typeof args.entryId==='string'&&args.entryId.startsWith('np_')?args.entryId:undefined)??(typeof args.id==='string'&&args.id.startsWith('np_')?args.id:undefined)

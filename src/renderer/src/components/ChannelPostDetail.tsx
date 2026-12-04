@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ChannelPost, ChannelView } from '../../../shared/channels'
+import { Bookmark, Bot, Check, Copy, ExternalLink } from 'lucide-react'
+import type { ChannelPost, ChannelStorage, ChannelView } from '../../../shared/channels'
 import type { MessageQuote } from '../../../shared/message-quotes'
 import { api } from '../api'
 import { createRefreshQueue } from '../snapshot'
@@ -7,10 +8,13 @@ import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import { useDialogFocus } from '../office/useDialogFocus'
 import { isImeComposing } from '../utils/clientPlatform'
 import { playMessageMotion } from '../chat/surfaceMotion'
+import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { askBotWithContext } from '../chat/askBotWithContext'
+import { useMessageCopy } from '../chat/useMessageCopy'
 import { highlightQuote } from '../chat/quoteTextRange'
 import { QuoteSelection } from '../chat/QuoteSelection'
-import { ChannelNewsCard, formatChannelAuthor } from './ChannelNewsCard'
+import { ChannelNewsCard, channelPlatform, formatChannelAuthor } from './ChannelNewsCard'
+import { stripDuplicateLeadingHeading, titleDuplicatesBodyStart } from './channel-post-model'
 import { useChannelReading } from './useChannelReading'
 import { useMessengerActions } from './useMessenger'
 import { usePostsZoom } from './usePostsZoom'
@@ -22,6 +26,7 @@ export function ChannelPostDetail({
   channelId,
   sourceId,
   sourceAvatar,
+  channelStorage,
   presentation = 'modal',
   quote,
   blocked = false,
@@ -34,6 +39,7 @@ export function ChannelPostDetail({
   channelId: string
   sourceId?: string
   sourceAvatar?: ChannelView['avatar']
+  channelStorage?: ChannelStorage
   presentation?: 'modal' | 'drawer'
   quote?: MessageQuote
   blocked?: boolean
@@ -43,7 +49,6 @@ export function ChannelPostDetail({
   onAuthor: (sourceId: string) => void
 }) {
   useI18n()
-  const isZh = interfaceLanguage() === 'zh-CN'
   const overlay = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLElement | null>(null)
   const panel = useRef<HTMLElement>(null)
@@ -59,11 +64,22 @@ export function ChannelPostDetail({
   const [post, setPost] = useState<ChannelPost | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [flowBusy, setFlowBusy] = useState<'bot' | null>(null)
+  const [savingBookmark, setSavingBookmark] = useState(false)
+  const [copiedPost, setCopiedPost] = useState(false)
+  const [askingBot, setAskingBot] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+  const clipboard = useMessageCopy('')
 
+  const isZh = interfaceLanguage() === 'zh-CN'
   const messengerActions = useMessengerActions()
   const isDrawer = presentation === 'drawer'
   const detailZoom = usePostsZoom(scroll, true, `detail:${channelId}:${id}`, 1)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   useDialogFocus(
     '.channel-post-detail',
@@ -79,6 +95,21 @@ export function ChannelPostDetail({
     closingRef.current = true
     closeCb.current()
   }, [])
+
+  // Capture-phase window Escape listener ensures Escape ALWAYS closes the Reader modal
+  // even when focus shifts to body/whitespace or after clicking Save/Copy/Zoom.
+  useEffect(() => {
+    if (blocked) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return
+      if (document.querySelector('.message-image-overlay, .messenger-menu, .hub-bot-popover')) return
+      event.preventDefault()
+      event.stopPropagation()
+      requestClose()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [blocked, requestClose])
 
   useLayoutEffect(() => {
     const node = overlay.current
@@ -221,16 +252,24 @@ export function ChannelPostDetail({
     [post, messengerActions],
   )
 
-  const handleAskBot = async () => {
-    if (!post || flowBusy) return
-    setFlowBusy('bot')
+  const authorLabel = post ? formatChannelAuthor(post.plugin, post.authorName || post.sourceName) : ''
+  const platformLabel = post ? channelPlatform(post.plugin) : ''
+  const headingTitle = post
+    ? `${platformLabel} · ${authorLabel}`
+    : uiText(isDrawer ? 'Original post context' : 'Post')
+  const headingTooltip = post
+    ? [platformLabel, authorLabel, post.title?.trim()].filter(Boolean).join(' · ')
+    : headingTitle
+
+  const handleHeaderAskBot = useCallback(async () => {
+    if (!post || askingBot) return
+    setAskingBot(true)
     try {
-      const authorLabel = formatChannelAuthor(post.plugin, post.authorName || post.sourceName)
-      const fullText = [post.title, post.body].filter(Boolean).join('\n\n').trim()
-      if (!fullText) return
+      const t = post.title?.trim() ?? ''
+      const b = stripDuplicateLeadingHeading(post.body, t)
       await askBotWithContext({
-        title: post.title?.trim() || authorLabel,
-        text: fullText,
+        title: t || authorLabel,
+        text: [t, b].filter(Boolean).join('\n\n').trim() || post.url || authorLabel,
         url: post.url || undefined,
         sourceRef: {
           kind: 'chat',
@@ -238,28 +277,75 @@ export function ChannelPostDetail({
           channelId: post.channelId,
           sourceId: post.sourceId,
           messageId: post.id,
-          title: post.title?.trim() || authorLabel,
+          title: t || authorLabel,
         },
-        channelPost: {
-          id: post.id,
-          channelId: post.channelId,
-          saved: Boolean(post.saved || messengerActions?.prepareReply),
-          bodyTruncated: false,
-          title: post.title,
-          body: post.body,
-          url: post.url,
+        channelPost: post,
+        onChannelPostSaved: changed,
+        origin: {
+          label: platformLabel,
+          onReturn: () => void api.call('view.open', { kind: 'news', channelId: post.channelId }),
         },
         prepareReply: messengerActions?.prepareReply
           ? (to, reply, textOnly) =>
-              messengerActions.prepareReply(to, { conversation: reply.conversation, id: reply.id }, textOnly)
+              messengerActions.prepareReply(to, { conversation: reply.conversation, id: reply.id }, textOnly ?? true)
           : undefined,
       })
     } finally {
-      setFlowBusy(null)
+      if (!closingRef.current) setAskingBot(false)
     }
-  }
+  }, [post, askingBot, authorLabel, platformLabel, messengerActions])
 
-  const hasPostText = Boolean(post && (post.title?.trim() || post.body.trim()))
+  const handleHeaderSave = useCallback(async () => {
+    if (!post || savingBookmark) return
+    setSavingBookmark(true)
+    try {
+      const nextSaved = !post.saved
+      const value = await api.call<ChannelPost | { id: string; saved: false; expired: true }>('channel.save', {
+        id: post.id,
+        saved: nextSaved,
+      })
+      if (!closingRef.current) {
+        changed('expired' in value ? null : value)
+        emitAmbientFeedback({
+          icon: 'bookmark',
+          tone: nextSaved ? 'success' : 'info',
+          label: uiText(nextSaved ? 'Saved article' : 'Remove from saved'),
+        })
+      }
+    } catch (cause) {
+      if (!closingRef.current) setError((cause as Error).message)
+    } finally {
+      if (!closingRef.current) setSavingBookmark(false)
+    }
+  }, [post, savingBookmark])
+
+  const handleHeaderCopy = useCallback(async () => {
+    if (!post) return
+    const t = post.title?.trim() ?? ''
+    const b = post.body?.trim() ?? ''
+    const stripped = stripDuplicateLeadingHeading(b, t).trim()
+    const content =
+      stripped !== b
+        ? [t, stripped].filter(Boolean).join('\n\n')
+        : titleDuplicatesBodyStart(t, b)
+          ? b
+          : [t, b].filter(Boolean).join('\n\n') || post.url || ''
+    if (!content) return
+    const ok = await clipboard.copy(content)
+    if (ok && !closingRef.current) {
+      setCopiedPost(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        if (!closingRef.current) setCopiedPost(false)
+      }, 1600)
+      emitAmbientFeedback({ icon: 'check', tone: 'success', label: uiText('Copied to clipboard') })
+    }
+  }, [post, clipboard])
+
+  const handleHeaderOpenExternal = useCallback(() => {
+    if (!post?.url) return
+    void api.call('external.open', { url: post.url }).catch(() => {})
+  }, [post?.url])
 
   return (
     <div
@@ -292,37 +378,92 @@ export function ChannelPostDetail({
         data-presentation={presentation}
         role="dialog"
         aria-modal="true"
-        aria-label={uiText(isDrawer ? 'Original post context' : 'Post details')}
+        aria-label={headingTitle}
       >
         <header className="channel-post-detail-heading">
-          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {uiText(isDrawer ? 'Original post context' : 'Post')}
+          <span
+            className="channel-post-detail-title"
+            title={headingTooltip}
+            style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {headingTitle}
           </span>
           <div className="channel-post-detail-actions">
-            {hasPostText && (
-              <button
-                type="button"
-                className="hub-flow-btn is-icon-only"
-                data-detail-action="ask-bot"
-                disabled={flowBusy !== null}
-                aria-label={isZh ? '交给 Bot 研判' : 'Ask Bot'}
-                title={isZh ? '交给 Bot 研判' : 'Ask Bot'}
-                onClick={() => void handleAskBot()}
-              >
-                <Icon name={flowBusy === 'bot' ? 'loading' : 'comment-discussion'} />
-              </button>
-            )}
-            {post?.url && (
-              <button
-                type="button"
-                className="hub-flow-btn is-icon-only"
-                data-detail-action="open-original"
-                aria-label={uiText('Original')}
-                title={uiText('Original')}
-                onClick={() => void api.call('external.open', { url: post.url }).catch(() => {})}
-              >
-                <Icon name="link-external" />
-              </button>
+            {post && (
+              <>
+                <div className="channel-post-detail-zoom" role="group" aria-label={uiText('Posts size')}>
+                  <button
+                    type="button"
+                    className="channel-post-detail-zoom-btn"
+                    disabled={detailZoom.value <= 0.5}
+                    aria-label={uiText('Zoom out posts')}
+                    title={uiText('Zoom out posts')}
+                    onClick={() => detailZoom.change(Math.round((detailZoom.value - 0.1) * 10) / 10)}
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    className="channel-post-detail-zoom-reset"
+                    aria-label={uiText('Reset posts size')}
+                    title={uiText('Reset posts size')}
+                    onClick={() => detailZoom.change(1)}
+                  >
+                    {Math.round(detailZoom.value * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="channel-post-detail-zoom-btn"
+                    disabled={detailZoom.value >= 2}
+                    aria-label={uiText('Zoom in posts')}
+                    title={uiText('Zoom in posts')}
+                    onClick={() => detailZoom.change(Math.round((detailZoom.value + 0.1) * 10) / 10)}
+                  >
+                    A+
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="channel-post-detail-icon-btn"
+                  disabled={askingBot}
+                  aria-label={isZh ? '问 Bot' : 'Ask Bot'}
+                  title={isZh ? '问 Bot' : 'Ask Bot'}
+                  onClick={() => void handleHeaderAskBot()}
+                >
+                  <Bot size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={'channel-post-detail-icon-btn' + (post.saved ? ' is-saved' : '')}
+                  disabled={savingBookmark}
+                  aria-pressed={post.saved}
+                  aria-label={post.saved ? (isZh ? '取消收藏' : 'Remove bookmark') : isZh ? '收藏' : 'Save'}
+                  title={post.saved ? (isZh ? '取消收藏' : 'Remove bookmark') : isZh ? '收藏' : 'Save'}
+                  onClick={() => void handleHeaderSave()}
+                >
+                  <Bookmark size={15} fill={post.saved ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  className={'channel-post-detail-icon-btn' + (copiedPost ? ' is-copied' : '')}
+                  aria-label={isZh ? '复制内容' : 'Copy text'}
+                  title={isZh ? '复制内容' : 'Copy text'}
+                  onClick={() => void handleHeaderCopy()}
+                >
+                  {copiedPost ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+                {post.url && (
+                  <button
+                    type="button"
+                    className="channel-post-detail-icon-btn"
+                    aria-label={isZh ? '打开原文' : 'Open External'}
+                    title={post.url}
+                    onClick={handleHeaderOpenExternal}
+                  >
+                    <ExternalLink size={14} />
+                  </button>
+                )}
+              </>
             )}
             {isDrawer && onLocateInStream && post && (
               <button type="button" className="channel-post-detail-locate" onClick={onLocateInStream}>
@@ -342,6 +483,8 @@ export function ChannelPostDetail({
           </div>
         </header>
         <div ref={scroll} className="channel-post-detail-scroll" aria-busy={loading}>
+          <div className="channel-zoom-sizer">
+          <div className="channel-zoom-stage">
           <div className="channel-post-detail-stage">
           {quote?.text && (
             <blockquote className="channel-post-detail-quote">
@@ -355,20 +498,9 @@ export function ChannelPostDetail({
               fullContent
               chatItemId={post.id}
               sourceAvatar={sourceAvatar}
+              channelStorage={channelStorage}
               onAuthor={onAuthor}
               onChanged={changed}
-            />
-          )}
-          {post && (
-            <QuoteSelection
-              container={scroll}
-              messages={quoteMessages}
-              conversation={'channel:' + channelId}
-              sourceTitle={post.sourceName || formatChannelAuthor(post.plugin, post.authorName || post.sourceName)}
-              defaultAuthorName={formatChannelAuthor(post.plugin, post.authorName || post.sourceName)}
-              onAskBot={handleAskBotExcerpt}
-              identity={`detail:${channelId}:${post.id}`}
-              enabled={!loading && !error}
             />
           )}
           {!post && !error && (
@@ -391,7 +523,21 @@ export function ChannelPostDetail({
           )}
           {post && <span className="channel-post-detail-end" data-channel-read={post.id} aria-hidden="true" />}
           </div>
+          </div>
+          </div>
         </div>
+        {post && (
+          <QuoteSelection
+            container={scroll}
+            messages={quoteMessages}
+            conversation={'channel:' + channelId}
+            sourceTitle={post.sourceName || formatChannelAuthor(post.plugin, post.authorName || post.sourceName)}
+            defaultAuthorName={formatChannelAuthor(post.plugin, post.authorName || post.sourceName)}
+            onAskBot={handleAskBotExcerpt}
+            identity={`detail:${channelId}:${post.id}`}
+            enabled={!loading && !error}
+          />
+        )}
         <button ref={detailZoom.indicator} hidden type="button" className="channel-zoom-indicator is-detail"
           title={uiText('Reset posts size')} onClick={() => detailZoom.change(1)} />
       </section>

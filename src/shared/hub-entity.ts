@@ -84,6 +84,10 @@ function escapeMarkdownUriParens(uri: string): string {
   return uri.replace(/\(/g, '%28').replace(/\)/g, '%29')
 }
 
+export function formatNewsPostUri(channelId: string, postId: string): string {
+  return escapeMarkdownUriParens(`aexus://news/${encodeURIComponent(channelId)}/${encodeURIComponent(postId)}`)
+}
+
 export function formatHubEntityUri(ref: HubEntityRef): string {
   const params = new URLSearchParams()
   const cleanTitle = cleanStr(ref.title, 180)
@@ -148,11 +152,40 @@ export function parseHubEntityUri(raw: unknown): HubEntityRef | null {
   const title = cleanStr(sp.get('title'), 180)
 
   if (host === 'chat' || host === 'messages' || host === 'news') {
+    const segs = rawPath ? rawPath.split('/').map(safeDecode).filter(Boolean) : []
     const channelParam = cleanStr(sp.get('channel') ?? sp.get('channelId'), 160)
     const empParam = cleanStr(sp.get('employee') ?? sp.get('employeeId'), 160)
     const groupParam = cleanStr(sp.get('chat') ?? sp.get('chatId') ?? sp.get('groupId'), 160)
     let pathConv = cleanStr(firstSeg, 200) || ''
-    if (pathConv === 'inbox') pathConv = ''
+    let pathMessageId: string | undefined
+    if (host === 'news') {
+      if (segs.length >= 2) {
+        const seg0 = cleanStr(segs[0], 160) || ''
+        const seg1 = cleanStr(segs[1], 160) || ''
+        if (seg0 === 'post' || seg0 === 'posts' || seg0 === 'item') {
+          pathConv = 'channel:__resolve__'
+          pathMessageId = seg1 || undefined
+        } else if (seg0 === 'channel' && segs.length >= 3) {
+          pathConv = seg1 ? `channel:${seg1}` : ''
+          pathMessageId = cleanStr(segs[2], 160)
+        } else if (seg0 === 'channel') {
+          pathConv = seg1 ? `channel:${seg1}` : ''
+        } else {
+          pathConv = seg0.startsWith('channel:') ? seg0 : `channel:${seg0}`
+          pathMessageId = seg1 || undefined
+        }
+      } else if (segs.length === 1) {
+        const only = cleanStr(segs[0], 160) || ''
+        if (/^np_/i.test(only)) {
+          pathConv = 'channel:__resolve__'
+          pathMessageId = only
+        } else if (only && only !== 'inbox') {
+          pathConv = only.startsWith('channel:') ? only : `channel:${only}`
+        } else {
+          pathConv = ''
+        }
+      }
+    } else if (pathConv === 'inbox') pathConv = ''
     else if ((pathConv === 'channel' || pathConv === 'employee' || pathConv === 'group') && rawPath.includes('/')) {
       const rest = cleanStr(safeDecode(rawPath.split('/').slice(1).join('/')), 180)
       pathConv = rest ? `${pathConv}:${rest}` : ''
@@ -169,6 +202,7 @@ export function parseHubEntityUri(raw: unknown): HubEntityRef | null {
 
     const messageId =
       cleanStr(sp.get('msg') ?? sp.get('messageId') ?? sp.get('post') ?? sp.get('postId'), 160) ||
+      pathMessageId ||
       cleanStr(hashFrag, 160)
     const sourceId = cleanStr(sp.get('source') ?? sp.get('sourceId'), 160)
     const quote = cleanStr(sp.get('quote'), 300)

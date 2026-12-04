@@ -4,7 +4,8 @@ import type { MessageVisualCard, VisualCardJumpTarget } from '../../shared/visua
 import type { CaptureHighlight, CaptureRegion } from '../../shared/visual-capture'
 import { authorize } from '../authorization'
 import { requireChannelReader } from '../channel-access'
-import { loadChannelAsset } from '../channel-content'
+import { ensureChannelContent, loadChannelAsset, loadChannelPosts } from '../channel-content'
+import { channelStorageSettings } from '../channel-storage-transport'
 import { channelOperation, getChannelPost, queryChannelPosts } from '../channels'
 import { deliverVisualToConversation, persistCapture, renderVisualPng, saveCaptureRecord } from './renderer'
 import { buildSocialPostHtml, formatTime } from './templates'
@@ -72,13 +73,18 @@ export async function captureChannelPost(args: {
 
   const requestedIds = args.postIds?.length ? args.postIds : args.postId ? [args.postId] : []
   if (requestedIds.length) {
+    await ensureChannelContent()
+    await loadChannelPosts(requestedIds)
     for (const id of requestedIds) {
       // getChannelPost enforces requireChannelReader(post.channelId) for every post!
       posts.push(getChannelPost(id))
     }
   } else if (args.channelId) {
     requireChannelReader(args.channelId)
-    const page = queryChannelPosts({ channelId: args.channelId, limit: Math.min(8, Math.max(1, Number(args.limit ?? 3))) })
+    const limit = Math.min(8, Math.max(1, Number(args.limit ?? 3)))
+    const page = channelStorageSettings()
+      ? ((await channelOperation('channel.posts', { channelId: args.channelId, limit })) as { posts: ChannelPost[] })
+      : queryChannelPosts({ channelId: args.channelId, limit })
     posts.push(...page.posts)
   } else {
     throw Error('Provide postId, postIds or channelId to capture')

@@ -3,6 +3,7 @@ import { isImeComposing } from '../../utils/clientPlatform'
 import { useDialogFocus } from '../../office/useDialogFocus'
 import { Icon } from '../Icon'
 import type { WebAiOutgoingMessage } from './WebAiTranscript'
+import { formatLocalizedChatError, isErrorAutoRecovered } from './chatErrorUtils'
 
 export type OutboxMessage = WebAiOutgoingMessage & { id: string; queuedAt: number; targets: string[]; groupRevision?: number }
 export type Outbox = { messages: OutboxMessage[]; paused: boolean; error?: string }
@@ -71,7 +72,17 @@ export function WebAiOutbox({ box, isZh, offline, recipientName, onPause, onResu
           <Icon name="debug-pause" />{isZh ? '暂停队列' : 'Pause queue'}
         </button>}
       </header>
-      {box.error && <p className="chats-outbox-error" role="alert">{box.error}</p>}
+      {box.error &&
+        !isErrorAutoRecovered({
+          rawError: box.error,
+          hasBody: false,
+          connected: !offline,
+          hasLaterDone: false,
+        }) && (
+          <p className="chats-outbox-error" role="alert">
+            {formatLocalizedChatError(box.error, isZh)}
+          </p>
+        )}
       <ol className="chats-outbox-list" id={listId} hidden={!expanded}>
         {box.messages.map((message, index) => (
           <li key={message.id}>
@@ -179,21 +190,26 @@ export function WebAiBatchDialog({ names, draft, isZh, disabled, onChange, onClo
   const { rows, list } = draft
   const messages = rows.map((row) => row.trim()).filter(Boolean)
   const listMessages = list.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const allMessages = [...messages, ...listMessages]
+  const totalCount = allMessages.length
   const showList = listOpen || Boolean(listMessages.length)
   const focusRow = (index: number) =>
     requestAnimationFrame(() => inputs.current?.querySelectorAll('textarea')[index]?.focus())
   const submit = () => {
-    if (!disabled && messages.length && !listMessages.length) onSend(messages)
+    if (!disabled && allMessages.length) onSend(allMessages)
   }
 
   return (
-    <MessageDialog title={isZh ? '发送多条消息' : 'Send multiple messages'} subtitle={names.join(' · ')}
-      icon="list-ordered" closeLabel={isZh ? '关闭' : 'Close'} closeOnBackdrop={!messages.length && !listMessages.length}
+    <MessageDialog title={isZh ? '批量发送消息' : 'Send multiple messages'} subtitle={names.join(' · ')}
+      icon="list-ordered" closeLabel={isZh ? '关闭' : 'Close'} closeOnBackdrop={!totalCount}
       onClose={onClose} onSubmit={submit}
       footer={<>
         <span>{isZh ? '逐条发送，上一条回复后再发下一条。' : 'Sent in order, one reply at a time.'}</span>
-        <button type="submit" className="chats-new-btn" disabled={disabled || !messages.length || Boolean(listMessages.length)}>
-          <Icon name="send" />{messages.length ? (isZh ? `发送 ${messages.length} 条` : `Send ${messages.length}`) : (isZh ? '发送' : 'Send')}
+        <button type="submit" className="chats-new-btn chats-primary-btn" data-chats-batch-submit="true" disabled={disabled || !totalCount}>
+          <Icon name="send" />
+          {totalCount
+            ? (isZh ? `发送 ${totalCount} 条` : `Send ${totalCount} ${totalCount === 1 ? 'message' : 'messages'}`)
+            : (isZh ? '发送' : 'Send')}
         </button>
       </>}>
       <div className="chats-batch-fields">
@@ -237,13 +253,18 @@ export function WebAiBatchDialog({ names, draft, isZh, disabled, onChange, onClo
               onChange={(event) => onChange({ ...draft, list: event.target.value })} />
           </label>
           <div className="chats-batch-tools">
+            {listMessages.length > 0 && (
+              <span className="chats-batch-list-hint">
+                {isZh ? '直接点击发送也会自动包含这些行' : 'Included automatically when you click Send'}
+              </span>
+            )}
             {list && <button type="button" className="chats-toolbar-btn"
               onClick={() => onChange({ ...draft, list: '' })}>{isZh ? '清空清单' : 'Clear list'}</button>}
             <button type="button" className="chats-toolbar-btn" disabled={!listMessages.length} onClick={() => {
               onChange({ rows: [...messages, ...listMessages], list: '' })
               setListOpen(false)
               focusRow(messages.length)
-            }}>{listMessages.length ? (isZh ? `加入 ${listMessages.length} 条` : `Add ${listMessages.length} messages`) :
+            }}>{listMessages.length ? (isZh ? `拆分加入 ${listMessages.length} 条` : `Add ${listMessages.length} to list`) :
               (isZh ? '加入消息' : 'Add messages')}</button>
           </div>
         </div>}

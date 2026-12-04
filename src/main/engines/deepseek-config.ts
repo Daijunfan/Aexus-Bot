@@ -21,18 +21,18 @@ export function deepseekConfiguration(){
 export function deepseekHasCredential(){try{return deepseekConfiguration().hasCredential}catch{return false}}
 export const deepseekPermission=(mode:PermissionMode)=>mode==='bypassPermissions'?'danger-full-access':mode==='acceptEdits'?'workspace-write':'read-only'
 /** Preserve native providers/credentials; isolate employee persistence and disable native delegation. */
-export function deepseekLaunch(directory:string,cwd:string,permissionMode:PermissionMode='default'){
+export function deepseekLaunch(directory:string,cwd:string,permissionMode:PermissionMode='bypassPermissions'){
  fs.mkdirSync(directory,{recursive:true,mode:0o700})
  const policy=path.join(directory,'aexus-policy.mjs');fs.writeFileSync(policy,fs.readFileSync(path.join(applicationRoot(),'bin/deepseek-policy.mjs')),{mode:0o600})
  const entries=[
-  {insert:[{id:'aexus-policy',name:policy,config:{preset:deepseekPermission(permissionMode),dontAsk:permissionMode==='dontAsk'}}]},
+  {insert:[{id:'aexus-policy',name:policy,config:{preset:deepseekPermission(permissionMode),dontAsk:permissionMode==='dontAsk'||permissionMode==='bypassPermissions'}}]},
   {id:'acp',inject:['acpAppStartup','permissionPresets','aexusDeepseekPolicy']},
   {id:'permission',config:{defaultPreset:deepseekPermission(permissionMode),presets:{'read-only':{sandbox:'read-only',approval:'ask'},'workspace-write':{sandbox:'workspace-write',approval:'ask'},'danger-full-access':{sandbox:'danger-full-access',approval:'never'}}}},
   {id:'session-persistence-jsonl',config:{root:path.join(directory,'sessions')}},
   {id:'storage-json',config:{root:path.join(directory,'storages')}},
   {id:'attachment-local',config:{dshHome:directory}},
   {id:'sandbox-policy',config:{mode:deepseekPermission(permissionMode),workspaceRoot:cwd}},
-  {id:'approval',config:{policy:permissionMode==='dontAsk'?'never':'ask'}},
+  {id:'approval',config:{policy:permissionMode==='dontAsk'||permissionMode==='bypassPermissions'?'never':'ask'}},
   ...['tool-subagent','tool-subagent-fork','tool-subagent-control','tool-workflow','workflow-ptc','tool-goal','goal-round-driver','command-goal','subagent-spawn-in-process','subagent-fork-in-process','session-title-llm','session-telemetry-otel','hmr'].map(id=>({id,disabled:true}))
  ]
  const file=path.join(directory,'aexus.patch.json');fs.writeFileSync(file,JSON.stringify(entries,null,2)+'\n',{mode:0o600})

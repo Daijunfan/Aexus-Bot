@@ -2,6 +2,7 @@ import { AvatarCatalogContext } from './components/AvatarCatalog'
 import { CharacterActivityContext } from './components/EmployeePortrait'
 import type { MessageAvatarState } from './components/MessageListAvatar'
 import { AmbientFeedbackIsland } from './components/AmbientFeedbackIsland'
+import { GlobalStorageMigrationMonitor } from './components/StorageMigrationModal'
 import { dismissAmbientFeedbackByKey, emitAmbientFeedback } from './chat/ambientFeedback'
 import { useHubQuickPeek } from './navigation/hubActivityStore'
 import { AudioPlaybackProvider, useAudioPlayback } from './chat/AudioPlayback'
@@ -19,20 +20,22 @@ import { readSnapshot } from './readSnapshot'
 import { syncAppStore } from './state/appStore'
 import { sessionStore, useSessionByCardId, useSessionSummaries } from './state/sessionStore'
 import { employeeInitializing, employeeReady, type Session, type Store, type StoredSession } from '../../shared/types'
-import type { ChatGroupView } from '../../shared/chat-groups'
+import { isBotChannel, type ChatGroupView } from '../../shared/chat-groups'
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type RefObject } from 'react'
 import { api } from './api'
 import { HomeView } from './components/HomeView'
-import { DEFAULT_PREFERENCES, mergePreferences, readableThemeAccent, presentationForView, type ShellTheme } from '../../shared/preferences'
+import { DEFAULT_PREFERENCES, isDarkThemeId, mergePreferences, readableLinkColor, readableThemeAccent, presentationForView, type ShellTheme } from '../../shared/preferences'
 import { VIEW_MUTATIONS } from '../../shared/app-views'
 import type { ViewState } from '../../shared/view'
 
 let cachedChatsView: ComponentType<any> | null = null
 let cachedChannelConversation: ComponentType<any> | null = null
+let cachedBotChannelConversation: ComponentType<any> | null = null
 let cachedGroupConversation: ComponentType<any> | null = null
 
 let chatsPromise: Promise<{ default: ComponentType<any> }> | null = null
 let channelPromise: Promise<{ default: ComponentType<any> }> | null = null
+let botChannelPromise: Promise<{ default: ComponentType<any> }> | null = null
 let groupPromise: Promise<{ default: ComponentType<any> }> | null = null
 
 const loadChatsView = () =>
@@ -45,6 +48,11 @@ const loadChannelConversation = () =>
     cachedChannelConversation = m.ChannelConversation
     return { default: m.ChannelConversation }
   }))
+const loadBotChannelConversation = () =>
+  (botChannelPromise ??= import('./components/BotChannelConversation').then((m) => {
+    cachedBotChannelConversation = m.BotChannelConversation
+    return { default: m.BotChannelConversation }
+  }))
 const loadGroupConversation = () =>
   (groupPromise ??= import('./components/GroupConversation').then((m) => {
     cachedGroupConversation = m.GroupConversation
@@ -53,6 +61,7 @@ const loadGroupConversation = () =>
 
 const LazyChatsView = lazy(loadChatsView)
 const LazyChannelConversation = lazy(loadChannelConversation)
+const LazyBotChannelConversation = lazy(loadBotChannelConversation)
 const LazyGroupConversation = lazy(loadGroupConversation)
 const LazyForwardMessageDialog = lazy(() =>
   import('./components/ForwardMessageDialog').then((m) => ({ default: m.ForwardMessageDialog })),
@@ -166,8 +175,27 @@ function AppContent() {
   const channelCatalog = useChannelCatalog(true)
   const groupDrafts = useRef<Record<string, GroupDraft>>({})
   useEffect(() => {
-    document.documentElement.style.setProperty('--page-zoom', String(store.preferences?.pageZoom ?? 1))
-    if (api.mode === 'web') document.documentElement.style.zoom = String(store.preferences?.pageZoom ?? 1)
+    const rawZoom = store.preferences?.pageZoom ?? 1
+    const zoom = Number.isFinite(rawZoom) ? Math.min(1.5, Math.max(0.75, rawZoom)) : 1
+    const root = document.documentElement
+    root.style.setProperty('--page-zoom', String(zoom))
+    if (api.mode === 'web') {
+      root.style.zoom = zoom === 1 ? '' : String(zoom)
+      if (zoom !== 1) {
+        root.style.width = `calc(100vw / ${zoom})`
+        root.style.height = `calc(100dvh / ${zoom})`
+        root.style.minHeight = `calc(100dvh / ${zoom})`
+      } else {
+        root.style.width = ''
+        root.style.height = ''
+        root.style.minHeight = ''
+      }
+    } else {
+      root.style.zoom = ''
+      root.style.width = ''
+      root.style.height = ''
+      root.style.minHeight = ''
+    }
   }, [store.preferences?.pageZoom])
 
   const sessions = useSessionSummaries()
@@ -203,39 +231,76 @@ function AppContent() {
   const presentation = presentationForView(view)
   const mergedPreferences = useMemo(() => mergePreferences(store.preferences), [store.preferences])
   const shellThemePref: ShellTheme = mergedPreferences.shellTheme
-  const appliedShellThemeRef = useRef<{ resolved?: 'light' | 'dark'; themeColor?: string }>({})
+  const activeViewAppearance = mergedPreferences.viewAppearance[presentation]
+  const activeViewTheme = activeViewAppearance?.theme
+  const activeViewThemeColor = activeViewAppearance?.themeColor || mergedPreferences.themeColor || DEFAULT_PREFERENCES.themeColor
+  const inAppLinkColorPref = mergedPreferences.inAppLinkColor || DEFAULT_PREFERENCES.inAppLinkColor
+  const externalLinkColorPref = mergedPreferences.externalLinkColor || DEFAULT_PREFERENCES.externalLinkColor
+  const appliedShellThemeRef = useRef<{
+    theme?: string
+    resolved?: 'light' | 'dark'
+    themeColor?: string
+    inAppLinkColor?: string
+    externalLinkColor?: string
+  }>({})
   useLayoutEffect(() => {
     const root = document.documentElement
     if (root.dataset.presentation !== presentation) root.dataset.presentation = presentation
   }, [presentation])
 
-  // Unified global shell theme: resolves 'system' via prefers-color-scheme and never flashes on view switches.
+  // Unified global theme state machine: honors viewAppearance[presentation].theme and syncs shellTheme coherently.
   useLayoutEffect(() => {
     const root = document.documentElement
     const media =
       typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-color-scheme: dark)')
         : null
-    const applyShellTheme = () => {
-      const resolved: 'light' | 'dark' =
+    const applyTheme = () => {
+      const resolvedShell: 'light' | 'dark' =
         shellThemePref === 'system' ? (media?.matches ? 'dark' : 'light') : shellThemePref
-      if (appliedShellThemeRef.current.resolved !== resolved || root.dataset.shellTheme !== resolved) {
+      const activeTheme =
+        shellThemePref === 'system'
+          ? activeViewTheme && isDarkThemeId(activeViewTheme) === (resolvedShell === 'dark')
+            ? activeViewTheme
+            : resolvedShell === 'dark'
+              ? 'space'
+              : 'white'
+          : activeViewTheme || (resolvedShell === 'dark' ? 'space' : 'white')
+      const resolved: 'light' | 'dark' = isDarkThemeId(activeTheme) ? 'dark' : 'light'
+      if (
+        appliedShellThemeRef.current.theme !== activeTheme ||
+        root.dataset.theme !== activeTheme ||
+        appliedShellThemeRef.current.resolved !== resolved ||
+        root.dataset.shellTheme !== resolved
+      ) {
+        root.dataset.theme = activeTheme
         root.dataset.shellTheme = resolved
-        root.dataset.theme = resolved === 'dark' ? 'space' : 'white'
+        appliedShellThemeRef.current.theme = activeTheme
         appliedShellThemeRef.current.resolved = resolved
       }
-      const themeColor = mergedPreferences.themeColor || DEFAULT_PREFERENCES.themeColor
+      const themeColor = activeViewThemeColor
       if (appliedShellThemeRef.current.themeColor !== themeColor) {
         appliedShellThemeRef.current.themeColor = themeColor
         root.style.setProperty('--custom-theme-color', themeColor)
         root.style.setProperty('--custom-theme-accent', readableThemeAccent(themeColor))
       }
+      const isDarkSurface = resolved === 'dark'
+      const resolvedInAppLink = readableLinkColor(inAppLinkColorPref, isDarkSurface)
+      if (appliedShellThemeRef.current.inAppLinkColor !== resolvedInAppLink) {
+        appliedShellThemeRef.current.inAppLinkColor = resolvedInAppLink
+        root.style.setProperty('--link-inapp-color', resolvedInAppLink)
+      }
+      const resolvedExternalLink = readableLinkColor(externalLinkColorPref, isDarkSurface)
+      if (appliedShellThemeRef.current.externalLinkColor !== resolvedExternalLink) {
+        appliedShellThemeRef.current.externalLinkColor = resolvedExternalLink
+        root.style.setProperty('--link-external-color', resolvedExternalLink)
+      }
     }
-    applyShellTheme()
+    applyTheme()
     if (shellThemePref !== 'system' || !media) return
-    media.addEventListener('change', applyShellTheme)
-    return () => media.removeEventListener('change', applyShellTheme)
-  }, [shellThemePref, mergedPreferences.themeColor])
+    media.addEventListener('change', applyTheme)
+    return () => media.removeEventListener('change', applyTheme)
+  }, [shellThemePref, activeViewTheme, activeViewThemeColor, inAppLinkColorPref, externalLinkColorPref])
 
   const embeddedAgentConversation = view.kind === 'conversation' && view.returnTo?.kind === 'messages'
   const standaloneConversation =
@@ -410,16 +475,18 @@ function AppContent() {
       chatId: view.returnTo.chatId,
     }
   }
-  const lastNewsNavRef = useRef<Pick<ViewState, 'channelId' | 'sourceId'>>({})
+  const lastNewsNavRef = useRef<Pick<ViewState, 'channelId' | 'sourceId' | 'chatId'>>({})
   if (view.kind === 'news') {
     lastNewsNavRef.current = {
       channelId: view.channelId,
       sourceId: view.sourceId,
+      chatId: view.chatId,
     }
   } else if (view.kind === 'conversation' && view.returnTo?.kind === 'news') {
     lastNewsNavRef.current = {
       channelId: view.returnTo.channelId,
       sourceId: view.returnTo.sourceId,
+      chatId: view.returnTo.chatId,
     }
   }
 
@@ -435,6 +502,10 @@ function AppContent() {
         args &&
         (typeof args.shellTheme === 'string' ||
           typeof args.theme === 'string' ||
+          typeof args.themeColor === 'string' ||
+          typeof args.inAppLinkColor === 'string' ||
+          typeof args.externalLinkColor === 'string' ||
+          typeof args.pageZoom === 'number' ||
           (args.viewAppearance && typeof args.viewAppearance === 'object'))
       ) {
         setStore((prev) => {
@@ -455,6 +526,12 @@ function AppContent() {
               ...prevPrefs,
               ...(typeof args.shellTheme === 'string' ? { shellTheme: args.shellTheme as ShellTheme } : {}),
               ...(typeof args.theme === 'string' ? { theme: args.theme as any } : {}),
+              ...(typeof args.themeColor === 'string' ? { themeColor: args.themeColor } : {}),
+              ...(typeof args.inAppLinkColor === 'string' ? { inAppLinkColor: args.inAppLinkColor } : {}),
+              ...(typeof args.externalLinkColor === 'string' ? { externalLinkColor: args.externalLinkColor } : {}),
+              ...(typeof args.pageZoom === 'number' && Number.isFinite(args.pageZoom)
+                ? { pageZoom: Math.min(1.5, Math.max(0.75, args.pageZoom)) }
+                : {}),
               ...(nextVa ? { viewAppearance: nextVa as any } : {}),
             },
           }
@@ -490,15 +567,17 @@ function AppContent() {
             showView({
               ...prevView,
               kind: 'news',
-              ...lastNewsNavRef.current,
+              channelId: lastNewsNavRef.current.channelId,
+              sourceId: lastNewsNavRef.current.sourceId,
+              chatId: lastNewsNavRef.current.chatId,
               employee: undefined,
-              chatId: undefined,
             })
           } else if (modeId === 'messages' && prevView.kind !== 'messages') {
             appliedOptimistic = true
             const rawSavedChatId = lastMessageNavRef.current.chatId
+            const rawSavedGroup = rawSavedChatId ? chatCatalogGroupsRef.current.find((g) => g.id === rawSavedChatId) : undefined
             const safeSavedChatId =
-              rawSavedChatId && !chatCatalogGroupsRef.current.find((g) => g.id === rawSavedChatId)?.bot
+              rawSavedChatId && !rawSavedGroup?.bot && !isBotChannel(rawSavedGroup)
                 ? rawSavedChatId
                 : undefined
             showView({
@@ -556,6 +635,7 @@ function AppContent() {
               : prevView.kind === 'news'
                 ? {
                     kind: 'news' as const,
+                    ...(prevView.chatId ? { chatId: prevView.chatId } : {}),
                     ...(prevView.channelId
                       ? { channelId: prevView.channelId, ...(prevView.sourceId ? { sourceId: prevView.sourceId } : {}) }
                       : {}),
@@ -585,10 +665,12 @@ function AppContent() {
         } else if (cmd === 'view.open' && args?.kind === 'news') {
           const nextChannelId = typeof args.channelId === 'string' ? args.channelId : undefined
           const nextSourceId = typeof args.sourceId === 'string' ? args.sourceId : undefined
+          const nextChatId = typeof args.chatId === 'string' ? args.chatId : undefined
           if (
             prevView.kind !== 'news' ||
             prevView.channelId !== nextChannelId ||
-            prevView.sourceId !== nextSourceId
+            prevView.sourceId !== nextSourceId ||
+            prevView.chatId !== nextChatId
           ) {
             appliedOptimistic = true
             showView({
@@ -596,8 +678,8 @@ function AppContent() {
               kind: 'news',
               channelId: nextChannelId,
               sourceId: nextSourceId,
+              chatId: nextChatId,
               employee: undefined,
-              chatId: undefined,
               details: false,
               tools: undefined,
               settings: undefined,
@@ -607,7 +689,9 @@ function AppContent() {
         } else if (cmd === 'view.open' && args?.kind === 'messages') {
           const nextEmployee = typeof args.employee === 'string' ? args.employee : undefined
           const nextChatId = typeof args.chatId === 'string' ? args.chatId : undefined
-          const isBotTarget = !!nextChatId && !!chatCatalogGroupsRef.current.find((g) => g.id === nextChatId)?.bot
+          const targetGroup = nextChatId ? chatCatalogGroupsRef.current.find((g) => g.id === nextChatId) : undefined
+          const isBotTarget = !!targetGroup?.bot
+          const isChannelTarget = isBotChannel(targetGroup)
           if (isBotTarget) {
             if (prevView.kind !== 'chats' || prevView.chatsSubpage !== 'dot-grok' || prevView.chatId !== nextChatId) {
               appliedOptimistic = true
@@ -615,6 +699,22 @@ function AppContent() {
                 ...prevView,
                 kind: 'chats',
                 chatsSubpage: 'dot-grok',
+                chatId: nextChatId,
+                employee: undefined,
+                channelId: undefined,
+                sourceId: undefined,
+                details: false,
+                tools: undefined,
+                settings: undefined,
+                returnTo: undefined,
+              })
+            }
+          } else if (isChannelTarget) {
+            if (prevView.kind !== 'news' || prevView.chatId !== nextChatId) {
+              appliedOptimistic = true
+              showView({
+                ...prevView,
+                kind: 'news',
                 chatId: nextChatId,
                 employee: undefined,
                 channelId: undefined,
@@ -832,15 +932,16 @@ function AppContent() {
     standaloneAgentConversation,
   ])
 
-  const retainedNewsNav = useMemo<Pick<ViewState, 'channelId' | 'sourceId'>>(() => {
+  const retainedNewsNav = useMemo<Pick<ViewState, 'channelId' | 'sourceId' | 'chatId'>>(() => {
     if (view.kind === 'news') {
       return {
         channelId: view.channelId,
         sourceId: view.sourceId,
+        chatId: view.chatId,
       }
     }
     return lastNewsNavRef.current
-  }, [view.kind, view.channelId, view.sourceId])
+  }, [view.kind, view.channelId, view.sourceId, view.chatId])
 
   const activeConversationEmployee =
     view.kind === 'conversation' ? view.employee : retainedMessageNav.employee
@@ -960,6 +1061,10 @@ function AppContent() {
     (id: string, sourceId?: string) => act('view.open', { kind: 'news', channelId: id, ...(sourceId ? { sourceId } : {}) }),
     [act],
   )
+  const handleSelectBotChannel = useCallback(
+    (id: string) => act('view.open', { kind: 'news', chatId: id }),
+    [act],
+  )
   const handleBackToNews = useCallback(() => void act('view.open', { kind: 'news' }), [act])
   const handleRefreshCatalogs = useCallback(() => {
     void chatCatalog.refresh()
@@ -970,7 +1075,9 @@ function AppContent() {
       const target = chatCatalogGroupsRef.current.find((group) => group.id === id)
       return target?.bot
         ? act('view.open', { kind: 'chats', chatsSubpage: 'dot-grok', chatId: id })
-        : act('view.open', { kind: 'messages', chatId: id })
+        : isBotChannel(target)
+          ? act('view.open', { kind: 'news', chatId: id })
+          : act('view.open', { kind: 'messages', chatId: id })
     },
     [act],
   )
@@ -981,7 +1088,8 @@ function AppContent() {
   )
   const handlePrivateFromGroup = useCallback((id: string) => void act('view.open', { kind: 'messages', employee: id }), [act])
 
-  const agentGroups = useMemo(() => chatCatalog.groups.filter((group) => !group.bot), [chatCatalog.groups])
+  const agentGroups = useMemo(() => chatCatalog.groups.filter((group) => !group.bot && !isBotChannel(group)), [chatCatalog.groups])
+  const botChannels = useMemo(() => chatCatalog.groups.filter((group) => isBotChannel(group)), [chatCatalog.groups])
   const groupUnread = useMemo(() => agentGroups.filter((group) => group.unread).length, [agentGroups])
   const dotGrokUnread = useMemo(
     () => chatCatalog.groups.filter((group) => Boolean(group.bot) && group.unread).length,
@@ -1016,27 +1124,55 @@ function AppContent() {
   const activeChannel = retainedNewsNav.channelId
     ? channelCatalog.channels.find((channel) => channel.id === retainedNewsNav.channelId)
     : undefined
+  const activeBotChannel = retainedNewsNav.chatId
+    ? botChannels.find((group) => group.id === retainedNewsNav.chatId)
+    : undefined
   const rawMessageGroup = retainedMessageNav.chatId
     ? chatCatalog.groups.find((group) => group.id === retainedMessageNav.chatId)
     : undefined
-  const activeGroup = rawMessageGroup && !rawMessageGroup.bot ? rawMessageGroup : undefined
+  const activeGroup = rawMessageGroup && !rawMessageGroup.bot && !isBotChannel(rawMessageGroup) ? rawMessageGroup : undefined
   useEffect(() => {
     if (view.kind === 'messages' && rawMessageGroup?.bot) {
       void act('view.open', { kind: 'messages' })
+    } else if (view.kind === 'messages' && isBotChannel(rawMessageGroup)) {
+      void act('view.open', { kind: 'news', chatId: rawMessageGroup!.id })
     }
-  }, [view.kind, rawMessageGroup?.bot, act])
+  }, [view.kind, rawMessageGroup?.bot, rawMessageGroup?.kind, rawMessageGroup?.id, act])
 
   const channelCompRef = useRef<ComponentType<any> | null>(null)
+  const botChannelCompRef = useRef<ComponentType<any> | null>(null)
   const groupCompRef = useRef<ComponentType<any> | null>(null)
   const chatsCompRef = useRef<ComponentType<any> | null>(null)
   if (activeChannel && !channelCompRef.current) channelCompRef.current = cachedChannelConversation ?? LazyChannelConversation
+  if (activeBotChannel && !botChannelCompRef.current) botChannelCompRef.current = cachedBotChannelConversation ?? LazyBotChannelConversation
   if (activeGroup && !groupCompRef.current) groupCompRef.current = cachedGroupConversation ?? LazyGroupConversation
   if (showChats && !chatsCompRef.current) chatsCompRef.current = cachedChatsView ?? LazyChatsView
   const ChannelComp = channelCompRef.current ?? LazyChannelConversation
+  const BotChannelComp = botChannelCompRef.current ?? LazyBotChannelConversation
   const GroupComp = groupCompRef.current ?? LazyGroupConversation
   const ChatsComp = chatsCompRef.current ?? LazyChatsView
 
   const newsStageChild = useMemo(() => {
+    if (retainedNewsNav.chatId) {
+      return activeBotChannel ? (
+        <Suspense fallback={viewFallback}>
+          <BotChannelComp
+            key={retainedNewsNav.chatId}
+            group={activeBotChannel}
+            store={store}
+            sessions={sessions}
+            onBack={handleBackToNews}
+            onPrivate={handlePrivateFromGroup}
+          />
+        </Suspense>
+      ) : (
+        <div className="message-welcome">
+          <h2>{chatCatalog.ready ? uiText('Channel unavailable') : uiText('Loading channel…')}</h2>
+          <p>{chatCatalog.error}</p>
+          <button onClick={handleBackToNews}>{uiText('Back to conversations')}</button>
+        </div>
+      )
+    }
     if (!retainedNewsNav.channelId) return undefined
     return activeChannel ? (
       <Suspense fallback={viewFallback}>
@@ -1056,14 +1192,21 @@ function AppContent() {
       </div>
     )
   }, [
+    retainedNewsNav.chatId,
     retainedNewsNav.channelId,
     retainedNewsNav.sourceId,
+    activeBotChannel,
     activeChannel,
     store,
+    sessions,
+    chatCatalog.ready,
+    chatCatalog.error,
     channelCatalog.ready,
     channelCatalog.error,
     handleBackToNews,
+    handlePrivateFromGroup,
     viewFallback,
+    BotChannelComp,
     ChannelComp,
   ])
 
@@ -1151,7 +1294,7 @@ function AppContent() {
                   groups={agentGroups}
                   groupError={chatCatalog.error}
                   onRefresh={handleRefreshCatalogs}
-                  groupId={activeGroup?.id ?? (rawMessageGroup?.bot ? undefined : retainedMessageNav.chatId)}
+                  groupId={activeGroup?.id ?? (rawMessageGroup?.bot || isBotChannel(rawMessageGroup) ? undefined : retainedMessageNav.chatId)}
                   onGroup={handleSelectGroup}
                   sessions={sessions}
                   selectedId={retainedMessageNav.employee}
@@ -1167,10 +1310,14 @@ function AppContent() {
                   active={newsActive}
                   autoSelectChannel={view.kind === 'news'}
                   store={store}
+                  sessions={sessions}
                   channels={channelCatalog.channels}
+                  botChannels={botChannels}
                   channelId={retainedNewsNav.channelId}
                   sourceId={retainedNewsNav.sourceId}
+                  chatId={retainedNewsNav.chatId}
                   onChannel={handleSelectChannel}
+                  onBotChannel={handleSelectBotChannel}
                   onRefresh={handleRefreshCatalogs}
                 >
                   {newsStageChild}
@@ -1181,6 +1328,12 @@ function AppContent() {
             <GroupContentHost store={store} />
             <ForwardDialogHost store={store} groups={agentGroups} />
             <AmbientFeedbackIsland />
+            <GlobalStorageMigrationMonitor
+              onMigrated={() => {
+                void refresh(true, false, true)
+                handleRefreshCatalogs()
+              }}
+            />
             <DeferredHubQuickPeekHost />
           </div>
         </AudioPlaybackProvider>

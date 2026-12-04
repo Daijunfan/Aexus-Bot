@@ -8,14 +8,19 @@ Message uses one manager for shared files, previews, uploads, new text files, ed
 
 Group `conversation.file --operation move --path OLD --to NEW --expected-version VERSION` renames a file or folder and updates affected published attachment paths and message-recovery records. Message IDs, text, authors, accepted work and delivery/read receipts remain unchanged. Existing message links resolve the renamed resource through its updated conversation entry. Current members retain equal shared-file rights; an outside caller cannot rename files. `expectedVersion` comes from `conversation.file --operation info` or `conversation.files`; collisions and stale versions are rejected without overwriting data. Metadata-write failure attempts to restore the original location. Accepted native prompts and external OS paths remain their original snapshots; consumers should refresh `conversation.entry` after a path change.
 
-## Choose storage when creating a group
+## Choose storage when creating or migrating a group
 
-User and Secretary may pass `storage:{mode:"create"|"bind",hostId?,directory?,folderName?}` to `chat.create`. With hostId the directory belongs to that registered cloud host; otherwise it belongs to the Core host. In create mode, directory is the parent and folderName defaults to a filesystem-safe group label. In bind mode, directory must already exist and is used directly; no rename or overwrite occurs. Omitting storage retains a managed Core folder. Ordinary employee creators use this default and cannot grant themselves arbitrary host/path access.
+User and Secretary may pass `storage:{mode:"create"|"bind",hostId?,directory?,folderName?}` or top-level shorthand `--host HOST_ID --storage-dir PATH --folder-name SLUG` to `chat.create`. With `hostId` the directory belongs to that registered cloud host; otherwise it belongs to the Core host. In `create` mode, `directory` defaults to `<workspacesRoot>/<groups|bot-channels>` (Local) or `<host.defaultDirectory>/<groups|bot-channels>` (Cloud), and omitted `folderName` defaults to a normalized collision-safe ASCII English slug (`normalizeFolderSlug`). In `bind` mode, `directory` must already exist and is used directly; no rename or overwrite occurs. Omitting storage creates a dedicated local folder under `<workspacesRoot>/<groups|bot-channels>/<slug>`. Ordinary employee creators use this default and cannot grant themselves arbitrary host/path access.
+
+User and Secretary may migrate any existing Group or Bot Channel (including legacy `APP_HOME/conversation-workspaces/group/<id>/` layouts) freely between Local Mac and Cloud Hosts using `chat.migrate` / `chat.migrate-status`. Migration streams files with SHA-256 verification, preserves `.aexus-bot/trash/`, group ID, message history, schedules and `@workspace/...` links, rolls back on failure/cancellation, and cleans up old source files after atomic commit unless `--keep-source` is passed.
 
 ```sh
 agents chat create --name 'Research' --members '["EMPLOYEE_ID"]' --storage '{"mode":"create","directory":"/data/groups","folderName":"Source library"}' --client-request-id group-1 --json
 agents chat create --name 'Cloud research' --members '["EMPLOYEE_ID"]' --storage '{"mode":"create","hostId":"HOST_ID","directory":"/srv/groups","folderName":"Originals"}' --client-request-id group-2 --json
 agents chat create --name 'Existing data' --members '["EMPLOYEE_ID"]' --storage '{"mode":"bind","hostId":"HOST_ID","directory":"/srv/existing"}' --client-request-id group-3 --json
+agents chat migrate GROUP_ID --host HOST_ID --wait --json
+agents chat migrate GROUP_ID --local --wait --json
+agents chat migrate-status --group GROUP_ID --json
 ```
 
 The committed storage directory is stable across group rename/restart. Existing groups keep their original locations. A host storing group files cannot be removed while referenced. Storage gives current members scoped file access, not general SSH administration or host credentials. Local employees, workers on the storage host, and workers on another cloud host use the same conversation APIs and opaque versions; cross-host copies keep the employee’s assigned execution directory.

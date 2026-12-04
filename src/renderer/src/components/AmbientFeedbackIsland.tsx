@@ -54,7 +54,44 @@ export {
 
 const EXIT_MS = 190;
 
+const BOTTOM_OBSTACLE_SELECTOR = [
+  '.chats-board-composer-wrap',
+  '.chats-board-composer',
+  '.chats-composer',
+  '.group-composer',
+  '.message-composer',
+  '.employee-workbench .composer',
+  '.conversation-dialog .composer',
+  '.composer',
+  '.composer-floating-rail',
+  '.chats-jump-latest',
+  '.message-jump-latest:not([data-visible="false"])',
+  '.channel-jump-latest[data-visible="true"]',
+  '.chats-inline-edit',
+  '.message-reply-preview',
+  '.group-reply-preview',
+  '.composer-reply-bar',
+  '.group-mention-menu',
+  '.slash-palette',
+  '.native-composer-options',
+].join(', ');
+
+function isElementVisiblyRendered(el: HTMLElement): boolean {
+  if (!el.isConnected) return false;
+  if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  if (el.dataset.visible === 'false') return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const style = getComputedStyle(el);
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+}
+
 function resolveActiveStage(): HTMLElement | null {
+  const standalone =
+    document.querySelector<HTMLElement>('.conversation-layer:not([hidden]):not([inert]) .employee-workbench') ??
+    document.querySelector<HTMLElement>('.conversation-layer:not([hidden]):not([inert]) .conversation-dialog');
+  if (standalone && standalone.getBoundingClientRect().width > 0) return standalone;
+
   const layout = document.querySelector<HTMLElement>('.office-layout');
   if (!layout) return null;
   const view = layout.dataset.activeView;
@@ -63,6 +100,34 @@ function resolveActiveStage(): HTMLElement | null {
       layout.querySelector<HTMLElement>('.library-view:not([hidden]) > .library-content') ??
       layout.querySelector<HTMLElement>('.library-view:not([hidden])')
     );
+  }
+  if (view === 'chats') {
+    const chatsRoot = layout.querySelector<HTMLElement>('.chats-view:not([hidden])');
+    if (chatsRoot) {
+      const candidates = [
+        '.chats-board-subpage:not([hidden]) .chats-board-stage',
+        '.chats-board-subpage:not([hidden]) .chats-board-main',
+        '.chats-dot-grok-subpage:not([hidden]) .dot-grok-stage',
+        '.chats-web-subpage:not([hidden]) .chats-stage',
+        '.chats-web-subpage:not([hidden]) .chats-main',
+        '.chats-board-main',
+        '.chats-board-stage',
+        '.dot-grok-stage',
+        '.chats-stage',
+        '.chats-main',
+      ];
+      for (const selector of candidates) {
+        const match = chatsRoot.querySelector<HTMLElement>(selector);
+        if (match && match.getBoundingClientRect().width > 0) return match;
+      }
+      return chatsRoot;
+    }
+  }
+  if (view === 'news') {
+    const newsStage = layout.querySelector<HTMLElement>('.news-view:not([hidden]) > .message-stage');
+    if (newsStage && newsStage.getBoundingClientRect().width > 0) return newsStage;
+    const newsView = layout.querySelector<HTMLElement>('.news-view:not([hidden])');
+    if (newsView) return newsView;
   }
   const msgStage = layout.querySelector<HTMLElement>('.message-view:not([hidden]) > .message-stage');
   if (msgStage && msgStage.getBoundingClientRect().width > 0) return msgStage;
@@ -164,66 +229,158 @@ export function AmbientFeedbackIsland() {
     }
   }, [item?.id]);
 
-  // Center relative to active content stage ONLY while item !== null (zero nav-time layout reads).
+  // Center relative to active content stage & dynamically clear active composers ONLY while item !== null.
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!item || !host) return;
 
     let observedStage: HTMLElement | null = null;
+    const observedObstacles = new Set<HTMLElement>();
     let rafId = 0;
-    const ro = new ResizeObserver(() => updatePosition());
 
-    function syncStageObserver(nextStage: HTMLElement | null) {
-      if (observedStage === nextStage) return;
-      if (observedStage) ro.unobserve(observedStage);
-      observedStage = nextStage;
-      if (observedStage) ro.observe(observedStage);
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        updatePosition();
+      });
+    };
+
+    const ro = new ResizeObserver(() => scheduleUpdate());
+    const stageMo = new MutationObserver(() => scheduleUpdate());
+
+    function syncObservers(nextStage: HTMLElement | null, obstacles: HTMLElement[]) {
+      if (observedStage !== nextStage) {
+        if (observedStage) {
+          ro.unobserve(observedStage);
+          stageMo.disconnect();
+        }
+        observedStage = nextStage;
+        if (observedStage) {
+          ro.observe(observedStage);
+          stageMo.observe(observedStage, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['hidden', 'data-visible', 'class', 'style'],
+          });
+        }
+      }
+      const nextSet = new Set(obstacles);
+      for (const prev of observedObstacles) {
+        if (!nextSet.has(prev)) {
+          ro.unobserve(prev);
+          observedObstacles.delete(prev);
+        }
+      }
+      for (const el of nextSet) {
+        if (!observedObstacles.has(el)) {
+          ro.observe(el);
+          observedObstacles.add(el);
+        }
+      }
     }
 
     function updatePosition() {
       const currentHost = hostRef.current;
       if (!currentHost) return;
       const stage = resolveActiveStage();
-      syncStageObserver(stage);
       if (!stage) {
+        syncObservers(null, []);
+        delete currentHost.dataset.placement;
+        currentHost.style.removeProperty('top');
+        currentHost.style.removeProperty('right');
+        currentHost.style.removeProperty('bottom');
         currentHost.style.removeProperty('left');
         currentHost.style.removeProperty('max-width');
         return;
       }
       const rect = stage.getBoundingClientRect();
-      if (rect.width <= 0) return;
+      if (rect.width <= 0) {
+        syncObservers(stage, []);
+        return;
+      }
+
+      const activeObstacles = Array.from(
+        stage.querySelectorAll<HTMLElement>(BOTTOM_OBSTACLE_SELECTOR),
+      ).filter(isElementVisiblyRendered);
+      syncObservers(stage, activeObstacles);
+
       const zoom =
         api.mode === 'web'
           ? parseFloat(document.documentElement.style.zoom || '1') || 1
           : 1;
-      const center = (rect.left + rect.width / 2) / zoom;
-      const maxWidth = Math.max(200, Math.min(520, rect.width / zoom - 28));
-      currentHost.style.left = `${center}px`;
-      currentHost.style.maxWidth = `${maxWidth}px`;
+      const viewportW = window.innerWidth / zoom;
+      const viewportH = window.innerHeight / zoom;
+      const stageTop = rect.top / zoom;
+      const stageWidth = rect.width / zoom;
+      const stageHeight = rect.height / zoom;
+
+      let minObstacleTop = viewportH;
+      for (const obstacle of activeObstacles) {
+        const oRect = obstacle.getBoundingClientRect();
+        if (oRect.width <= 0 || oRect.height <= 0) continue;
+        const oTop = oRect.top / zoom;
+        const oBottom = oRect.bottom / zoom;
+        if (oBottom <= stageTop || oTop >= viewportH + 4) continue;
+        if (oTop < stageTop + stageHeight * 0.35) continue;
+        if (oTop < minObstacleTop) minObstacleTop = oTop;
+      }
+
+      const hasObstacle = minObstacleTop < viewportH;
+      const bottomClearance = hasObstacle ? Math.max(24, viewportH - minObstacleTop + 14) : 24;
+      const headerRect = document.querySelector<HTMLElement>('.company-header')?.getBoundingClientRect();
+      const headerBottom = headerRect ? headerRect.bottom / zoom : 54;
+      const tightBottom =
+        hasObstacle &&
+        (bottomClearance > Math.min(250, stageHeight * 0.44) ||
+          viewportH - bottomClearance - 44 < Math.max(headerBottom + 24, stageTop + stageHeight * 0.44));
+
+      if (tightBottom) {
+        currentHost.dataset.placement = 'top-right';
+        currentHost.style.top = `${Math.round(Math.max(headerBottom + 10, stageTop + 10))}px`;
+        currentHost.style.right = `${Math.round(Math.max(14, viewportW - rect.right / zoom + 14))}px`;
+        currentHost.style.removeProperty('bottom');
+        currentHost.style.removeProperty('left');
+        currentHost.style.maxWidth = `${Math.max(200, Math.min(440, stageWidth - 28))}px`;
+      } else {
+        delete currentHost.dataset.placement;
+        currentHost.style.removeProperty('top');
+        currentHost.style.removeProperty('right');
+        currentHost.style.bottom = `${Math.round(bottomClearance)}px`;
+        const center = (rect.left + rect.width / 2) / zoom;
+        currentHost.style.left = `${center}px`;
+        currentHost.style.maxWidth = `${Math.max(200, Math.min(520, stageWidth - 28))}px`;
+      }
     }
 
     updatePosition();
     const layout = document.querySelector<HTMLElement>('.office-layout');
     if (layout) ro.observe(layout);
+    const chatsView = layout?.querySelector<HTMLElement>('.chats-view');
     const mo = layout
       ? new MutationObserver(() => {
           updatePosition();
-          if (rafId) cancelAnimationFrame(rafId);
-          rafId = requestAnimationFrame(() => {
-            rafId = 0;
-            updatePosition();
-          });
+          scheduleUpdate();
         })
       : null;
     if (layout && mo) {
       mo.observe(layout, { attributes: true, attributeFilter: ['data-active-view', 'class'] });
+      if (chatsView) {
+        mo.observe(chatsView, {
+          attributes: true,
+          attributeFilter: ['data-chats-subpage-active', 'hidden', 'class'],
+        });
+      }
     }
-    window.addEventListener('resize', updatePosition);
+    window.addEventListener('resize', scheduleUpdate);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       mo?.disconnect();
+      stageMo.disconnect();
       ro.disconnect();
-      window.removeEventListener('resize', updatePosition);
+      observedObstacles.clear();
+      window.removeEventListener('resize', scheduleUpdate);
     };
   }, [item?.id]);
 
@@ -320,6 +477,7 @@ export function AmbientFeedbackIsland() {
           type="button"
           className="ambient-feedback-close"
           aria-label={isError ? uiText('Dismiss error') : uiText('Dismiss notification')}
+          title={isError ? uiText('Dismiss error') : uiText('Dismiss notification')}
           onClick={() => dismissAmbientFeedback(item.id)}
         >
           <Icon name="close" />

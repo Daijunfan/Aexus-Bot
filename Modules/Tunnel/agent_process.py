@@ -164,7 +164,196 @@ for name in ('AGENTS.md','CLAUDE.md'):
 print(json.dumps({'ready':True}))
 """
 
+UUIDV4_RE = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$')
+ENCODED_CWD_RE = re.compile(r'^[A-Za-z0-9_-]{1,255}$')
+CODEX_REL_PATH_RE = re.compile(
+    r'^\d{4}/\d{2}/\d{2}/rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})\.jsonl$'
+)
+MAX_SEED_BYTES = 4_000_000
+
+
+def validate_seed_payload(operation, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid seed payload")
+    if operation in ("seed-claude", "delete-seeded-claude"):
+        session_id = payload.get("sessionId")
+        encoded_cwd = payload.get("encodedCwd")
+        if not isinstance(session_id, str) or not UUIDV4_RE.fullmatch(session_id):
+            raise ValueError("Invalid Claude seed session ID")
+        if not isinstance(encoded_cwd, str) or not ENCODED_CWD_RE.fullmatch(encoded_cwd):
+            raise ValueError("Invalid Claude encoded project directory")
+        if operation == "seed-claude":
+            content = payload.get("content")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("Empty Claude seed content")
+            if len(content.encode("utf-8")) > MAX_SEED_BYTES:
+                raise ValueError("Claude seed content exceeds 4 MB limit")
+    elif operation in ("seed-codex", "delete-seeded-codex"):
+        rel_path = payload.get("relativeSessionPath")
+        if not isinstance(rel_path, str):
+            raise ValueError("Invalid Codex relative session path")
+        match = CODEX_REL_PATH_RE.fullmatch(rel_path)
+        if not match:
+            raise ValueError("Invalid Codex relative session path format")
+        if operation == "seed-codex":
+            session_id = payload.get("sessionId")
+            if not isinstance(session_id, str) or not UUIDV4_RE.fullmatch(session_id):
+                raise ValueError("Invalid Codex seed session ID")
+            if match.group(1).lower() != session_id.lower():
+                raise ValueError("Codex relative session path does not match session ID")
+            content = payload.get("content")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("Empty Codex seed content")
+            if len(content.encode("utf-8")) > MAX_SEED_BYTES:
+                raise ValueError("Codex seed content exceeds 4 MB limit")
+    else:
+        raise ValueError("Unknown seed operation")
+
+
+SEED_CLAUDE_SESSION = r"""
+import json,os,pathlib,re,sys,uuid
+request=json.load(sys.stdin)
+session=request['sessionId']
+encoded=request['encodedCwd']
+content=request['content']
+if not re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}',session):
+ raise ValueError('Invalid Claude seed session ID')
+if not re.fullmatch(r'[A-Za-z0-9_-]{1,255}',encoded):
+ raise ValueError('Invalid Claude encoded project directory')
+if not isinstance(content,str) or len(content.encode('utf-8'))>4000000:
+ raise ValueError('Invalid Claude seed content')
+root=pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or pathlib.Path.home()/'.claude')
+projects=root/'projects'
+projects.mkdir(parents=True,exist_ok=True)
+projects_real=projects.resolve()
+proj_dir=projects/encoded
+if proj_dir.is_symlink(): raise ValueError('Refusing symlink project directory')
+proj_dir.mkdir(parents=True,exist_ok=True)
+proj_real=proj_dir.resolve()
+if proj_real.parent!=projects_real: raise ValueError('Project directory escaped projects root')
+target=proj_real/(session+'.jsonl')
+if target.is_symlink(): raise ValueError('Refusing symlink session file')
+tmp=proj_real/('.'+session+'.'+uuid.uuid4().hex+'.aexus-seed-tmp')
+fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+try:
+ with os.fdopen(fd,'w',encoding='utf-8',newline='\n') as handle:
+  handle.write(content)
+except Exception:
+ try: tmp.unlink()
+ except OSError: pass
+ raise
+try: os.chmod(str(tmp),0o600)
+except OSError: pass
+os.replace(str(tmp),str(target))
+print(json.dumps({'seeded':True,'sessionId':session,'path':str(target)}))
+"""
+
+DELETE_SEEDED_CLAUDE_SESSION = r"""
+import json,os,pathlib,re,sys
+request=json.load(sys.stdin)
+session=request['sessionId']
+encoded=request['encodedCwd']
+if not re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}',session):
+ raise ValueError('Invalid Claude seed session ID')
+if not re.fullmatch(r'[A-Za-z0-9_-]{1,255}',encoded):
+ raise ValueError('Invalid Claude encoded project directory')
+root=pathlib.Path(os.environ.get('CLAUDE_CONFIG_DIR') or pathlib.Path.home()/'.claude')
+projects=root/'projects'
+deleted=0
+if projects.is_dir():
+ projects_real=projects.resolve()
+ proj_dir=projects/encoded
+ if proj_dir.is_dir() and not proj_dir.is_symlink():
+  proj_real=proj_dir.resolve()
+  if proj_real.parent==projects_real:
+   target=proj_real/(session+'.jsonl')
+   if target.exists() and not target.is_symlink():
+    target.unlink()
+    deleted=1
+print(json.dumps({'deleted':deleted}))
+"""
+
+SEED_CODEX_SESSION = r"""
+import json,os,pathlib,re,sys,uuid
+request=json.load(sys.stdin)
+session=request['sessionId']
+rel=request['relativeSessionPath']
+content=request['content']
+m=re.fullmatch(r'(\d{4})/(\d{2})/(\d{2})/(rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})\.jsonl)',rel)
+if not m or m.group(5).lower()!=session.lower():
+ raise ValueError('Invalid Codex relative session path')
+if not isinstance(content,str) or len(content.encode('utf-8'))>4000000:
+ raise ValueError('Invalid Codex seed content')
+root=pathlib.Path(os.environ.get('CODEX_HOME') or pathlib.Path.home()/'.codex')
+sessions=root/'sessions'
+sessions.mkdir(parents=True,exist_ok=True)
+sessions_real=sessions.resolve()
+cur=sessions
+for part in (m.group(1),m.group(2),m.group(3)):
+ cur=cur/part
+ if cur.is_symlink(): raise ValueError('Refusing symlink sessions subdirectory')
+ cur.mkdir(parents=True,exist_ok=True)
+dir_real=cur.resolve()
+dir_real.relative_to(sessions_real)
+target=dir_real/m.group(4)
+if target.is_symlink(): raise ValueError('Refusing symlink rollout file')
+tmp=dir_real/('.'+m.group(4)+'.'+uuid.uuid4().hex+'.aexus-seed-tmp')
+fd=os.open(str(tmp),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+try:
+ with os.fdopen(fd,'w',encoding='utf-8',newline='\n') as handle:
+  handle.write(content)
+except Exception:
+ try: tmp.unlink()
+ except OSError: pass
+ raise
+try: os.chmod(str(tmp),0o600)
+except OSError: pass
+os.replace(str(tmp),str(target))
+print(json.dumps({'seeded':True,'sessionId':session,'path':str(target)}))
+"""
+
+DELETE_SEEDED_CODEX_SESSION = r"""
+import json,os,pathlib,re,sys
+request=json.load(sys.stdin)
+rel=request['relativeSessionPath']
+m=re.fullmatch(r'(\d{4})/(\d{2})/(\d{2})/(rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\.jsonl)',rel)
+if not m:
+ raise ValueError('Invalid Codex relative session path')
+root=pathlib.Path(os.environ.get('CODEX_HOME') or pathlib.Path.home()/'.codex')
+sessions=root/'sessions'
+deleted=0
+if sessions.is_dir():
+ sessions_real=sessions.resolve()
+ dir_path=sessions/m.group(1)/m.group(2)/m.group(3)
+ if dir_path.is_dir() and not dir_path.is_symlink():
+  dir_real=dir_path.resolve()
+  dir_real.relative_to(sessions_real)
+  target=dir_real/m.group(4)
+  if target.exists() and not target.is_symlink():
+   target.unlink()
+   deleted=1
+print(json.dumps({'deleted':deleted}))
+"""
+
+SEED_SCRIPTS = {
+    'seed-claude': SEED_CLAUDE_SESSION,
+    'delete-seeded-claude': DELETE_SEEDED_CLAUDE_SESSION,
+    'seed-codex': SEED_CODEX_SESSION,
+    'delete-seeded-codex': DELETE_SEEDED_CODEX_SESSION,
+}
+
 def main():
+    if sys.argv[1] in SEED_SCRIPTS:
+        payload = json.load(sys.stdin)
+        config = payload['target']
+        validate_seed_payload(sys.argv[1], payload)
+        source = base64.b64encode(zlib.compress(SEED_SCRIPTS[sys.argv[1]].encode('utf-8'))).decode() + '\n' + json.dumps(payload)
+        result = subprocess.run(transport.server_command(config), input=source, text=True, capture_output=True, timeout=30, env=transport.ssh_env(config))
+        if result.returncode:
+            sys.stderr.write(result.stderr)
+            sys.exit(result.returncode)
+        sys.stdout.write(result.stdout)
+        sys.exit(0)
     if sys.argv[1] == 'access-bootstrap':
         payload=json.load(sys.stdin); config=payload['target']
         source=base64.b64encode(zlib.compress(ACCESS_BOOTSTRAP.encode())).decode()+'\n'+json.dumps(payload)

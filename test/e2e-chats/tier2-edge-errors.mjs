@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { expect } from '@playwright/test'
 import { runStandaloneTier, runTierSuite } from './fixtures/e2e-chats-harness.mjs'
-import { assertCharacterInvariant, assertHiddenElectron, assertNoGroupChatInChats } from './lib/assertions.mjs'
+import { assertCharacterInvariant, assertHiddenElectron, assertNoDotGrokInBots } from './lib/assertions.mjs'
 
 export const tests = [
   // =========================================================================
@@ -103,7 +103,7 @@ export const tests = [
       })
       assert.equal(results.length, 5)
       const finalView = await h.cli('view', 'get')
-      assert.equal(finalView.kind, 'news')
+      assert.equal(finalView.kind, 'messages', 'Web client navigation is local to its tab')
       await expect(page.locator('.company-navigation [data-view-id="news"]')).toHaveAttribute('aria-pressed', 'true', { timeout: 4_000 })
       // Confirm no stale-view flash back to messages/chats after short settle
       await new Promise((r) => setTimeout(r, 150))
@@ -213,10 +213,13 @@ export const tests = [
 
       const cGpt = await h.apiCall(null, 'chats.create', { name: 'UnauthGpt', providerId: 'chatgpt' })
       const res = await h.rawApiCall(null, 'chats.send', { characterIds: [cGpt.id], prompt: 'Blocked send' })
-      assert.equal(res.ok, false)
+      assert.equal(res.ok, true, 'The batch returns a per-recipient outcome')
+      assert.equal(res.data.results[0].ok, false)
+      assert.equal(h.mockExt.getRecordedRpcs(r => r.op === 'injectAndSubmit').length, 0)
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
+      await page.locator(`[data-character-id="${cGpt.id}"] .chats-character-open`).click()
       await expect(page.locator('.chats-unlogged-btn, [data-chats-unlogged]').first()).toBeVisible({ timeout: 4_000 })
     },
   },
@@ -476,7 +479,9 @@ export const tests = [
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
-      await expect(page.locator('.chats-view [data-retry-card], .chats-view button').filter({ hasText: /Retry|重试/i }).first()).toBeVisible({ timeout: 4_000 })
+      await page.locator(`[data-character-id="${c2.id}"] .chats-character-open`).click()
+      await page.getByRole('button', { name: 'Restore draft' }).click()
+      await expect(page.locator('#prompt-input')).toHaveValue('Partial failure test')
     },
   },
   {
@@ -552,7 +557,7 @@ export const tests = [
   {
     id: 'T2-A4-05',
     area: 'A4',
-    title: 'Verify complete absence of group chat in Chats (UI + CLI + Core)',
+    title: 'Broadcast to individual conversations leaves group membership unchanged',
     surfaces: ['web', 'cli'],
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true, web: true })
@@ -560,11 +565,13 @@ export const tests = [
       const c2 = await h.apiCall(null, 'chats.create', { name: 'NoGrp2', providerId: 'chatgpt' })
       await h.apiCall(null, 'chats.send', { characterIds: [c1.id, c2.id], prompt: 'Independent broadcast' })
 
-      const cmds = await h.cli('api', 'list', '--prefix', 'chats.')
-      const list = Array.isArray(cmds) ? cmds : cmds.commands || []
-      const { page } = await h.launchWeb()
-      await h.openNavView(page, 'chats')
-      await assertNoGroupChatInChats(page, list)
+      const groups = await h.apiCall(null, 'chats.list', {})
+      assert.equal((groups.groups ?? groups).length, 0)
+      for (const character of [c1, c2]) {
+        const saved = await h.apiCall(null, 'chats.get', { id: character.id })
+        assert.equal(saved.groupId, undefined)
+        assert.equal(saved.rounds.length, 1)
+      }
 
       // Neither character sees the other's reply
       const submits = h.mockExt.getRecordedRpcs((r) => r.op === 'injectAndSubmit')
@@ -706,15 +713,15 @@ export const tests = [
     fn: async (h) => {
       await h.start({ withExt: true, strictExt: true, web: true })
       h.mockExt.seedChromeConversations('kimi', [])
-      h.mockExt.setProviderAuth('perplexity', 'unauthenticated')
+      h.mockExt.setProviderAuth('qwen', 'unauthenticated')
 
       const kimi = await h.apiCall(null, 'chats.chrome-sessions', { providerId: 'kimi', refresh: true })
       const kimiList = Array.isArray(kimi) ? kimi : (kimi.conversations ?? kimi.sessions)
       assert.deepEqual(kimiList, [])
 
-      const perp = await h.rawApiCall(null, 'chats.chrome-sessions', { providerId: 'perplexity', refresh: true })
-      const perpList = Array.isArray(perp.data) ? perp.data : (perp.data?.conversations ?? perp.data?.sessions)
-      assert.ok(perp.ok === false || (Array.isArray(perpList) && perpList.length === 0))
+      const qwen = await h.rawApiCall(null, 'chats.chrome-sessions', { providerId: 'qwen', refresh: true })
+      const qwenList = Array.isArray(qwen.data) ? qwen.data : (qwen.data?.conversations ?? qwen.data?.sessions)
+      assert.ok(qwen.ok === false || (Array.isArray(qwenList) && qwenList.length === 0))
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')
@@ -732,7 +739,7 @@ export const tests = [
     title: 'Bots category tabs & search never leak Dot or Grok',
     surfaces: ['web'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
+      await h.start({ withExt: true, withBots: true, web: true })
       await h.core.create('CoderAlpha', 'employee')
       await h.cli('bot', 'sync')
       await h.cli('bot', 'connect', '--provider', 'dots', '--native-id', 'dot-profile-one')
@@ -754,7 +761,7 @@ export const tests = [
     title: 'bot.native-delete safety checks (wrong confirmNativeId / stale version)',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const prof = await h.cli('bot', 'profile', '--provider', 'grok', '--native-id', 'grok-one')
       const wrongConfirm = await h.raw(
         null,
@@ -793,7 +800,7 @@ export const tests = [
     title: 'bot.control rejects unsupported actions per provider',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const pGrok = await h.cli('bot', 'profile', '--provider', 'grok', '--native-id', 'grok-one')
       const badGrok = await h.raw(null, 'bot', 'control', '--provider', 'grok', '--native-id', 'grok-one', '--expected-version', String(pGrok.version), '--action', 'pause')
       assert.equal(badGrok.ok, false)
@@ -809,7 +816,7 @@ export const tests = [
     title: 'bot.update rejects stale revision and oversized name',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const dot = await h.cli('bot', 'connect', '--provider', 'dots', '--native-id', 'dot-profile-one')
       const stale = await h.rawApiCall(null, 'bot.update', { id: dot.id, name: 'New', expectedRevision: 999 })
       assert.equal(stale.ok, false)
@@ -823,7 +830,7 @@ export const tests = [
     title: 'Unauthorized Employee denied bot.list / direct.send / bot.native-create',
     surfaces: ['cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true })
+      await h.start({ withExt: true, withBots: true })
       const emp = await h.core.create('NoBotEmp', 'employee')
       const tok = await h.core.token(emp.id)
       await h.cli('bot', 'sync')
@@ -843,11 +850,12 @@ export const tests = [
     title: 'MockBotsServer offline handling in Chats -> Dot & Grok',
     surfaces: ['web', 'cli'],
     fn: async (h) => {
-      await h.start({ withExt: false, withBots: true, web: true })
+      await h.start({ withExt: true, withBots: true, web: true })
       await h.cli('bot', 'catalog')
       h.mockBots.setOffline(true)
       const cached = await h.cli('bot', 'catalog')
-      assert.ok(cached.providers.every((p) => p.stale && !p.available))
+      assert.ok(cached.providers.every(p => !p.available && p.error))
+      assert.equal(cached.items.length, 0)
 
       const { page } = await h.launchWeb()
       await h.openNavView(page, 'chats')

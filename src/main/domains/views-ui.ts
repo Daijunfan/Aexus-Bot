@@ -10,6 +10,7 @@ import { validateApiArguments } from '../api-contract'
 import { requestContext } from '../authorization'
 import { requireChannelReader } from '../channel-access'
 import { one as channelOne } from '../channel-store'
+import { isBotChannel } from '../../shared/chat-groups'
 import { getChatGroup } from '../chat-groups'
 import type { DomainModule } from '../core/dispatch/types'
 import { openExternalUrl } from '../external'
@@ -137,7 +138,7 @@ export const viewsUiDomain: DomainModule = {
           }
           if (saved.chatId) {
             const group = getChatGroup(saved.chatId)
-            if (group.bot) saved.chatId = undefined
+            if (group.bot || isBotChannel(group)) saved.chatId = undefined
           }
           return setView({ kind: 'messages', employee: saved.employee, chatId: saved.chatId, shared: saved.shared })
         } catch {
@@ -147,6 +148,13 @@ export const viewsUiDomain: DomainModule = {
       if (mode.id === 'news') {
         const saved = { ...getNewsView(), shared: getView().shared }
         try {
+          if (saved.chatId) {
+            const group = getChatGroup(saved.chatId)
+            if (isBotChannel(group)) {
+              return setView({ kind: 'news', chatId: group.id, shared: saved.shared })
+            }
+            delete saved.chatId
+          }
           if (saved.sourceId) saved.channelId = socialIdentity('source:' + saved.sourceId).channelId
           if (saved.channelId) {
             const channel = channelIdentity(saved.channelId)
@@ -176,12 +184,16 @@ export const viewsUiDomain: DomainModule = {
       }
       if ([a.employee, a.chatId, a.channelId].filter((value) => value !== undefined).length > 1) throw Error('Choose one conversation')
       let chatTargetBot = false
+      let chatTargetBotChannel = false
       if (a.chatId !== undefined) {
         const group = getChatGroup(a.chatId)
         chatTargetBot = !!group.bot
+        chatTargetBotChannel = isBotChannel(group)
         if (chatTargetBot) {
           if (!['chats', 'messages'].includes(kind)) throw Error('Dot & Grok conversations belong to Chats')
           if (a.chatsSubpage === 'web' || a.chatsSubpage === 'board') throw Error('Dot & Grok conversations belong to the dot-grok subpage')
+        } else if (chatTargetBotChannel) {
+          if (!['news', 'messages'].includes(kind)) throw Error('Channels belong to Channels')
         } else if (kind !== 'messages') {
           throw Error('Group conversations belong to Messages')
         }
@@ -216,7 +228,7 @@ export const viewsUiDomain: DomainModule = {
         const card = store.sessions.find((c) => c.id === a.employee)!
         if (card.pluginId !== pluginId) throw new Error('员工不属于当前插件')
       }
-      const resolvedKind: ViewState['kind'] = isLibraryTarget ? 'settings' : chatTargetBot ? 'chats' : kind
+      const resolvedKind: ViewState['kind'] = isLibraryTarget ? 'settings' : chatTargetBot ? 'chats' : chatTargetBotChannel ? 'news' : kind
       await beforeViewChange(resolvedKind)
       if (kind === 'plugin') {
         await openPluginWindow(s(pluginId), pluginWorkspace({ id: pluginId }))
@@ -235,6 +247,7 @@ export const viewsUiDomain: DomainModule = {
             : previous.kind === 'news'
               ? {
                   kind: 'news' as const,
+                  ...(previous.chatId ? { chatId: previous.chatId } : {}),
                   ...(previous.channelId ? { channelId: previous.channelId, ...(previous.sourceId ? { sourceId: previous.sourceId } : {}) } : {}),
                 }
               : previous.kind === 'messages'
@@ -301,6 +314,12 @@ export const viewsUiDomain: DomainModule = {
       }
       if (back?.kind === 'library') return setView({ kind: 'settings', settings: 'library', librarySection: back.librarySection ?? 'files' })
       if (back?.kind === 'news') {
+        if (back.chatId) {
+          try {
+            const group = getChatGroup(back.chatId)
+            if (isBotChannel(group)) return setView({ kind: 'news', chatId: group.id })
+          } catch {}
+        }
         let channelId: string | undefined
         let channelKind: string | undefined
         if (back.channelId) {

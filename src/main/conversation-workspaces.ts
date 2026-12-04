@@ -1,6 +1,7 @@
 import {cloudHostTarget,getCloudHost} from './cloud-hosts'
 import {remoteFiles} from './tunnel'
 import type {GroupStorage} from '../shared/storage-folder'
+import {imageDimensions} from './image-dimensions'
 import {requireGroupExport} from './group-history'
 import {isAppAdministrator} from './application-authority'
 import {channelMemberIds} from './channel-members'
@@ -34,11 +35,22 @@ const safeName=(value:string)=>{const name=Array.from(value.replace(/[<>:"/\\|?*
 function identity(value:unknown):Identity{
  if(typeof value!=='string'||!/^(group|channel):[a-zA-Z0-9_-]+$/.test(value))throw Error('Choose a group or channel conversation')
  const [kind,id]=value.split(':') as ['group'|'channel',string]
- const item=kind==='group'?catalog().groups.find(group=>group.id===id):one('SELECT name,admin_ids FROM channels WHERE id=?',id)
+ const item=kind==='group'?catalog().groups.find(group=>group.id===id):one('SELECT c.name,c.admin_ids,cst.config AS storage_config FROM channels c LEFT JOIN channel_storage cst ON cst.channel_id=c.id WHERE c.id=?',id)
  if(!item)throw Error('Conversation no longer exists')
  const ids=kind==='group'?(item as {memberIds:string[]}).memberIds:channelMemberIds(id)
  const active=new Set(readStore().sessions.filter(card=>!card.deleting).map(card=>card.id))
- return {conversation:value,kind,id,name:item.name,memberIds:ids.filter((id:string)=>active.has(id)),...(kind==='group'&&(item as any).storage?{storage:(item as any).storage}:{})}
+ let storage:GroupStorage|undefined
+ if(kind==='group'&&(item as any).storage){
+  storage=(item as any).storage
+ }else if(kind==='channel'&&(item as any).storage_config){
+  try{
+   const parsed=JSON.parse(String((item as any).storage_config))
+   if(parsed&&(parsed.kind==='local'||parsed.kind==='remote')&&typeof parsed.directory==='string'&&parsed.directory.trim()){
+    storage={kind:parsed.kind,directory:parsed.directory,...(parsed.kind==='remote'&&parsed.hostId?{hostId:String(parsed.hostId)}:{})}
+   }
+  }catch{}
+ }
+ return {conversation:value,kind,id,name:item.name,memberIds:ids.filter((id:string)=>active.has(id)),...(storage?{storage}:{})}
 }
 function allowed(value:unknown){
  authorize('conversation.workspace');const info=identity(value),principal=requestContext().principal
@@ -51,7 +63,12 @@ function directory(root:string,create=true){
  return root
 }
 function layout(info:Identity,create=true){
- if(info.kind==='group'&&info.storage){const remote=info.storage.kind==='remote'?cloudHostTarget(info.storage.hostId!,info.storage.directory):undefined,paths=remote?(remote.os==='windows'?path.win32:path.posix):path;return {root:info.storage.directory,data:{version:1 as const,folderName:paths.basename(info.storage.directory),members:{} as Record<string,string>},remote}}
+ if((info.kind==='group'||info.kind==='channel')&&info.storage){
+  const remote=info.storage.kind==='remote'?cloudHostTarget(info.storage.hostId!,info.storage.directory):undefined
+  const paths=remote?(remote.os==='windows'?path.win32:path.posix):path
+  if(!remote&&create)directory(info.storage.directory,true)
+  return {root:info.storage.directory,data:{version:1 as const,folderName:paths.basename(info.storage.directory),members:{} as Record<string,string>},remote}
+ }
  if(create)fs.mkdirSync(APP_HOME,{recursive:true,mode:0o700});let base=fs.existsSync(APP_HOME)?fs.realpathSync(APP_HOME):path.resolve(APP_HOME)
  for(const part of ['conversation-workspaces',info.kind,info.id])base=directory(path.join(base,part),create)
  const file=path.join(base,'workspace.json')
@@ -82,7 +99,7 @@ export function workspaceForMember(conversation:string,employeeId?:string,create
 function relative(value:unknown='.'){
  if(typeof value!=='string'||!value||value.includes('\0')||value.includes('\\')||path.isAbsolute(value))throw Error('Use a relative shared file path')
  const result=value.startsWith(WORKSPACE_FILE_PREFIX)?value.slice(WORKSPACE_FILE_PREFIX.length):value
- if(result.split('/').some(part=>part==='..'||['.aexus-bot','.margin-reader'].includes(part.toLowerCase())||part.toLowerCase().startsWith('.agents-transfer-')))throw Error('Shared file path is reserved or outside the workspace')
+ if(result.split('/').some(part=>part==='..'||['.aexus-bot','.margin-reader','.aexus-channel'].includes(part.toLowerCase())||part.toLowerCase().startsWith('.agents-transfer-')||part.toLowerCase().startsWith('.aexus-channel-migrate-')))throw Error('Shared file path is reserved or outside the workspace')
  return path.posix.normalize(result)
 }
 function noLinks(root:string,value:string){
@@ -101,14 +118,15 @@ export function conversationFileEndpoint(conversation:string,value:string,destin
  const validate=(operation:string,args:Record<string,any>)=>withCaller(context,()=>{
   const current=allowed(conversation);if(JSON.stringify(current.storage??null)!==binding||remote&&getCloudHost(current.storage!.hostId!).updatedAt!==hostStamp||remote&&JSON.stringify(cloudHostTarget(current.storage!.hostId!,root))!==JSON.stringify(remote))throw Error('Shared storage changed; retry the operation')
   if(!remote){noLinks(root,String(args.path??file));if(args.to!==undefined)noLinks(root,String(args.to))}
-  if(destination){writable(String(args.path??file));if(args.to!==undefined){relative(String(args.to));writable(String(args.to));if(info.kind==='channel'&&operation==='copy-commit'&&Object.values(data.members).includes(String(args.to)))throw Error('Named member workspace identities cannot be replaced')}}
+  if(destination){writable(String(args.path??file));if(args.to!==undefined){if(operation==='same-host-copy'){if(!String(args.to).split('/').some(part=>/^\.agents-transfer-[a-f0-9-]{36}$/.test(part)))throw Error('Invalid same-host-copy staging path')}else{relative(String(args.to));writable(String(args.to));if(info.kind==='channel'&&operation==='copy-commit'&&Object.values(data.members).includes(String(args.to)))throw Error('Named member workspace identities cannot be replaced')}}}
  })
  if(destination)writable(file)
- const read=info.kind==='group'?async(operation:string,args:Record<string,any>)=>withCaller(context,async()=>{
+ const read=(info.kind==='group'||(info.kind==='channel'&&!!remote))?async(operation:string,args:Record<string,any>)=>withCaller(context,async()=>{
   validate(operation,args)
-  const io=(method:string,input:Record<string,any>)=>remote?remoteFiles('group-files-'+info.id,remote,method,{...input,strictLinks:true}):Promise.resolve(workspaceFiles(root,method,{...input,literalPaths:true},{by:input.by,keepReceipt:input.keepReceipt,expectedVersion:input.expectedVersion}))
+  const connId=(info.kind==='group'?'group-files-':'channel-files-')+info.id
+  const io=(method:string,input:Record<string,any>)=>remote?remoteFiles(connId,remote,method,{...input,strictLinks:true}):Promise.resolve(workspaceFiles(root,method,{...input,literalPaths:true},{by:input.by,keepReceipt:input.keepReceipt,expectedVersion:input.expectedVersion}))
   const result=await io(operation,args)
-  if(operation==='move'){
+  if(operation==='move'&&info.kind==='group'){
    try{moveGroupFileReferences(info.id,args.path,args.to,value=>remote?value:directoryPath(root,value))}
    catch(error){try{await io('move',{path:args.to,to:args.path})}catch{throw Error('The file moved, but its references could not be saved. The file is retained at '+args.to+'. Refresh before retrying.')}throw error}
   }
@@ -118,7 +136,8 @@ export function conversationFileEndpoint(conversation:string,value:string,destin
 }
 export async function sharedFileIO(end:FileEndpoint,operation:string,args:Record<string,any>={}){
  await end.validate?.(operation,args)
- return end.read?end.read(operation,args):end.remote?remoteFiles('shared-file-io',end.remote,operation,args):workspaceFiles(end.root,operation,args,{by:args.by,keepReceipt:args.keepReceipt,expectedVersion:args.expectedVersion})
+ const payload=end.allowManagedChannel&&end.remote?{...args,allowManagedChannel:true}:args
+ return end.read?end.read(operation,payload):end.remote?remoteFiles('shared-file-io',end.remote,operation,payload):workspaceFiles(end.root,operation,payload,{by:args.by,keepReceipt:args.keepReceipt,expectedVersion:args.expectedVersion})
 }
 
 export async function conversationFile(args:Record<string,any>){
@@ -146,7 +165,7 @@ async function performConversationFile(args:Record<string,any>,notify=true){
   if(operation==='restore'){const receipt=await sharedFileIO(end,'trash-info',{id});relative(receipt.path)}
   const result=await sharedFileIO(end,operations[operation as keyof typeof operations],{...args,path:file,...(target?{to:target}:{}),...(id?{id}:{}),offset:args.offset??0,length:262144,by:principal})
   if(writing&&notify)sharedFilesChanged(info.conversation)
-  if(operation==='list')return {...result,path:result.path==='.'?'':result.path,entries:result.entries.filter((entry:any)=>!['.aexus-bot','.margin-reader'].includes(entry.name.toLowerCase())&&!entry.name.startsWith('.agents-transfer-')).map((entry:any)=>({...entry,managed:false,writable:true}))}
+  if(operation==='list')return {...result,path:result.path==='.'?'':result.path,entries:result.entries.filter((entry:any)=>!['.aexus-bot','.margin-reader','.aexus-channel'].includes(entry.name.toLowerCase())&&!entry.name.startsWith('.agents-transfer-')&&!entry.name.startsWith('.aexus-channel-migrate-')).map((entry:any)=>({...entry,managed:false,writable:true}))}
   if(operation==='trash')return {...result,id:'root:'+result.id}
   return result
  }
@@ -167,7 +186,7 @@ async function performConversationFile(args:Record<string,any>,notify=true){
  const result=workspaceFiles(subroot,operations[operation as keyof typeof operations],{...args,...(rootRestore?{id:args.id.slice(5)}:{}),path:operation==='restore'?'.':strip(file),...(target?{to:strip(target)}:{}),offset:args.offset??0,length:262144,...(info.kind==='group'||info.kind==='channel'&&!useOwn?{literalPaths:true}:{})})
  if(writing&&notify)sharedFilesChanged(info.conversation)
  if(operation==='info')return {...result,version:fileVersion(noLinks(root,file))}
- if(operation==='list')return {...result,path:(result.path??'').split(path.sep).join('/'),entries:result.entries!.filter((entry:{name:string})=>!['.aexus-bot','.margin-reader'].includes(entry.name)&&!entry.name.startsWith('.agents-transfer-')).map((entry:{path:string})=>({...entry,path:entry.path.split(path.sep).join('/'),managed:info.kind==='channel'&&Object.values(data.members).includes(entry.path),writable:info.kind==='group'||isAppAdministrator(principal)||entry.path.split(path.sep)[0]===own}))}
+ if(operation==='list')return {...result,path:(result.path??'').split(path.sep).join('/'),entries:result.entries!.filter((entry:{name:string})=>!['.aexus-bot','.margin-reader','.aexus-channel'].includes(entry.name.toLowerCase())&&!entry.name.startsWith('.agents-transfer-')&&!entry.name.startsWith('.aexus-channel-migrate-')).map((entry:{path:string})=>({...entry,path:entry.path.split(path.sep).join('/'),managed:info.kind==='channel'&&Object.values(data.members).includes(entry.path),writable:info.kind==='group'||isAppAdministrator(principal)||entry.path.split(path.sep)[0]===own}))}
  if(operation==='trash'&&rootWrite)return {...result,id:'root:'+result.id}
  return result.path?{...result,path:(useOwn?[own,result.path].join('/'):result.path).split(path.sep).join('/')}:result
 }
@@ -215,7 +234,9 @@ export async function sharedAttachments(conversation:string,images:unknown,files
  const read=async(value:string,kind:'image'|'file')=>{
   if(!value.startsWith(WORKSPACE_FILE_PREFIX))throw Error('Choose a file uploaded to this conversation')
   const end=conversationFileEndpoint(conversation,value)
-  return attachmentInfo(value,await sharedFileIO(end,'copy-info',{path:end.path}),kind,kind==='image'?(await sharedFileIO(end,'read-image',{path:end.path})).mimeType:undefined)
+  const img=kind==='image'?await sharedFileIO(end,'read-image',{path:end.path}):undefined
+  const dims=img?(typeof img.width==='number'&&typeof img.height==='number'?{width:img.width,height:img.height}:typeof img.data==='string'?imageDimensions(Buffer.from(img.data,'base64')):undefined):undefined
+  return attachmentInfo(value,await sharedFileIO(end,'copy-info',{path:end.path}),kind,img?.mimeType,dims)
  }
  return Promise.all([...photos.map(value=>read(value,'image')),...documents.map(value=>read(value,'file'))])
 }

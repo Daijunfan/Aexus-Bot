@@ -44,24 +44,35 @@ try {
   assert.equal(chats.isChallengePage({ title: 'Google Gemini', bodyText: 'Ask Gemini anything' }), false)
   console.log('PASS isChallengePage detects challenges without false positives')
 
-  // 4. All 10 real providers + fixture present
-  const expectedIds = ['gemini', 'chatgpt', 'grok', 'deepseek', 'doubao', 'qwen', 'claude', 'kimi', 'perplexity', 'aistudio', 'fixture']
+  // 4. Retired providers stay out of the active adapter catalog.
+  const expectedIds = ['gemini', 'chatgpt', 'claude_code', 'grok', 'deepseek', 'doubao', 'qwen', 'claude', 'kimi', 'fixture']
   const adapters = chats.getProviderAdapters()
   const actualIds = adapters.map((a) => a.id)
   for (const id of expectedIds) {
     assert.ok(actualIds.includes(id), `Missing provider adapter: ${id}`)
     assert.ok(chats.getProviderById(id), `getProviderById failed for ${id}`)
   }
+  for (const id of ['perplexity', 'aistudio']) {
+    assert.ok(!actualIds.includes(id))
+    assert.equal(chats.getProviderById(id), null)
+  }
   console.log(`PASS all ${expectedIds.length} Web AI adapters + fixture registered`)
 
   // 4b. validateProviderUrl origin validation
   const chatgptAdapter = chats.getProviderById('chatgpt')
+  const claudeCodeAdapter = chats.getProviderById('claude_code')
   const qwenAdapter = chats.getProviderById('qwen')
   const fixtureAdapter = chats.getProviderById('fixture')
   assert.equal(chats.validateProviderUrl(chatgptAdapter, 'https://chatgpt.com/c/123'), 'https://chatgpt.com/c/123')
   assert.equal(chats.validateProviderUrl(chatgptAdapter, 'https://chat.openai.com/c/123'), 'https://chat.openai.com/c/123')
+  assert.equal(chats.validateProviderUrl(claudeCodeAdapter, 'http://127.0.0.1:8766/?chat=abc'), 'http://127.0.0.1:8766/?chat=abc')
+  assert.equal(chats.validateProviderUrl(claudeCodeAdapter, 'http://localhost:8766/'), 'http://localhost:8766/')
   assert.equal(chats.validateProviderUrl(qwenAdapter, 'https://tongyi.aliyun.com/qianwen/1'), 'https://tongyi.aliyun.com/qianwen/1')
   assert.equal(chats.validateProviderUrl(fixtureAdapter, 'http://127.0.0.1:8080/chat/1'), 'http://127.0.0.1:8080/chat/1')
+  assert.throws(() => chats.validateProviderUrl(claudeCodeAdapter, 'http://127.0.0.1:9999/'), /Custom port is not allowed/)
+  assert.throws(() => chats.validateProviderUrl(claudeCodeAdapter, 'http://127.0.0.1/'), /Custom port is not allowed/)
+  assert.throws(() => chats.validateProviderUrl(claudeCodeAdapter, 'https://127.0.0.1:8766/'), /Custom port is not allowed/)
+  assert.throws(() => chats.validateProviderUrl(claudeCodeAdapter, 'http://evil.example.com:8766/'), /Untrusted origin/)
   assert.throws(() => chats.validateProviderUrl(chatgptAdapter, 'https://evil.example.com/phish'), /Untrusted origin/)
   assert.throws(() => chats.validateProviderUrl(chatgptAdapter, 'https://claude.ai/chat/1'), /Untrusted origin/)
   assert.throws(() => chats.validateProviderUrl(chatgptAdapter, 'http://chatgpt.com/c/1'), /Untrusted URL scheme/)

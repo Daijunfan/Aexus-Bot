@@ -1,5 +1,5 @@
 /* Shared workspace grammar: anchored panels, compact tools, quiet selection and clear focus. */
-.app{--workspace-radius:9px;--workspace-selection:color-mix(in srgb,var(--accent) 8%,var(--bg-elev));--workspace-hover:color-mix(in srgb,var(--accent) 5%,var(--bg-elev))}
+.app{--workspace-radius:9px;--workspace-selection:color-mix(in srgb,var(--accent) 8%,var(--bg-elev));--workspace-hover:color-mix(in srgb,var(--accent) 5%,var(--bg-elev));--app-sidebar-width:clamp(304px,26vw,352px)}
 :is(.team-subviews,.agent-board-heading,.workers-heading,.message-thread-header,.plan-heading){background:var(--bg-elev);box-shadow:none}
 :is(.team-subviews,.plan-view-tabs) button{border-radius:7px}
 :is(.board-sidebar-heading,.message-list-heading) h1{font-size:20px;font-weight:650;letter-spacing:-.5px}
@@ -7,13 +7,12 @@
 :is(.board-sidebar-search,.message-sidebar .message-search){border:1px solid var(--border);border-radius:8px;background:var(--bg-alt);color:var(--fg-dim);box-shadow:none}
 :is(.board-sidebar-search,.message-sidebar .message-search):focus-within{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent)}
 :is(.board-sidebar,.message-sidebar) :is(button,input){font-family:inherit}
-.message-view{background:var(--bg-alt);grid-template-columns:300px minmax(0,1fr)}
-.message-sidebar .message-list-heading{display:grid;grid-template-columns:30px minmax(0,1fr) repeat(3,26px);padding:16px 12px 12px;min-height:64px;gap:4px}
-.news-view .message-sidebar .message-list-heading{grid-template-columns:minmax(0,1fr) repeat(3,30px)}
-.message-sidebar .message-list-heading h1{gap:8px;min-width:0;font-size:20px;white-space:nowrap}.message-heading-copy{min-width:0}.message-heading-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.message-heading-count{flex:none}
-.message-sidebar .message-list-heading>.message-profile-open{width:30px;height:30px;border:1px solid var(--border-soft);border-radius:8px;background:var(--bg-alt)}
+.message-view{background:var(--bg-alt);grid-template-columns:var(--app-sidebar-width) minmax(0,1fr)}
+.message-sidebar .message-list-heading{display:flex;align-items:center;padding:12px 12px 8px;min-height:48px;gap:4px}
+.message-sidebar .message-list-heading h1{gap:8px;min-width:0;font-size:20px;white-space:nowrap}.message-heading-copy{flex:1;min-width:0}.message-heading-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.message-heading-count{flex:none}
+.message-sidebar .message-list-heading>.message-profile-open{width:28px;height:28px;margin-right:2px;border:1px solid var(--border-soft);border-radius:8px;background:var(--bg-alt)}
 .message-list-heading>.message-profile-open>.message-user-avatar{width:100%;height:100%;border-radius:inherit}
-.message-list-heading>button{flex:none;width:26px;height:30px;border-radius:7px;color:var(--message-accent,var(--accent))}
+.message-list-heading>button{flex:none;width:28px;height:28px;border-radius:8px;color:var(--message-accent,var(--accent))}
 .message-sidebar .message-search{margin:0 12px 10px;height:34px;padding-inline:10px}
 .message-search input{font-size:12px}
 .message-search kbd{border-radius:5px;box-shadow:none;font-size:10px}
@@ -76,7 +75,7 @@
 .employee-files .file-main-column>.employee-terminal[data-terminal-collapsed=true]{height:34px;min-height:34px;max-height:none}
 .employee-terminal[data-terminal-collapsed=true]>:not(header){display:none}
 
-@media(min-width:761px) and (max-width:1100px){.message-view{grid-template-columns:270px minmax(0,1fr)}}
+@media(min-width:761px) and (max-width:1100px){.message-view{grid-template-columns:var(--app-sidebar-width) minmax(0,1fr)}}
 @media(max-width:760px){
  .message-view{display:flex}
  .message-sidebar .message-list-heading{padding:14px 18px}

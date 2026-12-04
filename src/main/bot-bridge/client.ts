@@ -1,155 +1,510 @@
-import { createHash, randomUUID } from 'node:crypto'
 import type { BotBinding, BotFile, BotProvider } from '../../shared/bot-workers'
 import type { ChatComposerChoice } from '../../shared/chats'
-import { BOT_BROWSER_HOMES, botBrowserUrl } from '../../shared/bot-browser'
 import { ensureChatsRuntime } from '../chats'
-import type { RelayBotOperation } from '../chats/relay-protocol'
+import { getNativeWebHost } from '../chats/native-host'
+import {
+  botPage,
+  browserBotDirectory,
+  browserUnavailable,
+  chromeBotOperations,
+  chromeBotTransport,
+  chromeConnectionIdentity,
+  readChromeAttachmentRange,
+  toChromeRemoteMessages,
+  type BrowserBot,
+} from './chrome-transport'
+import { dotNativeTransport } from './dot-native'
+import { grokBotNativeTransport } from './grok-bot-native'
+import type {
+  BotStreamEvent,
+  BotTransport,
+  BotTransportMessage,
+  BotTransportUploadSource,
+} from './transport'
 
-export type BrowserBot = { nativeId: string; messagingId: string; name: string; kind: 'private' | 'group'; url: string }
-export type RemoteBot={id:string;nativeId?:string;name:string;provider:BotProvider;kind:'private'|'group';browserUrl?:string;participantIds?:string[];grokShape?:string;grokColor?:string}
-export type RemoteMessage={version?:number;id:string;revision:string;cursor:string;role:'user'|'assistant';text:string;createdAt:number;visibleTimestamp?:boolean;authorName?:string;requestId?:string;turnId?:string;files:BotFile[]}
-export type UploadSource={name:string;bytes:number;mimeType?:string;read:(offset:number,length:number)=>Promise<Buffer>}
-type BrowserMessage = { id: string; role: 'user' | 'assistant'; text: string; createdAt?: number; files: Array<{ id: string; url: string; name: string }> }
-const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const operations = new Map<string, Promise<unknown>>()
-const extensionIdentity = new WeakMap<object, string>()
-const FILE_LIMIT=20*1024*1024
+export type { BrowserBot }
+export type RemoteBot = {
+  id: string
+  nativeId?: string
+  name: string
+  provider: BotProvider
+  kind: 'private' | 'group'
+  browserUrl?: string
+  participantIds?: string[]
+  grokShape?: string
+  grokColor?: string
+  avatarUrl?: string
+  title?: string
+  description?: string
+  primary?: boolean
+  transport?: 'native' | 'chrome_extension'
+}
+export type RemoteMessage = BotTransportMessage
+export type UploadSource = BotTransportUploadSource
+export type RemoteWatch = { close: () => void; wake: (sentId: string) => void; ready?: Promise<void> }
 
-export function browserUnavailable(message: string, code='BOT_CHROME_UNSUPPORTED') {
- return Object.assign(Error(message),{code,status:code==='BOT_CHROME_REQUIRED'?503:409})
+export { botPage, browserBotDirectory, browserUnavailable, chromeConnectionIdentity }
+
+const customTransports = new Map<string, BotTransport>()
+
+export type BotChromeAuthSyncResult = {
+  ok: boolean
+  providerId: 'chatgpt' | 'grokbot'
+  imported: number
+  skipped: number
+  failed: number
+  authenticated: boolean
+  state?: string
+  throttled?: boolean
 }
-async function chromeBridge() {
- const {extBridge}=await ensureChatsRuntime()
- if(!extBridge.connected)throw browserUnavailable('Connect the Aexus Chrome extension and sign in to Dot or Grok.','BOT_CHROME_REQUIRED')
- return extBridge
-}
-async function inspectInstalledExtension(bridge: Awaited<ReturnType<typeof chromeBridge>>,url:string){
- const {tabId}=await bridge.createTab()
- try{
-  await bridge.navigateTab(tabId,url,{waitMs:950})
-  const adapter={inputSelectors:['textarea','#prompt-textarea','[contenteditable="true"]'],sendSelectors:['button[aria-label="Send message"]','button[data-testid="send-button"]'],conversationSelectors:['nav a[href]','aside a[href]']}
-  const view=await bridge.tabOp<{url:string;input:unknown;sendButton:unknown;visibleButtons:Array<{aria:string;testId:string;text:string}>}>(tabId,'debugTab',{adapter})
-  const meta=await bridge.tabOp<{conversations?:Array<{url:string}>}>(tabId,'extractMeta',{adapter}).catch(()=>({conversations:[]}))
-  const pathShape=(value:string)=>new URL(value,url).pathname.split('/').map(part=>/^[a-f0-9-]{12,}$/i.test(part)?':id':part).join('/')
-  const controls=/^(?:dots?|bots?|grok bots?|new bot|create bot|settings|send(?: message| prompt)?|stop(?: generating)?|发送(?:消息)?|停止(?:生成)?|机器人|小助手)$/i
-  return {route:pathShape(view.url),hasComposer:Boolean(view.input),hasSend:Boolean(view.sendButton),links:[...new Set((meta.conversations??[]).map(item=>pathShape(item.url)))].slice(0,35),controls:[...new Set(view.visibleButtons.flatMap(button=>[button.aria,button.text]).filter(text=>controls.test(text)))],relayUpdateRequired:true}
- }finally{await bridge.closeTab(tabId)}
-}
-export async function chromeConnectionIdentity(provider:BotProvider){
- const bridge=await chromeBridge()
- let id=extensionIdentity.get(bridge)
- if(!id){
-  id=randomUUID()
-  extensionIdentity.set(bridge,id)
-  bridge.once('disconnected',()=>extensionIdentity.delete(bridge))
- }
- return provider+':'+id
-}
-export async function botPage<T>(provider: BotProvider, value: string, operation: RelayBotOperation, args:Record<string,unknown>={}):Promise<T>{
- const url=botBrowserUrl(provider,value)
- const next=(operations.get(url)??Promise.resolve()).catch(()=>{}).then(async()=>{
-  const bridge=await chromeBridge()
-  if(args.reuseOnly===true&&!bridge.supports('reuseBotTab'))throw browserUnavailable('The Chrome relay needs an update before watching an open conversation.','BOT_CHROME_UPGRADE_REQUIRED')
-  try{return await bridge.botPage<T>(provider,url,operation,args)}
-  catch(cause){
-   if((cause as Error).message.includes('Unknown RPC method')){
-    if(operation==='inspect')return await inspectInstalledExtension(bridge,url) as T
-    throw browserUnavailable('Reload Aexus Bot Chats Relay in chrome://extensions to enable Dot and Grok.','BOT_CHROME_UPGRADE_REQUIRED')
-   }
-   throw cause
+
+const BOT_CHROME_AUTH_COOLDOWN_MS = 20_000
+const botChromeAuthSyncFlights = new Map<'dots' | 'grok', Promise<BotChromeAuthSyncResult>>()
+const botChromeAuthSyncLastAt = new Map<'dots' | 'grok', number>()
+
+export async function syncBotChromeAuth(
+  platform: 'dots' | 'grok',
+  opts: { force?: boolean } = {},
+): Promise<BotChromeAuthSyncResult> {
+  const providerId: 'chatgpt' | 'grokbot' = platform === 'dots' ? 'chatgpt' : 'grokbot'
+  const existing = botChromeAuthSyncFlights.get(platform)
+  if (existing) return existing
+
+  const host = getNativeWebHost()
+  if (!host?.isAvailable()) {
+    return { ok: false, providerId, imported: 0, skipped: 0, failed: 0, authenticated: false }
   }
- })
- operations.set(url,next)
- try{return await next}finally{if(operations.get(url)===next)operations.delete(url)}
-}
-export async function browserBotDirectory(provider:BotProvider){
- const items=await botPage<BrowserBot[]>(provider,BOT_BROWSER_HOMES[provider],'directory')
- return items.map(item=>({...item,url:botBrowserUrl(provider,item.url)}))
-}
-export async function remoteBots(provider:BotProvider):Promise<RemoteBot[]>{
- return (await browserBotDirectory(provider)).map(item=>({id:item.messagingId,nativeId:item.nativeId,provider,name:item.name,kind:item.kind,browserUrl:item.url}))
-}
-export async function remoteCreate(_name:string,_description:string,_id:string,_members?:string[]):Promise<RemoteBot>{
- throw browserUnavailable('Chrome has no verified creation control for this Bot operation.')
-}
-function linkedUrl(binding:BotBinding){
- if(!binding.browserUrl)throw browserUnavailable('Link the exact official Bot conversation on the Chats → Dot & Grok page.','BOT_CHROME_LINK_REQUIRED')
- return binding.browserUrl
-}
-export async function prepareRemote(binding:BotBinding){
- await botPage(binding.provider,linkedUrl(binding),'surface',{confirmedLink:binding.browserLinkConfirmed===true})
-}
-export async function remoteMessages(binding:BotBinding,_known:Set<string>,reuseOnly=false):Promise<RemoteMessage[]>{
- const rows=await botPage<BrowserMessage[]>(binding.provider,linkedUrl(binding),'history',{confirmedLink:binding.browserLinkConfirmed===true,reuseOnly})
- return toRemoteMessages(rows)
-}
-function toRemoteMessages(rows:BrowserMessage[]):RemoteMessage[]{
- return rows.map((row,index)=>{
-  const files:BotFile[]=row.files.map(file=>({id:file.id,name:file.name,bytes:0,remotePath:JSON.stringify({messageId:row.id,fileId:file.id})}))
-  // Conversation order is used when the page omits an individual timestamp.
-  return {id:row.id,revision:digest([row.text,files]),cursor:row.id,role:row.role,text:row.text,createdAt:row.createdAt||Date.now()-rows.length+index,visibleTimestamp:Boolean(row.createdAt),files}
- })
-}
-export async function remoteSend(binding:BotBinding,text:string,_requestId:string,files:Array<{path:string;name:string}>,replyTo?:string,selections?:ChatComposerChoice[]){
- if(replyTo)throw browserUnavailable('This Chrome Bot page has no verified reply-to control. Send a quoted message instead.')
- return await botPage<{id:string;accepted:true}>(binding.provider,linkedUrl(binding),'send',{
-  text,files:files.map(file=>({name:file.name,...JSON.parse(file.path)})),confirmedLink:binding.browserLinkConfirmed===true,selections,
- })
-}
-/** Prepare bytes locally. The Chrome composer performs the upload when it sends. */
-export async function remoteUpload(binding:BotBinding,source:UploadSource):Promise<string>{
- linkedUrl(binding)
- if(source.bytes>FILE_LIMIT)throw Error('Chrome Bot attachments are limited to 20 MiB per file.')
- const chunks:Buffer[]=[]
- for(let offset=0;offset<source.bytes;){
-  const bytes=await source.read(offset,Math.min(256*1024,source.bytes-offset))
-  if(!bytes.length)throw Error('The source attachment changed during preparation.')
-  chunks.push(bytes);offset+=bytes.length
- }
- return JSON.stringify({base64:Buffer.concat(chunks).toString('base64'),mimeType:source.mimeType})
-}
-export async function remoteRead(binding:BotBinding,file:BotFile,offset:number,length:number):Promise<{data:Buffer;totalSize:number;mimeType?:string;name?:string}>{
- let ref:{messageId?:string;fileId?:string}
- try{ref=JSON.parse(file.remotePath)}catch{throw browserUnavailable('Download this legacy attachment from the official Chrome conversation.')}
- if(!ref.messageId||!ref.fileId)throw browserUnavailable('This attachment has no verified Chrome download link.')
- const result=await botPage<{data:string;totalSize:number;mimeType?:string;name?:string}>(binding.provider,linkedUrl(binding),'attachment',{messageId:ref.messageId,fileId:ref.fileId,offset,length,confirmedLink:binding.browserLinkConfirmed===true})
- return {...result,data:Buffer.from(result.data,'base64')}
-}
-export type RemoteWatch={close:()=>void;wake:(sentId:string)=>void}
-export function watchRemote(binding:BotBinding,onMessage:(m:RemoteMessage)=>Promise<void>,onLost:()=>void):RemoteWatch{
- const url=linkedUrl(binding),seen=new Map<string,string>()
- let stopped=false,polling=false,timer:ReturnType<typeof setTimeout>|undefined
- let rapidUntil=0,sentId:string|undefined
- const schedule=(delay:number)=>{
-  clearTimeout(timer)
-  timer=setTimeout(()=>void poll(),delay);timer.unref()
- }
- const poll=async()=>{
-  polling=true
-  try{
-   if(!operations.has(url)){
-    const rapid=Date.now()<rapidUntil
-    const current=await botPage<BrowserMessage[]|{rows:BrowserMessage[];generating:boolean}>(binding.provider,url,'history',{
-     confirmedLink:binding.browserLinkConfirmed===true,reuseOnly:true,live:rapid,
-    })
-    const rows=toRemoteMessages(Array.isArray(current)?current:current.rows)
-    const sentIndex=rows.findIndex(row=>row.id===sentId)
-    if(!Array.isArray(current)&&current.generating)rapidUntil=Math.max(rapidUntil,Date.now()+3800)
-    for(const [index,row] of rows.entries()){
-     if(stopped)return
-     if(seen.get(row.id)===row.revision||(!row.text&&!row.files.length))continue
-     if(row.role==='assistant'&&sentIndex>=0&&index>sentIndex)rapidUntil=Date.now()+3800
-     seen.set(row.id,row.revision)
-     await onMessage(row)
+
+  const now = Date.now()
+  if (!opts.force) {
+    const lastAt = botChromeAuthSyncLastAt.get(platform) ?? 0
+    if (now - lastAt < BOT_CHROME_AUTH_COOLDOWN_MS) {
+      const auth = await host.getAuthStatus(providerId).catch(() => null)
+      return {
+        ok: Boolean(auth?.authenticated),
+        providerId,
+        imported: 0,
+        skipped: 0,
+        failed: 0,
+        authenticated: Boolean(auth?.authenticated),
+        state: auth?.state,
+        throttled: true,
+      }
     }
-   }
-  }catch{if(!stopped)onLost();return}
-  finally{polling=false}
-  if(!stopped)schedule(Date.now()<rapidUntil?175:2500)
- }
- schedule(2500)
- return {
-  close:()=>{stopped=true;clearTimeout(timer)},
-  wake:(id)=>{sentId=id;rapidUntil=Date.now()+180000;if(!polling&&!stopped)schedule(0)},
- }
+  }
+
+  const work = (async (): Promise<BotChromeAuthSyncResult> => {
+    try {
+      const rt = await ensureChatsRuntime().catch(() => null)
+      const extBridge = rt?.extBridge
+      if (!extBridge?.connected || typeof extBridge.getCookies !== 'function') {
+        return { ok: false, providerId, imported: 0, skipped: 0, failed: 0, authenticated: false }
+      }
+      botChromeAuthSyncLastAt.set(platform, Date.now())
+      const domains = platform === 'dots' ? ['chatgpt.com', 'openai.com'] : ['cursor.com', 'cursor.sh']
+      const exported = await extBridge.getCookies(domains)
+      const cookies = Array.isArray(exported?.cookies) ? exported.cookies : []
+      const imp =
+        cookies.length > 0
+          ? await host.importCookies(providerId, cookies)
+          : { imported: 0, skipped: 0, failed: 0 }
+      if (platform === 'dots') dotNativeTransport.clearAuthCache()
+      else grokBotNativeTransport.clearAuthCache()
+      const auth = await host.getAuthStatus(providerId)
+      return {
+        ok: true,
+        providerId,
+        imported: imp.imported,
+        skipped: imp.skipped,
+        failed: imp.failed,
+        authenticated: auth.authenticated,
+        state: auth.state,
+      }
+    } catch {
+      return { ok: false, providerId, imported: 0, skipped: 0, failed: 0, authenticated: false }
+    } finally {
+      botChromeAuthSyncFlights.delete(platform)
+    }
+  })()
+
+  botChromeAuthSyncFlights.set(platform, work)
+  return await work
+}
+
+export function registerBotTransport(transport: BotTransport): void {
+  customTransports.set(transport.id, transport)
+}
+
+export function unregisterBotTransport(id: string): void {
+  customTransports.delete(id)
+}
+
+function nativeTransportFor(provider: BotProvider): BotTransport {
+  return provider === 'dots' ? dotNativeTransport : grokBotNativeTransport
+}
+
+export async function selectBotTransport(
+  provider: BotProvider,
+  binding?: Partial<BotBinding>,
+): Promise<BotTransport> {
+  if (binding?.transport === 'chrome_extension') {
+    return chromeBotTransport
+  }
+
+  for (const transport of customTransports.values()) {
+    if (transport.supports(provider) && (await transport.isReady(provider))) {
+      return transport
+    }
+  }
+
+  const native = nativeTransportFor(provider)
+  if (await native.isReady(provider)) {
+    return native
+  }
+
+  return chromeBotTransport
+}
+
+export async function isNativeBotTransportReady(
+  provider: BotProvider,
+  binding?: Partial<BotBinding>,
+): Promise<boolean> {
+  if (binding?.transport === 'chrome_extension') return false
+  const selected = await selectBotTransport(provider, binding)
+  return selected.id !== chromeBotTransport.id
+}
+
+export async function remoteBots(provider: BotProvider, opts?: { fresh?: boolean }): Promise<RemoteBot[]> {
+  const transport = await selectBotTransport(provider)
+  const items = await transport.directory(provider, opts)
+  const isNative = transport.id !== chromeBotTransport.id
+  return items.map((item) => ({
+    id: item.messagingId,
+    nativeId: item.nativeId,
+    provider,
+    name: item.name,
+    kind: item.kind,
+    browserUrl: item.url,
+    ...(item.members?.length ? { participantIds: [...item.members] } : item.kind === 'group' ? { participantIds: [] } : {}),
+    ...(item.grokShape ? { grokShape: item.grokShape } : {}),
+    ...(item.grokColor ? { grokColor: item.grokColor } : {}),
+    ...(item.avatarUrl ? { avatarUrl: item.avatarUrl } : {}),
+    ...(item.title ? { title: item.title } : {}),
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.primary ? { primary: true } : {}),
+    ...(isNative ? { transport: 'native' as const } : {}),
+  }))
+}
+
+export async function remoteBotStatuses(provider: BotProvider, agentIds: string[]) {
+  if (!agentIds.length) return []
+  const transport = await selectBotTransport(provider)
+  if (transport.id !== chromeBotTransport.id && transport.statuses) {
+    return await transport.statuses(provider, agentIds)
+  }
+  return []
+}
+
+export async function remoteCreate(
+  name: string,
+  description: string,
+  id: string,
+  members?: string[],
+  provider: BotProvider = 'grok',
+  extra?: { title?: string; grokShape?: string; grokColor?: string },
+): Promise<RemoteBot> {
+  const transport = await selectBotTransport(provider)
+  if (transport.id !== chromeBotTransport.id && transport.create) {
+    const created = await transport.create(provider, {
+      name,
+      description,
+      kind: Array.isArray(members) && members.length > 0 ? 'group' : 'private',
+      members: members ?? [],
+      requestId: id,
+      ...(extra?.title ? { title: extra.title } : {}),
+      ...(extra?.grokShape ? { grokShape: extra.grokShape } : {}),
+      ...(extra?.grokColor ? { grokColor: extra.grokColor } : {}),
+    })
+    return {
+      id: created.messagingId,
+      nativeId: created.nativeId,
+      provider,
+      name: created.name,
+      kind: created.kind,
+      browserUrl: created.url,
+      ...(created.members?.length ? { participantIds: [...created.members] } : {}),
+      ...(created.grokShape ? { grokShape: created.grokShape } : {}),
+      ...(created.grokColor ? { grokColor: created.grokColor } : {}),
+      ...(created.avatarUrl ? { avatarUrl: created.avatarUrl } : {}),
+      ...(created.title ? { title: created.title } : {}),
+      ...(created.description ? { description: created.description } : {}),
+      transport: 'native',
+    }
+  }
+  throw browserUnavailable('Chrome has no verified creation control for this Bot operation.')
+}
+
+export async function prepareRemote(binding: BotBinding): Promise<void> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  await transport.surface(binding)
+}
+
+export async function remoteMessages(
+  binding: BotBinding,
+  known: Set<string>,
+  reuseOnly = false,
+  repairIds?: Set<string>,
+): Promise<RemoteMessage[]> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  return await transport.history(binding, known, reuseOnly, repairIds)
+}
+
+export async function remoteSend(
+  binding: BotBinding,
+  text: string,
+  requestId: string,
+  files: Array<{ path: string; name: string }>,
+  replyTo?: string,
+  selections?: ChatComposerChoice[],
+): Promise<{ id: string; accepted: true }> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  return await transport.send(binding, text, requestId, files, replyTo, selections)
+}
+
+export async function remoteStop(binding: BotBinding): Promise<{ stopped: boolean }> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  return await transport.stop(binding)
+}
+
+export async function remoteUpload(binding: BotBinding, source: UploadSource): Promise<string> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  return await transport.upload(binding, source)
+}
+
+export async function remoteComposerOptions(
+  binding: BotBinding,
+  trigger: '@' | '/',
+  query = '',
+  refresh = false,
+): Promise<ChatComposerChoice[]> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  return await transport.composerOptions(binding, trigger, query, refresh)
+}
+
+export async function remoteRead(
+  binding: BotBinding,
+  file: BotFile,
+  offset: number,
+  length: number,
+): Promise<{ data: Buffer; totalSize: number; mimeType?: string; name?: string }> {
+  const transport = await selectBotTransport(binding.provider, binding)
+  if (transport.id !== chromeBotTransport.id) {
+    const full = await transport.readAttachment(binding, file)
+    const start = Math.max(0, offset)
+    const end = Math.min(full.bytes.length, start + Math.max(0, length))
+    return {
+      data: full.bytes.subarray(start, end),
+      totalSize: full.bytes.length,
+      mimeType: full.mimeType,
+      name: full.name,
+    }
+  }
+  return await readChromeAttachmentRange(binding, file, offset, length)
+}
+
+function startChromePollingWatch(
+  binding: BotBinding,
+  onMessage: (m: RemoteMessage) => Promise<void>,
+  onLost: () => void,
+): RemoteWatch {
+  if (!binding.browserUrl) {
+    throw browserUnavailable(
+      'Link the exact official Bot conversation on the Chats → Cloud Bots page.',
+      'BOT_CHROME_LINK_REQUIRED',
+    )
+  }
+  const url = binding.browserUrl
+  const seen = new Map<string, string>()
+  let stopped = false
+  let polling = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let rapidUntil = 0
+  let sentId: string | undefined
+
+  const schedule = (delay: number) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void poll(), delay)
+    timer.unref()
+  }
+
+  const poll = async () => {
+    polling = true
+    try {
+      if (!chromeBotOperations.has(url)) {
+        const rapid = Date.now() < rapidUntil
+        const current = await botPage<
+          | Array<{
+              id: string
+              role: 'user' | 'assistant'
+              text: string
+              createdAt?: number
+              files: Array<{ id: string; name: string; mimeType?: string }>
+            }>
+          | {
+              rows: Array<{
+                id: string
+                role: 'user' | 'assistant'
+                text: string
+                createdAt?: number
+                files: Array<{ id: string; name: string; mimeType?: string }>
+              }>
+              generating: boolean
+            }
+        >(binding.provider, url, 'history', {
+          confirmedLink: binding.browserLinkConfirmed === true,
+          reuseOnly: true,
+          live: rapid,
+          withStatus: true,
+        })
+        const rows = toChromeRemoteMessages(current)
+        const sentIndex = rows.findIndex((row) => row.id === sentId)
+        if (!Array.isArray(current) && current.generating) {
+          rapidUntil = Math.max(rapidUntil, Date.now() + 3800)
+        }
+        for (const [index, row] of rows.entries()) {
+          if (stopped) return
+          if (seen.get(row.id) === row.revision || (!row.text && !row.files.length)) continue
+          if (row.role === 'assistant' && sentIndex >= 0 && index > sentIndex) {
+            rapidUntil = Math.max(rapidUntil, Date.now() + 3800)
+          }
+          seen.set(row.id, row.revision)
+          await onMessage(row)
+        }
+      }
+    } catch {
+      if (!stopped) onLost()
+      return
+    } finally {
+      polling = false
+    }
+    if (!stopped) schedule(Date.now() < rapidUntil ? 175 : 2500)
+  }
+
+  schedule(2500)
+  return {
+    close: () => {
+      stopped = true
+      clearTimeout(timer)
+    },
+    wake: (id) => {
+      sentId = id
+      rapidUntil = Date.now() + 180000
+      if (!polling && !stopped) schedule(0)
+    },
+  }
+}
+
+export function watchRemote(
+  binding: BotBinding,
+  onMessage: (m: RemoteMessage) => Promise<void>,
+  onLost: () => void,
+  onStream?: (event: BotStreamEvent) => void,
+  knownIds?: Set<string>,
+): RemoteWatch {
+  let stopped = false
+  let innerClose: (() => void) | null = null
+  let innerWake: ((sentId: string) => void) | null = null
+  let pendingWakeId: string | undefined
+  let messageChain: Promise<void> = Promise.resolve()
+  let resolveReady!: () => void
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
+
+  const abortController = new AbortController()
+
+  void (async () => {
+    try {
+      const transport = await selectBotTransport(binding.provider, binding)
+      if (stopped) {
+        resolveReady()
+        return
+      }
+
+      if (transport.id !== chromeBotTransport.id) {
+        const stopNative = (await transport.watch(binding, {
+          knownIds,
+          signal: abortController.signal,
+          onStream,
+          onMessages: (messages) => {
+            // Serialize incoming message batches FIFO so concurrent frames never race persistence.
+            messageChain = messageChain
+              .then(async () => {
+                for (const msg of messages) {
+                  if (stopped) return
+                  await onMessage(msg)
+                }
+              })
+              .catch(() => {})
+          },
+          onError: () => {
+            // Native transports self-recover with exponential backoff + catchUp(); do NOT kill the watch.
+          },
+        })) as (() => void) & { ready?: Promise<void>; wake?: (sentId: string) => void }
+        if (stopped) {
+          stopNative()
+          resolveReady()
+          return
+        }
+        innerClose = stopNative
+        if (typeof stopNative.wake === 'function') {
+          innerWake = stopNative.wake
+          if (pendingWakeId) {
+            stopNative.wake(pendingWakeId)
+            pendingWakeId = undefined
+          }
+        }
+        if (stopNative.ready) {
+          await stopNative.ready.catch(() => {})
+        }
+        resolveReady()
+        return
+      }
+
+      const chromeWatch = startChromePollingWatch(binding, onMessage, onLost)
+      if (stopped) {
+        chromeWatch.close()
+        resolveReady()
+        return
+      }
+      innerClose = chromeWatch.close
+      innerWake = chromeWatch.wake
+      if (pendingWakeId) {
+        chromeWatch.wake(pendingWakeId)
+        pendingWakeId = undefined
+      }
+      resolveReady()
+    } catch {
+      resolveReady()
+      if (!stopped) onLost()
+    }
+  })()
+
+  return {
+    ready,
+    close: () => {
+      resolveReady()
+      if (stopped) return
+      stopped = true
+      abortController.abort()
+      innerClose?.()
+      innerClose = null
+      innerWake = null
+    },
+    wake: (id: string) => {
+      if (stopped) return
+      if (innerWake) innerWake(id)
+      else pendingWakeId = id
+    },
+  }
 }

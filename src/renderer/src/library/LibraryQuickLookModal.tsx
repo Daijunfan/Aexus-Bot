@@ -763,14 +763,15 @@ export function LibraryQuickLookModal({
                 <span>{uiText('Download')}</span>
               </button>
             )}
-            {entry.location && api.mode !== 'web' && !(entry.location.asset ?? '').startsWith('host:') && (
+            {entry.location && api.mode !== 'web' && entry.storage !== 'remote' && !(entry.location.asset ?? '').startsWith('host:') && (
               <button
                 type="button"
                 className="quicklook-secondary-btn"
+                data-file-action="reveal"
                 onClick={() => void revealFile(entry.location!)}
               >
                 <Icon name="folder-opened" />
-                <span>{uiText('Reveal')}</span>
+                <span>{uiText('Show in Finder')}</span>
               </button>
             )}
           </div>

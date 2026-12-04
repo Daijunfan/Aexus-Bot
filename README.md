@@ -1,101 +1,151 @@
-# Aexus Bot · 私人 AI 情报团队
+<div align="center">
 
-[简体中文](README.md) · [English](README.en.md)
+<img src="Aexus-bot.png" width="96" height="96" alt="Aexus Bot" style="border-radius: 22px;" />
 
-**打造信息平权。**
+<h1>Aexus Bot</h1>
 
-订阅世界的信息，让 AI 团队替你阅读、讨论、核对，持续交付你关心的结果。
+<p><strong>打造信息平权 · 你的私人 AI 情报与多智能体工作台</strong></p>
 
-Aexus Bot 把网页端 AI 多会话工作台、Coding Agent 团队协作与资讯频道放进同一个工作台。用 **Chats** 管理一人一会话的网页端 AI 角色并支持多会话并行发送，用 **Bots** 进行私聊、群组协作并管理原生 Coding Agent 角色，用 **News** 浏览和管理订阅频道，并在 **Settings -> Library** 中统一可视管理本机与云端文件、收藏剪藏、基础文件预览、全局搜索与 SSH 云主机。
+<p>
+  <a href="README.md"><strong>简体中文</strong></a> ·
+  <a href="README.en.md">English</a> ·
+  <a href="#界面一览">界面一览</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="API.md">CLI / API</a> ·
+  <a href="docs/DEPLOYMENT.md">部署指南</a>
+</p>
 
-[开始使用](#开始使用) · [部署指南](docs/DEPLOYMENT.md) · [CLI / API](API.md)
+<p>
+  <img src="https://img.shields.io/badge/version-0.58.1-5b5ce6?style=flat-square" alt="Version 0.58.1" />
+  <img src="https://img.shields.io/badge/license-GPL--3.0-0d9488?style=flat-square" alt="License GPL-3.0" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-1e293b?style=flat-square" alt="Platforms" />
+  <img src="https://img.shields.io/badge/node-22.18%2B-334155?style=flat-square" alt="Node 22.18+" />
+  <img src="https://img.shields.io/badge/architecture-CLI--First%20Core-6366f1?style=flat-square" alt="CLI-First Core" />
+</p>
 
-## 让团队帮你读外刊
+<br />
 
-选中一期外刊、一份报告或一篇长文，交给成员下载到自己的工作区。指定问题、文章范围与页码，让团队带着你的关注点阅读。
+<img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Multi-AI Board 并行讨论板" width="100%" />
 
-![Aexus Bot 报告阅读：图像摘录与讲解交替呈现在同一条消息中](docs/images/magazine-reading.png)
+<sub><strong>Chats · Multi-AI Board</strong> — 一次提问，向 Gemini、ChatGPT、Claude、Grok 等前沿模型并行广播并排对比，支持一键 Synthesize 综合提炼、思考过程展开、LaTeX 公式与表格排版。</sub>
 
-<p align="center"><sub>报告图像摘录与讲解交替呈现在同一条消息中，保留完整原文。</sub></p>
+</div>
 
-> 阅读这期外刊中与 AI 行业有关的文章。每个主题先解释要点，再放上对应的原页图片，最后列出值得继续追问的问题，合成一条图文消息发给我。
+---
 
-成员可以导出 PDF 指定页的原图，在**同一条消息**中按“文字—图片—文字—图片”连续讲解，也可以按主题拆成多条消息。图片支持预览、放大与下载，图文内容按你的阅读节奏组织。
+## 为什么是 Aexus Bot？
 
-这套流程贯穿私聊、群组和讨论串，本地与云端工作区使用同一套接口。[查看外刊阅读流程](docs/MAGAZINE_READING.md)。
+过去需要一支分析与工程团队分工完成的信息追踪、文献研读、模型横向对比、代码协作与定时简报，现在全部收敛进一个**本地优先、CLI-First、全端共享权限**的毛玻璃桌面与 Web 工作台：
 
-## 从关注的信息，到值得采取的行动
+| 核心工作台 | 定位 | 关键体验 |
+| :--- | :--- | :--- |
+| **Chats** | 前沿 AI 统一对话与并行广播台 | **Web AI** 多厂商原生会话 + **Cloud Bots**（Grok Bots / 群组实时同步与官方动态形象）+ **Board** 多模型并行对比讨论板 |
+| **Bots** | 多引擎 Coding & Research Agent 团队 | 私聊、群组讨论、工具实况透视、模板/投票/清单协作，覆盖 **Codex、Claude Agent、Google Antigravity、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness** |
+| **Channels** | 多平台资讯聚合与团队简报频道 | 统一阅读 **Telegram、X、YouTube、知乎、LinkedIn、Reddit** 订阅源与内部发布频道，支持**站内/站外双色链接区分**与一键交办给 Bot |
+| **Settings Studio** | 后台持久化定时任务 · 资料库 · SSH 云主机 | **`⌘Q` 退出仍持续运行的后台定时任务（LaunchAgent + 菜单栏守护）**、Library 全景文件预览、SFTP/SSH 云主机终端与 `⌘K` 全局超级检索 |
 
-| 你想完成的事 | 团队的工作方式 |
-| --- | --- |
-| 跟踪行业、技术与专题 | 订阅来源，按主题分工阅读，整理简报并附上原文线索。 |
-| 理解论文、报告与长文 | 阅读资料，提取重点，结合原页图表解释观点与依据。 |
-| 比较同一问题的不同判断 | 让成员分别分析、独立复核，再围绕同一组材料讨论。 |
-| 集中管理多源资讯 | 在 News 中统一浏览与筛选订阅频道，发现线索后直接交给 Bots 深入处理。 |
-| 连接本地与云端工作区 | 在 Library 中统一浏览本地文件与 SSH 云主机目录，按内容授予成员权限。 |
+---
 
-你的来源、资料、工作区与成员职责由你安排。过去需要多人分工的信息工作，也可以成为个人日常使用的能力。
+## 界面一览
 
-## 三个主视图，连接资料、协作与资讯
+### 1. Chats · Web AI — 统一原生多厂商工作台
 
-### Library · 资料库、文件预览与云主机中心
+把 **Gemini、ChatGPT、Claude、Grok、DeepSeek、Qwen、Doubao、Kimi** 汇聚到一致的高刷新率毛玻璃界面中，保留各厂商原生模型、思考深度、Web Search、Deep Research 与会话导入能力，支持代码高亮、KaTeX 公式、结构化表格与来源引用直达。
 
-把软件内的全部本地与远端文件、收藏剪藏、基础文件预览、全局搜索与云主机配置合为统一工作台：
+<div align="center">
+  <img src="docs/images/chats-web-ai.png" alt="Aexus Bot — Chats Web AI 多厂商原生对话台" width="100%" />
+  <sub><em>Web AI 原生会话：代码高亮、表格对比、可点击来源引用与统一能力停靠栏（模型选择 · Deep Research · Search）</em></sub>
+</div>
 
-- **文件夹书架与存储全景（Overview）**：一目了然掌握集中员工工作区、完全解耦的 Mac 本机私聊存储、群聊/频道、收藏剪藏、公共共享目录与云主机占用。
-- **全部文件与基础文件预览**：按空间或文件类型浏览文件，支持 PDF、Markdown、HTML、图片、代码与文本的内联预览/查看与基础编辑。
-- **全局超级搜索（`⌘K`）**：在任意视图按 `⌘K` 即可一键跨 Library 文件与全文片段、私聊/群聊/频道聊天记录、SSH 云主机及快捷命令即时检索并直达。
-- **内置云主机管理（Cloud Hosts）**：集中管理 SSH 主机、凭据密钥、指纹信任、远端 SFTP 文件浏览器（`host.files`）、多标签交互终端（`host.terminal-*`）与员工逐主机授权（`host.access`）。
+---
 
-### Bots · 成员、私聊与群组协作中心
+### 2. Chats · Cloud Bots — Grok Bots 与群组 1:1 实时同步
 
-把员工私聊、群组协作、角色创建与原生 Agent 对话放在一起，随时提问、讨论与交办工作。
-消息在浮动标题栏与输入栏的圆角两侧自然延伸，保留柔和的毛玻璃渐变，让长文阅读与对话衔接起来。
+原生协议直连 **Grok Bots** 与 **Dot**：支持在软件内直接创建与管理 Grok Bot 和多人群组，1:1 还原官方 **25 种形状 × 11 种配色**物理形变动画、**2/3/4 人重叠挖空群头像**，以及清爽克制的单一原生思考状态指示条。
 
-- **丰富消息**：使用图文、引用、讨论串、表情标记、投票与协作清单，在同一段上下文中交流、补充和汇总。
-- **共享资料与内联预览**：预览图片与文档，编辑与管理群组及工作区文件，并从相关消息继续追问。
+<div align="center">
+  <img src="docs/images/chats-grok-bots.png" alt="Aexus Bot — Cloud Bots Grok 群组实时协作（深色午夜主题）" width="100%" />
+  <sub><em>深色午夜毛玻璃主题下的 Grok 群组协作：官方动态角色头像、重叠挖空群图标与单一条原生实时活动胶囊</em></sub>
+</div>
 
-**Codex、Claude Agent、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness、Google Antigravity** 均可在 Bots 中创建（本地默认集中在 `~/Aexus-bot-workspaces/<员工名>`，或指定云主机目录）并管理。界面和 CLI 使用同一套管理接口。Dot 与 Grok 通过 Chats 的 [Chrome 网页中转](docs/BOT_WORKERS.md) 使用。[Bots 工作台](docs/MESSAGE_EXPERIENCE.md) · [查看引擎能力](ENGINE_CAPABILITIES.md)。
+---
 
-### News · 订阅频道中心
+### 3. Bots · 多智能体团队私聊与群组协作
 
-把多平台资讯汇聚到独立的 **News** 主视图中，与日常员工对话清晰分离：
+将多个不同引擎的 AI 员工编排在同一工作空间中：支持本地集中工作区或远端 SSH 云主机目录，支持结构化结果卡片、图文交替长消息、讨论串、投票、协作清单、实时工具运行透视以及跨会话精确引用。
 
-- **订阅频道管理（`channel.*`）**：直接浏览并管理已订阅的 Telegram、X、YouTube、知乎、LinkedIn 与 Reddit 频道内容；平台保留原生图标，订阅来源显示自己的头像，成员也能通过同一套接口阅读、搜索与下载。
-- **一键剪藏与流转**：将有价值的帖子保存至 Library 收藏剪藏，或直接转发给 Bots 中的成员继续研究。
+<div align="center">
+  <img src="docs/images/bots-collaboration.png" alt="Aexus Bot — Bots 多智能体团队群组协作" width="100%" />
+  <sub><em>Bots 团队群组：Codex、Claude Agent 与 Google Antigravity 员工协同输出架构基准表、实测指标与结论摘要</em></sub>
+</div>
 
-## 让资料、工具与工作空间协同
+---
 
-工作区可以使用本机或已登记云主机中的目录。成员使用自己的工作区，群组集中管理共享资料，文件与原生会话在升级时保留稳定身份。
+### 4. Channels · 多平台资讯订阅与双色链接简报
 
-| 内置工作台 / 能力 | 用途 |
-| --- | --- |
-| **Chats 对话台**（内置） | 网页端 AI 一人一会话角色工作台（`chats.*`），支持多会话并行发送与分叉克隆。 |
-| **Bots 协作台**（内置） | 员工私聊、群组协作与多引擎原生 Agent 管理与工作区联动。 |
-| **News 资讯台**（内置） | 多平台只读订阅频道（`channel.*`）。 |
-| **Library 资料库**（Settings 内置） | 存储全景、文件夹书架、Saved Clips、工作区浏览、基础文件预览、全局搜索与 Cloud Hosts 云主机管理（SFTP/SSH）。 |
-| **外部插件接口** | 通过 `plugin.*` 与 `examples/plugin-starter` 加载可选第三方本地插件。 |
+告别在六个平台之间来回切换：在一个专注的杂志级阅读器里统一管理 **Telegram、X、YouTube、知乎、LinkedIn、Reddit** 订阅与 AI 员工自动发布的简报频道。**站内资料链接与站外原始链接默认采用双色区分**（可在设置中自由配色），看到关键线索一键 `Ask Bot` 深入研究或 `Save` 剪藏到 Library。
 
-按具体内容为成员分配阅读、修改或新增权限。桌面、浏览器、CLI / API 与成员工具共用一个 Core，让同一项工作可以从不同入口继续完成。
+<div align="center">
+  <img src="docs/images/channels-hub.png" alt="Aexus Bot — Channels 多平台资讯中心与双色链接简报" width="100%" />
+  <sub><em>Channels 杂志阅读模式：原生平台图标 + 团队自动发布简报 + LaTeX 公式 + 站内靛蓝 / 站外青碧双色链接区分</em></sub>
+</div>
 
-资讯采集与服务端存储由独立项目 [xhs_publisher](https://github.com/Daijunfan/xhs_publisher) 维护；订阅管理和内容阅读统一回到 Aexus Bot。[资讯频道](docs/CHANNELS.md) · [工作区与文件](docs/FILES_WORKBENCH.md) · [权限管理](PERMISSIONS.md)。
+---
 
-## 开始使用
+### 5. Settings Studio · `⌘Q` 持久后台定时任务与资料云主机中心
 
-1. 启动桌面应用，或连接自己的 Core Web 后端。
-2. 在设置中选择引擎，完成模型配置与认证。
-3. 在 **Bots** 中创建角色员工或连接原生 Bot，在 **Library -> Cloud Hosts** 中登记远程主机。
-4. 在 **News** 中接入资讯频道与来源，或直接向成员提出一个问题。
-5. 在 **Library** 管理与检索文件，在 **Bots** 中讨论协作，在 **News** 持续追踪信息流。
+把定时任务真正做成可靠基础设施：开启 **「退出应用后保持后台任务运行」** 后，即使按下 `⌘Q` 关闭所有窗口，后台定时任务仍会在菜单栏与 macOS LaunchAgent 守护下按时执行，支持单任务故障隔离与睡眠唤醒后 SSH 自动重试；同时内置 **Library 资料库** 与 **SSH 云主机管理**。
 
-[查看部署指南](docs/DEPLOYMENT.md)，选择 macOS / Windows 桌面，或 Linux Core / Web 与浏览器的组合。
+<div align="center">
+  <img src="docs/images/settings-studio.png" alt="Aexus Bot — Settings Studio 后台持久化定时任务管理" width="100%" />
+  <sub><em>Settings Studio · Schedules：菜单栏 & 登录守护状态一目了然，集中编排每日简报、行情追踪与周度审计任务</em></sub>
+</div>
 
-<details>
-<summary>从源码运行、打包与部署</summary>
+---
 
-需要 Node.js **22.18+**（Pi 使用 **22.19+**）与 npm。SSH 工作流还需要 Python 和 OpenSSH。
+## 核心能力
 
-```sh
+### 支持的引擎、模型与平台生态
+
+| 类别 | 支持范围 |
+| :--- | :--- |
+| **Web AI 原生会话** | Gemini · ChatGPT · Claude · Grok · DeepSeek · Qwen · Doubao · Kimi |
+| **Cloud Bots 协议直连** | Grok Bot（单聊 / 多人群组 / 实时目录与状态同步 / 25×11 官方动画）· OpenAI Dot |
+| **本地 / 云端 Coding Agents** | Codex · Claude Agent · Google Antigravity · Cline · Pi · OpenCode · Kilo Code · DeepSeek Harness |
+| **资讯订阅平台** | Telegram · X · YouTube · 知乎 · LinkedIn · Reddit · 内部 AI 发布频道（`chat.create --kind channel`） |
+| **基础设施与扩展** | Library 全景文件预览 · SSH/SFTP 云主机与多标签终端 · `⌘K` 全局超级检索 · `plugin.*` 外部插件接口 |
+
+### CLI-First 架构与权限边界
+
+所有业务能力沉淀在经过鉴权的 **Node Core** 中：桌面端、Web 浏览器、CLI 命令与 AI 员工工具走**同一套协议与权限策略**，UI 永不绕过 Core 边界。
+
+```mermaid
+flowchart LR
+  UI["Desktop App (Electron) / Web UI"] --> Core["Authenticated Node Core"]
+  CLI["aexus-bot CLI / Agent Tools"] --> Core
+  Core --> Chats["Chats Engine (Web AI · Grok/Dot · Board)"]
+  Core --> Agents["Multi-Engine Agents (Local & SSH Hosts)"]
+  Core --> Sched["Persistent Scheduler (LaunchAgent · Tray Guard)"]
+  Core --> Channels["Channels & Library (SQLite · SFTP · Omni-Search)"]
+```
+
+- **稳定身份与隔离**：员工引擎创建即锁定，本地工作区与云主机目录显式绑定；跨版本升级保留原生会话与历史记录。
+- **细粒度授权**：Secretary / Governor / Manager 权限严格来源于角色策略；工作区、资料库与外部 Bot 按资源粒度授权 `read / write / create`。
+- **采集解耦**：社交媒体抓取与服务端采集由独立开源项目 [xhs_publisher](https://github.com/Daijunfan/xhs_publisher) 维护，Aexus Bot 专注订阅管理、阅读分析与团队协作闭环。
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- **Node.js 22.18+**（使用 Pi 引擎需 **22.19+**）与 npm
+- **Python 3** 与 **OpenSSH**（用于 macOS 打包与 SSH 云主机工作流）
+
+### 本地开发运行
+
+```bash
 git clone https://github.com/Daijunfan/Aexus-Bot.git
 cd Aexus-Bot
 npm ci
@@ -105,32 +155,42 @@ npm run build
 npm run dev
 ```
 
-macOS 打包与安装：
+### macOS 一键打包与安装
 
-```sh
+```bash
 python3 build.py
-npm run install:mac -- --source 'release/mac-arm64/Aexus Bot.app'
+npm run install:mac -- --source 'release/mac-arm64/Aexus Bot.app' --force
 ```
 
-浏览器后端：
+### Linux / 远程 Web 后端部署
 
-```sh
+```bash
 npm run build:server
 npm run build:web
 node bin/agents serve --web --port 5151
 ```
 
-另开终端运行 `node bin/agents web token`，在 `http://127.0.0.1:5151` 登录。远程连接和服务配置见[部署指南](docs/DEPLOYMENT.md)。
+在另一终端执行 `node bin/agents web token` 获取令牌后访问 `http://127.0.0.1:5151`。更多桌面端、远程主机与 systemd 服务配置见 [部署指南](docs/DEPLOYMENT.md)。
 
-</details>
+---
 
-## 深入了解
+## 文档导航
 
-- [部署指南](docs/DEPLOYMENT.md) · [CLI / API](API.md) · [架构](ARCHITECTURE.md)
-- [外刊阅读](docs/MAGAZINE_READING.md) · [群组协作](docs/GROUP_COLLABORATION.md) · [资讯频道](docs/CHANNELS.md)
-- [引擎能力](ENGINE_CAPABILITIES.md) · [插件开发](PLUGIN_SPEC.md) · [贡献指南](CONTRIBUTING.md)
-- [权限管理](PERMISSIONS.md) · [安全说明](SECURITY.md) · [变更记录](CHANGELOG.md)
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [API.md](API.md) | 完整 CLI / Core API 命令参考与 JSON Schema |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Core、Renderer、多引擎适配与数据隔离架构 |
+| [PERMISSIONS.md](PERMISSIONS.md) | 角色策略、Secretary 治理边界与资源授权模型 |
+| [ENGINE_CAPABILITIES.md](ENGINE_CAPABILITIES.md) | 全部 Coding Agent 引擎能力矩阵 |
+| [docs/SCHEDULER.md](docs/SCHEDULER.md) | 定时任务规则、事件触发与 `⌘Q` 后台持久化机制 |
+| [docs/CHANNELS.md](docs/CHANNELS.md) | 订阅频道、内部发布频道与采集器接入说明 |
+| [docs/BOT_WORKERS.md](docs/BOT_WORKERS.md) | Grok Bots 与 OpenAI Dot 协议与中转说明 |
+| [docs/GROUP_COLLABORATION.md](docs/GROUP_COLLABORATION.md) | 多成员群聊、路由与协作规范 |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | macOS / Windows / Linux Web 生产部署手册 |
+| [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) | 安全边界、验证规范与贡献指南 |
+
+---
 
 ## 许可
 
-项目代码采用 **GNU GPL v3**。[LICENSE](LICENSE) · [许可说明](LICENSING.md) · [第三方声明](THIRD_PARTY_NOTICES.md)。
+本项目代码采用 **GNU GPL v3** 协议开源。详见 [LICENSE](LICENSE) · [许可说明](LICENSING.md) · [第三方声明](THIRD_PARTY_NOTICES.md)。

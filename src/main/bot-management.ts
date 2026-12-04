@@ -8,6 +8,7 @@ import {requireAppAdministrator,requestContext} from './authorization'
 import {atomicJson,readJson} from './atomic-file'
 import {SingleFlight} from './single-flight'
 import {nativeAccountKeyAsync,readNativeCatalog,readNativeProfile,configureNative,setNativeMembers,createNativeProfile,connectNativeProfile,controlNative,deleteNative} from './bot-bridge/catalog'
+import {emitCoreEvent} from './core-events'
 
 type Connection=ChatGroup&{removed?:boolean}
 type NativeIdentity=Pick<NativeBotProfile,'provider'|'nativeId'|'messagingId'>
@@ -24,13 +25,13 @@ function serial<T>(key:string,work:()=>Promise<T>):Promise<T>{const previous=que
 async function directory(provider:BotProvider,fresh=false){
  const account=await nativeAccountKeyAsync(provider)
  if(fresh)await reads.get(provider+':'+account)?.catch(()=>{})
- return reads.run(provider+':'+account,async()=>{const value=await readNativeCatalog(provider);await guard(provider,account);const snapshot={...value,account,checkedAt:Date.now()};return snapshot})
+ return reads.run(provider+':'+account,async()=>{const value=await readNativeCatalog(provider,{fresh});await guard(provider,account);const snapshot={...value,account,checkedAt:Date.now()};return snapshot})
 }
-async function profile(provider:BotProvider,id:string){const account=await nativeAccountKeyAsync(provider),value=await readNativeProfile(provider,id);await guard(provider,account);return {value,account}}
+async function profile(provider:BotProvider,id:string,fresh=false){const account=await nativeAccountKeyAsync(provider),value=await readNativeProfile(provider,id,{fresh});await guard(provider,account);return {value,account}}
 function editable(item:NativeBotProfile,action:NativeBotAction){if(!item.canManage||!item.actions.includes(action))throw Error('This native account does not support or permit '+action+' for this item')}
 function version(item:NativeBotProfile,expected:unknown){if(expected!==item.version)throw Error('Native profile changed. Refresh its settings before saving; your draft is retained.')}
 async function waitForProfile(provider:BotProvider,id:string,predicate:(item:NativeBotProfile)=>boolean){
- for(let attempt=0;attempt<8;attempt++){const item=await readNativeProfile(provider,id);if(predicate(item))return item;await new Promise(resolve=>setTimeout(resolve,250))}
+ for(let attempt=0;attempt<8;attempt++){const item=await readNativeProfile(provider,id,{fresh:true});if(predicate(item))return item;await new Promise(resolve=>setTimeout(resolve,250))}
  throw Error('The native platform has not confirmed the requested change. Refresh its state before retrying.')
 }
 async function catalog(deps:Dependencies):Promise<BotCatalog>{
@@ -39,7 +40,7 @@ async function catalog(deps:Dependencies):Promise<BotCatalog>{
   let snapshot:SavedCatalog|undefined,error:string|undefined
   try{snapshot=await directory(provider)}catch(cause){error=(cause as Error).message}
   requireAppAdministrator()
-  providers.push({provider,available:!!snapshot,stale:false,complete:snapshot?.complete??false,checkedAt:snapshot?.checkedAt,error,bots:snapshot?.items.filter(item=>item.kind==='private').length,groups:provider==='grok'?snapshot?.items.filter(item=>item.kind==='group').length:undefined,canCreateBot:false,canCreateGroup:false})
+  providers.push({provider,available:!!snapshot,stale:false,complete:snapshot?.complete??false,checkedAt:snapshot?.checkedAt,error,bots:snapshot?.items.filter(item=>item.kind==='private').length,groups:provider==='grok'?snapshot?.items.filter(item=>item.kind==='group').length:undefined,canCreateBot:Boolean(snapshot?.complete),canCreateGroup:Boolean(snapshot?.complete&&provider==='grok')})
   for(const item of snapshot?.items??[]){const {description,threadId,...summary}=item,connection=connections.find(connection=>match(connection,item));items.push({...summary,descriptionPreview:description.slice(0,180),...(connection?{connectionId:connection.id,localName:connection.name,removed:connection.removed===true}:{})})}
  }))
  providers.sort((a,b)=>a.provider.localeCompare(b.provider));items.sort((a,b)=>a.provider.localeCompare(b.provider)||a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name))
@@ -47,8 +48,8 @@ async function catalog(deps:Dependencies):Promise<BotCatalog>{
 }
 /** A confirmed native write does not become a failed write because a directory refresh is unavailable. */
 async function refreshAfterMutation<T extends object>(provider:BotProvider,account:string,result:T):Promise<T&{directorySyncPending?:boolean}>{
- try{await directory(provider,true)}catch{await guard(provider,account);return {...result,directorySyncPending:true}}
- await guard(provider,account);return result
+ try{await directory(provider,true)}catch{await guard(provider,account);emitCoreEvent({channel:'bot:changed',payload:{provider,at:Date.now()}});return {...result,directorySyncPending:true}}
+ await guard(provider,account);emitCoreEvent({channel:'bot:changed',payload:{provider,at:Date.now()}});return result
 }
 async function durable<T>(provider:BotProvider,requestId:string,parameters:unknown,work:()=>Promise<T>,target?:NativeIdentity):Promise<T>{
  const account=await nativeAccountKeyAsync(provider),principal=requestContext().principal,key=hash([principal,provider,requestId]),fingerprint=hash([account,parameters])
@@ -93,15 +94,22 @@ export async function manageBotRequest(command:string,args:Record<string,any>,de
   const kind=args.kind??'private',members=args.members??[]
   if(kind==='group'&&(provider!=='grok'||!members.length))throw Error('Native groups require at least one Grok bot')
   if(kind==='private'&&members.length)throw Error('Bot members are only supported for Grok groups')
-  if(kind==='group'){const available=await directory(provider);if(!available.complete)throw Error('Refresh the complete native directory before choosing members');if(members.some((id:string)=>!available.items.some(item=>item.nativeId===id&&item.kind==='private')))throw Error('Choose actual native Grok bot IDs, not Aexus employee IDs')}
-  const account=await nativeAccountKeyAsync(provider),created=await durable(provider,args.clientRequestId,{command,...args},()=>createNativeProfile(provider,{name:args.name.trim(),description:args.description??'',kind,members,requestId:args.clientRequestId}));return refreshAfterMutation(provider,account,created)
+  if(kind==='group'){
+   let available=await directory(provider)
+   if(!available.complete||members.some((id:string)=>!available.items.some(item=>item.nativeId===id&&item.kind==='private'))){
+    available=await directory(provider,true)
+   }
+   if(!available.complete)throw Error('Refresh the complete native directory before choosing members')
+   if(members.some((id:string)=>!available.items.some(item=>item.nativeId===id&&item.kind==='private')))throw Error('Choose actual native Grok bot IDs, not Aexus employee IDs')
+  }
+  const account=await nativeAccountKeyAsync(provider),created=await durable(provider,args.clientRequestId,{command,...args},()=>createNativeProfile(provider,{name:args.name.trim(),description:args.description??'',kind,members,requestId:args.clientRequestId,...(args.title?{title:String(args.title).trim()}:{}),...(args.grokShape?{grokShape:String(args.grokShape).trim()}:{}),...(args.grokColor?{grokColor:String(args.grokColor).trim()}:{})}));return refreshAfterMutation(provider,account,created)
  }
  const target=String(args.nativeId)
  if(command==='bot.control'||command==='bot.native-delete'){const previous=await previousMutation(provider,args.clientRequestId,{command,...args},deps);if(previous)return previous.result}
  if(command==='bot.profile')return (await profile(provider,target)).value
  return serial('profile:'+provider+':'+target,async()=>{
   if(command==='bot.control'||command==='bot.native-delete'){const previous=await previousMutation(provider,args.clientRequestId,{command,...args},deps);if(previous)return previous.result}
-  const current=await profile(provider,target),item=current.value
+  const current=command==='bot.connect'?await profile(provider,target).catch(()=>profile(provider,target,true)):await profile(provider,target),item=current.value
   if(command==='bot.connect'){
    const connected=await connectNativeProfile(item);await guard(provider,current.account);const result=await deps.connect(connected);await guard(provider,current.account);return result
   }

@@ -1,3 +1,4 @@
+import {imageDimensions} from './image-dimensions'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
@@ -98,7 +99,8 @@ export function workspaceFiles(root:string,operation:string,args:Record<string,a
     if(fs.statSync(file).size>10*1024*1024)throw new Error('图片不能超过 10 MB')
     const bytes=fs.readFileSync(file),mimeType=imageMime(bytes)
     if(!mimeType)throw new Error('请选择 PNG、JPEG、GIF 或 WebP 图片')
-    return {path:args.path,mimeType,data:bytes.toString('base64'),bytes:bytes.length,binary:true}
+    const dims=imageDimensions(bytes)
+    return {path:args.path,mimeType,data:bytes.toString('base64'),bytes:bytes.length,binary:true,...(dims?{width:dims.width,height:dims.height}:{})}
   }
   if(operation==='read') {
     const stat=fs.statSync(file)

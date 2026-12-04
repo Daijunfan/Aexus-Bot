@@ -1,13 +1,13 @@
 /** Public engine IDs are stable; provider/model selection is independent. */
 export const ENGINE_DEFINITIONS={
-  codex:{label:'Codex',description:'Codex App Server',protocol:'app-server',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:true,plan:true,thinking:false,effort:true,background:true,clone:true}},
-  cline:{label:'Cline',description:'Cline ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:false,background:false,clone:false}},
-  pi:{label:'Pi',description:'Pi RPC · Native configuration',protocol:'rpc',capabilities:{streaming:true,images:false,approvals:true,resume:true,steer:true,plan:false,thinking:false,effort:false,background:false,clone:false}},
-  opencode:{label:'OpenCode',description:'OpenCode ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false}},
-  kilo:{label:'Kilo Code',description:'Kilo Code ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false}},
-  deepseek:{label:'DeepSeek Harness',description:'DeepSeek Harness ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:false,approvals:true,resume:true,steer:false,plan:false,thinking:false,effort:true,background:false,clone:false}},
-  antigravity:{label:'Google Antigravity',description:'Antigravity CLI ACP · Native Google sign-in',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false}},
-  claude:{label:'Claude Agent',description:'Claude Agent SDK',protocol:'agent-sdk',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:true,plan:true,thinking:true,effort:true,background:true,clone:true}}
+  codex:{label:'Codex',description:'Codex App Server',protocol:'app-server',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:true,plan:true,thinking:false,effort:true,background:true,clone:true,portableClone:true}},
+  cline:{label:'Cline',description:'Cline ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:false,background:false,clone:false,portableClone:true}},
+  pi:{label:'Pi',description:'Pi RPC · Native configuration',protocol:'rpc',capabilities:{streaming:true,images:false,approvals:true,resume:true,steer:true,plan:false,thinking:false,effort:false,background:false,clone:false,portableClone:true}},
+  opencode:{label:'OpenCode',description:'OpenCode ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false,portableClone:true}},
+  kilo:{label:'Kilo Code',description:'Kilo Code ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false,portableClone:true}},
+  deepseek:{label:'DeepSeek Harness',description:'DeepSeek Harness ACP · Native configuration',protocol:'acp',capabilities:{streaming:true,images:false,approvals:true,resume:true,steer:false,plan:false,thinking:false,effort:true,background:false,clone:false,portableClone:true}},
+  antigravity:{label:'Google Antigravity',description:'Antigravity CLI ACP · Native Google sign-in',protocol:'acp',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:false,plan:true,thinking:false,effort:true,background:false,clone:false,portableClone:true}},
+  claude:{label:'Claude Agent',description:'Claude Agent SDK',protocol:'agent-sdk',capabilities:{streaming:true,images:true,approvals:true,resume:true,steer:true,plan:true,thinking:true,effort:true,background:true,clone:true,portableClone:true}}
 } as const
 export type EngineId=keyof typeof ENGINE_DEFINITIONS
 export type NativeAcpEngine='opencode'|'kilo'|'deepseek'|'antigravity'

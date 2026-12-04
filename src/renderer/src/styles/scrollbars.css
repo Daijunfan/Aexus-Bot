@@ -18,16 +18,19 @@
  background:color-mix(in srgb,var(--fg-dim) 58%,transparent);
  background-clip:padding-box;
 }
-:root:is([data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb{
- background:rgba(255,255,255,.14);
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb,
+.chats-view[data-theme="dark"] ::-webkit-scrollbar-thumb{
+ background:rgba(255,255,255,.16);
  background-clip:padding-box;
 }
-:root:is([data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb:hover{
- background:rgba(255,255,255,.26);
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb:hover,
+.chats-view[data-theme="dark"] ::-webkit-scrollbar-thumb:hover{
+ background:rgba(255,255,255,.28);
  background-clip:padding-box;
 }
-:root:is([data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb:active{
- background:rgba(255,255,255,.40);
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) ::-webkit-scrollbar-thumb:active,
+.chats-view[data-theme="dark"] ::-webkit-scrollbar-thumb:active{
+ background:rgba(255,255,255,.42);
  background-clip:padding-box;
 }
 
@@ -46,8 +49,8 @@
   background-clip:padding-box;
  }
 }
-:root:is([data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) :is(.spotlight-results,.shortcuts-grid,.global-activity-list,.app-select-menu,.office-panel):is(:hover,:focus-within)::-webkit-scrollbar-thumb{
- background:rgba(255,255,255,.18);
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) :is(.spotlight-results,.shortcuts-grid,.global-activity-list,.app-select-menu,.office-panel):is(:hover,:focus-within)::-webkit-scrollbar-thumb{
+ background:rgba(255,255,255,.20);
  background-clip:padding-box;
 }
 
@@ -62,7 +65,7 @@
  &:not([data-scroll-active=true])::-webkit-scrollbar-thumb:hover{background:transparent;box-shadow:none}
  &::-webkit-scrollbar-thumb:active{background:color-mix(in srgb,var(--fg-dim) 68%,transparent)!important;background-clip:padding-box}
 }
-:root:is([data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) :is(.scroll-area>:first-child,.file-list,.tool-io,.chat-question textarea,.question-inbox-scroll,.plan-editor-scroll,.plan-editor textarea,.task-composer textarea,.workbench-tab-list,.worker-send-retry p,.file-preview>textarea,.shared-files-list,.shared-file-cover,.shared-file-confirm,.message-library-tabs,.conversation-control-body,.conversation-member-picker>div,.group-hub-body,.group-hub-tabs,.group-profile-form textarea,.group-card-compose-body,.group-card-composer textarea,.group-thread-messages,.group-thread-compose textarea,.group-sticker-grid,.group-sticker-picker>nav,.group-topic-bar,.group-removed-list,.group-creation-body,.group-creation-members,.remote-directory-browser)[data-scroll-active=true]::-webkit-scrollbar-thumb{background:rgba(255,255,255,.24);background-clip:padding-box}
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) :is(.scroll-area>:first-child,.file-list,.tool-io,.chat-question textarea,.question-inbox-scroll,.plan-editor-scroll,.plan-editor textarea,.task-composer textarea,.workbench-tab-list,.worker-send-retry p,.file-preview>textarea,.shared-files-list,.shared-file-cover,.shared-file-confirm,.message-library-tabs,.conversation-control-body,.conversation-member-picker>div,.group-hub-body,.group-hub-tabs,.group-profile-form textarea,.group-card-compose-body,.group-card-composer textarea,.group-thread-messages,.group-thread-compose textarea,.group-sticker-grid,.group-sticker-picker>nav,.group-topic-bar,.group-removed-list,.group-creation-body,.group-creation-members,.remote-directory-browser)[data-scroll-active=true]::-webkit-scrollbar-thumb{background:rgba(255,255,255,.26);background-clip:padding-box}
 .scroll-area>.horizontal-scroll-track{opacity:0;pointer-events:none;transition:opacity .16s ease}
 .scroll-area[data-scroll-active=true]>.horizontal-scroll-track{opacity:1;pointer-events:auto}
 @supports not selector(::-webkit-scrollbar){

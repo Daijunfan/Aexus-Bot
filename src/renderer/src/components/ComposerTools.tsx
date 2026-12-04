@@ -12,7 +12,6 @@ const quickFormats=[
 ] as const
 
 const moreFormats=[
- ...quickFormats,
  ['Underline','underline','++','++','text'],
  ['Strikethrough','strikethrough','~~','~~','text'],
  ['Spoiler','eye-closed','||','||','hidden text'],

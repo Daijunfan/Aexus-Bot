@@ -21,7 +21,8 @@ html[data-presentation] .app.in-office .company-header .company-actions button{m
 .team-content>.team-subviews [role=tab]>.codicon{font-size:14px}
 .team-content>.team-subviews>span{margin-left:auto;font-size:10px}
 .team-subviews .team-scope-pill{margin-left:0;padding:0 5px 0 8px;min-height:24px;border-radius:5px;font-size:10px}
-.characters-canvas{overflow-anchor:none;position:relative;flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;background:var(--bg-alt);scrollbar-width:thin;touch-action:pan-x pan-y}
+.characters-canvas{overflow-anchor:none;position:relative;flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;background:var(--bg-alt);touch-action:pan-x pan-y}
+@supports not selector(::-webkit-scrollbar){.characters-canvas{scrollbar-width:thin}}
 .characters-canvas .canvas-world{position:absolute;transform-origin:0 0}
 .characters-canvas[data-gesture=resize]{cursor:var(--resize-cursor)}
 .characters-canvas[data-gesture=resize] *{cursor:inherit!important}

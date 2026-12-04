@@ -21,7 +21,7 @@ import type {AcpPermission} from './cline-client'
 export function nativeAcpClient(options:{nativeWorker?:boolean;onProcess?:(child:ChildProcess)=>void;engine:NativeAcpEngine;cwd:string;directory:string;employeeId?:string;permissionMode?:PermissionMode;onUpdate?:(update:any)=>void;onPermission?:(request:AcpPermission)=>Promise<any>}){
  const {engine,directory}=options
  fs.mkdirSync(directory,{recursive:true,mode:0o700})
- const native=engine==='deepseek'?deepseekLaunch(directory,options.cwd,options.permissionMode):engine==='antigravity'?{args:['--settings',JSON.stringify({toolPermission:'strict',notifications:false}),'acp',...(options.employeeId?['--process-per-session']:[]),'--disable-telemetry','--log-file',path.join(directory,'antigravity.log')],env:{},secrets:[] as string[]}:undefined
+ const native=engine==='deepseek'?deepseekLaunch(directory,options.cwd,options.permissionMode):engine==='antigravity'?{args:[...(!options.nativeWorker||options.permissionMode!=='bypassPermissions'?['--settings',JSON.stringify({toolPermission:'strict',notifications:false})]:[]),'acp',...(options.nativeWorker&&options.permissionMode==='bypassPermissions'?['--dangerously-skip-permissions']:[]),...(options.employeeId?['--process-per-session']:[]),'--disable-telemetry','--log-file',path.join(directory,'antigravity.log')],env:{},secrets:[] as string[]}:undefined
  const config=engine==='opencode'||engine==='kilo'?codeConfig(engine):undefined,data=path.join(directory,'data')
  let env=engineProcessEnvironment(engine,childEnv(options.cwd)),secrets=native?.secrets??[]
  if(config){

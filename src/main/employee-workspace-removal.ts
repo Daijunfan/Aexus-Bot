@@ -5,6 +5,7 @@ import {APP_HOME} from '../shared/protocol'
 import {applicationRoot} from './resources'
 import {employeeSettings,type TeamSettings} from '../shared/types'
 import {readStore} from './store'
+import {RESERVED_WORKSPACE_CONTAINERS} from '../shared/directory-names'
 import {centralizedWorkspacesRoot,cloudRelative,inside,invalidateWorkspacePathCache} from './workspaces'
 import {remoteFiles,hostConnectionId} from './tunnel'
 import {cloudNativeTarget} from './cloud-native'
@@ -33,7 +34,8 @@ export async function removeEmployeeWorkspace(id:string,preview=false,removing={
     return [path.join(canonical(path.dirname(configured)),path.basename(configured)),canonical(configured)]
   }))
   if(sshFiles.some(contains))throw Error('工作文件夹包含云主机仍在使用的 SSH 文件，请先在 Cloud Hosts 迁移私钥、known_hosts 或 SSH 配置，或选择 only employee')
-  if(directory===path.parse(directory).root||directory===canonical(homedir())||[APP_HOME,centralizedWorkspacesRoot(store),applicationRoot(),...protectedPaths].map(canonical).some(contains))throw Error('工作文件夹仍被其他员工或系统目录使用，请选择 only employee')
+  const reservedContainers = RESERVED_WORKSPACE_CONTAINERS.map((name) => path.join(centralizedWorkspacesRoot(store), name))
+  if(directory===path.parse(directory).root||directory===canonical(homedir())||[APP_HOME,centralizedWorkspacesRoot(store),applicationRoot(),...reservedContainers,...protectedPaths].map(canonical).some(contains))throw Error('工作文件夹仍被其他员工或系统目录使用，请选择 only employee')
   if(fs.existsSync(card.cwd)){
     const stat=fs.lstatSync(card.cwd)
     if(stat.isSymbolicLink()||!stat.isDirectory())throw Error('工作目录不是普通文件夹，请选择 only employee')

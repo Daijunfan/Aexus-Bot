@@ -75,6 +75,7 @@ export const SKIP_DIRS = new Set([
   '.git',
   'node_modules',
   '.aexus-bot',
+  '.aexus-channel',
   '.margin-reader',
   '.mininotion',
   'dist',

@@ -3,6 +3,7 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {DatabaseSync,type SQLInputValue,type StatementSync} from 'node:sqlite'
 import {APP_HOME} from '../shared/protocol'
+import {formatNewsPostUri} from '../shared/hub-entity'
 import {memoryChannelDatabase,metadataMutation,metadataTransaction,closeChannelPersistence} from './channel-persistence'
 import type {ChannelEvent,ChannelPost,ChannelMedia,ChannelDocument} from '../shared/channels'
 import type {HubAgentPresetId,HubPostSynthesis} from '../shared/hub-agent'
@@ -80,7 +81,16 @@ export function db(){
   run("INSERT INTO metadata VALUES('user_reads_initialized','1')")
  })
  const postColumns=new Set((connection.prepare('PRAGMA table_info(posts)').all() as {name:string}[]).map(row=>row.name));if(!postColumns.has('remote_files'))connection.exec("ALTER TABLE posts ADD COLUMN remote_files TEXT NOT NULL DEFAULT '[]'");if(!postColumns.has('telegram'))connection.exec('ALTER TABLE posts ADD COLUMN telegram TEXT');
- connection.exec('CREATE TABLE IF NOT EXISTS channel_file_imports(post_id TEXT NOT NULL,file_id TEXT NOT NULL,sha256 TEXT NOT NULL,path TEXT NOT NULL,saved_at INTEGER NOT NULL,PRIMARY KEY(post_id,file_id))');
+ connection.exec(`
+  CREATE TABLE IF NOT EXISTS channel_file_imports(post_id TEXT NOT NULL,file_id TEXT NOT NULL,sha256 TEXT NOT NULL,path TEXT NOT NULL,saved_at INTEGER NOT NULL,PRIMARY KEY(post_id,file_id));
+  CREATE TABLE IF NOT EXISTS channel_storage(channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,config TEXT NOT NULL,updated_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS channel_asset_locations(asset_key TEXT PRIMARY KEY,kind TEXT NOT NULL,asset_id TEXT NOT NULL,channel_id TEXT NOT NULL,storage_rel TEXT NOT NULL,sha256 TEXT,bytes INTEGER,mime_type TEXT,name TEXT,updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS channel_asset_locations_channel ON channel_asset_locations(channel_id,kind);
+  CREATE INDEX IF NOT EXISTS channel_asset_locations_lookup ON channel_asset_locations(kind,asset_id);
+  CREATE TABLE IF NOT EXISTS channel_migrations(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL,client_request_id TEXT,fingerprint TEXT,state TEXT NOT NULL,progress TEXT NOT NULL,cleanup_pending INTEGER NOT NULL DEFAULT 0,cleanup_plan TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS channel_migrations_channel ON channel_migrations(channel_id,updated_at DESC);
+  CREATE INDEX IF NOT EXISTS channel_migrations_req ON channel_migrations(client_request_id);
+ `);
  connection=memoryChannelDatabase(connection)
  connection.exec('UPDATE posts SET expires_at=9007199254740991 WHERE state=\'active\';UPDATE media SET expires_at=9007199254740991;')
  connection.exec(`
@@ -114,12 +124,28 @@ export function changed(kind:ChannelEvent['kind'],details:Omit<ChannelEvent,'kin
 const channelFailure=(message:string,code:string,status:number)=>Object.assign(Error(message),{code,status})
 const channelKey=(id:unknown)=>{if(typeof id!=='string'||!id.trim()||id!==id.trim())throw Error('Provide a valid post ID');return id}
 export function channelMedia(row:Row):ChannelMedia{return {id:row.id,name:row.name,mimeType:row.mime_type,bytes:row.bytes,sha256:row.sha256}}
+function channelIsRemoteStorage(channelId:unknown):boolean{
+ if(typeof channelId!=='string'||!channelId)return false
+ const row=one('SELECT config FROM channel_storage WHERE channel_id=?',channelId)
+ if(!row?.config)return false
+ try{return JSON.parse(String(row.config))?.kind==='remote'}catch{return false}
+}
 export function projectChannelDocuments(row:Row){
- return (JSON.parse(row.remote_files??'[]') as ChannelDocument[]).map(file=>{const saved=one('SELECT path FROM channel_file_imports WHERE post_id=? AND file_id=? AND sha256=?',row.id,file.id,file.sha256??'');return {...file,...(saved&&fs.existsSync(saved.path)?{savedPath:path.basename(saved.path)}:{})}})
+ const isRemote=channelIsRemoteStorage(row.channel_id)
+ return (JSON.parse(row.remote_files??'[]') as ChannelDocument[]).map(file=>{
+  const saved=one('SELECT path FROM channel_file_imports WHERE post_id=? AND file_id=? AND sha256=?',row.id,file.id,file.sha256??'')
+  if(!saved)return file
+  if(isRemote){
+   const loc=one('SELECT storage_rel FROM channel_asset_locations WHERE asset_key=?',`file_import:${row.id}:${file.id}`)
+   const rel=loc?.storage_rel?String(loc.storage_rel):(path.isAbsolute(String(saved.path))?path.basename(String(saved.path)):String(saved.path))
+   return {...file,savedPath:rel}
+  }
+  return {...file,...(fs.existsSync(saved.path)?{savedPath:path.basename(saved.path)}:{})}
+ })
 }
 function assembleChannelPost(row:Row,documents:ChannelDocument[],files:Row[],avatarSha256?:string):ChannelPost{
  const source=row.plugin==='youtube'?{...row,title:withoutSummaryHeading(row.title??''),body:withoutSummaryHeading(row.body??'')}:row
- return {...(source.telegram?{telegram:JSON.parse(source.telegram)}:{}),...(documents.length?{files:documents}:{}),...(avatarSha256?{sourceAvatar:{sourceId:source.source_id,sha256:avatarSha256}}:{}),id:source.id,sourceId:source.source_id,externalId:source.external_id,channelId:source.channel_id,sourceName:source.source_name,plugin:source.plugin,title:source.title,body:source.body,...(source.url?{url:source.url}:{}),...(source.author_name?{authorName:source.author_name}:{}),...(source.author_url?{authorUrl:source.author_url}:{}),...(source.avatar_media_id?{avatarMediaId:source.avatar_media_id}:{}),publishedAt:source.published_at,receivedAt:source.received_at,updatedAt:source.updated_at,expiresAt:source.expires_at,contentHash:source.content_hash,saved:source.saved_at!==null,...(source.saved_at!==null?{savedAt:source.saved_at}:{}),media:files.map(channelMedia)}
+ return {...(source.telegram?{telegram:JSON.parse(source.telegram)}:{}),...(documents.length?{files:documents}:{}),...(avatarSha256?{sourceAvatar:{sourceId:source.source_id,sha256:avatarSha256}}:{}),id:source.id,sourceId:source.source_id,externalId:source.external_id,channelId:source.channel_id,appLink:formatNewsPostUri(source.channel_id,source.id),sourceName:source.source_name,plugin:source.plugin,title:source.title,body:source.body,...(source.url?{url:source.url}:{}),...(source.author_name?{authorName:source.author_name}:{}),...(source.author_url?{authorUrl:source.author_url}:{}),...(source.avatar_media_id?{avatarMediaId:source.avatar_media_id}:{}),publishedAt:source.published_at,receivedAt:source.received_at,updatedAt:source.updated_at,expiresAt:source.expires_at,contentHash:source.content_hash,saved:source.saved_at!==null,...(source.saved_at!==null?{savedAt:source.saved_at}:{}),media:files.map(channelMedia)}
 }
 export function projectChannelPost(row:Row):ChannelPost{
  const documents=projectChannelDocuments(row)
@@ -153,9 +179,22 @@ export function projectChannelPosts(rows:Row[]):ChannelPost[]{
   }
  }
  const importsByKey=new Map<string,string>()
+ const remoteLocByKey=new Map<string,string>()
+ const remoteChannels=new Set<string>()
  if(filePostIds.length){
   for(const item of all('SELECT post_id,file_id,sha256,path FROM channel_file_imports WHERE post_id IN (SELECT value FROM json_each(?))',JSON.stringify(filePostIds))){
    importsByKey.set(`${item.post_id}\n${item.file_id}\n${item.sha256}`,String(item.path))
+  }
+  const channelIds=[...new Set(rows.filter(r=>parsedDocs.get(r.id)?.length).map(r=>String(r.channel_id)))]
+  if(channelIds.length){
+   for(const st of all('SELECT channel_id,config FROM channel_storage WHERE channel_id IN (SELECT value FROM json_each(?))',JSON.stringify(channelIds))){
+    try{if(JSON.parse(String(st.config))?.kind==='remote')remoteChannels.add(String(st.channel_id))}catch{}
+   }
+  }
+  if(remoteChannels.size){
+   for(const loc of all("SELECT asset_key,storage_rel FROM channel_asset_locations WHERE kind='file_import' AND channel_id IN (SELECT value FROM json_each(?))",JSON.stringify([...remoteChannels]))){
+    remoteLocByKey.set(String(loc.asset_key),String(loc.storage_rel))
+   }
   }
  }
  const avatars=new Map<string,string>()
@@ -165,7 +204,16 @@ export function projectChannelPosts(rows:Row[]):ChannelPost[]{
  const existsCache=new Map<string,boolean>()
  const fileExists=(target:string)=>{let ok=existsCache.get(target);if(ok===undefined){ok=fs.existsSync(target);existsCache.set(target,ok)}return ok}
  return rows.map(row=>{
-  const docs=(parsedDocs.get(row.id)??[]).map(file=>{const savedPath=importsByKey.get(`${row.id}\n${file.id}\n${file.sha256??''}`);return {...file,...(savedPath&&fileExists(savedPath)?{savedPath:path.basename(savedPath)}:{})}})
+  const isRemote=remoteChannels.has(String(row.channel_id))
+  const docs=(parsedDocs.get(row.id)??[]).map(file=>{
+   const savedPath=importsByKey.get(`${row.id}\n${file.id}\n${file.sha256??''}`)
+   if(!savedPath)return file
+   if(isRemote){
+    const rel=remoteLocByKey.get(`file_import:${row.id}:${file.id}`)??(path.isAbsolute(savedPath)?path.basename(savedPath):savedPath)
+    return {...file,savedPath:rel}
+   }
+   return {...file,...(fileExists(savedPath)?{savedPath:path.basename(savedPath)}:{})}
+  })
   const ids=parsedMediaIds.get(row.id)??[],postMedia=mediaByPost.get(row.id)
   const files=postMedia?ids.map(id=>postMedia.get(id)).filter((value):value is Row=>!!value):[]
   const avatarSha256=avatars.get(String(row.source_id))??archiveAvatars.get(row.source_id)?.sha256

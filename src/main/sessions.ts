@@ -4,13 +4,13 @@ import { DIRECT_ATTACHMENT_PREFIX,DIRECT_UPLOAD_PREFIX } from '../shared/direct-
 import { directFileEndpoint,directUploadEndpoint } from './direct-messages'
 import type { MessageReply } from '../shared/types'
 import type { MessageQuote } from '../shared/message-quotes'
-import { isEngine,assertEngineWorkspace } from '../shared/engines'
+import { isEngine,isNativeAcp,assertEngineWorkspace } from '../shared/engines'
 import { assertEngineExecutable } from './engines/registry'
 import { openEngine } from './engines/runtime'
 import type { EngineDriver } from './engines/contract'
 import { AsyncQueue } from './engines/session-support'
 import {messageSourceView,SOURCE_VIEW_LABELS,type MessageSourceView} from '../shared/message-source'
-import {employeeContextPrompt,confirmEmployeeContext,markEmployeeContextVerified,type PendingInstructions} from './employee-context'
+import {employeeContextPrompt,confirmEmployeeContext,confirmClonedContext,clearPendingClonedContext,markEmployeeContextVerified,type PendingInstructions,type PendingClonedContext} from './employee-context'
 import {messageSourcePrompt} from './message-source'
 import { discussionPolicy as chatAcknowledgmentPolicy,discussionPrompt as chatTaskPrompt,discussionTarget,recordDiscussionDelivery as updateChatDelivery } from './discussion-context'
 import { openDiscussionTool } from './discussion-tool'
@@ -42,7 +42,7 @@ Query,SDKUserMessage
 import { activeModel,modelEfforts,supportsFast,mergeCommands,engineCommands } from '../shared/engine-commands'
 import type { EffortLevel,ModelInfo,SlashCommand,ImageInput,EmployeeKind,NativeOrigin } from '../shared/types'
 import { type SandboxMode } from './codex'
-import { deepSeekProvider,deepSeekModel,deepSeekEffort,type DeepSeekProvider } from './claude-provider'
+import { deepSeekProvider,deepSeekModel,deepSeekEffort,cachedLocalClaudeModels,type DeepSeekProvider } from './claude-provider'
 import { prepareWorkspacePlugins } from './plugins/runtime'
 import { patchSession, readStore, readStoreReadOnly } from './store'
 import {catalogReadOnly as chatCatalog} from './chat-group-store'
@@ -70,6 +70,9 @@ export type Live = {
   acknowledging?:boolean
   bootstrapInstructions?:string
   pendingInstructions?:PendingInstructions
+  pendingClonedContext?:PendingClonedContext
+  clonedTurnHadOutput?:boolean
+  clonedTurnNativeBefore?:string
   cardId: string
   currentTask?:CurrentTask
   kind: EmployeeKind
@@ -331,9 +334,39 @@ function recordSessionDeltaFromEvent(channel: string, data: any): void {
   }
 }
 
+function activeNativeSessionId(state:Live,card?:StoredSession):string|undefined{
+  const acpId=card&&isNativeAcp(state.engine)?[...nativeSessionRefs(card)].reverse().find(ref=>ref.engine===state.engine)?.id:undefined
+  const id=state.engine==='codex'?state.threadId??card?.threadId:state.sessionId??(state.engine==='claude'?card?.claudeSessionId:state.engine==='cline'?card?.clineSessionId:state.engine==='pi'?card?.piSessionId:acpId)
+  return id?state.engine+':'+id:undefined
+}
+
 const emit: Emitter = (channel, payload) => {
   const data=payload as any,state=live.get(data?.sessionId)
-  if(state&&!state.acknowledging&&((channel==='session:receipt'&&data.taskId===state.pendingInstructions?.taskId)||(channel==='session:result'&&data.success===true)||(channel==='session:message'&&data.message?.type==='result'&&!data.message.is_error&&data.message.subtype==='success')))confirmEmployeeContext(state)
+  if(state?.pendingClonedContext&&!state.acknowledging&&!state.privateInitialization){
+    if(
+      (channel==='session:message'&&data.message?.type==='assistant')||
+      (channel==='session:codex'&&['item/started','item/completed','item/agentMessage/delta'].includes(data.event?.method))||
+      (channel==='session:agent'&&['text-delta','delta','text','tool-start','tool_call'].includes(data.event?.kind??data.event?.type))
+    ){
+      state.clonedTurnHadOutput=true
+    }
+  }
+  const turnSucceeded=(channel==='session:result'&&data.success===true)||(channel==='session:message'&&data.message?.type==='result'&&!data.message.is_error&&data.message.subtype==='success')
+  if(state&&!state.acknowledging&&((channel==='session:receipt'&&data.taskId===state.pendingInstructions?.taskId)||turnSucceeded))confirmEmployeeContext(state)
+  if(state&&!state.acknowledging&&!state.privateInitialization&&turnSucceeded){confirmClonedContext(state);state.clonedTurnHadOutput=false;state.clonedTurnNativeBefore=undefined}
+  if(state&&((channel==='session:result'&&data.success===false)||channel==='session:error'||channel==='session:interrupted'||channel==='session:closed')){
+    if(state.pendingClonedContext&&!state.acknowledging&&!state.privateInitialization){
+      const card=readStoreReadOnly().sessions.find(c=>c.id===state.cardId&&!c.deleting)
+      const nativeNow=activeNativeSessionId(state,card)
+      const boundDuringTurn=Boolean(nativeNow&&nativeNow!==state.clonedTurnNativeBefore)
+      if((state.clonedTurnHadOutput||boundDuringTurn)&&card?.clonedContext?.pendingInjection){
+        confirmClonedContext(state)
+      }
+    }
+    state.pendingClonedContext=undefined
+    state.clonedTurnHadOutput=false
+    state.clonedTurnNativeBefore=undefined
+  }
   const hidden=privateTurns.get((payload as {sessionId?:string})?.sessionId??'')
   if(hidden)hidden(channel,payload)
   if(hidden&&live.get((payload as {sessionId?:string})?.sessionId??'')?.acknowledging&&['session:message','session:agent','session:codex','session:turn-start','session:turn-end','session:error'].includes(channel))broadcast('session:context-event',{sessionId:(payload as any).sessionId,event:channel,payload})
@@ -442,7 +475,7 @@ async function startSessionInner(args: StartArgs = {}, owner?: string): Promise<
   const storeValue=readStore()
   const config=card?employeeSettings(storeValue,card):employeeSettings(storeValue,{workspaceMode:args.hostId?'cloud':'local',hostId:args.hostId,remoteRoot:args.remoteDir,directoryMode:args.directoryMode as any})
   const root=card?employeeRoot(storeValue,card):config.mode==='cloud'?config.directory:centralizedWorkspacesRoot(storeValue)
-  if(args.remote!==undefined&&args.remote!==null)throw new Error('云主机连接请通过 hostId 指定已登记的云主机')
+  if(!card&&args.remote!==undefined&&args.remote!==null)throw new Error('云主机连接请通过 hostId 指定已登记的云主机')
   const resolved=!card?await resolveEmployeeWorkspace(storeValue,{title:args.title||`New ${args.engine==='codex'?'Codex':'Claude'} session`,cwd:args.cwd,directoryMode:args.directoryMode,hostId:args.hostId,remoteDir:args.remoteDir}):undefined
   const cwd = card?employeeWorkspace(storeValue,card.cwd,card.id):resolved!.cwd
   assertEngineWorkspace(card?.engine??args.engine??'claude',config.mode,card?.kind??args.kind??'worker')
@@ -467,7 +500,7 @@ async function startSessionInner(args: StartArgs = {}, owner?: string): Promise<
   if (engine === 'codex') args = { ...args, effort: card?args.effort:(args.effort??'low') }
   const provider=engine==='claude'&&!nativeRemote?deepSeekProvider(remote?undefined:cwd):undefined
   if(provider)args={...args,model:deepSeekModel(provider,args.model||'deepseek-flash'),thinking:args.thinking??false,effort:provider.customPicker?args.effort:deepSeekEffort(args.effort),fastMode:false}
-  const permissionMode = args.permissionMode ?? 'default'
+  const permissionMode = args.permissionMode ?? readStore().preferences?.defaultPermissionMode ?? 'bypassPermissions'
   const cardId = card?.id ?? sessionId
   validateDelegation(openingDelegation,cardId)
   patchSession(cardId, {
@@ -529,7 +562,7 @@ export async function steerMessage(id:string,text:string,sourceView?:MessageSour
   if(s.acknowledging)throw Error('Wait for group acknowledgment, or queue this message instead.')
   if(!s.running||!text.trim())throw new Error('请在任务运行时追加非空指令')
   const engineText=messageSourcePrompt(sourceView,text)
-  const prepared=employeeContextPrompt(s,engineText,s.currentTask?.messageId)
+  const prepared=employeeContextPrompt(s,engineText,s.currentTask?.messageId,{includeClonedContext:false})
   await s.driver.steer(prepared.text)
   if(prepared.pending)confirmEmployeeContext(s,prepared.pending)
   emit('session:user',{sessionId:id,text,author:requestContext().principal,...(sourceView?{sourceView}:{})});broadcast('session:input-context',{sessionId:id,context:nativeInputContext(s,engineText,directMessageId,sourceView??null)});return true
@@ -571,8 +604,13 @@ async function runSessionCommand(id:string,text:string,owner?:string,delegation?
   switch(command.name){
     case 'new':{
       if(value)throw new Error('用法：/new 或 /clear')
-      const card=readStore().sessions.find(c=>c.id===s.cardId)!
-      await closeNativeCodexSession(id);patchSession(s.cardId,{nativeSessions:nativeSessionRefs(card),threadId:undefined,nativeOwnership:undefined});s.threadId=undefined;s.running=false;rememberMeta(id,{threadId:undefined,busy:false})
+      await closeNativeCodexSession(id)
+      patchSession(s.cardId,{nativeSessions:[],threadId:undefined,claudeSessionId:undefined,clineSessionId:undefined,piSessionId:undefined,piSessionFile:undefined,nativeOwnership:undefined,instructionContext:undefined})
+      clearPendingClonedContext(s.cardId,s)
+      s.threadId=undefined
+      s.sessionId=null
+      s.running=false
+      rememberMeta(id,{threadId:undefined,busy:false})
       emit('session:message',{sessionId:id,message:{type:'conversation_reset'}})
       result='已开始新的上下文，员工和工作目录保持不变。';break
     }
@@ -585,14 +623,15 @@ async function runSessionCommand(id:string,text:string,owner?:string,delegation?
     case 'help':result=meta.commands.filter(c=>!meta.terminalCommands?.includes(c.name)).map(c=>`/${c.name} ${c.argumentHint} — ${c.description}`).join('\n');break
     case 'status':result=JSON.stringify({engine:s.engine,model:s.model,effort:s.effort??'default',planMode:s.planMode??false,fastMode:s.fastMode??false,fastModeState:meta.fastModeState,fastModeDisabledReason:meta.fastModeDisabledReason,permission:s.permissionMode,cwd:s.cwd,nativeSessionId:s.threadId??s.sessionId},null,2);break
     case 'model':{
-      if(!value){result=meta.models.map(m=>`${m.value} — ${m.displayName}\n  effort: ${modelEfforts(s.engine,m).join(', ')||'无'}`).join('\n');break}
+      const models=sessionModels(s,id)
+      if(!value){result=models.map(m=>`${m.value} — ${m.displayName}\n  effort: ${modelEfforts(s.engine,m).join(', ')||'无'}`).join('\n');break}
       const [model,effort,...extra]=value.split(/\s+/);if(extra.length)throw new Error('用法：/model <model> [effort]')
-      const selected=activeModel(meta.models,model)
+      const selected=activeModel(models,model)
       if(effort&&!modelEfforts(s.engine,selected).includes(effort))throw new Error('所选模型不支持这个思考强度')
       await setModel(id,model,owner);if(effort)await setEffort(id,effort as EffortLevel,owner)
       result=`模型：${model} · 思考：${s.effort??'default'}`;break
     }
-    case 'effort':if(value)await setEffort(id,value==='default'?null:value as EffortLevel,owner);result=`思考强度：${s.effort??'default'}；可选：${modelEfforts(s.engine,activeModel(meta.models,s.model)).join(', ')}`;break
+    case 'effort':if(value)await setEffort(id,value==='default'?null:value as EffortLevel,owner);result=`思考强度：${s.effort??'default'}；可选：${modelEfforts(s.engine,activeModel(sessionModels(s,id),s.model)).join(', ')}`;break
     case 'fast':if(value&& !['on','off','status'].includes(value))throw new Error('用法：/fast [on|off|status]');if(value!=='status')await setFastMode(id,value?value==='on':!s.fastMode,owner);result=`Fast：${s.fastMode?'开启（更高用量）':'关闭'}`;break
     case 'permissions':if(value){if(owner)throw new Error('定时任务不能更改员工权限');await setPermissionMode(id,value as PermissionMode)}result=`执行权限：${s.permissionMode}`;break
   }
@@ -602,10 +641,16 @@ async function runSessionCommand(id:string,text:string,owner?:string,delegation?
   return true
 }
 
+function sessionModels(s: Live, sessionId: string): ModelInfo[] {
+  const models = sessionInfo(sessionId)?.models ?? []
+  if (models.length) return models
+  return s.engine === 'claude' && !s.nativeRemote ? cachedLocalClaudeModels() : []
+}
+
 export async function setFastMode(id:string,enabled:boolean,owner?:string){
   const s=require_(id);assertEmployeeControl(s.cardId,owner)
   if(s.running)throw new Error('请等待当前任务结束后再切换速度')
-  if(enabled&&!supportsFast(s.engine,activeModel(sessionInfo(id)?.models??[],s.model)))throw new Error('当前模型未提供官方 Fast 档位')
+  if(enabled&&!supportsFast(s.engine,activeModel(sessionModels(s,id),s.model)))throw new Error('当前模型未提供官方 Fast 档位')
   await s.driver.setFast(enabled)
   s.fastMode=enabled
   if(!owner)patchSession(s.cardId,{fastMode:enabled})
@@ -690,9 +735,12 @@ export async function sendMessage(sessionId: string, text: string, owner?: strin
     const engineText=nativeControl?text:!chat&&!s.privateInitialization&&!privateTurns.has(sessionId)?messageSourcePrompt(sourceView,attachmentText):chatTaskPrompt(chat,s.cardId,acceptedDelegation,attachmentText)
     s.bootstrapInstructions=bootstrap
     const closePublication=chat?openDiscussionTool(s,chat):undefined
-    const prepared=nativeControl?{text:engineText,pending:undefined}:employeeContextPrompt(s,engineText,taskId)
+    const prepared=nativeControl?{text:engineText,pending:undefined,pendingClonedContext:undefined}:employeeContextPrompt(s,engineText,taskId)
     s.pendingInstructions=prepared.pending
-    try{s.driver.send(prepared.text,images,taskId)}catch(error){s.pendingInstructions=undefined;closePublication?.();throw error}
+    s.pendingClonedContext=prepared.pendingClonedContext
+    s.clonedTurnHadOutput=false
+    s.clonedTurnNativeBefore=prepared.pendingClonedContext?activeNativeSessionId(s,readStoreReadOnly().sessions.find(c=>c.id===s.cardId&&!c.deleting)):undefined
+    try{s.driver.send(prepared.text,images,taskId)}catch(error){s.pendingInstructions=undefined;s.pendingClonedContext=undefined;s.clonedTurnHadOutput=false;s.clonedTurnNativeBefore=undefined;closePublication?.();throw error}
     if(closePublication)void s.driver.whenIdle().then(closePublication,closePublication)
     privateSend?.accepted(taskId!)
   }
@@ -724,9 +772,9 @@ export async function setModel(sessionId: string, model?: string, owner?: string
   s.model = model
   if (!owner) patchSession(s.cardId, { model })
   rememberMeta(sessionId, { model })
-  const selected=activeModel(sessionInfo(sessionId)?.models??[],model)
-  if(s.effort&&!modelEfforts(s.engine,selected).includes(s.effort))await setEffort(sessionId,null,owner)
-  if(s.fastMode&&!supportsFast(s.engine,selected))await setFastMode(sessionId,false,owner)
+  const selected=activeModel(sessionModels(s,sessionId),model)
+  if(selected&&s.effort&&!modelEfforts(s.engine,selected).includes(s.effort))await setEffort(sessionId,null,owner)
+  if(selected&&s.fastMode&&!supportsFast(s.engine,selected))await setFastMode(sessionId,false,owner)
   return true
 }
 
@@ -777,7 +825,7 @@ export async function setEffort(
   // GUI's "Default" entry means. Codex reads it as a flag on the next turn.
   if(s.running)throw new Error('请等待当前任务结束后再切换思考强度')
   const cleared = effort === null || effort === undefined
-  const choices=modelEfforts(s.engine,activeModel(sessionInfo(sessionId)?.models??[],s.model))
+  const choices=modelEfforts(s.engine,activeModel(sessionModels(s,sessionId),s.model))
   if (!cleared && !choices.includes(effort)) throw new Error(`当前模型支持的思考强度：${choices.join(', ')||'无'}；也可使用 default`)
   await s.driver.setEffort(cleared?null:effort)
   s.effort = cleared ? undefined : (effort as EffortLevel)

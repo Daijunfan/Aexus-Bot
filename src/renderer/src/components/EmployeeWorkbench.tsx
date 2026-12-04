@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { FileWorkspace } from './FileWorkspace'
 import { EmployeeTerminal } from './EmployeeTerminal'
+
+export const WORKBENCH_APPROVAL_DOCK_EVENT = 'aexus:workbench-approval-dock-changed'
 
 export type EmployeeWorkbenchProps = {
   employee: string
@@ -29,6 +31,15 @@ export function EmployeeWorkbench({
   onAttachImage,
   children,
 }: EmployeeWorkbenchProps) {
+  const dockRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(WORKBENCH_APPROVAL_DOCK_EVENT))
+    return () => {
+      window.dispatchEvent(new CustomEvent(WORKBENCH_APPROVAL_DOCK_EVENT))
+    }
+  }, [employee])
+
   return (
     <div
       className="employee-workbench"
@@ -57,6 +68,11 @@ export function EmployeeWorkbench({
         employee={employee}
       >
         {children}
+        <div
+          ref={dockRef}
+          className="agent-requests workbench-agent-requests"
+          data-workbench-approval-dock={employee}
+        />
       </FileWorkspace>
     </div>
   )

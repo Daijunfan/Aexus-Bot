@@ -4,6 +4,10 @@ import { api } from '../api';
 import { sliceUtf16Safe } from './libraryText';
 
 const PHOTO_FILE_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg)$/i;
+const TEXT_CARD_PREVIEW_RE =
+  /\.(md|markdown|txt|json|jsonc|ya?ml|toml|ts|tsx|js|jsx|mjs|cjs|py|css|scss|less|html?|xml|csv|tsv|sh|bash|zsh|rs|go|java|c|cpp|h|hpp|cs|rb|php|swift|kt|sql|ini|conf|cfg|log|vue|svelte|astro|graphql|proto|tf)$/i;
+const MARKDOWN_PREVIEW_RE = /\.(md|markdown)$/i;
+const TEXTLESS_DOC_RE = /^(?:readme|license|copying|changelog|authors|notice|dockerfile|makefile)$/i;
 const NON_RASTER_PREVIEW_RE =
   /\.(zip|tar|gz|tgz|bz2|xz|7z|rar|dmg|iso|pkg|deb|rpm|mp3|wav|m4a|flac|ogg|aac|mp4|mov|mkv|webm|avi|exe|dll|so|dylib|bin|wasm)$/i;
 const SENSITIVE_PREVIEW_RE =
@@ -11,10 +15,12 @@ const SENSITIVE_PREVIEW_RE =
 const SENSITIVE_PREVIEW_EXT_RE = /\.(?:pem|key|p12|pfx|kdbx|asc|keystore|jks)$/i;
 
 type CachedPreviewEntry = {
-  kind: 'image' | 'fallback';
+  kind: 'image' | 'text' | 'fallback';
   src?: string;
   mimeType?: string;
   pageCount?: number;
+  text?: string;
+  isMarkdown?: boolean;
   reason?: string;
 };
 
@@ -76,12 +82,85 @@ export function peekFilePreview(
   return null;
 }
 
+function canFetchTextCardPreview(entry: AssetNode): boolean {
+  if (entry.directory) return false;
+  if (!entry.location?.asset || !entry.location?.path) return false;
+  if (entry.host?.kind === 'remote' && !entry.id.startsWith('group:')) return false;
+  if (SENSITIVE_PREVIEW_RE.test(entry.name) || SENSITIVE_PREVIEW_EXT_RE.test(entry.name)) return false;
+  return TEXT_CARD_PREVIEW_RE.test(entry.name) || TEXTLESS_DOC_RE.test(entry.name);
+}
+
 function canFetchRasterPreview(entry: AssetNode): boolean {
   if (entry.directory) return false;
   if (entry.host?.kind === 'remote' && !entry.id.startsWith('group:')) return false;
   if (entry.kind === 'archive' || entry.kind === 'audio' || entry.kind === 'video') return false;
   if (NON_RASTER_PREVIEW_RE.test(entry.name)) return false;
   return true;
+}
+
+function fetchTextCardPreviewCached(cacheKey: string, entry: AssetNode): Promise<CachedPreviewEntry> {
+  const hit = filePreviewMemoryCache.get(cacheKey);
+  if (hit) return Promise.resolve(hit);
+  const running = filePreviewInFlight.get(cacheKey);
+  if (running) return running;
+  const task = (async (): Promise<CachedPreviewEntry> => {
+    if (activeFilePreviewFetches >= 4) {
+      await new Promise<void>((resolve) => filePreviewWaiters.push(resolve));
+    } else {
+      activeFilePreviewFetches += 1;
+    }
+    try {
+      const res = await api.call<{ content?: string; binary?: boolean }>('assets.file', {
+        id: entry.location!.asset,
+        operation: 'read',
+        path: entry.location!.path,
+      });
+      if (!res || res.binary || typeof res.content !== 'string') {
+        const fallback: CachedPreviewEntry = { kind: 'fallback', reason: 'Binary or unreadable' };
+        rememberFilePreview(cacheKey, fallback);
+        return fallback;
+      }
+      const normalized: CachedPreviewEntry = {
+        kind: 'text',
+        text: res.content.slice(0, 960),
+        isMarkdown: MARKDOWN_PREVIEW_RE.test(entry.name),
+      };
+      rememberFilePreview(cacheKey, normalized);
+      return normalized;
+    } catch {
+      return { kind: 'fallback', reason: 'Preview unavailable' };
+    } finally {
+      const next = filePreviewWaiters.shift();
+      if (next) next();
+      else activeFilePreviewFetches = Math.max(0, activeFilePreviewFetches - 1);
+    }
+  })().finally(() => {
+    filePreviewInFlight.delete(cacheKey);
+  });
+  filePreviewInFlight.set(cacheKey, task);
+  return task;
+}
+
+function renderMarkdownThumbLines(raw: string): Array<{ kind: 'h' | 'p'; text: string }> {
+  const rows: Array<{ kind: 'h' | 'p'; text: string }> = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || /^```/.test(trimmed) || /^---+$/.test(trimmed)) continue;
+    const headingMatch = trimmed.match(/^#{1,6}\s+(.+)/);
+    if (headingMatch) {
+      rows.push({ kind: 'h', text: headingMatch[1].replace(/[*_`~]/g, '').trim() });
+    } else {
+      const cleaned = trimmed
+        .replace(/^[-*+]\s+/, '• ')
+        .replace(/^>\s+/, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`~]/g, '')
+        .trim();
+      if (cleaned) rows.push({ kind: 'p', text: cleaned });
+    }
+    if (rows.length >= 9) break;
+  }
+  return rows;
 }
 
 function fetchFilePreviewCached(cacheKey: string, assetId: string): Promise<CachedPreviewEntry> {
@@ -205,7 +284,8 @@ export const LibraryFileThumbnail = memo(function LibraryFileThumbnail({
   compact?: boolean;
 }) {
   const cacheKey = previewCacheKey(entry);
-  const fetchable = canFetchRasterPreview(entry);
+  const useTextCard = !compact && canFetchTextCardPreview(entry);
+  const fetchable = useTextCard || canFetchRasterPreview(entry);
   const [preview, setPreview] = useState<CachedPreviewEntry | null>(() => {
     if (!fetchable) return { kind: 'fallback', reason: 'client-graphic' };
     return filePreviewMemoryCache.get(cacheKey) ?? null;
@@ -227,7 +307,10 @@ export const LibraryFileThumbnail = memo(function LibraryFileThumbnail({
     if (!el) return;
     let cancelled = false;
     const stopObserving = observeThumbnailVisibility(el, () => {
-      void fetchFilePreviewCached(cacheKey, entry.id).then((res) => {
+      const loader = useTextCard
+        ? fetchTextCardPreviewCached(cacheKey, entry)
+        : fetchFilePreviewCached(cacheKey, entry.id);
+      void loader.then((res) => {
         if (!cancelled) setPreview(res);
       });
     });
@@ -235,12 +318,19 @@ export const LibraryFileThumbnail = memo(function LibraryFileThumbnail({
       cancelled = true;
       stopObserving();
     };
-  }, [cacheKey, entry.id, fetchable]);
+  }, [cacheKey, entry, fetchable, useTextCard]);
 
   const badge = fileFormatBadge(entry);
   const isPhoto = PHOTO_FILE_RE.test(entry.name);
   const graphicKind = graphicKindForEntry(entry);
-  const state = preview === null ? 'pending' : preview.kind === 'image' && preview.src ? 'image' : 'graphic';
+  const state =
+    preview === null
+      ? 'pending'
+      : preview.kind === 'image' && preview.src
+        ? 'image'
+        : preview.kind === 'text' && preview.text !== undefined
+          ? 'text'
+          : 'graphic';
 
   if (compact) {
     return (
@@ -284,6 +374,25 @@ export const LibraryFileThumbnail = memo(function LibraryFileThumbnail({
             alt=""
             decoding="async"
           />
+        </div>
+      ) : state === 'text' && preview?.text !== undefined ? (
+        <div className={`library-file-thumb-sheet is-text-sheet${preview.isMarkdown ? ' is-markdown' : ' is-code'}`}>
+          {preview.isMarkdown ? (
+            <div className="library-thumb-md-preview">
+              {renderMarkdownThumbLines(preview.text).map((row, idx) => (
+                <div
+                  key={idx}
+                  className={row.kind === 'h' ? 'library-thumb-md-heading' : 'library-thumb-md-line'}
+                >
+                  {row.text}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <pre className="library-thumb-code-preview">
+              {preview.text.split(/\r?\n/).slice(0, 11).join('\n')}
+            </pre>
+          )}
         </div>
       ) : state === 'pending' ? (
         <div className="library-file-thumb-skeleton">

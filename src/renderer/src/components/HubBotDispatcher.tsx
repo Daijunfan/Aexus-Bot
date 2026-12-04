@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Bot, Send, Sparkles, X } from 'lucide-react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
+import { Bot, Cpu, PlusCircle, Send, X } from 'lucide-react'
 import type {
   HubAgentDispatchRequest,
   HubAgentDispatchResult,
@@ -12,6 +13,7 @@ import { api } from '../api'
 import { interfaceLanguage, useI18n } from '../i18n'
 import { emitAmbientFeedback } from '../chat/ambientFeedback'
 import { sliceUtf16Safe } from '../chat/utf16Safe'
+import { openHubEntity } from '../navigation/hubRouter'
 
 const LAST_HUB_BOT_KEY = 'aexus.hub.lastAskBotId'
 
@@ -433,17 +435,38 @@ export const HubBotPopover = memo(function HubBotPopover({
     [submitting, selectedBotId, readyBots, source, onDispatched, onClose],
   )
 
-  const stylePos = useMemo(() => {
-    if (!anchorRect || typeof window === 'undefined') {
-      return { top: 44, right: 12 } as const
-    }
-    const width = 320
-    const left = Math.max(12, Math.min(window.innerWidth - width - 12, anchorRect.right - width))
-    const top = Math.min(window.innerHeight - 290, anchorRect.bottom + 8)
-    return { position: 'fixed' as const, top: Math.max(12, top), left, width, zIndex: 1200 }
-  }, [anchorRect])
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null)
+  const popoverWidth = 328
 
-  return (
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const pad = 12
+    const measuredHeight = panelRef.current?.offsetHeight || (readyBots.length > 0 ? 290 : 172)
+
+    if (!anchorRect) {
+      setCoords({
+        top: Math.max(pad, Math.min(vh - measuredHeight - pad, 64)),
+        left: Math.max(pad, vw - popoverWidth - 16),
+      })
+      return
+    }
+
+    const preferredLeft = anchorRect.right - popoverWidth
+    const left = Math.max(pad, Math.min(vw - popoverWidth - pad, preferredLeft))
+    const belowTop = anchorRect.bottom + 8
+    const fitsBelow = belowTop + measuredHeight <= vh - pad
+    const aboveTop = anchorRect.top - measuredHeight - 8
+    const top = fitsBelow
+      ? belowTop
+      : aboveTop >= pad
+        ? aboveTop
+        : Math.max(pad, vh - measuredHeight - pad)
+    setCoords({ top, left })
+  }, [anchorRect, readyBots.length])
+
+  const popoverNode = (
     <div
       ref={panelRef}
       className="hub-bot-popover"
@@ -451,35 +474,41 @@ export const HubBotPopover = memo(function HubBotPopover({
       aria-label={isZh ? '派发 Bot 原位研判' : 'Dispatch Bot Synthesis'}
       onClick={(event) => event.stopPropagation()}
       style={{
-        position: anchorRect ? 'fixed' : 'absolute',
-        ...stylePos,
-        width: 320,
+        position: 'fixed',
+        top: coords?.top ?? -9999,
+        left: coords?.left ?? -9999,
+        visibility: coords ? 'visible' : 'hidden',
+        width: popoverWidth,
+        maxWidth: 'calc(100vw - 24px)',
         borderRadius: 14,
-        border: '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.28)) 90%, transparent)',
-        background: 'color-mix(in srgb, var(--surface-elevated, #0f172a) 94%, transparent)',
-        backdropFilter: 'blur(18px)',
-        WebkitBackdropFilter: 'blur(18px)',
-        boxShadow: '0 18px 42px rgba(2, 6, 23, 0.28)',
-        padding: 12,
-        zIndex: 1200,
+        border: '1px solid var(--border)',
+        background: 'color-mix(in srgb, var(--bg-elev) 96%, transparent)',
+        color: 'var(--fg)',
+        backdropFilter: 'blur(18px) saturate(1.3)',
+        WebkitBackdropFilter: 'blur(18px) saturate(1.3)',
+        boxShadow: '0 18px 42px rgba(2, 6, 23, 0.24), 0 2px 8px rgba(2, 6, 23, 0.08)',
+        padding: 13,
+        zIndex: 10050,
+        boxSizing: 'border-box',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
-          <Sparkles size={14} style={{ color: 'var(--accent, #3b82f6)' }} />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650, color: 'var(--fg)' }}>
+          <Cpu size={14} style={{ color: 'var(--accent)' }} />
           {isZh ? '原位召唤 Bot 研判' : 'In-Place Bot Co-Pilot'}
         </span>
         <button
           type="button"
+          className="hub-bot-close-btn"
           aria-label={isZh ? '关闭' : 'Close'}
           onClick={onClose}
           style={{
             border: 'none',
             background: 'transparent',
-            color: 'inherit',
-            opacity: 0.65,
+            color: 'var(--muted, var(--fg-dim))',
             cursor: 'pointer',
-            padding: 2,
+            padding: 3,
+            borderRadius: 6,
             display: 'inline-flex',
           }}
         >
@@ -488,155 +517,202 @@ export const HubBotPopover = memo(function HubBotPopover({
       </div>
 
       {readyBots.length > 0 ? (
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 5,
-            marginBottom: 10,
-          }}
-          role="radiogroup"
-          aria-label={isZh ? '选择执行 Bot' : 'Select Bot'}
-        >
-          {readyBots.slice(0, 6).map((bot) => {
-            const active = bot.id === selectedBotId
-            return (
+        <>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 5,
+              marginBottom: 10,
+            }}
+            role="radiogroup"
+            aria-label={isZh ? '选择执行 Bot' : 'Select Bot'}
+          >
+            {readyBots.slice(0, 6).map((bot) => {
+              const active = bot.id === selectedBotId
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setSelectedBotId(bot.id)
+                    rememberHubBotId(bot.id)
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: active ? 600 : 500,
+                    border: active ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    background: active
+                      ? 'color-mix(in srgb, var(--accent) 16%, var(--bg-elev))'
+                      : 'var(--bg-alt)',
+                    color: active ? 'var(--accent)' : 'var(--fg)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Bot size={11} />
+                  <span>{bot.title}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10 }}>
+            {HUB_AGENT_PRESETS.map((preset) => (
               <button
-                key={bot.id}
+                key={preset.id}
                 type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  setSelectedBotId(bot.id)
-                  rememberHubBotId(bot.id)
-                }}
+                className="hub-bot-preset-btn"
+                disabled={submitting}
+                data-hub-preset={preset.id}
+                onClick={() => void runDispatch(preset.id)}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '3px 8px',
-                  borderRadius: 999,
+                  textAlign: 'left',
+                  padding: '7px 9px',
+                  borderRadius: 9,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-alt)',
+                  color: 'var(--fg)',
                   fontSize: 11.5,
-                  border: active
-                    ? '1px solid var(--accent, #3b82f6)'
-                    : '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.25)) 100%, transparent)',
-                  background: active
-                    ? 'color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent)'
-                    : 'transparent',
-                  color: 'inherit',
-                  cursor: 'pointer',
+                  fontWeight: 520,
+                  cursor: submitting ? 'wait' : 'pointer',
+                  lineHeight: 1.35,
                 }}
               >
-                <Bot size={11} />
-                <span>{bot.title}</span>
+                {isZh ? preset.zh : preset.en}
               </button>
-            )
-          })}
-        </div>
-      ) : (
-        <p style={{ fontSize: 12, opacity: 0.7, margin: '0 0 8px' }}>
-          {isZh ? '暂无就绪 Bot，请先启动或创建 Bot。' : 'No ready Bot available.'}
-        </p>
-      )}
+            ))}
+          </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10 }}>
-        {HUB_AGENT_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            disabled={submitting || readyBots.length === 0}
-            data-hub-preset={preset.id}
-            onClick={() => void runDispatch(preset.id)}
-            style={{
-              textAlign: 'left',
-              padding: '7px 9px',
-              borderRadius: 9,
-              border: '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.25)) 100%, transparent)',
-              background: 'color-mix(in srgb, var(--surface-subtle, rgba(148,163,184,0.08)) 100%, transparent)',
-              color: 'inherit',
-              fontSize: 11.5,
-              fontWeight: 500,
-              cursor: submitting ? 'wait' : 'pointer',
-              lineHeight: 1.35,
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              const trimmed = customPrompt.trim()
+              if (!trimmed) return
+              void runDispatch('custom', trimmed)
             }}
+            style={{ display: 'flex', alignItems: 'center', gap: 6 }}
           >
-            {isZh ? preset.zh : preset.en}
-          </button>
-        ))}
-      </div>
+            <input
+              ref={inputRef}
+              type="text"
+              className="hub-bot-input"
+              value={customPrompt}
+              onChange={(event) => setCustomPrompt(event.target.value)}
+              placeholder={isZh ? '输入自定义研判指令…' : 'Ask a custom question…'}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '6px 9px',
+                borderRadius: 8,
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                color: 'var(--fg)',
+                fontSize: 12,
+                outline: 'none',
+              }}
+            />
+            <button
+              type="submit"
+              disabled={submitting || !customPrompt.trim()}
+              aria-label={isZh ? '发送研判' : 'Send synthesis'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                border: 'none',
+                background: 'var(--accent)',
+                color: 'var(--button-ink, #fff)',
+                cursor: submitting ? 'wait' : 'pointer',
+                opacity: !customPrompt.trim() ? 0.45 : 1,
+              }}
+            >
+              <Send size={13} />
+            </button>
+          </form>
 
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          const trimmed = customPrompt.trim()
-          if (!trimmed) return
-          void runDispatch('custom', trimmed)
-        }}
-        style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-      >
-        <input
-          ref={inputRef}
-          type="text"
-          value={customPrompt}
-          onChange={(event) => setCustomPrompt(event.target.value)}
-          placeholder={isZh ? '输入自定义研判指令…' : 'Ask a custom question…'}
+          {onDirectChat && selectedBotId && (
+            <div style={{ marginTop: 9, display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onDirectChat(selectedBotId, customPrompt.trim() || undefined)
+                }}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--accent)',
+                  fontSize: 11.5,
+                  fontWeight: 550,
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                {isZh ? '改用完整私聊窗口打开 ↗' : 'Open in full direct chat ↗'}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <div
+          className="hub-bot-empty-state"
           style={{
-            flex: 1,
-            minWidth: 0,
-            padding: '6px 9px',
-            borderRadius: 8,
-            border: '1px solid color-mix(in srgb, var(--border-subtle, rgba(148,163,184,0.3)) 100%, transparent)',
-            background: 'transparent',
-            color: 'inherit',
-            fontSize: 12,
-            outline: 'none',
-          }}
-        />
-        <button
-          type="submit"
-          disabled={submitting || !customPrompt.trim() || readyBots.length === 0}
-          aria-label={isZh ? '发送研判' : 'Send synthesis'}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 30,
-            height: 30,
-            borderRadius: 8,
-            border: 'none',
-            background: 'var(--accent, #3b82f6)',
-            color: '#fff',
-            cursor: submitting ? 'wait' : 'pointer',
-            opacity: !customPrompt.trim() ? 0.5 : 1,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            padding: '10px 11px',
+            borderRadius: 10,
+            border: '1px solid var(--border)',
+            background: 'var(--bg-alt)',
           }}
         >
-          <Send size={13} />
-        </button>
-      </form>
-
-      {onDirectChat && selectedBotId && (
-        <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+          <p style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--muted, var(--fg-dim))', margin: 0 }}>
+            {isZh
+              ? '暂无就绪的 AI 员工。先前往 Bots 创建或启动一名员工，即可在此原位提炼要点、核查信源或翻译精解。'
+              : 'No ready Bot available yet. Create or start a Bot in Bots to summarize, verify, or study posts in place.'}
+          </p>
           <button
             type="button"
+            className="hub-bot-empty-cta"
             onClick={() => {
               onClose()
-              onDirectChat(selectedBotId, customPrompt.trim() || undefined)
+              void openHubEntity({ kind: 'chat', conversation: 'inbox' })
             }}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              height: 32,
+              padding: '0 12px',
+              borderRadius: 9,
               border: 'none',
-              background: 'transparent',
-              color: 'var(--accent, #3b82f6)',
-              fontSize: 11,
+              background: 'var(--accent)',
+              color: 'var(--button-ink, #fff)',
+              fontSize: 12,
+              fontWeight: 600,
               cursor: 'pointer',
-              padding: 0,
             }}
           >
-            {isZh ? '改用完整私聊窗口打开 ↗' : 'Open in full direct chat ↗'}
+            <PlusCircle size={14} />
+            <span>{isZh ? '前往 Bots 创建员工' : 'Create / Start a Bot'}</span>
           </button>
         </div>
       )}
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(popoverNode, document.body) : popoverNode
 })
 
 export default HubBotPopover

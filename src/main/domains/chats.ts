@@ -1,17 +1,131 @@
-import type { ChatProviderId } from '../../shared/chats'
-import { isAppAdministrator } from '../application-authority'
+import { isRetiredChatProvider, type ClaudeAccount, type ChatProviderId } from '../../shared/chats'
+import { normalizeConnectorKey } from '../../shared/chats-capabilities'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isAppAdministrator, requireAppAdministrator } from '../application-authority'
 import { requestContext } from '../authorization'
-import { listBots } from '../bot-workers'
+import { listBots, requireBot } from '../bot-workers'
 import {
   assertGrantedChat, canUseChat, chatAccess, findChatRound, getChatRequest, projectChatRound, projectChatSummary,
   readChatAttachment, readGrantedChat, searchChat, submitChatRequest, waitForChatRequest,
 } from '../chats/delegation'
+import { getNativeWebHost, validateNativeUrl } from '../chats/native-host'
 import {
+  connectChatsChrome,
   ensureChatsRuntime,
   getChatsFollowSnapshot,
   stageChatsAttachment,
+  resolveChatsAttachment,
 } from '../chats'
 import type { DomainModule } from '../core/dispatch/types'
+
+const CLIPBOARD_IMAGE_EXT_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+}
+const MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024
+
+function extractMacClipboardFilePath(clipboard: { readBuffer: (format: string) => Buffer }): string | null {
+  try {
+    const fileUrlBuf = clipboard.readBuffer('public.file-url')
+    if (fileUrlBuf && fileUrlBuf.length > 0) {
+      const raw = fileUrlBuf.toString('utf8').replace(/\0+$/g, '').trim()
+      if (raw.startsWith('file://')) {
+        return fileURLToPath(raw)
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const plistBuf = clipboard.readBuffer('NSFilenamesPboardType')
+    if (plistBuf && plistBuf.length > 0) {
+      const text = plistBuf.toString('utf8')
+      const match = /<string>([^<]+)<\/string>/i.exec(text)
+      if (match?.[1]) {
+        return match[1]
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'")
+      }
+    }
+  } catch { /* ignore */ }
+  return null
+}
+
+async function readNativeClipboardImage(): Promise<{
+  name: string
+  mimeType: string
+  dataBase64: string
+  sizeBytes: number
+} | null> {
+  let clipboard: any
+  try {
+    const electron = await import('electron')
+    clipboard = electron?.clipboard
+  } catch {
+    return null
+  }
+  if (!clipboard) return null
+
+  try {
+    const img = clipboard.readImage?.()
+    if (img && typeof img.isEmpty === 'function' && !img.isEmpty()) {
+      const pngBuf: Buffer = img.toPNG()
+      if (pngBuf && pngBuf.length > 0 && pngBuf.length <= MAX_CLIPBOARD_IMAGE_BYTES) {
+        return {
+          name: 'pasted-image.png',
+          mimeType: 'image/png',
+          dataBase64: pngBuf.toString('base64'),
+          sizeBytes: pngBuf.length,
+        }
+      }
+    }
+  } catch { /* fallback to Finder file URL */ }
+
+  try {
+    const filePath = typeof clipboard.readBuffer === 'function' ? extractMacClipboardFilePath(clipboard) : null
+    if (filePath && path.isAbsolute(filePath)) {
+      const ext = path.extname(filePath).toLowerCase()
+      const mimeType = CLIPBOARD_IMAGE_EXT_MIME[ext]
+      if (mimeType && fs.existsSync(filePath)) {
+        const stat = fs.statSync(filePath)
+        if (stat.isFile() && stat.size > 0 && stat.size <= MAX_CLIPBOARD_IMAGE_BYTES) {
+          const buf = fs.readFileSync(filePath)
+          return {
+            name: path.basename(filePath) || `pasted-image${ext}`,
+            mimeType,
+            dataBase64: buf.toString('base64'),
+            sizeBytes: buf.length,
+          }
+        }
+      }
+    }
+  } catch { /* ignore */ }
+
+  return null
+}
+
+function allowLoopbackWebView(): boolean {
+  return process.env.AEXUS_BOT_TEST_ALLOW_LOOPBACK_WEBVIEW === '1' || process.env.AEXUS_BOT_HIDDEN === '1'
+}
+
+function assertValidNativeUrl(url: string, providerId?: string): string {
+  const checked = validateNativeUrl(url, providerId, { allowLoopback: allowLoopbackWebView() })
+  if (!checked.ok || !checked.normalized) {
+    throw Object.assign(Error(checked.reason || 'Invalid provider URL.'), {
+      code: 'INVALID_NATIVE_URL',
+      status: 400,
+    })
+  }
+  return checked.normalized
+}
 
 export const chatsDomain: DomainModule = {
   name: 'chats',
@@ -19,11 +133,56 @@ export const chatsDomain: DomainModule = {
     'chats.ax-status': async ({ args }) => (await ensureChatsRuntime()).engine.getMacAxStatus(args.requestAccess === true),
     'chats.status': async ({ args }) => {
       const rt = await ensureChatsRuntime()
-      const status = rt.engine.getStatusSnapshot(rt.boundExtPort)
+      const host = getNativeWebHost()
+      let nativeAuth: Record<string, { authenticated: boolean; state: string; accountLabel?: string; url?: string; checkedAt?: string }> | undefined
+      if (host?.isAvailable()) {
+        try {
+          // Fast local Electron cookie + warm-view check (<3ms, zero network requests) so
+          // in-app WebView sign-ins and Cloudflare verifications reflect immediately in status.
+          const auth = await rt.engine.getAuthStatus(undefined, false)
+          const mapped: Record<string, { authenticated: boolean; state: string; accountLabel?: string; url?: string; checkedAt?: string }> = {}
+          for (const [pid, item] of Object.entries(auth.providers ?? {})) {
+            const entry = item as { authenticated?: boolean; state?: string; accountLabel?: string; url?: string; checkedAt?: string }
+            mapped[pid] = {
+              authenticated: Boolean(entry.authenticated),
+              state: String(entry.state ?? 'unknown'),
+              ...(entry.accountLabel ? { accountLabel: entry.accountLabel } : {}),
+              ...(entry.url ? { url: entry.url } : {}),
+              ...(entry.checkedAt ? { checkedAt: entry.checkedAt } : {}),
+            }
+          }
+          for (const botPid of ['dots', 'grokbot'] as const) {
+            if (!mapped[botPid]) {
+              const botAuth = await host.getAuthStatus(botPid).catch(() => null)
+              if (botAuth) {
+                mapped[botPid] = {
+                  authenticated: Boolean(botAuth.authenticated),
+                  state: String(botAuth.state ?? 'unknown'),
+                  ...(botAuth.accountLabel ? { accountLabel: botAuth.accountLabel } : {}),
+                  ...(botAuth.url ? { url: botAuth.url } : {}),
+                  ...(botAuth.checkedAt ? { checkedAt: botAuth.checkedAt } : {}),
+                }
+              }
+            }
+          }
+          nativeAuth = mapped
+        } catch { /* non-fatal status enrichment */ }
+      }
+      const base = rt.engine.getStatusSnapshot(rt.boundExtPort)
+      const status = {
+        ...base,
+        nativeWebViewAvailable: base.nativeWebViewAvailable ?? Boolean(host?.isAvailable()),
+        activeWebView: base.activeWebView !== undefined ? base.activeWebView : (host?.getActiveViewState() ?? null),
+        ...(nativeAuth ? { nativeAuth } : base.nativeAuth ? { nativeAuth: base.nativeAuth } : {}),
+      }
       if (!args.probe || !rt.extBridge.connected) return status
       const { managedTabs, relayWindows } = await rt.extBridge.rpc<{ managedTabs?: number; relayWindows?: number }>('ping')
       return typeof managedTabs === 'number' && typeof relayWindows === 'number'
         ? { ...status, extensionActivity: { managedTabs, relayWindows } } : status
+    },
+    'chats.connect': async () => {
+      requireAppAdministrator()
+      return { connected: await connectChatsChrome() }
     },
     'chats.sync': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
@@ -61,14 +220,35 @@ export const chatsDomain: DomainModule = {
     'chats.get': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
       const chat = readGrantedChat(rt, a.id)
-      if (isAppAdministrator()) return chat
+      if (isAppAdministrator()) {
+        rt.engine.refreshLateReply(chat)
+        rt.engine.warmCharacterTab(chat.id)
+        return chat
+      }
       return {
         ...projectChatSummary({ ...chat, roundCount: chat.rounds.length }),
         latestRoundId: chat.rounds.at(-1)?.id ?? null,
       }
     },
     'chats.access': async ({ args: a }) => chatAccess(await ensureChatsRuntime(), a.id, a.grants, a.expectedRevision),
+    'chats.claude-accounts': async () => {
+      const response = await fetch('http://127.0.0.1:8766/api/status', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+      if (!response.ok) throw Error('Claude portal accounts are unavailable.')
+      const { pools, extensions = [] } = await response.json() as {
+        pools: Array<ClaudeAccount & { image_ready?: boolean; image_recovery?: boolean; last_error?: string }>
+        extensions?: Array<{ pool: string; image_stage?: string }>
+      }
+      return { accounts: pools.filter(p => typeof p.id === 'string' && p.id && typeof p.label === 'string' && p.label)
+        .map(({ id, label, image_ready, image_recovery, last_error }): ClaudeAccount => {
+          if (typeof image_ready !== 'boolean') return { id, label }
+          const stage = extensions.find(entry => entry.pool === id)?.image_stage
+          const verifyLogin = [stage, last_error].some(text => text && /图片.*(?:重新登录|账号.*不符)/.test(text))
+          const imageStatus = image_ready ? 'ready' : verifyLogin ? 'verify-login' : image_recovery ? 'recover-on-send' : 'unavailable'
+          return { id, label, imageStatus }
+        }) }
+    },
     'chats.create': async ({ args: a, publishEvent }) => {
+      if (isRetiredChatProvider(String(a.providerId))) throw Error('This Web AI provider has been retired from Chats.')
       const rt = await ensureChatsRuntime()
       const created = await rt.store.create({
         name: String(a.name),
@@ -78,9 +258,16 @@ export const chatsDomain: DomainModule = {
         avatarStyle: a.avatarStyle,
         color: a.color,
         model: a.model,
+        accountId: a.accountId,
+        effort: a.effort,
+        providerMode: a.providerMode,
         tools: Array.isArray(a.tools) ? a.tools : undefined,
+        connectors: Array.isArray(a.connectors) ? a.connectors.map(normalizeConnectorKey) : undefined,
+        pinned: typeof a.pinned === 'boolean' ? a.pinned : undefined,
+        transport: a.transport,
         sessionUrl: a.sessionUrl ?? null,
       })
+      rt.engine.warmCharacterTab(created.id)
       publishEvent('chats:changed', { kind: 'character', characterId: created.id })
       return created
     },
@@ -94,7 +281,12 @@ export const chatsDomain: DomainModule = {
         ...(a.avatarStyle !== undefined ? { avatarStyle: a.avatarStyle } : {}),
         ...(a.color !== undefined ? { color: a.color } : {}),
         ...(a.model !== undefined ? { model: a.model } : {}),
+        ...(a.effort !== undefined ? { effort: a.effort } : {}),
+        ...(a.providerMode !== undefined ? { providerMode: a.providerMode } : {}),
         ...(a.tools !== undefined ? { tools: a.tools } : {}),
+        ...(a.connectors !== undefined ? { connectors: Array.isArray(a.connectors) ? a.connectors.map(normalizeConnectorKey) : [] } : {}),
+        ...(typeof a.pinned === 'boolean' ? { pinned: a.pinned } : {}),
+        preserveUpdatedAt: true,
       })
       publishEvent('chats:changed', { kind: 'character', characterId: updated.id })
       return updated
@@ -131,6 +323,26 @@ export const chatsDomain: DomainModule = {
       publishEvent('chats:changed', { kind: 'groups' })
       return group
     },
+    'chats.group-delete': async ({ args: a, publishEvent }) => {
+      const { store, engine } = await ensureChatsRuntime()
+      const id = String(a.id)
+      let sessionIds: string[] = []
+      try {
+        sessionIds = store.getGroup(id).sessions.map((s) => s.sessionId)
+      } catch {
+        // Let store.deleteGroup raise NOT_FOUND cleanly.
+      }
+      for (const sessionId of sessionIds) {
+        try {
+          engine.stopRun({ characterId: sessionId })
+        } catch {
+          // Best-effort abort of any active group member run before deletion.
+        }
+      }
+      const res = await store.deleteGroup(id)
+      publishEvent('chats:changed', { kind: 'groups' })
+      return res
+    },
     'chats.group-send': async ({ args: a }) => {
       const { store, engine } = await ensureChatsRuntime()
       const group = store.getGroup(a.id, a.expectedRevision)
@@ -149,16 +361,25 @@ export const chatsDomain: DomainModule = {
         attachments: Array.isArray(a.attachments) ? a.attachments : undefined,
         newChat: Boolean(a.newChat),
         model: a.model,
+        effort: a.effort,
+        ...(a.providerMode !== undefined ? { providerMode: a.providerMode } : {}),
         tools: Array.isArray(a.tools) ? a.tools : undefined,
+        ...(Array.isArray(a.connectors) ? { connectors: a.connectors.map(normalizeConnectorKey) } : {}),
         composerSelections: a.composerSelections,
         async: Boolean(a.async),
       })
     },
     'chats.follow': async ({ args: a }) => {
-      return await getChatsFollowSnapshot({
+      const snapshot = await getChatsFollowSnapshot({
         runId: a.runId,
         characterId: a.characterId,
       })
+      if (a.characterId && !a.runId && !snapshot.active) {
+        const rt = await ensureChatsRuntime()
+        if (isAppAdministrator() && snapshot.character) rt.engine.refreshLateReply(snapshot.character)
+        rt.engine.warmCharacterTab(String(a.characterId))
+      }
+      return snapshot
     },
     'chats.stop': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
@@ -178,14 +399,24 @@ export const chatsDomain: DomainModule = {
     },
     'chats.round': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
-      const round = findChatRound(readGrantedChat(rt, a.id), a.roundId)
-      return isAppAdministrator() ? round : projectChatRound(round)
+      const chat = readGrantedChat(rt, a.id)
+      const round = findChatRound(chat, a.roundId)
+      if (isAppAdministrator()) {
+        if (chat.rounds.at(-1)?.id === round.id) rt.engine.refreshLateReply(chat)
+        return round
+      }
+      return projectChatRound(round)
     },
     'chats.search': async ({ args: a }) =>
       searchChat(await ensureChatsRuntime(), a.id, a.query, a.limit, a.beforeRoundId),
     'chats.attachment-read': async ({ args: a }) => readChatAttachment(await ensureChatsRuntime(), {
       id: a.id, roundId: a.roundId, attachmentId: a.attachmentId, offset: a.offset, limit: a.limit,
     }),
+    'chats.reply-document': async ({ args: a }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.fetchReplyDocument(a.id, a.roundId, a.fileId)
+    },
     'chats.request': async ({ args: a }) =>
       submitChatRequest(await ensureChatsRuntime(), a.id, a.prompt, a.clientRequestId),
     'chats.request-status': async ({ args: a }) =>
@@ -201,17 +432,51 @@ export const chatsDomain: DomainModule = {
         fresh: Boolean(a.refresh),
       })
     },
-    'chats.model-set': async ({ args: a }) => {
+    'chats.model-set': async ({ args: a, publishEvent }) => {
       const rt = await ensureChatsRuntime()
-      return await rt.engine.switchCharacterModel(String(a.characterId), String(a.model))
+      const res = await rt.engine.switchCharacterModel(String(a.characterId), String(a.model))
+      if (res.providerId === 'deepseek') {
+        const current = rt.store.getOptional(res.characterId)
+        if (current) {
+          const isR1 = /\br1\b|reasoner/i.test(res.model)
+          const isV3 = /\bv3\b|deepseek-chat/i.test(res.model)
+          const hasThink = current.tools.includes('think')
+          if (isR1 && !hasThink) {
+            await rt.store.update(current.id, { tools: [...current.tools, 'think'], preserveUpdatedAt: true })
+            publishEvent('chats:changed', { kind: 'character', characterId: current.id })
+          } else if (isV3 && hasThink) {
+            await rt.store.update(current.id, { tools: current.tools.filter((t) => t !== 'think'), preserveUpdatedAt: true })
+            publishEvent('chats:changed', { kind: 'character', characterId: current.id })
+          }
+        }
+      }
+      return res
     },
-    'chats.tool-toggle': async ({ args: a }) => {
+    'chats.effort-set': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
-      return await rt.engine.toggleCharacterTool(
+      return await rt.engine.switchCharacterEffort(String(a.characterId), String(a.effort))
+    },
+    'chats.tool-toggle': async ({ args: a, publishEvent }) => {
+      const rt = await ensureChatsRuntime()
+      const res = await rt.engine.toggleCharacterTool(
         String(a.characterId),
         String(a.tool),
         typeof a.enabled === 'boolean' ? a.enabled : undefined,
       )
+      if (res.providerId === 'deepseek' && /^(?:think|deep\s*think|深度思考|r1)$/i.test(String(a.tool || '').trim())) {
+        const current = rt.store.getOptional(res.characterId)
+        if (current) {
+          const thinkOn = res.activeTools.includes('think')
+          if (!thinkOn && /\br1\b|reasoner/i.test(current.model || '')) {
+            await rt.store.update(current.id, { model: 'DeepSeek V3', preserveUpdatedAt: true })
+            publishEvent('chats:changed', { kind: 'character', characterId: current.id })
+          } else if (thinkOn && !/\br1\b|reasoner/i.test(current.model || '')) {
+            await rt.store.update(current.id, { model: 'DeepSeek R1', preserveUpdatedAt: true })
+            publishEvent('chats:changed', { kind: 'character', characterId: current.id })
+          }
+        }
+      }
+      return res
     },
     'chats.chrome-sessions': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
@@ -243,6 +508,29 @@ export const chatsDomain: DomainModule = {
         avatarStyle: a.avatarStyle,
       })
     },
+    'chats.attachment-to-bot': async ({args,handleRequest}) => {
+      requireAppAdministrator()
+      requireBot(args.groupId)
+      const staged = resolveChatsAttachment(args.attachmentId,{allowAbsolute:false})
+      const from = {local:true,path:staged.fullPath}
+      const info = await handleRequest({cmd:'transfer.download-info',args:{from}})
+      const upload = await handleRequest({cmd:'messenger.upload-begin',args:{
+        conversation:'group:'+args.groupId,name:staged.name,bytes:info.bytes,
+      }})
+      try {
+        let offset=0
+        while (offset<info.bytes) {
+          const chunk=await handleRequest({cmd:'transfer.download-chunk',args:{from,offset,modifiedAt:info.modifiedAt}})
+          if (!chunk.bytes) throw Error('The staged attachment ended before its declared size.')
+          await handleRequest({cmd:'transfer.upload-chunk',args:{id:upload.id,offset,data:chunk.data}})
+          offset+=chunk.bytes
+        }
+        return await handleRequest({cmd:'transfer.upload-commit',args:{id:upload.id}})
+      } catch (cause) {
+        await handleRequest({cmd:'transfer.upload-abort',args:{id:upload.id}}).catch(()=>{})
+        throw cause
+      }
+    },
     'chats.attachment-upload': async ({ args: a }) => {
       return await stageChatsAttachment({
         name: a.name,
@@ -250,6 +538,261 @@ export const chatsDomain: DomainModule = {
         dataBase64: a.dataBase64,
         path: a.path,
       })
+    },
+    'chats.attachment-read-stored': async ({ args: a }) => {
+      requireAppAdministrator()
+      const staged = resolveChatsAttachment(String(a.storedName || ''), { allowAbsolute: false })
+      const buf = fs.readFileSync(staged.fullPath)
+      return {
+        ok: true as const,
+        mimeType: staged.mimeType,
+        dataBase64: buf.toString('base64'),
+        sizeBytes: buf.length,
+      }
+    },
+    'chats.clipboard-image': async () => {
+      const image = await readNativeClipboardImage()
+      return { ok: true as const, image }
+    },
+    'chats.confirm-research': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.confirmCharacterResearch(String(a.characterId))
+    },
+    'chats.round-action': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.triggerRoundAction({
+        characterId: String(a.characterId),
+        roundId: String(a.roundId),
+        actionId: String(a.actionId),
+        ...(typeof a.label === 'string' && a.label.trim() ? { label: a.label.trim() } : {}),
+      })
+    },
+    'chats.auth-status': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      const host = getNativeWebHost()
+      const requested = a.providerId as string | undefined
+      if (requested === 'dots' || requested === 'grokbot') {
+        const now = new Date().toISOString()
+        const status = host?.isAvailable()
+          ? await host.getAuthStatus(requested)
+          : {
+              providerId: requested,
+              authenticated: false,
+              state: 'unavailable',
+              checkedAt: now,
+              detail: 'In-app browser is unavailable in headless mode.',
+            }
+        return {
+          available: Boolean(host?.isAvailable()),
+          providers: { [requested]: status },
+        }
+      }
+      const res = await rt.engine.getAuthStatus(requested as ChatProviderId | undefined, Boolean(a.refresh))
+      if (!requested) {
+        const providers = { ...(res.providers as Record<string, unknown>) }
+        for (const botPid of ['dots', 'grokbot'] as const) {
+          if (!providers[botPid]) {
+            providers[botPid] = host?.isAvailable()
+              ? await host.getAuthStatus(botPid)
+              : {
+                  providerId: botPid,
+                  authenticated: false,
+                  state: 'unavailable',
+                  checkedAt: new Date().toISOString(),
+                  detail: 'In-app browser is unavailable in headless mode.',
+                }
+          }
+        }
+        return { ...res, providers }
+      }
+      return res
+    },
+    'chats.auth-open': async ({ args: a }) => {
+      const host = getNativeWebHost()
+      if (!host?.isAvailable()) {
+        throw Object.assign(Error('In-app sign-in requires the desktop app.'), {
+          code: 'NATIVE_WEBVIEW_UNAVAILABLE',
+          status: 503,
+        })
+      }
+      const providerId = String(a.providerId)
+      const safeUrl = a.url ? assertValidNativeUrl(String(a.url), providerId) : undefined
+      return await host.openAuthWindow(providerId, safeUrl)
+    },
+    'chats.sync-chrome-auth': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const synced = await rt.engine.syncChromeAuth(a.providerId as string | undefined)
+      const results =
+        synced && typeof synced === 'object' && !Array.isArray(synced) && 'results' in synced
+          ? (synced as { results: unknown }).results
+          : synced
+      let nativeAuth: unknown =
+        synced && typeof synced === 'object' && !Array.isArray(synced) && 'nativeAuth' in synced
+          ? (synced as { nativeAuth: unknown }).nativeAuth
+          : undefined
+      if (!nativeAuth) {
+        const host = getNativeWebHost()
+        const auth = await rt.engine.getAuthStatus(undefined, false)
+        const providers = { ...(auth.providers as Record<string, unknown>) }
+        if (!providers.grokbot && host?.isAvailable()) {
+          providers.grokbot = await host.getAuthStatus('grokbot')
+        }
+        nativeAuth = providers
+      }
+      publishEvent('chats:changed', { kind: 'auth', providerId: a.providerId })
+      return { ok: true as const, results, nativeAuth }
+    },
+    'chats.webview-attach': async ({ args: a, publishEvent }) => {
+      const host = getNativeWebHost()
+      if (!host?.isAvailable()) {
+        throw Object.assign(Error('In-app web view requires the desktop app.'), {
+          code: 'NATIVE_WEBVIEW_UNAVAILABLE',
+          status: 503,
+        })
+      }
+      let providerId = a.providerId as string | undefined
+      let url = a.url as string | undefined
+      if (a.target === 'web') {
+        const rt = await ensureChatsRuntime()
+        const char = rt.store.getOptional(String(a.id))
+        if (char) {
+          providerId = providerId ?? char.providerId
+          url = url ?? char.sessionUrl ?? undefined
+        }
+      } else if (a.target === 'bot') {
+        const bot = requireBot(String(a.id))
+        providerId = providerId ?? (bot.bot?.provider === 'grok' ? 'grokbot' : 'dots')
+        url = url ?? bot.bot?.browserUrl
+      }
+      const safeUrl = url ? assertValidNativeUrl(String(url), providerId) : undefined
+      if (providerId && providerId !== 'fixture') {
+        const rt = await ensureChatsRuntime()
+        await rt.engine.ensureFreshWebViewAuth(providerId).catch(() => {})
+      }
+      const key = `${a.target}:${a.id}`
+      const state = await host.attachView({
+        key,
+        target: a.target,
+        id: String(a.id),
+        providerId,
+        url: safeUrl,
+        bounds: a.bounds,
+      })
+      publishEvent('chats:changed', { kind: 'webview', activeWebView: state })
+      return state
+    },
+    'chats.webview-bounds': async ({ args: a }) => {
+      const host = getNativeWebHost()
+      if (!host?.isAvailable()) return null
+      return await host.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height })
+    },
+    'chats.webview-detach': async ({ args: a, publishEvent }) => {
+      const host = getNativeWebHost()
+      if (!host?.isAvailable()) return { detached: false }
+      const result = await host.detachView(a.key)
+      publishEvent('chats:changed', { kind: 'webview', activeWebView: host.getActiveViewState() })
+      return result
+    },
+    'chats.webview-navigate': async ({ args: a }) => {
+      const host = getNativeWebHost()
+      if (!host?.isAvailable()) {
+        throw Object.assign(Error('In-app web view is unavailable.'), {
+          code: 'NATIVE_WEBVIEW_UNAVAILABLE',
+          status: 503,
+        })
+      }
+      const active = host.getActiveViewState()
+      const key = a.key ?? active?.key
+      if (!key) throw Error('No active web view to navigate; pass --key or attach a view first.')
+      const providerId = active && active.key === key ? active.providerId : undefined
+      const safeUrl = assertValidNativeUrl(String(a.url), providerId)
+      return await host.navigateView(String(key), safeUrl)
+    },
+    'chats.protocol-status': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.getProtocolStatus({
+        providerId: a.providerId as ChatProviderId | undefined,
+        characterId: a.characterId,
+      })
+    },
+    'chats.mode-set': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.switchCharacterMode(String(a.characterId), String(a.mode))
+    },
+    'chats.connectors': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.getConnectors({
+        providerId: a.providerId as ChatProviderId | undefined,
+        characterId: a.characterId,
+        refresh: Boolean(a.refresh),
+      })
+    },
+    'chats.connector-toggle': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.toggleCharacterConnector(
+        String(a.characterId),
+        String(a.connector),
+        typeof a.enabled === 'boolean' ? a.enabled : undefined,
+      )
+    },
+    'chats.remote-sessions': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.getRemoteSessions(
+        a.providerId as ChatProviderId,
+        Boolean(a.refresh),
+        a.query,
+        a.limit,
+        a.offset,
+      )
+    },
+    'chats.remote-history': async ({ args: a }) => {
+      const { engine } = await ensureChatsRuntime()
+      const { messages, ...conversation } = await engine.readRemoteConversation(a as {
+        providerId: ChatProviderId; url?: string; title?: string; remoteId?: string; characterId?: string
+      })
+      const end = Math.min(a.before ?? messages.length, messages.length)
+      const start = Math.max(end - (a.limit ?? 30), 0)
+      return { ...conversation, messages: messages.slice(start, end), visibleCount: messages.length, nextBefore: start || null }
+    },
+    'chats.remote-open': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.openRemoteConversation({
+        providerId: a.providerId as ChatProviderId,
+        url: a.url,
+        title: a.title,
+        remoteId: a.remoteId,
+        characterId: a.characterId,
+        name: a.name,
+        avatar: a.avatar,
+        character: a.character,
+        avatarStyle: a.avatarStyle,
+      })
+    },
+    'chats.regenerate': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.regenerateRound({
+        id: String(a.id),
+        roundId: a.roundId,
+        async: Boolean(a.async),
+      })
+    },
+    'chats.round-edit': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await rt.engine.editAndResendRound({
+        id: String(a.id),
+        roundId: String(a.roundId),
+        prompt: String(a.prompt),
+        async: Boolean(a.async),
+      })
+    },
+    'chats.pin': async ({ args: a, publishEvent }) => {
+      const rt = await ensureChatsRuntime()
+      const current = rt.store.get(String(a.id))
+      const nextPinned = typeof a.pinned === 'boolean' ? a.pinned : !Boolean(current.pinned)
+      const updated = await rt.store.update(current.id, { pinned: nextPinned })
+      publishEvent('chats:changed', { kind: 'character', characterId: updated.id })
+      return updated
     },
   },
 }

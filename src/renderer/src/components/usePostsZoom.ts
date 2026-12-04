@@ -1,213 +1,452 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
-const postsZoom = (value: number) => Math.round(Math.max(.5, Math.min(2, Number.isFinite(value) ? value : 1)) * 10000) / 10000
-const ANCHORS = '.channel-posts-item, .channel-news-item, .channel-post-card, .channel-post-detail-stage > .channel-news-card'
-const STAGE = ':scope > :is(.message-viewport, .channel-posts-timeline, .channel-post-browser, .channel-post-detail-stage)'
-const WHEEL_END_MS = 150
-type Point = { x: number; y: number }
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 2
+const WHEEL_END_MS = 220
+
+const clampZoom = (value: number) =>
+  Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number.isFinite(value) ? value : 1)) * 10000) / 10000
+
 type GestureEventLike = Event & { scale?: number; clientX?: number; clientY?: number }
-type ZoomCallbacks = { onSave?: (scale: number) => void; onStart?: () => void; onEnd?: () => void }
-type Gesture = {
-  node?: HTMLElement
-  fraction: number
-  origin: Point
-  target: Point
-  stage?: HTMLElement
-  scaleX: number
-  scaleY: number
-  callbacks: ZoomCallbacks
+
+export type PostsZoomOptions = {
+  maxBaseWidth?: number
+  onSave?: (scale: number) => void
+  onStart?: () => void
+  onEnd?: () => void
 }
 
-function zoomAnchor(element: HTMLElement, { x, y }: Point) {
-  const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>(ANCHORS)
-  if (hit && element.contains(hit)) return hit
-  let closest: HTMLElement | undefined, distance = Infinity
-  for (const node of element.querySelectorAll<HTMLElement>(ANCHORS)) {
-    const box = node.getBoundingClientRect()
-    if (!box.height || !box.width) continue
-    const gap = Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0))
-    if (gap < distance) { closest = node; distance = gap }
-  }
-  return closest
+type ActiveGesture = {
+  ux: number
+  uy: number
+  originX: number
+  originY: number
+  targetX: number
+  targetY: number
+  startCentered: boolean
+  startScrollLeft: number
+  startScrollTop: number
+  startOffsetX: number
+  startSizerTop: number
+  targetScrollLeft: number
+  targetScrollTop: number
+  targetOffsetX: number
+  feedRect: DOMRect
+  callbacks: PostsZoomOptions
 }
 
-/** Pinch previews on the compositor, then reflows and restores the reading anchor once. */
+/**
+ * Telegram / macOS-native GPU pinch-to-zoom for News surfaces:
+ * - Locks internal card layout to a fixed canonical 1x width (zero text re-wrapping at any scale).
+ * - Scales purely via GPU transform3d during active gestures (zero layout, zero React re-renders, 120 FPS).
+ * - Settles atomically with algebraically exact scroll coordinates (zero jump) and crisp Retina vector text.
+ */
 export function usePostsZoom(
-  root: RefObject<HTMLDivElement | null>, enabled: boolean, identity: string, initial: number, callbacks: ZoomCallbacks = {},
+  root: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  identity: string,
+  initial: number,
+  options: PostsZoomOptions = {},
 ) {
-  const latest = useRef(callbacks), apply = useRef<(scale: number) => void>(() => {})
+  const latest = useRef(options)
+  const apply = useRef<(scale: number) => void>(() => {})
   const indicator = useRef<HTMLButtonElement>(null)
-  const [value, setValue] = useState(() => postsZoom(initial))
+  const [value, setValue] = useState(() => clampZoom(initial))
   const initialScale = useRef(initial)
-  latest.current = callbacks
+  latest.current = options
   initialScale.current = initial
+  const maxBaseWidth = options.maxBaseWidth
 
   useLayoutEffect(() => {
     const element = root.current
     if (!element || !enabled) return
-    let committed = postsZoom(initialScale.current), scale = committed
-    let gesture: Gesture | undefined, frame = 0, settlement = 0
+    const sizer = element.querySelector<HTMLElement>(':scope > .channel-zoom-sizer')
+    const stage = sizer?.querySelector<HTMLElement>(':scope > .channel-zoom-stage')
+    if (!sizer || !stage) return
+
+    let committed = clampZoom(initialScale.current)
+    let scale = committed
+    let padLeft = 0
+    let padRight = 0
+    let padTop = 0
+    let padBottom = 0
+    let viewportW = 0
+    let sideGutter = 0
+    let baseW = 0
+    let baseH = 0
+    let committedOffsetX = 0
+    let hasFlexSpacer = false
+    let pageScale = 1
+
+    let gesture: ActiveGesture | undefined
+    let frame = 0
     let pending: { scale: number; x?: number; y?: number } | undefined
-    let touch: { distance: number; scale: number } | undefined, gestureScale: number | undefined
-    let wheelTimer: ReturnType<typeof setTimeout> | undefined, indicatorTimer: ReturnType<typeof setTimeout> | undefined
-    let finishSettlement: ((notify: boolean) => void) | undefined
+    let touch: { distance: number; scale: number } | undefined
+    let gestureBaseScale: number | undefined
+    let wheelTimer: ReturnType<typeof setTimeout> | undefined
+    let indicatorTimer: ReturnType<typeof setTimeout> | undefined
+
     const percent = indicator.current
     setValue(committed)
-    element.style.setProperty('--posts-zoom', String(committed))
 
-    const paintIndicator = () => {
+    const readPaddingAndViewport = () => {
+      const style = getComputedStyle(element)
+      padLeft = parseFloat(style.paddingLeft) || 0
+      padRight = parseFloat(style.paddingRight) || 0
+      padTop = parseFloat(style.paddingTop) || 0
+      padBottom = parseFloat(style.paddingBottom) || 0
+      hasFlexSpacer =
+        style.display.includes('flex') &&
+        style.flexDirection === 'column' &&
+        element.classList.contains('group-transcript')
+      const rect = element.getBoundingClientRect()
+      pageScale = rect.height && element.offsetHeight ? rect.height / element.offsetHeight || 1 : 1
+      viewportW = Math.max(200, element.clientWidth - padLeft - padRight)
+      if (maxBaseWidth) {
+        sideGutter = viewportW <= 520 ? 12 : 20
+      } else if (element.classList.contains('channel-post-feed')) {
+        sideGutter = viewportW <= 480 ? 12 : viewportW <= 760 ? 18 : 24
+      } else {
+        sideGutter = 0
+      }
+      const availableW = Math.max(200, viewportW - sideGutter * 2)
+      const nextBaseW = maxBaseWidth ? Math.min(maxBaseWidth, availableW) : availableW
+      if (Math.abs(nextBaseW - baseW) >= 0.5) {
+        baseW = nextBaseW
+        stage.style.width = `${baseW}px`
+        element.style.setProperty('--posts-stage-width', `${baseW}px`)
+      }
+      if (!baseH) {
+        baseH = stage.offsetHeight
+      }
+    }
+
+    const layoutMetrics = (targetScale: number) => {
+      const scaledW = baseW * targetScale
+      const scaledH = baseH * targetScale
+      const spanW = scaledW + sideGutter * 2
+      const sizerW = spanW > viewportW + 0.5 ? Math.ceil(spanW) : viewportW
+      const ox = (sizerW - scaledW) / 2
+      const maxSL = Math.max(0, sizerW - viewportW)
+      return { scaledW, scaledH, sizerW, ox, maxSL }
+    }
+
+    const syncStaticLayout = (targetScale: number) => {
+      const { scaledH, sizerW, ox } = layoutMetrics(targetScale)
+      committedOffsetX = ox
+      element.style.setProperty('--posts-zoom', String(targetScale))
+      stage.dataset.postsZoom = String(targetScale)
+      sizer.style.width = sizerW > viewportW + 0.5 ? `${sizerW}px` : '100%'
+      sizer.style.height = `${Math.ceil(scaledH)}px`
+      stage.style.left = `${ox}px`
+      stage.style.transform = targetScale === 1 ? '' : `scale(${targetScale})`
+    }
+
+    const paintIndicator = (targetScale: number) => {
       if (!percent) return
-      percent.textContent = `${Math.round(scale * 100)}%`
+      percent.textContent = `${Math.round(targetScale * 100)}%`
       percent.hidden = false
       clearTimeout(indicatorTimer)
     }
-    const clearPreview = (stage?: HTMLElement) => {
-      if (!stage) return
-      delete stage.dataset.channelZoomPreview
-      stage.style.removeProperty('--channel-preview-transform')
-      stage.style.removeProperty('--channel-preview-origin')
+
+    const computeTargets = (
+      nextScale: number,
+      ux: number,
+      uy: number,
+      targetCx: number,
+      targetCy: number,
+      startCentered: boolean,
+    ) => {
+      const { scaledH, ox, maxSL } = layoutMetrics(nextScale)
+      const nextSizerTop = hasFlexSpacer
+        ? padTop + Math.max(4, element.clientHeight - padTop - padBottom - scaledH)
+        : padTop
+      const maxST = Math.max(0, nextSizerTop + scaledH + padBottom - element.clientHeight)
+      const desiredSL = startCentered ? maxSL / 2 : ux * nextScale + padLeft + ox - targetCx
+      const targetSL = maxSL > 0 ? Math.max(0, Math.min(maxSL, desiredSL)) : 0
+      const targetST = maxST > 0 ? Math.max(0, Math.min(maxST, uy * nextScale + nextSizerTop - targetCy)) : 0
+      return { ox, nextSizerTop, targetSL, targetST }
     }
-    const begin = (x?: number, y?: number): Gesture => {
-      finishSettlement?.(true)
-      const box = element.getBoundingClientRect()
-      const origin = { x: x ?? (box.left + box.right) / 2, y: y ?? (box.top + box.bottom) / 2 }
-      const node = zoomAnchor(element, origin)
-      const bounds = node?.getBoundingClientRect()
-      const fraction = bounds?.height ? Math.max(0, Math.min(1, (origin.y - bounds.top) / bounds.height)) : 0
-      const stage = element.querySelector<HTMLElement>(STAGE) ?? undefined
-      const rect = stage?.getBoundingClientRect()
-      const scaleX = rect && stage?.offsetWidth ? rect.width / stage.offsetWidth || 1 : 1
-      const scaleY = rect && stage?.offsetHeight ? rect.height / stage.offsetHeight || 1 : 1
-      if (stage && rect) {
-        stage.style.setProperty('--channel-preview-origin', `${(origin.x - rect.left) / scaleX}px ${(origin.y - rect.top) / scaleY}px`)
-        stage.dataset.channelZoomPreview = 'true'
-      }
+
+    const begin = (clientX?: number, clientY?: number): ActiveGesture => {
+      const style = getComputedStyle(element)
+      padTop = parseFloat(style.paddingTop) || 0
+      padBottom = parseFloat(style.paddingBottom) || 0
+      const feedRect = element.getBoundingClientRect()
+      pageScale = feedRect.height && element.offsetHeight ? feedRect.height / element.offsetHeight || 1 : 1
+      const originX = clientX ?? (feedRect.left + feedRect.right) / 2
+      const originY = clientY ?? (feedRect.top + feedRect.bottom) / 2
+      const cx = (originX - feedRect.left) / pageScale
+      const cy = (originY - feedRect.top) / pageScale
+      const startScrollLeft = element.scrollLeft
+      const startScrollTop = element.scrollTop
+      const sizerRect = sizer.getBoundingClientRect()
+      const startSizerTop = (sizerRect.top - feedRect.top) / pageScale + startScrollTop - element.clientTop
+      const startOffsetX = committedOffsetX
+      const startCentered = layoutMetrics(committed).maxSL === 0
+      const ux = (startScrollLeft + cx - padLeft - startOffsetX) / committed
+      const uy = (startScrollTop + cy - startSizerTop) / committed
+
       element.dataset.channelZooming = 'true'
-      element.dispatchEvent(new CustomEvent('channel:zoom-start', { detail: { node } }))
+      stage.dataset.channelZoomActive = 'true'
       latest.current.onStart?.()
-      return { node, fraction, origin, target: origin, stage, scaleX, scaleY, callbacks: latest.current }
+
+      return {
+        ux,
+        uy,
+        originX,
+        originY,
+        targetX: originX,
+        targetY: originY,
+        startCentered,
+        startScrollLeft,
+        startScrollTop,
+        startOffsetX,
+        startSizerTop,
+        targetScrollLeft: startScrollLeft,
+        targetScrollTop: startScrollTop,
+        targetOffsetX: startOffsetX,
+        feedRect,
+        callbacks: latest.current,
+      }
     }
+
     const draw = () => {
       frame = 0
       if (!pending) return
       const next = pending
       pending = undefined
       if (!gesture && next.scale === committed) return
-      if (gesture && next.scale === scale && (next.x ?? gesture.origin.x) === gesture.target.x && (next.y ?? gesture.origin.y) === gesture.target.y) return
-      gesture ??= begin(next.x, next.y)
-      const { origin, stage, scaleX, scaleY } = gesture
-      gesture.target = { x: next.x ?? origin.x, y: next.y ?? origin.y }
-      scale = next.scale
-      if (stage) {
-        const x = (gesture.target.x - origin.x) / scaleX, y = (gesture.target.y - origin.y) / scaleY
-        stage.style.setProperty('--channel-preview-transform', `translate(${x}px, ${y}px) scale(${scale / committed})`)
+      if (
+        gesture &&
+        next.scale === scale &&
+        (next.x ?? gesture.originX) === gesture.targetX &&
+        (next.y ?? gesture.originY) === gesture.targetY
+      ) {
+        return
       }
-      paintIndicator()
+      gesture ??= begin(next.x, next.y)
+      gesture.targetX = next.x ?? gesture.originX
+      gesture.targetY = next.y ?? gesture.originY
+      scale = next.scale
+
+      const targetCx = (gesture.targetX - gesture.feedRect.left) / pageScale
+      const targetCy = (gesture.targetY - gesture.feedRect.top) / pageScale
+      const { ox, nextSizerTop, targetSL, targetST } = computeTargets(
+        scale,
+        gesture.ux,
+        gesture.uy,
+        targetCx,
+        targetCy,
+        gesture.startCentered,
+      )
+      gesture.targetScrollLeft = targetSL
+      gesture.targetScrollTop = targetST
+      gesture.targetOffsetX = ox
+
+      const tx = (ox - gesture.startOffsetX) + (gesture.startScrollLeft - targetSL)
+      const ty = (nextSizerTop - gesture.startSizerTop) + (gesture.startScrollTop - targetST)
+      stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`
+      paintIndicator(scale)
     }
+
     const end = (mode: 'settle' | 'interaction' | 'dispose' = 'settle') => {
       const flush = mode !== 'dispose'
-      if (mode !== 'settle') finishSettlement?.(flush)
       clearTimeout(wheelTimer)
-      if (frame) cancelAnimationFrame(frame)
-      if (flush) draw()
-      else { frame = 0; pending = undefined }
+      wheelTimer = undefined
+      if (frame) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      if (flush && pending) draw()
+      else pending = undefined
       if (!gesture) return
+
       const active = gesture
       const next = scale
       gesture = undefined
-      clearPreview(active.stage)
-      const restore = () => {
-        if (!active.node?.isConnected) return false
-        const bounds = active.node.getBoundingClientRect()
-        const scrollScale = element.getBoundingClientRect().height / element.offsetHeight || 1
-        const delta = (bounds.top + bounds.height * active.fraction - active.target.y) / scrollScale
-        if (Math.abs(delta) <= .5) return false
-        element.scrollTop += delta
-        return true
-      }
-      const release = (notify: boolean) => {
-        cancelAnimationFrame(settlement)
-        finishSettlement = undefined
-        delete element.dataset.channelZooming
-        element.dispatchEvent(new Event('channel:zoom-end'))
-        if (notify) active.callbacks.onEnd?.()
-      }
-      if (next !== committed) {
-        committed = next
-        if (flush) {
-          element.style.setProperty('--posts-zoom', String(next))
-          element.dispatchEvent(new CustomEvent('channel:zoom', { detail: { node: active.node, restore } }))
-          restore()
-          setValue(next)
-        }
-        active.callbacks.onSave?.(next)
-      }
-      if (mode === 'settle') {
-        finishSettlement = release
-        let frames = 0, stable = 0
-        const settle = () => {
-          frames += 1
-          stable = restore() ? 0 : stable + 1
-          if (stable >= 2 || frames >= 4) release(true)
-          else settlement = requestAnimationFrame(settle)
-        }
-        settlement = requestAnimationFrame(settle)
-      } else release(flush)
+
+      delete stage.dataset.channelZoomActive
+      delete element.dataset.channelZooming
+
       if (flush) {
-        indicatorTimer = setTimeout(() => { if (percent) percent.hidden = true }, 900)
+        const changed = next !== committed
+        committed = next
+        syncStaticLayout(next)
+        const settledRect = element.getBoundingClientRect()
+        const settledSizerRect = sizer.getBoundingClientRect()
+        const settledSizerTop =
+          (settledSizerRect.top - settledRect.top) / pageScale + element.scrollTop - element.clientTop
+        const settledTargetCy = (active.targetY - settledRect.top) / pageScale
+        const settledTargetCx = (active.targetX - settledRect.left) / pageScale
+        const settledMaxSL = Math.max(0, element.scrollWidth - element.clientWidth)
+        const settledMaxST = Math.max(0, element.scrollHeight - element.clientHeight)
+        const settledDesiredSL = active.startCentered
+          ? settledMaxSL / 2
+          : active.ux * next + padLeft + committedOffsetX - settledTargetCx
+        element.scrollLeft =
+          settledMaxSL > 0
+            ? Math.max(0, Math.min(settledMaxSL, settledDesiredSL))
+            : 0
+        element.scrollTop =
+          settledMaxST > 0
+            ? Math.max(0, Math.min(settledMaxST, active.uy * next + settledSizerTop - settledTargetCy))
+            : 0
+        if (changed) {
+          setValue(next)
+          active.callbacks.onSave?.(next)
+        }
+        active.callbacks.onEnd?.()
+        indicatorTimer = setTimeout(() => {
+          if (percent) percent.hidden = true
+        }, 900)
+      } else {
+        committed = next
+        if (next !== initialScale.current) active.callbacks.onSave?.(next)
       }
     }
+
     const queue = (next: number, x?: number, y?: number) => {
-      pending = { scale: postsZoom(next), x, y }
+      pending = { scale: clampZoom(next), x, y }
       if (!frame) frame = requestAnimationFrame(draw)
     }
-    apply.current = (next) => { queue(next); end() }
+
+    apply.current = (next) => {
+      const targetScale = clampZoom(next)
+      if (!gesture && targetScale === committed) {
+        paintIndicator(targetScale)
+        indicatorTimer = setTimeout(() => {
+          if (percent) percent.hidden = true
+        }, 900)
+        return
+      }
+      queue(targetScale)
+      end('settle')
+    }
+
+    // Initial measurement & static layout before first paint.
+    readPaddingAndViewport()
+    syncStaticLayout(committed)
+
+    // Watch viewport size (window resize) and unscaled stage height (new posts / read-more / images).
+    // CSS transform: scale() NEVER triggers ResizeObserver on stage!
+    const feedObserver = new ResizeObserver(() => {
+      if (gesture) return
+      const prevW = baseW
+      const prevViewportW = viewportW
+      readPaddingAndViewport()
+      if (Math.abs(baseW - prevW) >= 0.5 || Math.abs(viewportW - prevViewportW) >= 0.5) {
+        syncStaticLayout(committed)
+      }
+    })
+    feedObserver.observe(element)
+
+    const stageObserver = new ResizeObserver((entries) => {
+      const box = entries[0]?.borderBoxSize?.[0]
+      const nextH = box ? box.blockSize : stage.offsetHeight
+      if (Math.abs(nextH - baseH) < 0.5) return
+      baseH = nextH
+      if (!gesture) {
+        sizer.style.height = `${Math.ceil(baseH * committed)}px`
+      }
+    })
+    stageObserver.observe(stage)
+
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey) { end('interaction'); return }
+      if (!event.ctrlKey) {
+        if (gesture) end('interaction')
+        return
+      }
       event.preventDefault()
-      if (touch || gestureScale !== undefined) return
-      const dy = Math.max(-120, Math.min(120, event.deltaY))
-      queue((pending?.scale ?? scale) * Math.exp(-dy * .008), event.clientX, event.clientY)
+      if (touch || gestureBaseScale !== undefined) return
+      const current = pending?.scale ?? scale
+      let multiplier: number
+      if (event.deltaMode === 0 && Math.abs(event.deltaY) < 50) {
+        // Trackpad pinch: crisp, natural 1:1 exponential scaling
+        multiplier = Math.exp(-event.deltaY * 0.01)
+      } else {
+        // Mouse Ctrl+wheel notch
+        const dy = Math.max(-60, Math.min(60, event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY))
+        multiplier = Math.exp(-dy * 0.0045)
+      }
+      queue(current * multiplier, event.clientX, event.clientY)
       clearTimeout(wheelTimer)
-      wheelTimer = setTimeout(end, WHEEL_END_MS)
+      wheelTimer = setTimeout(() => end('settle'), WHEEL_END_MS)
     }
-    const distance = (event: TouchEvent) => Math.hypot(event.touches[1].clientX - event.touches[0].clientX, event.touches[1].clientY - event.touches[0].clientY)
-    const start = (event: TouchEvent) => {
-      if (event.touches.length === 2) touch = { distance: Math.max(1, distance(event)), scale: pending?.scale ?? scale }
+
+    const distance = (event: TouchEvent) =>
+      Math.hypot(
+        event.touches[1].clientX - event.touches[0].clientX,
+        event.touches[1].clientY - event.touches[0].clientY,
+      )
+
+    const touchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) {
+        touch = { distance: Math.max(1, distance(event)), scale: pending?.scale ?? scale }
+      }
     }
-    const move = (event: TouchEvent) => {
+
+    const touchMove = (event: TouchEvent) => {
       if (!touch || event.touches.length !== 2) return
       event.preventDefault()
-      queue(touch.scale * distance(event) / touch.distance, (event.touches[0].clientX + event.touches[1].clientX) / 2, (event.touches[0].clientY + event.touches[1].clientY) / 2)
+      queue(
+        (touch.scale * distance(event)) / touch.distance,
+        (event.touches[0].clientX + event.touches[1].clientX) / 2,
+        (event.touches[0].clientY + event.touches[1].clientY) / 2,
+      )
     }
-    const touchEnd = () => { if (touch) { touch = undefined; end() } }
-    const gestureStart = (event: GestureEventLike) => { event.preventDefault(); gestureScale = pending?.scale ?? scale }
-    const gestureChange = (event: GestureEventLike) => {
-      if (gestureScale === undefined || typeof event.scale !== 'number') return
+
+    const touchEnd = () => {
+      if (touch) {
+        touch = undefined
+        end('settle')
+      }
+    }
+
+    const gestureStart = (event: GestureEventLike) => {
       event.preventDefault()
-      queue(gestureScale * event.scale, event.clientX, event.clientY)
+      gestureBaseScale = pending?.scale ?? scale
     }
-    const gestureEnd = () => { if (gestureScale !== undefined) { gestureScale = undefined; end() } }
-    const pointerDown = () => end('interaction')
+
+    const gestureChange = (event: GestureEventLike) => {
+      if (gestureBaseScale === undefined || typeof event.scale !== 'number') return
+      event.preventDefault()
+      queue(gestureBaseScale * event.scale, event.clientX, event.clientY)
+    }
+
+    const gestureEnd = () => {
+      if (gestureBaseScale !== undefined) {
+        gestureBaseScale = undefined
+        end('settle')
+      }
+    }
+
+    const pointerDown = () => {
+      if (gesture) end('interaction')
+    }
+
     element.addEventListener('wheel', wheel, { passive: false })
     element.addEventListener('pointerdown', pointerDown)
-    element.addEventListener('touchstart', start, { passive: true })
-    element.addEventListener('touchmove', move, { passive: false })
+    element.addEventListener('touchstart', touchStart, { passive: true })
+    element.addEventListener('touchmove', touchMove, { passive: false })
     element.addEventListener('touchend', touchEnd)
     element.addEventListener('touchcancel', touchEnd)
     element.addEventListener('gesturestart', gestureStart as EventListener, { passive: false })
     element.addEventListener('gesturechange', gestureChange as EventListener, { passive: false })
     element.addEventListener('gestureend', gestureEnd)
+
     return () => {
       end('dispose')
-      cancelAnimationFrame(settlement)
+      feedObserver.disconnect()
+      stageObserver.disconnect()
       delete element.dataset.channelZooming
+      delete stage.dataset.channelZoomActive
       clearTimeout(indicatorTimer)
       if (percent) percent.hidden = true
       element.removeEventListener('wheel', wheel)
       element.removeEventListener('pointerdown', pointerDown)
-      element.removeEventListener('touchstart', start)
-      element.removeEventListener('touchmove', move)
+      element.removeEventListener('touchstart', touchStart)
+      element.removeEventListener('touchmove', touchMove)
       element.removeEventListener('touchend', touchEnd)
       element.removeEventListener('touchcancel', touchEnd)
       element.removeEventListener('gesturestart', gestureStart as EventListener)
@@ -215,6 +454,7 @@ export function usePostsZoom(
       element.removeEventListener('gestureend', gestureEnd)
       apply.current = () => {}
     }
-  }, [root, enabled, identity])
+  }, [root, enabled, identity, maxBaseWidth])
+
   return { value, indicator, change: (scale: number) => apply.current(scale) }
 }

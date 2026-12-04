@@ -179,7 +179,7 @@ async function connect(binary:string,initial:Args){
   }catch(error){await close();throw error}finally{initial.signal.removeEventListener('abort',abortStartup)}
   return {close,call,threadId:()=>threadId,turnId:()=>turnId,alive:()=>!dead&&child.exitCode==null&&child.signalCode==null&&(!executor||executor.connected()),busy:()=>working,
     async run(next:Args){
-      args=next;let killTimer:NodeJS.Timeout|undefined
+      args=next;let killTimer:NodeJS.Timeout|undefined,effectivePrompt=args.prompt,clearFallback:(()=>void)|undefined
       const abort=()=>{if(threadId&&turnId)void call('turn/interrupt',{threadId,turnId}).catch(()=>{});else child.kill('SIGTERM');killTimer=setTimeout(()=>{if(args.signal.aborted&&working)void close()},1500)}
       args.signal.addEventListener('abort',abort,{once:true})
       try{
@@ -222,7 +222,26 @@ async function connect(binary:string,initial:Args){
           if(args.discussionUrl){const names=phase==='acknowledgment'?[]:phase==='initialization'?[DOCUMENTATION_TOOL.name]:[DOCUMENTATION_TOOL.name,API_TOOL.name,DISCUSSION_TOOL.name];options.config={...options.config,'mcp_servers.aexus_bot':{enabled:names.length>0,url:args.discussionUrl,enabled_tools:names,tools:Object.fromEntries(names.map(name=>[name,{approval_mode:'approve'}]))}}}
           // Employee clones must own their history so removing one employee cannot invalidate another.
           const resumeId=threadId||args.resumeId
-          const started=resumeId?await call('thread/resume',{threadId:resumeId,...options}):await call('thread/start',{...options,environments,historyMode:'legacy'})
+          let started:any
+          if(resumeId){
+            try{
+              started=await call('thread/resume',{threadId:resumeId,...options})
+            }catch(resumeError){
+              if(!reading&&args.employeeId){
+                const employeeCtx=await import('./employee-context')
+                if(employeeCtx.activateClonedContextFallback(args.employeeId)){
+                  threadId=''
+                  const fallbackPrompt=employeeCtx.prepareInlineClonedContextFallback(args.employeeId)
+                  if(fallbackPrompt){
+                    effectivePrompt=effectivePrompt?`${fallbackPrompt}\n\n${effectivePrompt}`:fallbackPrompt
+                    const cardId=args.employeeId
+                    clearFallback=()=>employeeCtx.clearInlineClonedContextFallback(cardId)
+                  }
+                  started=await call('thread/start',{...options,environments,historyMode:'legacy'})
+                }else throw resumeError
+              }else throw resumeError
+            }
+          }else started=await call('thread/start',{...options,environments,historyMode:'legacy'})
           threadId=started.thread.id;loaded=true;loadedInstructions=bootstrap??'';loadedPolicy=permissionProfile??sandbox;loadedPhase=phase;args.onEvent({kind:'thread',threadId})
         }
         if(reading&&!restoreEnvironments){
@@ -238,10 +257,10 @@ async function connect(binary:string,initial:Args){
         const target=action?.[2]?.startsWith('--base ')?{type:'baseBranch',branch:action[2].slice(7).trim()}:action?.[2]?.startsWith('--commit ')?{type:'commit',sha:action[2].slice(9).trim(),title:null}:action?.[2]?{type:'custom',instructions:action[2]}:{type:'uncommittedChanges'}
         await new Promise<void>((resolve,reject)=>{
           const current={resolve,reject,processing:new Set<string>()} as NonNullable<typeof waiting>;waiting=current;working=true
-          const operation=compact?call('thread/compact/start',{threadId}):action?.[1]==='review'?call('review/start',{threadId,delivery:'inline',target}):call('turn/start',{...settings,environments:turnEnvironments,input:[...(args.prompt?[{type:'text',text:args.prompt}]:[]),...(args.images??[]).map(image=>({type:'image',url:`data:${image.mimeType};base64,${image.data}`}))]})
+          const operation=compact?call('thread/compact/start',{threadId}):action?.[1]==='review'?call('review/start',{threadId,delivery:'inline',target}):call('turn/start',{...settings,environments:turnEnvironments,input:[...(effectivePrompt?[{type:'text',text:effectivePrompt}]:[]),...(args.images??[]).map(image=>({type:'image',url:`data:${image.mimeType};base64,${image.data}`}))]})
           void operation.then(result=>{if(result.turn){turnId=result.turn.id;if(waiting===current){current.turnId=turnId;current.acceptedTurnId=turnId;if(!reading&&!action)restoreEnvironments=undefined;receipt()}}if(args.signal.aborted)abort()},reject)
         })
-      }catch(error){working=false;throw error}finally{clearTimeout(killTimer);waiting=undefined;args.signal.removeEventListener('abort',abort)}
+      }catch(error){clearFallback?.();working=false;throw error}finally{clearTimeout(killTimer);waiting=undefined;args.signal.removeEventListener('abort',abort)}
     }
   }
   }finally{releaseStartup()}

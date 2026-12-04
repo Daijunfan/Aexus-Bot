@@ -50,8 +50,8 @@ sources with OR semantics; legacy `sourceId` remains accepted but the two forms
 cannot be combined. `limit` is 1–100, default 20. Responses are
 `{kind:"channel-messages",channelId,mode,messages,limit,total,nextCursor}`.
 Messages are ordered by original publication time descending, then stable ID
-descending, and include `id,sourceId,sourceName,platform,authorName,title,text,
-publishedAt`, optional URL and document metadata. Text is complete, without the
+descending, and include `id,channelId,appLink,mediaCount,mediaIds?,sourceId,sourceName,platform,authorName,title,text,
+publishedAt`, optional external `url` and document metadata. `appLink` (`aexus://news/<channelId>/<postId>`) is a clickable in-app News deep-link that jumps directly to that article inside Aexus News (with an automatic Back button to return); when publishing briefings or summaries with multiple news items in one message, attach at most ONE in-app Markdown citation per news item whose text is the source/title pointing directly to `appLink` (e.g. `[Source Name](aexus://news/<channelId>/<postId>)`, without external URLs), placed directly below the end of that news item's body (immediately followed by the next news item) rather than scattered mid-body or lumped together in a trailing reference list at the end, and attach matching post images via `channel.image` whenever `mediaCount > 0`. Text is complete, without the
 browsing feed's excerpt truncation. Search matches title, text and source name.
 
 `keywordsAll` requires every lowercased literal term, `keywordsAny` requires at
@@ -342,3 +342,17 @@ Messages settings exposes the original Telegram Web A light/dark gradients and a
 ## Zhihu and LinkedIn
 
 These platforms share the same authenticated subscription and reader interfaces. Zhihu currently covers public editorial originals and substantive public discussion; full-author access is not implied. LinkedIn reads substantive original posts from public guest pages with exact platform dates, without private member data or login automation. See [knowledge channel scope](KNOWLEDGE_CHANNELS.md) for collection, candidate and access-state boundaries.
+
+## Per-channel storage and cross-host migration
+
+Each News Channel maps to a dedicated storage directory on either the Local Mac Core host (`<workspacesRoot>/channels/<slug>`) or a registered Cloud Host (`<host.defaultDirectory>/channels/<slug>`), configurable at creation (`channel.create --storage JSON` or `--host`/`--storage-dir`/`--folder-name`) and freely migratable in-place afterwards without changing channel IDs, subscriptions, or collector credentials:
+
+```sh
+agents channel storage-info CHANNEL_ID --json
+agents channel migrate CHANNEL_ID --host HOST_ID --dry-run --json
+agents channel migrate CHANNEL_ID --host HOST_ID --wait --json
+agents channel migrate CHANNEL_ID --local --wait --json
+agents channel migrate-status --channel CHANNEL_ID --json
+```
+
+`channel.migrate` copies workspace files and `.aexus-channel/` managed media/avatars/documents with SHA-256 verification, delta tracking, atomic SQLite pointer commit, rollback on failure/cancellation, and post-commit reclamation unless `--keep-source` is specified. Only the user and Secretary may configure, inspect or migrate channel storage.

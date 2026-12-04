@@ -18,7 +18,7 @@ const platformIcons={telegram:telegramLogo,x:xLogo,youtube:youtubeLogo,linkedin:
 
 export const ChannelSocialContext=createContext<{value:SocialElement[];ready:boolean}|null>(null)
 
-export const channelPlatform=(kind:ChannelView['kind'])=>isChannelSocialPlugin(kind)?CHANNEL_PLATFORM_NAMES[kind]:kind==='employee'?uiText('Employee'):kind==='process'?uiText('External process'):uiText('Channel')
+export const channelPlatform=(kind:ChannelView['kind'])=>isChannelSocialPlugin(kind)?uiText(CHANNEL_PLATFORM_NAMES[kind]):kind==='employee'?uiText('Employee'):kind==='process'?uiText('External process'):uiText('Channel')
 
 const imageCache=new Map<string,{src:string;bytes:number}>(),imagePending=new Map<string,Promise<string>>()
 let imageBytes=0,imageActive=0
@@ -29,14 +29,41 @@ export async function cachedChannelImage(key:string,read:()=>Promise<{data:strin
  const request=(async()=>{if(imageActive>=8)await new Promise<void>(resolve=>imageWaiters.push(resolve));else imageActive++;try{const value=await read(),src=`data:${value.mimeType};base64,${value.data}`,bytes=src.length*2;imageCache.set(key,{src,bytes});imageBytes+=bytes;while(imageBytes>IMAGE_BYTES&&imageCache.size>1){const first=imageCache.keys().next().value!;imageBytes-=imageCache.get(first)!.bytes;imageCache.delete(first)}return src}finally{const wake=imageWaiters.shift();if(wake)wake();else imageActive--}})().finally(()=>imagePending.delete(key));imagePending.set(key,request);return request
 }
 
+export function invalidateChannelImageCache(channelId?:string){
+ for(const [key,entry] of [...imageCache.entries()]){
+  if(!channelId||key.startsWith(channelId+':')||key.startsWith('avatar:channel:'+channelId+':')){
+   imageBytes=Math.max(0,imageBytes-entry.bytes)
+   imageCache.delete(key)
+  }
+ }
+}
+
 function readSourceImage(avatar:NonNullable<ChannelView['avatar']>){
  const identity=avatar.channelId?'channel:'+avatar.channelId:avatar.sourceId
  return cachedChannelImage('avatar:'+identity+':'+avatar.sha256,()=>api.call<{data:string;mimeType:string}>(avatar.channelId?'channel.avatar-image':'channel.source-image',avatar.channelId?{id:avatar.channelId}:{sourceId:avatar.sourceId}))
 }
 
-/** Strip redundant leading slash on Reddit handles/subreddits for cleaner author display. */
+/** Split an X author string like "Mistral AI @MistralAI" into clean displayName + handle without duplication. */
+export function parseXAuthor(value:string,authorUrl?:string,locator?:string):{displayName:string;handle?:string}{
+ const raw=value.trim()
+ const urlHandle=authorUrl?.match(/(?:x\.com|twitter\.com)\/@?([^/?#]+)/i)?.[1]?.replace(/^@+/,'')
+ const locatorHandle=locator?.trim().replace(/^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\//i,'').replace(/^@+/,'').split(/[/?#]/)[0]
+ const trailing=raw.match(/^(.+?)\s+\(?@([A-Za-z0-9_.-]+)\)?$/)
+ if(trailing){
+  return {displayName:trailing[1].trim(),handle:trailing[2]||urlHandle||locatorHandle||undefined}
+ }
+ if(/^@[A-Za-z0-9_.-]+$/.test(raw)){
+  const h=raw.slice(1)
+  return {displayName:raw,handle:h}
+ }
+ return {displayName:raw,handle:urlHandle||locatorHandle||undefined}
+}
+
+/** Strip redundant leading slash on Reddit handles/subreddits or duplicate trailing @handle on X names. */
 export function formatChannelAuthor(plugin:ChannelPost['plugin'],value:string){
- return plugin==='reddit'?value.trim().replace(/^\/(?=(?:u|r)\/)/i,''):value
+ if(plugin==='reddit')return value.trim().replace(/^\/(?=(?:u|r)\/)/i,'')
+ if(plugin==='x')return parseXAuthor(value).displayName
+ return value
 }
 
 /** Derive readable 1-2 character avatar monograms without falling back to platform prefixes or '/'. */
@@ -78,18 +105,36 @@ function watchChannelAvatar(element:Element,update:(visible:boolean)=>void){
 
 export const ChannelAvatar=memo(function ChannelAvatar({kind,avatar,name='',social=false}:{kind:ChannelView['kind'];avatar?:ChannelView['avatar'];name?:string;social?:boolean}){
  const box=useRef<HTMLSpanElement>(null)
- const custom=!!avatar?.channelId,brand=!social&&!avatar&&isChannelSocialPlugin(kind),identity=!!avatar||social,placeholder=!brand&&!custom&&!avatar&&(social||kind==='employee'),key=String(social)+':'+kind+':'+(avatar?(avatar.channelId??avatar.sourceId)+':'+avatar.sha256:''),[visible,setVisible]=useState(false),[image,setImage]=useState({key:'',src:'',failed:false}),src=image.key===key?image.src:'',failed=image.key===key&&image.failed
+ const custom=!!avatar?.channelId,brand=!social&&!avatar&&isChannelSocialPlugin(kind),identity=!!avatar||social,placeholder=!brand&&!custom&&!avatar&&(social||kind==='employee'),key=String(social)+':'+kind+':'+(avatar?(avatar.channelId??avatar.sourceId)+':'+avatar.sha256:''),[visible,setVisible]=useState(false),[attempt,setAttempt]=useState(0),[image,setImage]=useState({key:'',src:'',failed:false}),src=image.key===key?image.src:'',failed=image.key===key&&image.failed
  useEffect(()=>{
   const el=box.current;if(!el)return
   return watchChannelAvatar(el,setVisible)
  },[])
+ useEffect(()=>{
+  if(!avatar)return
+  const off=api.onEvent(event=>{
+   if(event.channel==='client:connected'||event.channel==='hosts:changed'){
+    setImage(prev=>{if(prev.key===key&&prev.failed){setAttempt(n=>n+1);return {key,src:'',failed:false}}return prev})
+   }
+  })
+  const onInvalidate=(ev:Event)=>{
+   const detail=(ev as CustomEvent<{entityId?:string}>).detail
+   if(!detail?.entityId||avatar.channelId===detail.entityId){
+    invalidateChannelImageCache(avatar.channelId)
+    setImage({key,src:'',failed:false})
+    setAttempt(n=>n+1)
+   }
+  }
+  window.addEventListener('aexus:channel-media-invalidate',onInvalidate)
+  return()=>{off();window.removeEventListener('aexus:channel-media-invalidate',onInvalidate)}
+ },[key,avatar?.channelId,avatar?.sourceId])
  useEffect(()=>{
   let active=true
   setImage({key,src:'',failed:false})
   if(!visible||!identity||!avatar)return
   void readSourceImage(avatar).then(loaded=>{if(active)setImage({key,src:loaded,failed:false})}).catch(()=>{if(active)setImage({key,src:'',failed:true})})
   return()=>{active=false}
- },[key,visible])
+ },[key,visible,attempt])
  const initials=avatarInitials(name)
  return <span ref={box} className="channel-avatar" data-platform={kind} data-avatar-kind={brand?'brand':custom?'custom':avatar?'photo':'placeholder'} data-avatar-tone={placeholder?avatarTone(kind,name):undefined} data-avatar-state={identity?(src?'ready':avatar?(failed?'error':'loading'):'placeholder'):undefined} aria-hidden="true">{src?<img className="channel-identity-image" src={src} alt="" decoding="async" draggable={false} onError={()=>setImage({key,src:'',failed:true})}/>:identity&&avatar?<Icon name={failed?'error':'loading'}/>:brand?kind==='x'?<span className="channel-brand-icon channel-brand-x" style={{maskImage:`url("${xLogo}")`,WebkitMaskImage:`url("${xLogo}")`}}/>:<img className="channel-brand-icon" src={platformIcons[kind]} alt="" draggable={false}/>:social||kind==='employee'?<span className="channel-avatar-initials">{initials}</span>:<Icon name={kind==='process'?'server':'radio-tower'}/>}</span>
 })

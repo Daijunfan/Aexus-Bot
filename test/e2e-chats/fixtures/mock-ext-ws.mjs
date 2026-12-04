@@ -10,6 +10,7 @@ export const BRAIN_PROVIDERS = [
   { id: 'deepseek', name: 'DeepSeek', url: 'https://chat.deepseek.com/', newChatUrl: 'https://chat.deepseek.com/', models: ['deepseek-chat', 'deepseek-r1'], tools: ['think', 'web_search'] },
   { id: 'doubao', name: 'Doubao', url: 'https://www.doubao.com/chat/', newChatUrl: 'https://www.doubao.com/chat/', models: ['doubao-1.5-pro', 'doubao-thinking'], tools: ['think', 'web_search', 'image'] },
   { id: 'qwen', name: 'Qwen', url: 'https://www.qianwen.com/', newChatUrl: 'https://www.qianwen.com/', models: ['qwen3-235b', 'qwen-max'], tools: ['think', 'web_search', 'image'] },
+  { id: 'claude_code', name: 'Claude Code', url: 'http://127.0.0.1:8766/', newChatUrl: 'http://127.0.0.1:8766/', models: ['Claude Opus 5.5', 'GPT-6.1 Sol', 'Copilot 自动'], tools: ['docx', 'xlsx', 'pptx'] },
   { id: 'claude', name: 'Claude', url: 'https://claude.ai/new', newChatUrl: 'https://claude.ai/new', models: ['claude-sonnet-4', 'claude-opus-4'], tools: ['think', 'web_search'] },
   { id: 'kimi', name: 'Kimi', url: 'https://www.kimi.com/', newChatUrl: 'https://www.kimi.com/', models: ['kimi-k2', 'kimi-research'], tools: ['think', 'web_search', 'deep_research'] },
   { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/', newChatUrl: 'https://www.perplexity.ai/', models: ['sonar-pro', 'sonar-reasoning'], tools: ['web_search', 'deep_research'] },
@@ -26,6 +27,9 @@ const TOOL_METADATA = {
   image: { id: 'image', name: 'AI生图', icon: 'photo', inMenu: true },
   canvas: { id: 'canvas', name: 'Canvas', icon: 'rectangle.and.pencil.and.ellipsis', inMenu: true },
   temp_chat: { id: 'temp_chat', name: '临时对话', icon: 'eye.slash' },
+  docx: { id: 'docx', name: 'Word 文档', icon: 'doc.text', inMenu: true },
+  xlsx: { id: 'xlsx', name: 'Excel 工作簿', icon: 'tablecells', inMenu: true },
+  pptx: { id: 'pptx', name: 'PPT 演示', icon: 'rectangle.on.rectangle', inMenu: true },
 }
 
 function normalizeUrlForCompare(urlStr = '') {
@@ -337,6 +341,29 @@ export class MockExtWsClient {
 
     let result
     switch (method) {
+      case 'botPage': {
+        if (!this.bots || this.bots.offline) throw Error('Fixture Bot directory is offline')
+        const {provider,url,operation,args={}}=params
+        const base=provider==='dots'?'https://chatgpt.com/dots/':'https://grok.com/bots/'
+        const directory=this.bots.items.filter(i=>i.provider===provider).map(i=>({
+          nativeId:i.nativeId||i.id,messagingId:i.messagingId||i.id,name:i.name,kind:i.kind,url:base+(i.nativeId||i.id),
+        }))
+        const item=directory.find(i=>i.url===url)
+        this.bots.calls.push({method:operation,provider,args})
+        if(operation==='directory'){result=directory;break}
+        if(operation==='inspect'){result={route:new URL(url).pathname,hasComposer:true};break}
+        if(!item)throw Error('Unknown fixture Bot conversation')
+        const rows=this.bots.messagesByKey.get(item.nativeId)??[]
+        if(operation==='surface')result={ready:true,canStop:false}
+        else if(operation==='history')result=args.withStatus||args.live?{rows,generating:false}:rows
+        else if(operation==='composerOptions')result=[]
+        else if(operation==='send'){
+          const sent={id:crypto.randomUUID(),role:'user',text:args.text,createdAt:Date.now(),files:[]}
+          rows.push(sent,{id:crypto.randomUUID(),role:'assistant',text:'Reply to '+args.text,createdAt:Date.now()+1,files:[]})
+          this.bots.messagesByKey.set(item.nativeId,rows);result={id:sent.id,accepted:true}
+        } else throw Error('Unsupported fixture Bot operation '+operation)
+        break
+      }
       case 'ping':
         result = { ok: true, ts: Date.now() }
         break
@@ -463,6 +490,8 @@ export class MockExtWsClient {
     const auth = this.providerAuth.get(tab.providerId) || 'ready'
 
     switch (op) {
+      case 'composerStatus':
+        return { hasWarmTab: true, hasComposer: auth === 'ready', hasDraft: false }
       case 'inspectPage': {
         if (auth === 'error') {
           throw new Error(`Simulated page inspection error for ${tab.providerId}`)
@@ -715,6 +744,13 @@ export class MockExtWsClient {
           }
           tab.responses[run.index] = run.finalText
           tab.history.push({ role: 'assistant', text: run.finalText })
+          if (tab.providerId === 'grok') {
+            const conversations = this.chromeConversations.get('grok');
+            const known = conversations.find(item => item.url === tab.url);
+            const history = structuredClone(tab.history);
+            if (known) known.history = history;
+            else conversations.unshift({id: tab.url, title: 'Grok conversation', url: tab.url, history});
+          }
           run.done = true
           return {
             count: tab.responses.length,

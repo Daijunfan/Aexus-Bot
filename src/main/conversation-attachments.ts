@@ -12,6 +12,7 @@ import {getChannelMessage} from './channel-discussion'
 import {channelFileEndpoint,getChannel,getChannelPost} from './channels'
 import {canonicalChannelId,one,run,liveChannelPost,projectChannelDocuments} from './channel-store'
 import {cloudDocumentSource,prepareChannelDocument} from './channel-files'
+import {channelRemoteTarget,getAssetLocation,getChannelStorage} from './channel-storage'
 import {conversationFileEndpoint,sharedFileIO} from './conversation-workspaces'
 import {workspaceCatalog} from './workspace-catalog'
 import {authorize,requestContext,withCaller} from './authorization'
@@ -70,16 +71,23 @@ async function attachmentSource(conversation:string,entryId:string,file:Attachme
  const scope=publishedScope(conversation,entryId),context=requestContext();let endpoint:FileEndpoint
  if(file.fileId){const row=liveChannelPost(entryId),original=projectChannelDocuments(row).find(value=>value.id===file.fileId)!
   const cached=one('SELECT path FROM channel_file_imports WHERE post_id=? AND file_id=? AND sha256=?',entryId,file.fileId,file.sha256!)
-  let cachedPath:string|undefined=cached?.path
-  if(cachedPath&&!fs.existsSync(cachedPath)){
-   const marker='/conversation-workspaces/'
-   const idx=String(cachedPath).replaceAll('\\','/').indexOf(marker)
-   if(idx>=0){
-    const rebased=path.join(APP_HOME,'conversation-workspaces',String(cachedPath).replaceAll('\\','/').slice(idx+marker.length))
-    if(fs.existsSync(rebased))cachedPath=rebased
+  const chStorage=getChannelStorage(row.channel_id)
+  const docLoc=getAssetLocation('file_import',`${entryId}:${file.fileId}`)
+  if(chStorage?.kind==='remote'&&cached&&docLoc){
+   const remote=channelRemoteTarget(chStorage)
+   endpoint=remote?{root:chStorage.directory,path:docLoc.storageRel,remote,allowManagedChannel:true}:cloudDocumentSource(row,original)
+  }else{
+   let cachedPath:string|undefined=cached?.path
+   if(cachedPath&&!fs.existsSync(cachedPath)){
+    const marker='/conversation-workspaces/'
+    const idx=String(cachedPath).replaceAll('\\','/').indexOf(marker)
+    if(idx>=0){
+     const rebased=path.join(APP_HOME,'conversation-workspaces',String(cachedPath).replaceAll('\\','/').slice(idx+marker.length))
+     if(fs.existsSync(rebased))cachedPath=rebased
+    }
    }
+   endpoint=cachedPath&&path.isAbsolute(cachedPath)&&fs.existsSync(cachedPath)?{root:path.dirname(cachedPath),path:path.basename(cachedPath)}:cloudDocumentSource(row,original)
   }
-  endpoint=cachedPath&&fs.existsSync(cachedPath)?{root:path.dirname(cachedPath),path:path.basename(cachedPath)}:cloudDocumentSource(row,original)
  }else if(file.mediaId)endpoint=channelFileEndpoint({channelId:scope.id,postId:entryId,mediaId:file.mediaId})
  else if(scope.kind==='employee'&&file.path)endpoint=directFileEndpoint(scope.id,file.path)
  else if(scope.kind==='group'&&botGroup(scope.id)&&file.path?.startsWith('@bot/'))endpoint=await botFileEndpoint(scope.id,file.path)
@@ -142,7 +150,29 @@ export async function downloadAttachment(args:Record<string,any>,resolve:(ref:Fi
    }
    check();job.phase='transfer';job.bytes=0
    let bytes=0;const digest=file!.sha256?createHash('sha256'):undefined,originalValidate=initial.validate
-   const target:FileEndpoint={...initial,validate:async(operation,input)=>{check();await originalValidate?.(operation,input);if(operation==='copy-write'){if(input.offset!==bytes)throw Error('Unexpected download offset');const chunk=Buffer.from(String(input.data),'base64');bytes+=chunk.length;digest?.update(chunk)}if(operation==='copy-commit'&&(bytes!==file!.bytes||digest&&digest.digest('hex')!==file!.sha256))throw Error('Attachment size or SHA-256 did not match; no file was committed')}}
+   const target:FileEndpoint={
+    ...initial,
+    createParents:true,
+    expectedBytes:file!.bytes,
+    ...(file!.sha256?{expectedSha256:file!.sha256}:{}),
+    validate:async(operation,input)=>{
+     check()
+     await originalValidate?.(operation,input)
+     if(operation==='copy-write'){
+      if(input.offset!==bytes)throw Error('Unexpected download offset')
+      const chunk=Buffer.from(String(input.data),'base64')
+      bytes+=chunk.length
+      digest?.update(chunk)
+     }
+     if(operation==='copy-commit'){
+      if(input.sameHostCopied===true){
+       if(Number(input.bytes)!==file!.bytes||(file!.sha256&&input.sha256!==file!.sha256))throw Error('Attachment size or SHA-256 did not match; no file was committed')
+       return
+      }
+      if(bytes!==file!.bytes||digest&&digest.digest('hex')!==file!.sha256)throw Error('Attachment size or SHA-256 did not match; no file was committed')
+     }
+    },
+   }
    const source=await attachmentSource(scope.conversation,args.entryId,file!);source.name=name
    if(!target.remote){let suffix=1;const ext=path.extname(name),stem=name.slice(0,name.length-ext.length);while(fs.existsSync(path.join(target.root,target.path,source.name)))source.name=stem+' ('+suffix+++')'+ext}
    check();const transfer=startTransfer({conversation:scope.conversation,path:file!.path??args.entryId+'/'+file!.id},to,source,target);job.transferId=transfer.id;job.name=source.name;job.state=transfer.state;persist(job)

@@ -115,6 +115,7 @@ export class E2EChatsHarness {
 
     if (withExt) {
       this.mockExt = new MockExtWsClient({ port: this.extPort, autoReconnect: true, reconnectDelayMs: 60 })
+      this.mockExt.bots = this.mockBots
       if (strictExt) {
         await this.mockExt.connect({ timeoutMs: 3_000 })
       } else {
@@ -187,17 +188,14 @@ export class E2EChatsHarness {
     const gear = page.locator('.application-settings-trigger').first()
     await gear.waitFor({ state: 'visible', timeout: 4_000 })
     await gear.click()
-    const menuItem = page.locator('.application-menu [role="menuitem"]').filter({ hasText: /^(Settings|设置)$/ }).first()
-    await menuItem.waitFor({ state: 'visible', timeout: 4_000 })
-    await menuItem.click()
-    const panel = page.locator('.view-preferences-panel, [aria-label="Application settings"]').first()
+    const panel = page.locator('section[data-settings-mode]:visible').first()
     await panel.waitFor({ state: 'visible', timeout: 4_000 })
     return panel
   }
 
   async openSettingsLibrary(page, section = null) {
     const panel = await this.openSettings(page)
-    const libTrigger = panel.locator('[data-settings-tab="library"], #settings-tab-library, button[role="tab"], button, [role="menuitem"]').filter({ hasText: /Library|资源库/i }).first()
+    const libTrigger = panel.locator('[data-settings-tab="library"]')
     await libTrigger.waitFor({ state: 'visible', timeout: 4_000 })
     await libTrigger.click()
     const shelf = page.locator('section.library-view').first()
@@ -211,11 +209,7 @@ export class E2EChatsHarness {
   }
 
   async switchChatsSubpage(page, subpage /* 'web' | 'dot-grok' */) {
-    const pattern = subpage === 'dot-grok' ? /Dot\s*&\s*Grok/i : /Web\s*AI/i
-    const tab = page
-      .locator(`.chats-subpage-switcher button, .chats-subpage-tabs button, [data-chats-subpage="${subpage}"], [role="tab"]`)
-      .filter({ hasText: pattern })
-      .first()
+    const tab = page.locator(`[role="tab"][data-chats-subpage="${subpage}"]`)
     await tab.waitFor({ state: 'visible', timeout: 4_000 })
     await tab.click()
   }
@@ -276,8 +270,9 @@ export class E2EChatsHarness {
       const page = await this.browser.newPage({ viewport: { width, height } })
       page.setDefaultTimeout(5_000)
       page.on('pageerror', (err) => this.pageErrors.push(err.message))
+      let signedIn = false
       page.on('response', (res) => {
-        if (res.status() >= 400 && !res.url().includes('/api/rpc') && !res.url().includes('/api/login')) {
+        if (res.status() >= 400 && !(res.status() === 401 && res.url().endsWith('/api/bootstrap') && !signedIn) && !res.url().includes('/api/rpc') && !res.url().includes('/api/login')) {
           this.failedRequests.push(`${res.status()} ${res.url()}`)
         }
       })
@@ -289,6 +284,7 @@ export class E2EChatsHarness {
         await page.locator('.web-login input').fill(token)
         await page.getByRole('button', { name: 'Enter workspace', exact: true }).click()
         await page.locator('.company-navigation').waitFor({ state: 'visible', timeout: 8_000 })
+        signedIn = true
       }
       this.webPages.push(page)
       return page

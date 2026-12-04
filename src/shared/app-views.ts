@@ -2,7 +2,7 @@
 export const APP_VIEWS = [
   {id:'chats', label:'Chats', icon:'comment-discussion', kind:'chats'},
   {id:'messages', label:'Bots', icon:'robot', kind:'messages'},
-  {id:'news', label:'News', icon:'radio-tower', kind:'news'}
+  {id:'news', label:'Channels', icon:'radio-tower', kind:'news'}
 ] as const
 export type AppViewId = typeof APP_VIEWS[number]['id']
 export const appView = (id:unknown) => APP_VIEWS.find(view=>view.id===id)

@@ -124,6 +124,10 @@ export const EntryActions = memo(function EntryActions({
   if (!entry.location) return null;
   if (entry.readOnly) {
     if (entry.directory) return null;
+    const canRevealReadOnly =
+      api.mode !== 'web' &&
+      entry.storage !== 'remote' &&
+      !(entry.location.asset ?? '').startsWith('host:');
     return (
       <div
         className="library-card-actions"
@@ -132,6 +136,21 @@ export const EntryActions = memo(function EntryActions({
         onKeyDown={(e) => e.stopPropagation()}
         style={inline ? INLINE_ACTIONS_STYLE : undefined}
       >
+        {canRevealReadOnly && (
+          <button
+            type="button"
+            data-file-action="reveal"
+            title={lt('Show in Finder', '在访达中显示')}
+            aria-label={lt('Show in Finder', '在访达中显示')}
+            onClick={() =>
+              void revealFile(entry.location!).catch((err) =>
+                showToast(err instanceof Error ? err.message : String(err)),
+              )
+            }
+          >
+            <FolderOpen size={13} />
+          </button>
+        )}
         <button
           type="button"
           title={lt('Download', '下载')}
@@ -161,7 +180,7 @@ export const EntryActions = memo(function EntryActions({
           <Eye size={13} />
         </button>
       )}
-      {!entry.directory && api.mode !== 'web' && !(entry.location.asset ?? '').startsWith('host:') && (
+      {!entry.directory && api.mode !== 'web' && entry.storage !== 'remote' && !(entry.location.asset ?? '').startsWith('host:') && (
         <button
           type="button"
           title={lt('Reveal in Finder', '在访达中显示')}
@@ -351,10 +370,12 @@ export const RootFolderCardItem = memo(function RootFolderCardItem({
 
       <strong className="library-card-title">{card.title}</strong>
       <span className="library-card-subtitle">{card.subtitle}</span>
-      <div className="library-card-meta">
-        <span>{localizedVariety(card.variety)}</span>
-        {card.count !== undefined && <span className="library-card-count">{card.count}</span>}
-      </div>
+      {(card.variety !== 'shared' || card.count !== undefined) && (
+        <div className="library-card-meta">
+          {card.variety !== 'shared' && <span>{localizedVariety(card.variety)}</span>}
+          {card.count !== undefined && <span className="library-card-count">{card.count}</span>}
+        </div>
+      )}
     </div>
   );
 });

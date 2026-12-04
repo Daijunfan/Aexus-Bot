@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { translate as uiText } from '../i18n';
+import { translate as uiText, useI18n } from '../i18n';
 import { formatMessageDateHeading } from '../message-time';
+
+function localizeDateLabel(raw: string, isZh: boolean): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (isZh) {
+    if (trimmed === 'Today') return '今天';
+    if (trimmed === 'Yesterday') return '昨天';
+    return uiText(trimmed);
+  }
+  if (trimmed === '今天') return 'Today';
+  if (trimmed === '昨天') return 'Yesterday';
+  return trimmed;
+}
 
 /**
  * Native Telegram-style floating scroll-only date pill.
@@ -16,8 +29,12 @@ export function FloatingScrollDate({
   active?: boolean;
   className?: string;
 }) {
+  const { language } = useI18n();
+  const isZh = language === 'zh-CN';
+  const isChannel = className.includes('is-channel');
   const [label, setLabel] = useState('');
   const [visible, setVisible] = useState(false);
+  const [topOffset, setTopOffset] = useState<number | null>(null);
   const rafRef = useRef(0);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastLabelRef = useRef('');
@@ -36,6 +53,10 @@ export function FloatingScrollDate({
     }
 
     lastMetricsRef.current = { top: el.scrollTop, width: el.clientWidth };
+    let userScrolled = false;
+    const markUserScroll = () => {
+      userScrolled = true;
+    };
 
     const update = () => {
       rafRef.current = 0;
@@ -50,18 +71,34 @@ export function FloatingScrollDate({
         setVisible(false);
         return;
       }
+      if (!userScrolled) {
+        setVisible(false);
+        return;
+      }
       if (prev && Math.abs(top - prev.top) < 6) {
         return;
       }
       const maxScroll = container.scrollHeight - container.clientHeight;
-      if (top < 28 || maxScroll < 140) {
+      if (top < 24 || maxScroll < 140) {
         setVisible(false);
         return;
       }
-      const containerTop = container.getBoundingClientRect().top;
-      const readInset = parseFloat(getComputedStyle(container).getPropertyValue('--message-read-inset')) || 84;
-      const threshold = containerTop + Math.max(82, readInset);
-      const markers = container.querySelectorAll<HTMLElement>('.message-date');
+      const containerRect = container.getBoundingClientRect();
+      const containerTop = containerRect.top;
+      const containerBottom = containerRect.bottom;
+      const parentEl = container.parentElement;
+      const headerEl = parentEl?.querySelector<HTMLElement>(
+        '.channel-reader-header, .message-thread-header, .conversation-header',
+      );
+      const headerBottom = headerEl ? Math.max(containerTop, headerEl.getBoundingClientRect().bottom) : containerTop;
+      const visibleTop = Math.max(headerBottom, containerTop);
+      if (!isChannel && parentEl) {
+        const parentTop = parentEl.getBoundingClientRect().top;
+        const nextTop = Math.max(8, Math.round(visibleTop - parentTop + 6));
+        setTopOffset((cur) => (cur === nextTop ? cur : nextTop));
+      }
+      const threshold = visibleTop + 12;
+      const markers = container.querySelectorAll<HTMLElement>('.message-date, .day-divider');
       let currentText = '';
       let inlineMarkerVisible = false;
       if (markers.length > 0) {
@@ -80,12 +117,22 @@ export function FloatingScrollDate({
         const lastBeforeIdx = firstAfter - 1;
         if (lastBeforeIdx >= 0) {
           const rect = markers[lastBeforeIdx].getBoundingClientRect();
-          if (rect.top >= threshold - 12) inlineMarkerVisible = true;
+          if (rect.bottom >= visibleTop - 8 && rect.top <= containerBottom) inlineMarkerVisible = true;
           currentText = markers[lastBeforeIdx].textContent?.trim() ?? '';
         }
         if (!inlineMarkerVisible && firstAfter < markers.length) {
           const rect = markers[firstAfter].getBoundingClientRect();
-          if (rect.top <= threshold + 44) inlineMarkerVisible = true;
+          if (rect.bottom >= visibleTop - 8 && rect.top <= containerBottom) inlineMarkerVisible = true;
+        }
+      }
+      if (!inlineMarkerVisible) {
+        const unreadMarkers = container.querySelectorAll<HTMLElement>('[data-channel-unread], .unread-divider');
+        for (const unreadEl of unreadMarkers) {
+          const rect = unreadEl.getBoundingClientRect();
+          if (rect.bottom >= visibleTop - 8 && rect.top <= visibleTop + 72) {
+            inlineMarkerVisible = true;
+            break;
+          }
         }
       }
       if (inlineMarkerVisible) {
@@ -139,24 +186,44 @@ export function FloatingScrollDate({
       rafRef.current = requestAnimationFrame(update);
     };
 
+    el.addEventListener('wheel', markUserScroll, { passive: true });
+    el.addEventListener('touchmove', markUserScroll, { passive: true });
+    el.addEventListener('pointerdown', markUserScroll, { passive: true });
+    el.addEventListener('keydown', markUserScroll);
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      el.removeEventListener('wheel', markUserScroll);
+      el.removeEventListener('touchmove', markUserScroll);
+      el.removeEventListener('pointerdown', markUserScroll);
+      el.removeEventListener('keydown', markUserScroll);
       el.removeEventListener('scroll', onScroll);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (hideTimerRef.current !== undefined) clearTimeout(hideTimerRef.current);
     };
-  }, [scrollRef, active]);
+  }, [scrollRef, active, isChannel]);
 
   if (!label) return null;
+  const displayLabel = localizeDateLabel(label, isZh);
 
   return (
     <div
       className={`floating-scroll-date${className ? ` ${className}` : ''}`}
       data-visible={visible ? 'true' : 'false'}
       aria-hidden="true"
+      style={
+        !isChannel
+          ? {
+              left: 'auto',
+              right: 14,
+              ...(topOffset !== null ? { top: topOffset } : {}),
+              transform: visible ? 'translate3d(0,0,0)' : 'translate3d(0,-6px,0)',
+              pointerEvents: 'none',
+            }
+          : undefined
+      }
     >
       <span className="floating-scroll-date-pill">
-        <span key={label} className="floating-scroll-date-text">{label}</span>
+        <span key={displayLabel} className="floating-scroll-date-text">{displayLabel}</span>
       </span>
     </div>
   );

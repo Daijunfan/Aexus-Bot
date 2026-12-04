@@ -29,6 +29,9 @@ function sleepSync(ms){
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms)
 }
 export function stopRunningApps(apps,graceMs=2500){
+  if(process.platform==='darwin'&&typeof process.getuid==='function'){
+    try{execFileSync('/bin/launchctl',['bootout',`gui/${process.getuid()}/com.aexusbot.app.background`],{stdio:'ignore',timeout:4000})}catch{}
+  }
   const unique=[...new Set(apps)]
   let pids=[...new Set(unique.flatMap(app=>runningAppPids(app)))]
   if(!pids.length)return []
@@ -84,8 +87,27 @@ export function installApp({source,target='/Applications/Aexus Bot.app',home=pro
     for(const {backup} of moved)fs.rmSync(backup,{recursive:true,force:true})
     // A successful install consumes its candidate too; retaining it registers a second App.
     for(const app of new Set([source,...historical])){
-      if(path.dirname(target)==='/Applications')execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',['-u',app])
+      if(path.dirname(target)==='/Applications'){
+        try{execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',['-u',app],{stdio:'ignore'})}catch{}
+      }
       fs.rmSync(app,{recursive:true,force:true})
+    }
+    // Clean up all leftover build/compile/release outputs on real /Applications installs
+    // so no stale compiled bundles, out/ artifacts, or extra .app copies remain on disk.
+    const repoRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
+    const releaseDir=path.join(repoRoot,'release')
+    if(path.dirname(target)==='/Applications'&&source.startsWith(releaseDir+path.sep)){
+      for(const tempDir of [
+        releaseDir,
+        path.join(repoRoot,'out'),
+        path.join(repoRoot,'dist'),
+        path.join(repoRoot,'build','cli'),
+        path.join(repoRoot,'build','chats-ax'),
+        path.join(repoRoot,'build','plugins'),
+        path.join(repoRoot,'artifacts','cache'),
+      ]){
+        fs.rmSync(tempDir,{recursive:true,force:true})
+      }
     }
     return {version,target,backup:null,legacyBackup:null}
   }finally{

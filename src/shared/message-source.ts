@@ -13,4 +13,4 @@ export function messageSourceView(value:unknown):MessageSourceView|undefined{
  return value as MessageSourceView
 }
 
-export const MESSAGE_REPLY_GUIDANCE='回复按本条来源和用户明确要求决定，不继承上一条来源。Agent 原生对话与 CLI 使用原生正文；Bots 私聊使用 direct.post；群聊使用 chat.post 或 aexus_bot_discussion_post。跨会话发送仅按用户明确要求；静默阅读不发言、不派生工作。不要将内部路由或消息 ID 当作答复。图文与附件按需查 core/magazine-reading。'
+export const MESSAGE_REPLY_GUIDANCE='回复按本条来源和用户明确要求决定，不继承上一条来源。Agent 原生对话与 CLI 使用原生正文；Bots 私聊使用 direct.post；群聊与频道使用 chat.post（纯文本群回复可用 aexus_bot_discussion_post）。跨会话发送仅按用户明确要求；静默阅读不发言、不派生工作。不要将内部路由或消息 ID 当作答复。单消息图文排版（layout / 前后位置 / 多宫格 / 图文交替）与附件按需查 core/magazine-reading。'

@@ -254,7 +254,7 @@ try {
     el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.55)
     el.dispatchEvent(new Event('scroll'))
   })
-  const progressTrack = page.locator('.message-thread-header .reading-progress-track')
+  const progressTrack = page.locator('.channel-reader-header .reading-progress-track')
   await expect(progressTrack).toHaveAttribute('data-active', 'true')
   await expect
     .poll(async () => {

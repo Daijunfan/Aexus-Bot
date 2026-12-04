@@ -10,7 +10,7 @@ import type {ViewState} from '../../../shared/view'
 export type EngineToolSection=NonNullable<ViewState['tools']>|'history'
 const sections={history:'Context history',skills:'Skills and commands',mcp:'MCP services',account:'Account',usage:'Usage and quota',config:'Current configuration',export:'Export conversation',background:'Background processes'}
 const hints={skills:'Browse available skills and run one in this conversation.',mcp:'Services, tools and authorization reported by this engine.',account:'Identity and subscription information reported by this engine.',usage:'Session usage and account limits reported by the native engine.',history:'Read archived contexts while keeping the active conversation intact.',config:'This employee’s current model, permissions and working environment.',export:'Save the conversation to the employee workspace as Markdown or JSON.',background:'Inspect and stop background tasks started by this conversation.'}
-const icons={history:'history',skills:'sparkle',mcp:'plug',account:'account',usage:'dashboard',config:'settings-gear',export:'export',background:'terminal'}
+const icons={history:'history',skills:'extensions',mcp:'plug',account:'account',usage:'dashboard',config:'settings-gear',export:'export',background:'terminal'}
 export function EngineTools({id,section,onSection,onClose,worker=false,available,configurationPanel}:{id:string;section:EngineToolSection;onSection:(section:EngineToolSection)=>void;onClose:()=>void;worker?:boolean;available?:string[];configurationPanel?:ReactNode}){
   useI18n()
 

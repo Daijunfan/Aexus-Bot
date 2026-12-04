@@ -250,7 +250,7 @@ export const LibraryTopbar = memo(function LibraryTopbar({
         {(currentFolderId === 'root' || currentFolderId === 'hosts') && (
           <button
             type="button"
-            className="library-topbar-action is-primary"
+            className="library-topbar-action"
             data-topbar-add-host="true"
             onClick={onOpenAddHost}
           >

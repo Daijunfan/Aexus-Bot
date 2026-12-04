@@ -3,7 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { assetTitle } from '../../../shared/asset-presentation';
 import type { AssetNode, AssetTree } from '../../../shared/asset-schema';
 import type { ChannelView } from '../../../shared/channels';
-import type { ChatGroupView } from '../../../shared/chat-groups';
+import { isBotChannel, type ChatGroupView } from '../../../shared/chat-groups';
 import type { HubNavigationIntent } from '../../../shared/hub-entity';
 import type { LibraryItemOrder, LibraryOrderSection } from '../../../shared/preferences';
 import type {
@@ -184,6 +184,7 @@ type LibraryViewProps = {
   view: ViewState;
   act: Action;
   active?: boolean;
+  embeddedInSettings?: boolean;
   navigationIntent?: HubNavigationIntent | null;
 };
 
@@ -192,6 +193,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   view,
   act,
   active = true,
+  embeddedInSettings = false,
   navigationIntent = null,
   lang,
 }: LibraryViewProps & { lang: ReturnType<typeof interfaceLanguage> }) {
@@ -276,6 +278,8 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const hostsRequestedRef = useRef<boolean>(false);
   const [savedClips, setSavedClips] = useState<SavedClipItem[]>([]);
   const [savedClipsLoading, setSavedClipsLoading] = useState(false);
+  const [savedClipsError, setSavedClipsError] = useState('');
+  const [hydratedRootCounts, setHydratedRootCounts] = useState<Record<string, number>>({});
   const [chatGroups, setChatGroups] = useState<ChatGroupView[]>(() => peekLibraryCatalogCache()?.chatGroups ?? []);
   const [channels, setChannels] = useState<ChannelView[]>(() => peekLibraryCatalogCache()?.channels ?? []);
   const [localItemOrder, setLocalItemOrder] = useState<LibraryItemOrder | null>(null);
@@ -567,9 +571,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   useEffect(() => {
     void refreshCatalogs(true);
-    const overviewTimer = window.setTimeout(() => {
-      void loadOverview();
-    }, 500);
+    void loadOverview();
     const flushPendingCatalogs = () => {
       if (!activeRef.current || !pendingCatalogChannelsRef.current.size) return;
       const pending = new Set(pendingCatalogChannelsRef.current);
@@ -619,7 +621,6 @@ const LibraryViewInner = memo(function LibraryViewInner({
     });
     return () => {
       off();
-      window.clearTimeout(overviewTimer);
       if (catalogEventTimerRef.current) {
         window.clearTimeout(catalogEventTimerRef.current);
         catalogEventTimerRef.current = 0;
@@ -652,22 +653,26 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   const loadSavedClips = useCallback(async () => {
     setSavedClipsLoading(true);
+    setSavedClipsError('');
     try {
-      const res = await api.call<any>('messenger.search', { filter: 'saved', limit: 120 });
-      const rawItems: any[] = Array.isArray(res)
-        ? res
-        : Array.isArray(res?.items)
-          ? res.items
-          : Array.isArray(res?.results)
-            ? res.results
-            : [];
+      const res = await api.call<any>('messenger.search', { filter: 'saved', limit: 100 });
+      const rawItems: any[] = Array.isArray(res?.messages)
+        ? res.messages
+        : Array.isArray(res)
+          ? res
+          : Array.isArray(res?.items)
+            ? res.items
+            : Array.isArray(res?.results)
+              ? res.results
+              : [];
       const mapped: SavedClipItem[] = rawItems
         .filter((item) => item && typeof item === 'object')
         .map((item, idx) => {
+          const news = item.news && typeof item.news === 'object' ? item.news : null;
           const conversation = String(
             item.conversation ??
-              (item.channelId
-                ? `channel:${item.channelId}`
+              (news?.channelId || item.channelId
+                ? `channel:${news?.channelId || item.channelId}`
                 : item.chatId
                   ? `group:${item.chatId}`
                   : item.employeeId
@@ -675,15 +680,25 @@ const LibraryViewInner = memo(function LibraryViewInner({
                     : 'inbox'),
           );
           const title = String(
-            item.title || item.conversationTitle || item.channelName || item.sender || lt('Saved Clip', '收藏情报'),
+            news?.title ||
+              item.title ||
+              item.conversationTitle ||
+              item.channelName ||
+              item.author ||
+              item.sender ||
+              lt('Saved Clip', '收藏情报'),
           );
-          const snippet = String(item.text || item.snippet || item.body || item.preview || '').trim();
+          const snippet = String(
+            news?.body || item.text || item.snippet || item.body || item.preview || '',
+          ).trim();
           const channelId =
-            typeof item.channelId === 'string'
-              ? item.channelId
-              : conversation.startsWith('channel:')
-                ? conversation.slice(8)
-                : undefined;
+            typeof news?.channelId === 'string'
+              ? news.channelId
+              : typeof item.channelId === 'string'
+                ? item.channelId
+                : conversation.startsWith('channel:')
+                  ? conversation.slice(8)
+                  : undefined;
           const rawTags: string[] = Array.isArray(item.tags)
             ? item.tags.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0)
             : [];
@@ -697,40 +712,59 @@ const LibraryViewInner = memo(function LibraryViewInner({
             title,
             snippet: snippet || title,
             author:
-              typeof item.author === 'string'
-                ? item.author
-                : typeof item.sender === 'string'
-                  ? item.sender
-                  : undefined,
+              typeof news?.authorName === 'string'
+                ? news.authorName
+                : typeof item.author === 'string'
+                  ? item.author
+                  : typeof item.sender === 'string'
+                    ? item.sender
+                    : undefined,
             time:
               typeof item.time === 'number'
                 ? item.time
                 : typeof item.createdAt === 'number'
                   ? item.createdAt
+                  : typeof news?.publishedAt === 'number'
+                    ? news.publishedAt
+                    : undefined,
+            url:
+              typeof news?.url === 'string'
+                ? news.url
+                : typeof item.url === 'string'
+                  ? item.url
                   : undefined,
-            url: typeof item.url === 'string' ? item.url : undefined,
             channelId,
             channelName:
               typeof item.channelName === 'string'
                 ? item.channelName
-                : typeof item.sourceName === 'string'
-                  ? item.sourceName
-                  : undefined,
+                : typeof item.conversationTitle === 'string'
+                  ? item.conversationTitle
+                  : typeof news?.sourceName === 'string'
+                    ? news.sourceName
+                    : typeof item.sourceName === 'string'
+                      ? item.sourceName
+                      : undefined,
             channelAvatar:
               item.channelAvatar && typeof item.channelAvatar === 'object' ? item.channelAvatar : undefined,
             platform:
-              typeof item.plugin === 'string'
-                ? item.plugin
-                : typeof item.platform === 'string'
-                  ? item.platform
-                  : undefined,
+              typeof news?.plugin === 'string'
+                ? news.plugin
+                : typeof item.plugin === 'string'
+                  ? item.plugin
+                  : typeof item.platform === 'string'
+                    ? item.platform
+                    : undefined,
             tags: mergedTags.length > 0 ? mergedTags : undefined,
             read: typeof item.read === 'boolean' ? item.read : undefined,
           };
         });
       setSavedClips(mapped);
-    } catch {
-      setSavedClips([]);
+    } catch (err) {
+      setSavedClipsError(
+        err instanceof Error && err.message
+          ? err.message
+          : lt('Failed to load saved clips.', '加载已收藏情报失败。'),
+      );
     } finally {
       setSavedClipsLoading(false);
     }
@@ -825,6 +859,13 @@ const LibraryViewInner = memo(function LibraryViewInner({
       const nextEntries = res.entries ?? [];
       const nextOffset = typeof res.nextOffset === 'number' ? res.nextOffset : null;
       setLibraryFolderCache(currentFolderId, folderSort, showHidden, nextEntries, nextOffset);
+      if (!currentFolderId.includes('|')) {
+        setHydratedRootCounts((prev) =>
+          prev[currentFolderId] === nextEntries.length
+            ? prev
+            : { ...prev, [currentFolderId]: nextEntries.length },
+        );
+      }
       if (cached && entriesShallowEqual(cached.entries, nextEntries) && cached.nextOffset === nextOffset) {
         return;
       }
@@ -1473,6 +1514,111 @@ const LibraryViewInner = memo(function LibraryViewInner({
     return { ...(persisted ?? {}), ...localItemOrder };
   }, [localItemOrder, store.preferences?.libraryItemOrder]);
 
+  useEffect(() => {
+    if (!active || !assetsTree || currentFolderId !== 'root') return;
+    const candidateIds: string[] = [];
+    const agentsBranch = assetsTree.children?.find((n) => n.id === 'agents');
+    for (const child of agentsBranch?.children ?? []) {
+      if (child.host?.kind === 'remote') continue;
+      if (child.id === 'shared' || child.id.startsWith('employee:')) {
+        if (!child.fileCount) candidateIds.push(child.id);
+      }
+    }
+    const messagesBranch = assetsTree.children?.find((n) => n.id === 'messages');
+    for (const grp of messagesBranch?.children?.find((n) => n.id === 'groups')?.children ?? []) {
+      if (grp.host?.kind === 'remote') continue;
+      if (!grp.fileCount) candidateIds.push(grp.id);
+    }
+    for (const ch of messagesBranch?.children?.find((n) => n.id === 'channels')?.children ?? []) {
+      if (ch.host?.kind === 'remote') continue;
+      if (!ch.fileCount) candidateIds.push(ch.id);
+    }
+    if (!candidateIds.length) return;
+    let cancelled = false;
+    void Promise.all(
+      candidateIds.slice(0, 24).map(async (id) => {
+        const cached = peekLibraryFolderCache(id, folderSort, showHidden);
+        if (cached) return [id, cached.entries.length] as const;
+        try {
+          const res = await api.call<{ entries?: AssetNode[] }>('assets.children', {
+            id,
+            hidden: showHidden,
+            sort: folderSort,
+            limit: 500,
+          });
+          const entries = res?.entries ?? [];
+          setLibraryFolderCache(id, folderSort, showHidden, entries, null);
+          return [id, entries.length] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const updates: Record<string, number> = {};
+      for (const item of results) {
+        if (item) updates[item[0]] = item[1];
+      }
+      if (Object.keys(updates).length > 0) {
+        setHydratedRootCounts((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const [k, v] of Object.entries(updates)) {
+            if (next[k] !== v) {
+              next[k] = v;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, assetsTree, currentFolderId, folderSort, showHidden]);
+
+  const overviewCountsByRoot = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!overview) return map;
+    for (const domain of overview.domains ?? []) {
+      const count = domain.fileCount ?? domain.itemCount ?? 0;
+      if (domain.id === 'shared') map.set('shared', count);
+      else if (domain.id === 'privateChats') map.set('direct', count);
+      if (domain.assetRootId) {
+        map.set(domain.assetRootId, Math.max(map.get(domain.assetRootId) ?? 0, count));
+      }
+    }
+    const perAssetSeen = new Map<string, Set<string>>();
+    for (const file of [...(overview.recentFiles ?? []), ...(overview.largestFiles ?? [])]) {
+      const rootId = file.assetId?.split('|')[0];
+      if (!rootId) continue;
+      let seen = perAssetSeen.get(rootId);
+      if (!seen) {
+        seen = new Set();
+        perAssetSeen.set(rootId, seen);
+      }
+      seen.add(file.id);
+    }
+    for (const [rootId, seen] of perAssetSeen.entries()) {
+      map.set(rootId, Math.max(map.get(rootId) ?? 0, seen.size));
+    }
+    return map;
+  }, [overview]);
+
+  const resolveRootCardCount = useCallback(
+    (id: string, nodeCount?: number): number | undefined => {
+      const fromOverview = overviewCountsByRoot.get(id);
+      const fromHydrated = hydratedRootCounts[id];
+      const candidates = [nodeCount, fromOverview, fromHydrated].filter(
+        (v): v is number => typeof v === 'number' && Number.isFinite(v),
+      );
+      if (!candidates.length) return undefined;
+      return Math.max(...candidates);
+    },
+    [hydratedRootCounts, overviewCountsByRoot],
+  );
+
   const unifiedShelfCards = useMemo<ShelfFolderCard[]>(() => {
     const cards: ShelfFolderCard[] = [];
     const rawWorkspaces: ShelfFolderCard[] = [];
@@ -1483,7 +1629,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
           id: 'shared',
           title: lt('Shared Workspace', '团队共享空间'),
           subtitle: lt('Cross-agent shared files', '全体员工共享文件目录'),
-          count: child.fileCount,
+          count: resolveRootCardCount('shared', child.fileCount),
           variety: 'shared',
           section: 'workspaces',
           node: child,
@@ -1495,7 +1641,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
           id: child.id,
           title: emp?.title || assetTitle(child),
           subtitle: child.host?.kind === 'remote' ? child.host.name : lt('Local Mac', '本机工作区'),
-          count: child.fileCount,
+          count: resolveRootCardCount(child.id, child.fileCount),
           variety: 'employee',
           section: 'workspaces',
           employeeId: empId,
@@ -1512,12 +1658,15 @@ const LibraryViewInner = memo(function LibraryViewInner({
     for (const grp of messagesBranch?.children?.find((n) => n.id === 'groups')?.children ?? []) {
       const groupId = grp.id.startsWith('group:') ? grp.id.slice('group:'.length) : grp.id;
       const group = groupsById.get(groupId);
+      const isChannel = isBotChannel(group);
       rawMessages.push({
         id: grp.id,
         title: group?.name || assetTitle(grp),
-        subtitle: lt('Group shared files', '群组共享文件'),
-        count: grp.fileCount,
-        variety: 'group',
+        subtitle: isChannel
+          ? lt('Channel shared files', '频道共享文件')
+          : lt('Group shared files', '群组共享文件'),
+        count: resolveRootCardCount(grp.id, grp.fileCount),
+        variety: isChannel ? 'channel' : 'group',
         section: 'messages',
         group,
         node: grp,
@@ -1530,7 +1679,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
         id: ch.id,
         title: channel?.name || assetTitle(ch),
         subtitle: lt('Channel media & posts', '频道文件与归档'),
-        count: ch.fileCount,
+        count: resolveRootCardCount(ch.id, ch.fileCount),
         variety: 'channel',
         section: 'messages',
         channel,
@@ -1546,7 +1695,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
           `${englishCount(directFolder.children!.length, 'conversation')}`,
           `${directFolder.children!.length} 个私聊会话附件`,
         ),
-        count: directFolder.fileCount,
+        count: resolveRootCardCount('direct', directFolder.fileCount),
         variety: 'direct',
         section: 'messages',
         node: directFolder,
@@ -1566,7 +1715,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
       });
     }
     return cards;
-  }, [assetsTree, channels, chatGroups, cloudHosts, effectiveItemOrder, employeesById, lang]);
+  }, [assetsTree, channels, chatGroups, cloudHosts, effectiveItemOrder, employeesById, lang, resolveRootCardCount]);
 
   const workspaceCards = useMemo(
     () => unifiedShelfCards.filter((c) => c.section === 'workspaces'),
@@ -1723,10 +1872,19 @@ const LibraryViewInner = memo(function LibraryViewInner({
   const pageHeaderInfo = useMemo<PageHeaderInfo>(() => {
     if (currentFolderId === 'root') {
       return {
-        title: lt('Library', '资源库'),
+        title: lt('Library', '资料库'),
         subtitle: lt(
           'Unified employee workspaces, shared files, conversation vaults, and SSH cloud hosts.',
           '统一管理员工工作空间、团队共享文件、会话附件与 SSH 云主机目录。',
+        ),
+      };
+    }
+    if (currentFolderId === 'saved-clips') {
+      return {
+        title: lt('Saved Clips', '已收藏情报'),
+        subtitle: lt(
+          'Bookmarked channel intel and conversation excerpts ready for AI follow-up.',
+          '来自频道与会话的收藏情报，可一键派给 AI 员工分析。',
         ),
       };
     }
@@ -1787,10 +1945,12 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
   const storageSegments = useMemo(() => {
     const domains = overview?.domains ?? [];
-    if (!domains.length) return [];
-    const segments = domains.map((domain) => ({
+    if (!domains.length || !overview?.totalBytes) return [];
+    const nonEmpty = domains.filter((domain) => domain.bytes > 0);
+    if (!nonEmpty.length) return [];
+    const segments = nonEmpty.map((domain) => ({
       id: domain.id,
-      pct: overview?.totalBytes ? Math.max(3, Math.round((domain.bytes / overview.totalBytes) * 100)) : 14,
+      pct: Math.max(3, Math.round((domain.bytes / overview.totalBytes) * 100)),
     }));
     const sum = segments.reduce((total, segment) => total + segment.pct, 0);
     if (sum <= 100 || sum === 0) return segments;
@@ -2017,7 +2177,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
 
       <LibrarySidebar
         collapsed={sidebarCollapsed}
-        hasReturnTo={Boolean(view.returnTo)}
+        hasReturnTo={!embeddedInSettings && Boolean(view.returnTo)}
         hasActiveSubView={Boolean(documentTarget || inspectTarget)}
         currentFolderId={currentFolderId}
         rootCardCount={unifiedShelfCards.length}
@@ -2122,7 +2282,20 @@ const LibraryViewInner = memo(function LibraryViewInner({
                 onClearSearch={onClearSearch}
               />
             ) : (
-              <LibraryShelfStage
+              <>
+                {currentFolderId === 'saved-clips' && savedClipsError && (
+                  <div className="library-saved-clips-error" role="alert">
+                    <span>{savedClipsError}</span>
+                    <button
+                      type="button"
+                      className="library-topbar-action"
+                      onClick={() => void loadSavedClips()}
+                    >
+                      <span>{lt('Retry', '重试')}</span>
+                    </button>
+                  </div>
+                )}
+                <LibraryShelfStage
                 isRootCategory={isRootCategory}
                 currentFolderId={currentFolderId}
                 pageHeaderInfo={pageHeaderInfo}
@@ -2167,9 +2340,10 @@ const LibraryViewInner = memo(function LibraryViewInner({
                 onQuickLookEntry={openQuickLookForEntry}
                 onRenameEntry={onRenameEntry}
                 onTrashEntry={onTrashEntry}
-                onTriggerUpload={onTriggerUpload}
-                showToast={showToast}
-              />
+                  onTriggerUpload={onTriggerUpload}
+                  showToast={showToast}
+                />
+              </>
             )}
           </>
         )}
@@ -2206,6 +2380,7 @@ const LibraryViewInner = memo(function LibraryViewInner({
   if (!prev.active && !next.active) return true;
   return (
     prev.active === next.active &&
+    prev.embeddedInSettings === next.embeddedInSettings &&
     prev.lang === next.lang &&
     prev.view === next.view &&
     prev.act === next.act &&

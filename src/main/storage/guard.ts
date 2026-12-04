@@ -2,10 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { LibraryDomainId } from '../../shared/library-api'
 import { APP_HOME } from '../../shared/protocol'
+import { catalog as chatCatalog } from '../chat-group-store'
 import { directMediaRoot } from '../direct-messages'
 import { isInside, resolveSafePath } from '../fs/path-guard'
 import { sharedDirectory } from '../shared-directory'
 import { readStore } from '../store'
+import { centralizedWorkspacesRoot } from '../workspaces'
 
 export { formatBytes } from '../../shared/format/bytes'
 export { resolveSafePath } from '../fs/path-guard'
@@ -54,14 +56,42 @@ export function assertNotOtherEmployeePath(targetPath: string, actorEmployeeId?:
   }
 }
 
+export function localGroupStorageRoot(group: { id: string; storage?: { kind?: string; directory?: string } }): string | undefined {
+  if (group.storage?.kind === 'remote') return undefined
+  if (group.storage?.kind === 'local' && group.storage.directory && path.isAbsolute(group.storage.directory)) {
+    return group.storage.directory
+  }
+  const managed = path.join(APP_HOME, 'conversation-workspaces', 'group', group.id)
+  if (fs.existsSync(managed)) return managed
+  return undefined
+}
+
 export function domainRootForPath(domain: LibraryDomainId, targetPath: string): string {
   if (domain === 'shared') return sharedDirectory()
-  if (domain === 'privateChats') return path.join(APP_HOME, 'direct')
+  if (domain === 'privateChats') {
+    const convDirectRoot = path.join(APP_HOME, 'conversation-workspaces', 'direct')
+    const abs = fs.existsSync(targetPath) ? fs.realpathSync(targetPath) : path.resolve(targetPath)
+    if (fs.existsSync(convDirectRoot) && insideOrEqual(fs.realpathSync(convDirectRoot), abs)) return convDirectRoot
+    return path.join(APP_HOME, 'direct')
+  }
   if (domain === 'groupsAndChannels') {
     const chatsRoot = path.join(APP_HOME, 'chats')
     const channelsRoot = path.join(APP_HOME, 'channels')
+    const convGroupsRoot = path.join(APP_HOME, 'conversation-workspaces', 'group')
+    const workspacesRoot = centralizedWorkspacesRoot(readStore())
+    const managedBuckets = ['groups', 'bot-channels', 'channels'].map((sub) => path.join(workspacesRoot, sub))
     const abs = fs.existsSync(targetPath) ? fs.realpathSync(targetPath) : path.resolve(targetPath)
     if (fs.existsSync(channelsRoot) && insideOrEqual(fs.realpathSync(channelsRoot), abs)) return channelsRoot
+    if (fs.existsSync(convGroupsRoot) && insideOrEqual(fs.realpathSync(convGroupsRoot), abs)) return convGroupsRoot
+    for (const grp of chatCatalog().groups) {
+      const grpRoot = localGroupStorageRoot(grp)
+      if (grpRoot && insideOrEqual(fs.existsSync(grpRoot) ? fs.realpathSync(grpRoot) : path.resolve(grpRoot), abs)) {
+        return grpRoot
+      }
+    }
+    for (const bucket of managedBuckets) {
+      if (fs.existsSync(bucket) && insideOrEqual(fs.realpathSync(bucket), abs)) return bucket
+    }
     return chatsRoot
   }
   if (domain === 'employees') {

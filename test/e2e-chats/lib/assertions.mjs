@@ -8,14 +8,13 @@ export const EXPECTED_APP_VIEW_IDS = ['chats', 'messages', 'news']
 export const EXPECTED_PROVIDERS = [
   'gemini',
   'chatgpt',
+  'claude_code',
   'grok',
   'deepseek',
   'doubao',
   'qwen',
   'claude',
   'kimi',
-  'perplexity',
-  'aistudio',
   'fixture',
 ]
 

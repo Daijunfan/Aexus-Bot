@@ -7,7 +7,7 @@ import {
   parseHubEntityUri,
   type HubEntityRef,
 } from '../../../shared/hub-entity'
-import { interfaceLanguage, useI18n } from '../i18n'
+import { interfaceLanguage, translate as uiText, useI18n } from '../i18n'
 import {
   openHubEntity,
   openHubSplit,
@@ -69,10 +69,10 @@ export function ProvenancePill({
   const displayLabel = label?.trim() || hubEntitySummaryLabel(resolvedRef, isZh)
   const viewName =
     domain === 'bots'
-      ? 'Bots'
+      ? uiText('Bots')
       : domain === 'news'
-        ? 'News'
-        : 'Library'
+        ? uiText('Channels')
+        : uiText('Library')
   const modSym = clientModSymbol()
   const tooltip =
     defaultMode === 'peek'

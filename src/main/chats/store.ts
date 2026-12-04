@@ -70,16 +70,23 @@ function summarizeCharacter(c: ChatCharacter): ChatCharacterSummary {
     ...(c.transport ? { transport: c.transport } : {}),
     name: c.name,
     avatar: c.avatar,
+    ...(c.customAvatar ? { customAvatar: true } : {}),
     ...(c.color ? { color: c.color } : {}),
     providerId: c.providerId,
+    ...(c.accountId ? { accountId: c.accountId } : {}),
     sessionUrl: c.sessionUrl,
+    ...(c.remoteConversationId ? { remoteConversationId: c.remoteConversationId } : {}),
     ...(c.model ? { model: c.model } : {}),
+    ...(c.effort ? { effort: c.effort } : {}),
+    ...(c.providerMode ? { providerMode: c.providerMode } : {}),
     tools: [...c.tools],
+    ...(c.connectors?.length ? { connectors: [...c.connectors] } : {}),
+    ...(c.pinned ? { pinned: true } : {}),
     ...(c.forkedFromId ? { forkedFromId: c.forkedFromId } : {}),
     ...(c.forkedAtRoundId ? { forkedAtRoundId: c.forkedAtRoundId } : {}),
     roundCount: c.rounds.length,
     ...(c.access ? { access: c.access } : {}),
-    ...(last ? { lastRoundStatus: last.status, lastPrompt: last.prompt.slice(0, 140), lastAssistantPreview: last.assistantText.slice(0, 180) } : {}),
+    ...(last ? { lastRoundStatus: last.status, lastPrompt: last.prompt.slice(0, 140), lastAssistantPreview: last.assistantText.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt) => alt || '🖼').slice(0, 180) } : {}),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   }
@@ -223,8 +230,11 @@ export class ChatCharacterStore {
     try {
       for (const source of sources) {
         const session = await this.create({
-          name: source.name, providerId: source.providerId, avatar: source.avatar, color: source.color,
-          model: source.model, tools: source.tools, groupId: id,
+          name: source.name, providerId: source.providerId, accountId: source.accountId, color: source.color,
+          customAvatar: source.customAvatar,
+          ...(source.transport && source.transport !== 'mac_ax' ? { transport: source.transport } : {}),
+          model: source.model, effort: source.effort, providerMode: source.providerMode,
+          tools: source.tools, connectors: source.connectors, groupId: id,
         }, source.avatar)
         created.push(session.id)
         sessions.push({ characterId: source.id, sessionId: session.id })
@@ -238,6 +248,22 @@ export class ChatCharacterStore {
       throw error
     }
     return this.listGroups().find(group => group.id === id)!
+  }
+
+  async deleteGroup(id: string): Promise<{ ok: true; id: string }> {
+    const groups = this.readGroups()
+    const existing = groups.find(entry => entry.id === id)
+    if (!existing) {
+      throw Object.assign(Error(`Unknown Chats group: ${id}`), { code: 'NOT_FOUND', status: 404 })
+    }
+    const remaining = groups.filter(entry => entry.id !== id)
+    atomicJson(this.groupsPath, remaining, true, 'background')
+    const childSessionIds = new Set<string>(existing.sessions.map(entry => entry.sessionId))
+    for (const row of this.readIndexRaw().characters) {
+      if (row.groupId === id) childSessionIds.add(row.id)
+    }
+    await Promise.allSettled([...childSessionIds].map(sessionId => this.delete(sessionId)))
+    return { ok: true, id }
   }
 
   get(id: string): ChatCharacter {
@@ -265,21 +291,30 @@ export class ChatCharacterStore {
   async create(input: {
     name: string
     providerId: ChatProviderId
+    accountId?: string
     avatar?: string
     character?: string
     avatarStyle?: string
     color?: string
     model?: string
+    effort?: string
+    providerMode?: string
     tools?: string[]
+    connectors?: string[]
+    pinned?: boolean
+    transport?: ChatTransportMode
     sessionUrl?: string | null
+    remoteConversationId?: string
     rounds?: ChatRound[]
     forkedFromId?: string
     forkedAtRoundId?: string
     groupId?: string
+    customAvatar?: true
   }, inheritedAvatar?: AvatarKind): Promise<ChatCharacter> {
     if (!VALID_PROVIDER_SET.has(input.providerId)) {
       throw Error(`Unknown Web AI provider: ${input.providerId}`)
     }
+    if (input.accountId && input.providerId !== 'claude_code') throw Error('Account selection is available only for the Claude portal.')
     const trimmedName = String(input.name || '').trim()
     if (!trimmedName) throw Error('Character name is required')
 
@@ -300,13 +335,21 @@ export class ChatCharacterStore {
     const record: ChatCharacter = {
       id,
       ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.transport ? { transport: input.transport } : {}),
       name: trimmedName,
       avatar: resolvedAvatar,
+      ...(input.avatar || input.character || input.avatarStyle || input.customAvatar ? { customAvatar: true } : {}),
       ...(input.color ? { color: input.color } : {}),
       providerId: input.providerId,
+      ...(input.accountId ? { accountId: input.accountId } : {}),
       sessionUrl: input.sessionUrl ?? null,
+      ...(input.remoteConversationId ? { remoteConversationId: input.remoteConversationId } : {}),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      ...(input.providerMode ? { providerMode: input.providerMode } : {}),
       tools: Array.isArray(input.tools) ? [...new Set(input.tools)] : [],
+      ...(Array.isArray(input.connectors) && input.connectors.length ? { connectors: [...new Set(input.connectors)] } : {}),
+      ...(input.pinned ? { pinned: true } : {}),
       ...(input.forkedFromId ? { forkedFromId: input.forkedFromId } : {}),
       ...(input.forkedAtRoundId ? { forkedAtRoundId: input.forkedAtRoundId } : {}),
       createdAt: now,
@@ -327,16 +370,23 @@ export class ChatCharacterStore {
   async update(
     id: string,
     patch: {
+      accountId?: string
       name?: string
       avatar?: string
       character?: string
       avatarStyle?: string
       color?: string
       model?: string
+      effort?: string | null
+      providerMode?: string | null
       tools?: string[]
+      connectors?: string[]
+      pinned?: boolean
       sessionUrl?: string | null
+      remoteConversationId?: string | null
       resetAccess?: boolean
       transport?: ChatTransportMode
+      preserveUpdatedAt?: boolean
     },
   ): Promise<ChatCharacter> {
     return await this.enqueueCharacterWrite(id, async () => {
@@ -349,17 +399,26 @@ export class ChatCharacterStore {
           ? resolveAvatar(patch, activeAvatarIds()) ?? existing.avatar
           : existing.avatar
 
+      if (patch.accountId !== undefined && (existing.providerId !== 'claude_code' ||
+        (existing.accountId && existing.accountId !== patch.accountId))) throw Error('工作台账号绑定不能更改')
       const updated: ChatCharacter = {
         ...existing,
+        ...(patch.accountId ? {accountId:patch.accountId} : {}),
         ...(patch.name !== undefined ? { name: String(patch.name).trim() || existing.name } : {}),
         avatar: nextAvatar,
+        ...(patch.avatar || patch.character || patch.avatarStyle ? { customAvatar: true } : {}),
         ...(patch.color !== undefined ? { color: patch.color } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
+        ...(patch.effort !== undefined ? { effort: patch.effort || undefined } : {}),
+        ...(patch.providerMode !== undefined ? { providerMode: patch.providerMode || undefined } : {}),
         ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
         ...(patch.tools !== undefined ? { tools: [...new Set(patch.tools)] } : {}),
+        ...(patch.connectors !== undefined ? { connectors: [...new Set(patch.connectors)] } : {}),
+        ...(patch.pinned !== undefined ? { pinned: patch.pinned ? true : undefined } : {}),
         ...(patch.sessionUrl !== undefined ? { sessionUrl: patch.sessionUrl } : {}),
+        ...(patch.remoteConversationId !== undefined ? { remoteConversationId: patch.remoteConversationId || undefined } : {}),
         ...(patch.resetAccess ? { access: revokedAccess(existing) } : {}),
-        updatedAt: new Date().toISOString(),
+        updatedAt: patch.preserveUpdatedAt ? existing.updatedAt : new Date().toISOString(),
       }
       await this.enqueueIndexWrite(() => {
         this.persistCharacterSync(updated)
@@ -404,6 +463,7 @@ export class ChatCharacterStore {
       const updated: ChatCharacter = {
         ...existing,
         sessionUrl: null,
+        remoteConversationId: undefined,
         access: revokedAccess(existing),
         rounds: keepHistory ? existing.rounds : [],
         ...(!keepHistory ? { retiredRequestKeys: retireRequests(existing) } : {}),
@@ -447,12 +507,18 @@ export class ChatCharacterStore {
     return await this.create({
       name: input.name?.trim() || `${source.name} (Fork)`,
       providerId: source.providerId,
+      accountId: source.accountId,
+      customAvatar: source.customAvatar,
       avatar: input.avatar,
       character: input.character,
       avatarStyle: input.avatarStyle,
       color: input.color ?? source.color,
       model: source.model,
+      effort: source.effort,
+      providerMode: source.providerMode,
       tools: [...source.tools],
+      connectors: source.connectors ? [...source.connectors] : undefined,
+      transport: source.transport,
       // Strict 1:1 isolation: forked clone starts with sessionUrl: null
       sessionUrl: null,
       rounds: slicedRounds.map(({ request: _request, ...round }) => round),
@@ -485,9 +551,14 @@ export class ChatCharacterStore {
     return await this.enqueueCharacterWrite(characterId, async () => {
       const existing = this.loadCharacterSync(characterId)
       const now = new Date().toISOString()
-      const nextRounds = existing.rounds.map((r) =>
-        r.id === roundId ? { ...r, ...patch, updatedAt: now } : r,
-      )
+      const nextRounds = existing.rounds.map((r) => {
+        if (r.id !== roundId) return r
+        const merged: Record<string, unknown> = { ...r, ...patch, updatedAt: now }
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined) delete merged[k]
+        }
+        return merged as unknown as ChatRound
+      })
       const updated: ChatCharacter = {
         ...existing,
         ...(nextSessionUrl !== undefined ? { sessionUrl: nextSessionUrl } : {}),
@@ -501,17 +572,77 @@ export class ChatCharacterStore {
     })
   }
 
+  /**
+   * Auto-heal stale errors on prior rounds once a newer round in the same conversation
+   * succeeds cleanly:
+   *  - Prior rounds that already hold substantive reply text + a stale incomplete-reply error
+   *    are promoted to `status: 'done'` with `error` cleared.
+   *  - Dead 0-reply duplicate failed attempts for the exact same prompt immediately preceding
+   *    a succeeded retry are pruned so failed cards don't stack in history.
+   */
+  async healRecoveredRounds(characterId: string, completedRoundId: string): Promise<ChatCharacter | null> {
+    return await this.enqueueCharacterWrite(characterId, async () => {
+      const existing = this.loadCharacterSync(characterId)
+      const completedIdx = existing.rounds.findIndex((r) => r.id === completedRoundId)
+      if (completedIdx <= 0) return null
+      const completed = existing.rounds[completedIdx]
+      if (completed.status !== 'done' || !completed.assistantText?.trim()) return null
+      const completedPrompt = (completed.prompt || '').trim()
+
+      let changed = false
+      const nextRounds: ChatRound[] = []
+      for (let i = 0; i < existing.rounds.length; i++) {
+        const r = existing.rounds[i]
+        if (i < completedIdx && r.status === 'error') {
+          if (r.assistantText?.trim()) {
+            changed = true
+            const healed = { ...r, status: 'done' as const }
+            delete healed.error
+            nextRounds.push(healed)
+            continue
+          }
+          if (completedPrompt && (r.prompt || '').trim() === completedPrompt && !r.attachments?.length) {
+            changed = true
+            continue
+          }
+        }
+        nextRounds.push(r)
+      }
+      if (!changed) return null
+
+      const updated: ChatCharacter = {
+        ...existing,
+        rounds: nextRounds,
+        updatedAt: new Date().toISOString(),
+      }
+      await this.enqueueIndexWrite(() => {
+        this.persistCharacterSync(updated)
+      })
+      return structuredClone(updated)
+    })
+  }
+
   async replaceImportedRounds(
     characterId: string,
     rounds: ChatRound[],
     sessionUrl: string | null,
     model?: string,
+    accountId?: string,
+    remoteConversationId?: string | null,
   ): Promise<ChatCharacter> {
     return await this.enqueueCharacterWrite(characterId, async () => {
       const existing = this.loadCharacterSync(characterId)
+      const inferredRemoteId =
+        remoteConversationId !== undefined
+          ? remoteConversationId || undefined
+          : sessionUrl
+            ? (/\/(?:c|app)\/([\w-]+)/.exec(sessionUrl)?.[1] ?? undefined)
+            : undefined
       const updated: ChatCharacter = {
         ...existing,
+        ...(accountId ? {accountId} : {}),
         sessionUrl,
+        remoteConversationId: inferredRemoteId,
         access: revokedAccess(existing),
         retiredRequestKeys: retireRequests(existing),
         ...(model ? { model } : {}),
@@ -567,7 +698,14 @@ export class ChatCharacterStore {
         continue
       }
       let changed = false
-      const nextRounds = char.rounds.map((r) => {
+      let lastDoneIdx = -1
+      for (let i = char.rounds.length - 1; i >= 0; i--) {
+        if (char.rounds[i].status === 'done' && char.rounds[i].assistantText?.trim()) {
+          lastDoneIdx = i
+          break
+        }
+      }
+      const nextRounds = char.rounds.map((r, idx) => {
         if (r.status === 'streaming') {
           changed = true
           recovered++
@@ -578,9 +716,15 @@ export class ChatCharacterStore {
             updatedAt: now,
           }
         }
+        if (idx < lastDoneIdx && r.status === 'error' && r.assistantText?.trim()) {
+          changed = true
+          const healed = { ...r, status: 'done' as const, updatedAt: now }
+          delete healed.error
+          return healed
+        }
         return r
       })
-      const retired = migratePortraits && !isAnimeAvatar(char.avatar)
+      const retired = migratePortraits && !char.customAvatar && !isAnimeAvatar(char.avatar)
       if (changed || retired || (migratePortraits && summary.avatar !== char.avatar)) {
         this.persistCharacterSync({
           ...char,

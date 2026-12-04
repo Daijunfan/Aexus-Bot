@@ -12,6 +12,7 @@ import {fileVersion} from './read-cache'
 import {authorize,isAppAdministrator,requestContext,withCaller} from './authorization'
 import {atomicJson,readJson} from './atomic-file'
 import {downloadInfo} from './uploads'
+import {assertGroupNotMigrating} from './storage-migration'
 
 type Receipt={id:string;owner:string;fingerprint:string;conversation:string;source:FileLocation;path:string;publishedPath:string;name:string;transferId?:string;state:TransferJob['state']|'preparing'|'interrupted';bytes:number;totalBytes:number;version?:string;error?:string;createdAt:number}
 const directory=path.join(APP_HOME,'conversation-uploads'),owner=()=>{const p=requestContext().principal;return p.kind==='operator'?'operator':p.employeeId}
@@ -37,6 +38,7 @@ export function sharedUploadStatus(args:{id:string;cancel?:boolean}){
 export async function uploadSharedFile(args:Record<string,any>,resolve:(ref:FileLocation,destination:boolean)=>FileEndpoint){
  authorize('conversation.upload',args)
  if(typeof args.conversation!=='string'||!args.conversation.startsWith('group:'))throw Error('Choose a group shared workspace')
+ assertGroupNotMigrating(args.conversation.slice(6))
  if(typeof args.path!=='string'||!args.path||args.path.startsWith(WORKSPACE_FILE_PREFIX))throw Error('Choose a relative destination file path')
  if(typeof args.clientRequestId!=='string'||!args.clientRequestId.trim()||args.clientRequestId.length>160)throw Error('Provide a stable clientRequestId')
  if(args.expectedVersion!==undefined&&(typeof args.expectedVersion!=='string'||!args.expectedVersion))throw Error('expectedVersion must be a shared file version')
@@ -63,9 +65,10 @@ export async function uploadSharedFile(args:Record<string,any>,resolve:(ref:File
  const parent=path.dirname(relative),destination=conversationFileEndpoint(args.conversation,parent==='.'?'.':parent,true),validateDestination=destination.validate
  const job:Receipt={id,owner:owner(),fingerprint,conversation:args.conversation,source:from,path:relative.split(path.sep).join('/'),publishedPath:WORKSPACE_FILE_PREFIX+relative.split(path.sep).join('/'),name:source.name,state:'preparing',bytes:0,totalBytes:0,createdAt:Date.now()}
  destination.replace=args.expectedVersion!==undefined
+ destination.createParents=true
  destination.commit=input=>withCaller(context,async()=>{
-  authorize('conversation.upload',args);await validateDestination?.('copy-commit',input)
-  const current=conversationFileEndpoint(args.conversation,relative,true);if(current.root!==target.root)throw Error('Shared workspace identity changed')
+  authorize('conversation.upload',args);assertGroupNotMigrating(args.conversation.slice(6));await validateDestination?.('copy-commit',input)
+  const current=conversationFileEndpoint(args.conversation,relative,true);if(current.root!==target.root||JSON.stringify(current.remote??null)!==JSON.stringify(target.remote??null))throw Error('Shared workspace identity changed')
   const stat=await sharedFileIO(current,'copy-info',{path:current.path}),stamp=stat.version??'missing'
   if(args.expectedVersion!==undefined?stamp!==args.expectedVersion:stamp!=='missing')throw Error('Shared file changed while uploading; the newer file was not overwritten')
   const staged=await sharedFileIO(current,'copy-info',{path:String(input.path)});if(!staged.regular||staged.symlink)throw Error('Choose a regular source file to upload')

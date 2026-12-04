@@ -30,6 +30,7 @@ import {
 import { readStore, updateStore } from '../store'
 import { closeTerminal, inputTerminal, resizeTerminal, waitTerminalOutput } from '../terminals'
 import { checkRemote, closeRemote, executeRemote, hostConnectionId, remoteFiles } from '../tunnel'
+import { invalidateCloudNativeProbeCache } from '../cloud-native'
 import { executionEmployee } from '../workspaces'
 import { closeForWorkspaceChange } from './shared-helpers'
 
@@ -116,6 +117,7 @@ export const cloudHostsDomain: DomainModule = {
         closeRemote('group-files-' + group.id)
       }
       closeRemote(hostConnectionId(s(a.id)))
+      invalidateCloudNativeProbeCache(s(a.id))
       updateStore(() => {})
       publishEvent('hosts:changed', {})
       return host
@@ -131,6 +133,7 @@ export const cloudHostsDomain: DomainModule = {
       const result = removeCloudHost(s(a.id))
       closeRemote('host-' + s(a.id))
       closeRemote(hostConnectionId(s(a.id)))
+      invalidateCloudNativeProbeCache(s(a.id))
       publishEvent('hosts:changed', {})
       return result
     },

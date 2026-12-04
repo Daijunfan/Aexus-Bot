@@ -308,7 +308,7 @@ function combineStorePreferencesFromUi(
 ): { preferences: Preferences; preferencesRevision: number } {
   const corePrefs = pickCorePreferences({
     ...coreRawPrefs,
-    defaultPermissionMode: coreRawPrefs?.defaultPermissionMode ?? (fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
+    defaultPermissionMode: coreRawPrefs?.defaultPermissionMode ?? 'bypassPermissions',
   })
   const merged = mergePreferences({ ...corePrefs, ...uiPrefs })
   merged.defaultPermissionMode = corePrefs.defaultPermissionMode
@@ -359,8 +359,7 @@ function ensureCoreStoreCached(): { exists: boolean; key: FileStatKey | null; ho
       sessions,
       preferences: {
         ...mergePreferences(raw.preferences),
-        defaultPermissionMode:
-          raw.preferences?.defaultPermissionMode ?? (raw.fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
+        defaultPermissionMode: raw.preferences?.defaultPermissionMode ?? 'bypassPermissions',
         sidebarWidth: normalizedSidebarWidth(raw.preferences?.sidebarWidth),
       },
     }
@@ -549,8 +548,7 @@ export function writeStore(store: Store, options?: { forcePreferenceChange?: boo
       sessions: hydratedSessions,
       preferences: {
         ...mergePreferences(savedClone.preferences),
-        defaultPermissionMode:
-          savedClone.preferences?.defaultPermissionMode ?? (savedClone.fullAccessDefaultApplied ? 'bypassPermissions' : 'default'),
+        defaultPermissionMode: savedClone.preferences?.defaultPermissionMode ?? 'bypassPermissions',
         sidebarWidth: normalizedSidebarWidth(savedClone.preferences?.sidebarWidth),
       },
     })
@@ -609,9 +607,7 @@ export function migrateEmployeePermissionDefaults() {
     if (store.fullAccessDefaultApplied) return STORE_NO_WRITE
     store.preferences = {
       ...mergePreferences(store.preferences),
-      defaultPermissionMode: store.sessions.length
-        ? (store.preferences?.defaultPermissionMode ?? 'bypassPermissions')
-        : 'default',
+      defaultPermissionMode: store.preferences?.defaultPermissionMode ?? 'bypassPermissions',
     }
     store.fullAccessDefaultApplied = true
     return true
@@ -788,6 +784,10 @@ export function setPreferences(patch: PreferencesPatch): Preferences {
       (typeof chosen.themeColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(chosen.themeColor))
     )
       throw Error('Theme color must be a six-digit hex color')
+  }
+  for (const key of ['inAppLinkColor', 'externalLinkColor'] as const) {
+    if (typeof value[key] !== 'string' || !/^#[0-9a-f]{6}$/i.test(value[key]))
+      throw Error(`${key} must be a six-digit hex color`)
   }
   if (!Number.isFinite(value.sidebarWidth) || value.sidebarWidth < SIDEBAR_MIN || value.sidebarWidth > SIDEBAR_MAX)
     throw new Error('Icon sidebar width must be between 56 and 96')

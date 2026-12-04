@@ -58,10 +58,12 @@ export async function openNativeAcp(context:EngineStart){
    if(coreTool)allow=!state.privateInitialization||/aexus_bot_documentation/.test(tool.title??'')
    else if(!state.privateInitialization&&!(state.planMode&&!readOnly)&&!/^Task\b|^Agent\b/i.test(tool.title??'')){
     if(readOnly||state.permissionMode==='bypassPermissions'||state.permissionMode==='acceptEdits'&&tool.kind==='edit')allow=true
-    else if(state.permissionMode!=='dontAsk')allow=(await approve(tool.title??engine+' tool',tool.rawInput??{},{signal:state.abort!.signal,toolUseID:tool.toolCallId,requestId:tool.toolCallId,title:tool.title}))?.behavior==='allow'
+    else if(state.permissionMode!=='dontAsk')allow=(await approve(tool.title??engine+' tool',tool.rawInput??{},{signal:state.abort?.signal??new AbortController().signal,toolUseID:tool.toolCallId,requestId:tool.toolCallId,title:tool.title}))?.behavior==='allow'
    }
   }
-  const selected=request.options.find(o=>o.kind===(allow?'allow_once':'reject_once'))
+  const selected=allow
+   ?(request.options.find(o=>o.kind==='allow_once')??request.options.find(o=>o.kind==='allow_always')??request.options.find(o=>String(o.kind??'').startsWith('allow')))
+   :(request.options.find(o=>o.kind==='reject_once')??request.options.find(o=>o.kind==='reject_always')??request.options.find(o=>String(o.kind??'').startsWith('reject')))
   return {outcome:selected?{outcome:'selected',optionId:selected.optionId}:{outcome:'cancelled'}}
  },onUpdate:update=>{
   if(update.sessionUpdate==='config_option_update'){settings={...settings,configOptions:update.configOptions};if(engine==='antigravity')host.rememberMeta(sessionId,{models:acpModels(engine,settings)});return}

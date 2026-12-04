@@ -7,6 +7,7 @@ import {requireAppAdministrator} from './authorization'
 import {loadChannelAsset} from './channel-content'
 import {channelFileStatus,downloadChannelFile} from './channel-files'
 import {channelFileEndpoint,getChannelPost} from './channels'
+import {channelRemoteOp,channelRemoteTarget,getChannelStorage,putChannelAssetBytes,recordMigrationDelta,withChannelWriteGuard} from './channel-storage'
 import {conversationFileEndpoint,sharedFilesChanged,workspaceForMember} from './conversation-workspaces'
 import {workspacePath} from './files'
 import {invalidateLibraryOverview} from './library'
@@ -190,6 +191,37 @@ async function settleDocumentDownload(postId:string,fileId:string,waitMs=1500):P
  return status
 }
 
+async function writeChannelFileRemote(channelId:string,desiredName:string,data:Buffer,expectedHash=sha256Hex(data)):Promise<{name:string;reused:boolean}>{
+ const storage=getChannelStorage(channelId)
+ const remote=channelRemoteTarget(storage)
+ if(!storage||storage.kind!=='remote'||!storage.hostId||!remote)throw Error('Remote channel storage is unavailable')
+ const ext=path.extname(desiredName)
+ const stem=sanitizePart(desiredName.slice(0,desiredName.length-ext.length),84)||'channel-file'
+ const safeExt=/^\.[a-zA-Z0-9]{1,10}$/.test(ext)?ext:''
+ const shortHash=expectedHash.slice(0,8)
+ for(let index=0;index<500;index++){
+  const candidate=index===0?`${stem}${safeExt}`:`${stem} (${shortHash}${index>1?`-${index}`:''})${safeExt}`
+  const info=await channelRemoteOp<{exists?:boolean;regular?:boolean;bytes?:number;sha256?:string}>(storage.hostId,remote,'copy-info',{path:candidate,sha256:true})
+  if(info?.exists){
+   if(info.regular&&Number(info.bytes)===data.byteLength&&info.sha256===expectedHash)return {name:candidate,reused:true}
+   continue
+  }
+  await putChannelAssetBytes(storage,candidate,data,expectedHash)
+  recordMigrationDelta(channelId,{kind:'file',assetId:candidate,relPath:candidate,data,sha256:expectedHash})
+  return {name:candidate,reused:false}
+ }
+ throw Error('Could not allocate a unique filename in this remote channel folder')
+}
+
+async function writeChannelFile(channelId:string,target:{root:string;remote?:unknown},desiredName:string,data:Buffer,expectedHash=sha256Hex(data)):Promise<{name:string;reused:boolean}>{
+ return withChannelWriteGuard(channelId,async()=>{
+  if(target.remote)return writeChannelFileRemote(channelId,desiredName,data,expectedHash)
+  const saved=writeChannelFileAtomic(target.root,desiredName,data,expectedHash)
+  recordMigrationDelta(channelId,{kind:'file',assetId:saved.name,relPath:saved.name,data,sha256:expectedHash})
+  return saved
+ })
+}
+
 /**
  * Save channel post content (article Markdown, published images, and/or cloud documents)
  * directly into the channel's shared folder (`channel:<channelId>`) so it is immediately
@@ -221,7 +253,6 @@ export async function downloadChannelToFolder(args:Record<string,unknown>):Promi
  const workspace=workspaceForMember(conversation,undefined,true)
  const target=conversationFileEndpoint(conversation,'.',true)
  await target.validate?.('write',{path:'.'})
- if(target.remote)throw Error('Channel folder uses local Core storage')
 
  const files:string[]=[]
  const pendingDocuments:ChannelFileStatus[]=[]
@@ -261,7 +292,7 @@ export async function downloadChannelToFolder(args:Record<string,unknown>):Promi
   if(!media)throw Error('Channel media item is unavailable')
   const asset=await loadChannelAsset(media.id)
   const desired=mediaFileName(post,media,Math.max(0,mediaIndex),Math.max(1,photos.length))
-  const saved=writeChannelFileAtomic(target.root,desired,asset.data,media.sha256)
+  const saved=await writeChannelFile(post.channelId,target,desired,asset.data,media.sha256)
   files.push(saved.name)
   if(saved.reused)reusedCount++
   notifyLibrary()
@@ -283,7 +314,7 @@ export async function downloadChannelToFolder(args:Record<string,unknown>):Promi
    channelFileEndpoint({channelId:post.channelId,postId:post.id,mediaId:media.id})
    const asset=await loadChannelAsset(media.id)
    const desired=mediaFileName(post,media,index,photos.length)
-   const saved=writeChannelFileAtomic(target.root,desired,asset.data,media.sha256)
+   const saved=await writeChannelFile(post.channelId,target,desired,asset.data,media.sha256)
    savedPhotos.push({media,fileName:saved.name})
    files.push(saved.name)
    if(saved.reused)reusedCount++
@@ -314,7 +345,7 @@ export async function downloadChannelToFolder(args:Record<string,unknown>):Promi
   const markdown=buildPostMarkdown(post,savedPhotos,savedDocNames)
   const bytes=Buffer.from(markdown,'utf8')
   const desiredMd=`${postBaseStem(post)}.md`
-  const savedMd=writeChannelFileAtomic(target.root,desiredMd,bytes)
+  const savedMd=await writeChannelFile(post.channelId,target,desiredMd,bytes)
   files.unshift(savedMd.name)
   if(savedMd.reused)reusedCount++
  }

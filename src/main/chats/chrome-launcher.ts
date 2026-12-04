@@ -3,9 +3,49 @@ import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { ChatsLogger } from './types'
+import type { ChatsConfig, ChatsLogger } from './types'
+import { discoverChromeProfile } from './profile-sync'
 
 const execFileAsync = promisify(execFile)
+
+/** Start only an existing browser profile in which this copy of the relay is enabled. */
+export async function wakeChromeRelay(config: ChatsConfig): Promise<boolean> {
+  const discovery = await discoverChromeProfile(config.chromeUserDataDir, config.accountEmail)
+  const profiles = config.chromeProfile ? [config.chromeProfile] : config.accountEmail
+    ? (discovery.foundExactMatch ? [discovery.profileDir] : [])
+    : [...new Set([discovery.profileDir, ...discovery.profiles.map(p => p.dirName)])]
+  for (const profile of profiles) {
+    if (path.basename(profile) !== profile || profile === '.' || profile === '..') continue
+    const dir = path.join(config.chromeUserDataDir, profile)
+    // Secure Preferences owns extension registrations on macOS and Windows.
+    let registered = false
+    for (const name of ['Secure Preferences', 'Preferences']) {
+      let settings: Record<string, { path?: string; state?: number; disable_reasons?: number | number[] }>
+      try { settings = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')).extensions?.settings || {} }
+      catch { continue }
+      const relay = Object.values(settings).find(entry => entry.path && path.resolve(dir, entry.path) === path.resolve(config.extensionDir))
+      if (!relay) continue
+      const reasons = relay.disable_reasons
+      registered = relay.state !== 0 && !(Array.isArray(reasons) ? reasons.length : reasons)
+      break
+    }
+    if (!registered) continue
+    const args = [`--user-data-dir=${config.chromeUserDataDir}`, `--profile-directory=${profile}`, '--no-startup-window']
+    if (process.platform === 'darwin') {
+      const bundle = path.resolve(config.chromeExecutable, '../../..')
+      await execFileAsync('/usr/bin/open', ['-g', '-j', '-a', bundle, '--args', ...args], {timeout: 5000})
+    } else {
+      const child = spawn(config.chromeExecutable, args, {detached: true, stdio: 'ignore', windowsHide: true})
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', resolve)
+        child.once('error', reject)
+      })
+      child.unref()
+    }
+    return true
+  }
+  return false
+}
 
 /**
  * Read Chrome's active DevToolsActivePort file (read-only) to connect to the

@@ -8,6 +8,7 @@ import type {BotFile,BotProvider} from '../shared/bot-workers'
 import {DEFAULT_DOT_AVATAR} from '../shared/bot-workers'
 import type {MessageAttachment} from '../shared/message-attachments'
 import {attachmentPaths,attachmentInfo,fileMime} from '../shared/message-attachments'
+import {imageDimensions} from './image-dimensions'
 import {atomicJson,readJson} from './atomic-file'
 import {readStore} from './store'
 import {isAppAdministrator,requireAppAdministrator} from './application-authority'
@@ -19,17 +20,69 @@ import {remoteFiles} from './tunnel'
 import type {FileEndpoint} from './transfers'
 import {SingleFlight} from './single-flight'
 import {removeIndexedConversation} from './message-index-client'
-import {botPage,remoteBots,remoteCreate,remoteMessages,remoteRead,remoteSend,remoteUpload,prepareRemote,watchRemote,type RemoteBot,type RemoteMessage,type RemoteWatch} from './bot-bridge/client'
+import {emitCoreEvent} from './core-events'
+import {botPage,isNativeBotTransportReady,remoteBots,remoteBotStatuses,remoteComposerOptions,remoteCreate,remoteMessages,remoteRead,remoteSend,remoteStop,remoteUpload,prepareRemote,watchRemote,type RemoteBot,type RemoteMessage,type RemoteWatch} from './bot-bridge/client'
+import type {BotStreamEvent} from './bot-bridge/transport'
 import {manageBotRequest} from './bot-management'
 import {getView,setView} from './presentation'
 import type {NativeBotProfile} from '../shared/bot-management'
 import type {ChatComposerChoice} from '../shared/chats'
 import {BOT_BROWSER_HOMES,botBrowserUrl} from '../shared/bot-browser'
 import {ensureChatsRuntime} from './chats'
+import {getNativeWebHost} from './chats/native-host'
 import {cachedComposerChoices,saveComposerChoices} from './chats/composer-cache'
 
 const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
-const flights=new SingleFlight<any>(),watches=new Map<string,RemoteWatch>(),syncing=new Set<string>()
+const flights=new SingleFlight<any>(),watches=new Map<string,RemoteWatch>(),watchRetryTimers=new Map<string,ReturnType<typeof setTimeout>>(),watchRetryAttempts=new Map<string,number>(),syncing=new Set<string>()
+const recentOutgoingByRequestId=new Map<string,string>()
+function rememberOutgoingBotRequest(requestId:string,groupId:string){
+ if(!requestId||!groupId)return
+ recentOutgoingByRequestId.set(requestId,groupId)
+ if(recentOutgoingByRequestId.size>500){
+  const oldest=recentOutgoingByRequestId.keys().next().value
+  if(oldest)recentOutgoingByRequestId.delete(oldest)
+ }
+}
+const GROK_DIR_SYNC_INTERVAL_MS=12_000,GROK_STATUS_SYNC_INTERVAL_MS=4_000
+let dirSyncTimer:ReturnType<typeof setTimeout>|null=null,statusSyncTimer:ReturnType<typeof setTimeout>|null=null,dotRepairTimer:ReturnType<typeof setTimeout>|null=null
+const missingRemoteStrikes=new Map<string,number>()
+const lastBotActivity=new Map<string,string|undefined>()
+const streamListeners=new Set<(event:BotStreamEvent)=>void>()
+let botStreamEmitter:(event:BotStreamEvent)=>void=(event)=>{emitCoreEvent({channel:'bot:stream',payload:event})}
+export function setBotStreamEmitter(handler:(event:BotStreamEvent)=>void){botStreamEmitter=handler}
+export function onBotStream(listener:(event:BotStreamEvent)=>void):()=>void{
+ streamListeners.add(listener)
+ return ()=>{streamListeners.delete(listener)}
+}
+export function emitBotStream(event:BotStreamEvent){
+ try{botStreamEmitter(event)}catch{}
+ for(const listener of streamListeners){
+  try{listener(event)}catch{}
+ }
+}
+export function followBot(botId:string,onEvent:(event:BotStreamEvent)=>void,signal?:AbortSignal):()=>void{
+ requireBot(botId)
+ void connect(botId).catch(()=>{})
+ const unsub=onBotStream(event=>{
+  if(event.botId===botId)onEvent(event)
+ })
+ const cleanup=()=>{
+  unsub()
+  if(signal&&onAbort)signal.removeEventListener('abort',onAbort)
+ }
+ let onAbort:(()=>void)|undefined
+ if(signal){
+  if(signal.aborted){cleanup();return cleanup}
+  onAbort=()=>cleanup()
+  signal.addEventListener('abort',onAbort,{once:true})
+ }
+ return cleanup
+}
+function clearWatchRetry(id:string){
+ const timer=watchRetryTimers.get(id)
+ if(timer){clearTimeout(timer);watchRetryTimers.delete(id)}
+ watchRetryAttempts.delete(id)
+}
 const removedFile=path.join(APP_HOME,'bot-removed.json')
 const removedBots=()=>readJson<Record<string,{group:ChatGroup;removedAt:number}>>(removedFile,()=>({}))
 let stopped=true
@@ -43,16 +96,41 @@ function saveMessages(id:string,rows:ChatMessage[],changed:ChatMessage,incoming=
  mutate(id,g=>{const latest=rows.at(-1)!;g.lastMessage={id:latest.id,sequence:latest.sequence,text:(latest.text||latest.attachments?.map(f=>f.name).join(', ')||'').slice(0,240),createdAt:latest.createdAt,author:latest.author,authorName:latest.authorName};if(incoming)g.lastIncomingSequence=Math.max(g.lastIncomingSequence,changed.sequence)},!updated)
  emitChatChange(id,updated?changed.id:undefined,incoming?changed.id:undefined,updated?'metadata':undefined)
 }
+function sameStringArray(a?:string[],b?:string[]){
+ if(!a&&!b)return true
+ if(!a||!b||a.length!==b.length)return false
+ return a.every((v,i)=>v===b[i])
+}
 function importBot(remote:RemoteBot){
  const current=catalog().groups.find(g=>g.bot?.provider===remote.provider&&(g.bot.remoteId===remote.id||Boolean(remote.nativeId&&g.bot.nativeId===remote.nativeId)||Boolean(remote.browserUrl&&g.bot.browserUrl===remote.browserUrl)))
- if(current)return mutate(current.id,g=>{g.name=g.bot!.displayName??remote.name;g.bot={...g.bot!,nativeId:g.bot!.nativeId??remote.nativeId,browserUrl:remote.browserUrl??g.bot!.browserUrl,browserLinkConfirmed:remote.browserUrl&&remote.browserUrl!==g.bot!.browserUrl?undefined:g.bot!.browserLinkConfirmed,kind:remote.kind,participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor}})
- const now=Date.now(),group:ChatGroup={id:'cg_'+randomUUID(),name:remote.name,ownerId:null,adminIds:[],memberIds:[],createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,bot:{provider:remote.provider,remoteId:remote.id,nativeId:remote.nativeId,browserUrl:remote.browserUrl,kind:remote.kind,role:'worker',participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor}}
+ if(current){
+  const curBot=current.bot!
+  const nextName=curBot.displayName??remote.name
+  const nextNativeId=curBot.nativeId??remote.nativeId
+  const nextBrowserUrl=remote.browserUrl??curBot.browserUrl
+  const nextKind=remote.kind
+  const nextParticipants=remote.participantIds!==undefined?remote.participantIds:curBot.participantIds
+  const nextShape=remote.grokShape!==undefined?remote.grokShape:curBot.grokShape
+  const nextColor=remote.grokColor!==undefined?remote.grokColor:curBot.grokColor
+  const nextAvatarUrl=remote.avatarUrl!==undefined?remote.avatarUrl:curBot.avatarUrl
+  const nextTitle=remote.title!==undefined?remote.title:curBot.title
+  const nextDesc=remote.description!==undefined?remote.description:curBot.description
+  const nextPrimary=remote.primary!==undefined?remote.primary:curBot.primary
+  const nextTransport=remote.transport??curBot.transport
+  const changed=current.name!==nextName||curBot.nativeId!==nextNativeId||curBot.browserUrl!==nextBrowserUrl||curBot.kind!==nextKind||!sameStringArray(curBot.participantIds,nextParticipants)||curBot.grokShape!==nextShape||curBot.grokColor!==nextColor||curBot.avatarUrl!==nextAvatarUrl||curBot.title!==nextTitle||curBot.description!==nextDesc||curBot.primary!==nextPrimary||curBot.transport!==nextTransport
+  if(!changed)return current
+  return mutate(current.id,g=>{
+   g.name=nextName
+   g.bot={...g.bot!,nativeId:nextNativeId,browserUrl:nextBrowserUrl,browserLinkConfirmed:remote.browserUrl&&remote.browserUrl!==g.bot!.browserUrl?undefined:g.bot!.browserLinkConfirmed,kind:nextKind,participantIds:nextParticipants,grokShape:nextShape,grokColor:nextColor,avatarUrl:nextAvatarUrl,title:nextTitle,description:nextDesc,primary:nextPrimary,transport:nextTransport}
+  })
+ }
+ const now=Date.now(),group:ChatGroup={id:'cg_'+randomUUID(),name:remote.name,ownerId:null,adminIds:[],memberIds:[],createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,bot:{provider:remote.provider,remoteId:remote.id,nativeId:remote.nativeId,browserUrl:remote.browserUrl,kind:remote.kind,role:'worker',participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor,avatarUrl:remote.avatarUrl,title:remote.title,description:remote.description,primary:remote.primary,transport:remote.transport}}
  reviveGroupCache(group.id)
  const store=catalog();store.groups.push(group);atomicJson(indexFile,store,true);emitChatChange(group.id);return group
 }
 export function listBots(includeRemoved=false){if(includeRemoved)requireAppAdministrator();return [...catalog().groups.filter(g=>g.bot&&(isAppAdministrator()||g.memberIds.includes(callerEmployee()!.id))),...(includeRemoved?Object.values(removedBots()).map(r=>({...r.group,removed:true})):[])].map(g=>({...g,removed:'removed' in g&&g.removed===true?true:undefined,bot:{...g.bot!,localComputer:undefined},conversation:'group:'+g.id,directEmployeeId:g.bot!.kind==='private'?g.id:undefined,workerRole:'worker',automaticRoles:['secretary']}))}
 function matchesNative(group:ChatGroup,profile:Pick<NativeBotProfile,'provider'|'nativeId'|'messagingId'>){return group.bot?.provider===profile.provider&&(group.bot.nativeId===profile.nativeId||group.bot.remoteId===profile.messagingId)}
-const asRemote=(profile:NativeBotProfile,messagingId=profile.messagingId):RemoteBot=>({id:messagingId!,nativeId:profile.nativeId,name:profile.name,provider:profile.provider,kind:profile.kind,browserUrl:profile.browserUrl,participantIds:profile.members,grokShape:profile.grokShape,grokColor:profile.grokColor})
+const asRemote=(profile:NativeBotProfile,messagingId=profile.messagingId):RemoteBot=>({id:messagingId!,nativeId:profile.nativeId,name:profile.name,provider:profile.provider,kind:profile.kind,browserUrl:profile.browserUrl,participantIds:profile.members,grokShape:profile.grokShape,grokColor:profile.grokColor,avatarUrl:profile.avatarUrl,title:profile.title,description:profile.description,primary:profile.primary})
 async function connectManagedBot(profile:NativeBotProfile){
  requireAppAdministrator()
  if(!profile.messagingId)throw Error('Native messaging room is unavailable')
@@ -89,33 +167,89 @@ export function botDirectRequest(command:string,args:Record<string,any>):any{
 }
 async function receive(id:string,message:RemoteMessage,bootstrap=false){
  const group=botGroup(id);if(!group||!message.text&&!message.files.length)return
+ // Never allow a user echo whose requestId was dispatched to a DIFFERENT local bot group to contaminate this conversation.
+ if(message.role==='user'&&message.requestId){
+  const ownerGroupId=recentOutgoingByRequestId.get(message.requestId)
+  if(ownerGroupId&&ownerGroupId!==id)return
+ }
  let all=messages(id),matched=all.find(m=>m.bot?.remoteId===message.id||message.role==='user'&&message.requestId&&m.bot?.requestId===message.requestId)
  const dot=group.bot!.provider==='dots',dotReply=dot&&message.role==='assistant'
- if(!matched&&message.role==='user'&&message.visibleTimestamp&&!message.files.length){
-  const candidates=all.filter(row=>row.bot?.delivery==='uncertain'&&!row.attachments?.length&&!row.replyTo&&!row.reply
+ if(!matched&&message.role==='user'&&!message.files.length){
+  const candidates=all.filter(row=>row.author.kind==='operator'&&(!row.bot?.remoteId||row.bot.remoteId===message.id||row.bot.remoteId===row.bot.requestId)&&!row.attachments?.length&&!row.replyTo&&!row.reply
    &&Math.abs(row.createdAt-message.createdAt)<120000&&row.text.trim()===message.text.trim())
-  if(candidates.length===1)matched=candidates[0]
+  if(candidates.length>=1)matched=candidates[candidates.length-1]
+ }
+ // A provider may briefly render just the caption while it hydrates media.
+ if(dot && matched?.bot?.files){
+  const cachedPhotos=matched.bot.files.filter(file=>file.id.startsWith('dot-image:') && file.bytes>0 && !message.files.some(incoming=>incoming.id===file.id))
+  if(cachedPhotos.length)message.files=[...message.files,...cachedPhotos]
  }
  const repairImported=dot&&message.role==='user'&&matched?.clientMessageId==='remote:'+message.id&&matched.text!==message.text
- if(matched?.bot?.revision===message.revision&&!repairImported&&!(dotReply&&matched.editedAt)&&(!message.turnId||matched.bot.turnId===message.turnId)||matched?.bot?.version&&message.version&&matched.bot.version>message.version)return
+ const hasBrokenAttachment=Boolean(matched?.attachments?.some(a=>a.kind==='file'&&a.bytes===0&&(a.name==='attachment'||a.mimeType==='application/octet-stream')))
+ if(matched?.bot?.revision===message.revision&&!repairImported&&!hasBrokenAttachment&&!(dotReply&&matched.editedAt)&&(!message.turnId||matched.bot.turnId===message.turnId)||matched?.bot?.version&&message.version&&matched.bot.version>message.version)return
  // The provider's user echo updates an existing send receipt; it never impersonates a bot reply.
- if(matched&&message.role==='user'){
+ if(matched&&message.role==='user'&&!(dot&&matched.clientMessageId==='remote:'+message.id&&message.files.length)){
   if(repairImported){matched.text=message.text;matched.editRevision=(matched.editRevision??0)+1}
   matched.bot={...matched.bot!,remoteId:message.id,revision:message.revision,version:message.version,turnId:message.turnId,delivery:'accepted',error:undefined,...(message.turnId&&group.bot!.issue?.turnId===message.turnId?{failure:group.bot!.issue}:{})};saveMessages(id,all,matched,false,repairImported)
   if(group.bot!.cursor!==message.cursor)mutate(id,g=>{g.bot!.cursor=message.cursor})
   return
  }
- for(const f of message.files)if(f.bytes===0){try{const info=await remoteRead(group.bot!,f,0,1);f.bytes=info.totalSize;f.mimeType??=info.mimeType;if(f.name==='attachment'&&info.name)f.name=info.name}catch{}}
- const files=message.files.map(f=>({...f,mimeType:f.mimeType??(/\.(png|jpe?g|gif|webp)$/i.test(f.name)?'image/'+(f.name.split('.').at(-1)==='jpg'?'jpeg':f.name.split('.').at(-1)):fileMime(f.name))}))
- const attachments:MessageAttachment[]=files.map(f=>({path:'@bot/'+message.id+'/'+hash(f.id).slice(0,24),name:f.name,bytes:f.bytes,mimeType:f.mimeType,kind:f.mimeType.startsWith('image/')?'image':'file'}))
+ const dimsByFileId=new Map<string,{width:number;height:number}>()
+ for(const f of message.files){
+  if(f.bytes===0||!f.mimeType||f.mimeType==='application/octet-stream'){
+   try{
+    const info=await remoteRead(group.bot!,f,0,65536)
+    if(info.totalSize>0)f.bytes=info.totalSize
+    if(info.mimeType&&info.mimeType!=='application/octet-stream'&&(!f.mimeType||f.mimeType==='application/octet-stream'))f.mimeType=info.mimeType
+    if(f.name==='attachment'&&info.name&&info.name!=='attachment')f.name=info.name
+    const dims=imageDimensions(info.data)
+    if(dims)dimsByFileId.set(f.id,dims)
+   }catch{}
+  }
+ }
+ const files=message.files.map(f=>{
+  const inferred=/\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.name)?fileMime(f.name):undefined
+  const mimeType=f.mimeType&&f.mimeType!=='application/octet-stream'?f.mimeType:(inferred??fileMime(f.name))
+  return {...f,mimeType}
+ })
+ const attachments:MessageAttachment[]=files.map(f=>{
+  const dims=f.mimeType.startsWith('image/')?dimsByFileId.get(f.id):undefined
+  return {path:'@bot/'+message.id+'/'+hash(f.id).slice(0,24),name:f.name,bytes:f.bytes,mimeType:f.mimeType,kind:f.mimeType.startsWith('image/')?'image':'file',...(dims?{width:dims.width,height:dims.height}:{})}
+ })
  all=messages(id);matched=all.find(m=>m.bot?.remoteId===message.id)
- if(matched?.bot?.revision===message.revision&&!(dotReply&&matched.editedAt)||matched?.bot?.version&&message.version&&matched.bot.version>message.version)return
+ if(matched?.bot?.revision===message.revision&&!hasBrokenAttachment&&!(dotReply&&matched.editedAt)||matched?.bot?.version&&message.version&&matched.bot.version>message.version)return
  if(message.role==='assistant'&&message.turnId)for(const row of all)if(row.bot?.turnId===message.turnId&&row.bot.failure)delete row.bot.failure
- const entry:ChatMessage=matched??{id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:message.createdAt,author:message.role==='user'?{kind:'operator'}:{kind:'agent',employeeId:id},authorName:message.role==='user'?'You':message.authorName??group.name,text:message.text,kind:'message',mentions:[],deliveries:[],clientMessageId:'remote:'+message.id,fingerprint:message.revision}
- entry.text=message.text;entry.attachments=attachments;entry.bot={...matched?.bot,remoteId:message.id,revision:message.revision,version:message.version,files,requestId:message.requestId,turnId:message.turnId,...(message.role==='user'?{delivery:'accepted' as const}:{})}
+ const resolvedAuthorName=(()=>{
+  if(message.role==='user')return 'You'
+  if(message.authorName?.trim())return message.authorName.trim()
+  if(message.authorAgentId){
+   const member=catalogReadOnly().groups.find(g=>g.bot?.provider===group.bot!.provider&&(g.bot.nativeId===message.authorAgentId||g.bot.remoteId===message.authorAgentId))
+   if(member?.name)return member.name
+  }
+  return group.name
+ })()
+ const entry:ChatMessage=matched??{id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:message.createdAt,author:message.role==='user'?{kind:'operator'}:{kind:'agent',employeeId:id},authorName:resolvedAuthorName,text:message.text,kind:'message',mentions:[],deliveries:[],clientMessageId:'remote:'+message.id,fingerprint:message.revision}
+ entry.text=message.text;entry.authorName=resolvedAuthorName;entry.attachments=attachments;entry.bot={...matched?.bot,generating:message.generating,remoteId:message.id,revision:message.revision,version:message.version,files,requestId:message.requestId,turnId:message.turnId,...(message.authorAgentId?{authorAgentId:message.authorAgentId}:{}),...(message.role==='user'?{delivery:'accepted' as const}:{})}
+ let isBackfill=false
  if(matched){entry.editRevision=(entry.editRevision??0)+1;if(dotReply)delete entry.editedAt}
- else all.push(entry)
- saveMessages(id,all,entry,message.role==='assistant'&&!bootstrap&&!matched,Boolean(matched))
+ else {
+  const last=all.at(-1)
+  if(dot&&last&&typeof entry.createdAt==='number'&&typeof last.createdAt==='number'&&entry.createdAt<last.createdAt-60_000){
+   // Older Dot backfill message: insert chronologically instead of appending below newer messages.
+   isBackfill=true
+   const insertAt=all.findIndex(row=>typeof row.createdAt==='number'&&row.createdAt>entry.createdAt)
+   if(insertAt>=0)all.splice(insertAt,0,entry)
+   else all.push(entry)
+   for(let i=0;i<all.length;i++)all[i].sequence=i+1
+  }else{
+   all.push(entry)
+  }
+ }
+ saveMessages(id,all,entry,message.role==='assistant'&&!bootstrap&&!matched&&!isBackfill,Boolean(matched||isBackfill))
+ if(message.role==='assistant'&&!bootstrap&&!isBackfill){
+  emitBotStream({botId:id,kind:'message',text:message.text,messageId:entry.id,...(message.authorAgentId?{activeAgentId:message.authorAgentId}:{}),...(resolvedAuthorName?{authorName:resolvedAuthorName}:{}),timestamp:Date.now()})
+  if(!message.generating)emitBotStream({botId:id,kind:'done',messageId:entry.id,timestamp:Date.now()})
+ }
  if(bootstrap)mutate(id,g=>{g.readSequence=Math.max(g.readSequence,entry.sequence);if(message.role==='assistant')g.lastIncomingSequence=Math.max(g.lastIncomingSequence,entry.sequence)})
  if(group.bot!.cursor!==message.cursor)mutate(id,g=>{g.bot!.cursor=message.cursor})
  if(message.role==='assistant'&&group.bot!.issue&&message.createdAt>=group.bot!.issue.at)mutate(id,g=>{delete g.bot!.issue})
@@ -124,46 +258,322 @@ async function syncMessages(id:string){
  if(syncing.has(id)||!botGroup(id)||messagesReadOnly(id).some(message=>message.bot?.delivery==='sending'))return
  syncing.add(id)
  try{
-  const g=botGroup(id)!,known=new Set(messages(id).filter(m=>m.bot).map(m=>m.bot!.remoteId)),bootstrap=!g.bot!.initialized
-  if(!g.bot!.browserUrl)return
-  for(const m of await remoteMessages(g.bot!,known))await receive(id,m,bootstrap)
+  const g=botGroup(id)!,existing=messages(id),known=new Set(existing.filter(m=>m.bot).map(m=>m.bot!.remoteId)),bootstrap=!g.bot!.initialized
+  const repairIds=new Set(existing.filter(m=>m.bot?.remoteId&&m.attachments?.some(a=>a.kind==='file'&&a.bytes===0&&(a.name==='attachment'||a.mimeType==='application/octet-stream'))).map(m=>m.bot!.remoteId))
+  const nativeReady=await isNativeBotTransportReady(g.bot!.provider,g.bot!)
+  if(!g.bot!.browserUrl&&!nativeReady)return
+  for(const m of await remoteMessages(g.bot!,known,false,repairIds.size?repairIds:undefined))await receive(id,m,bootstrap)
   if(!g.bot!.initialized||g.bot!.connection!=='connected'||g.bot!.error)mutate(id,g=>{g.bot!.initialized=true;g.bot!.connection='connected';delete g.bot!.error;delete g.bot!.issue})
  }catch(error){if(botGroup(id))mutate(id,g=>{g.bot!.connection='error';g.bot!.error=(error as Error).message});throw error}
  finally{syncing.delete(id)}
 }
+function scheduleWatchReconnect(id:string){
+ if(stopped||watchRetryTimers.has(id)||!botGroup(id))return
+ const attempt=watchRetryAttempts.get(id)??0
+ const delay=Math.min(30000,2000*2**Math.min(attempt,4))
+ watchRetryAttempts.set(id,attempt+1)
+ const timer=setTimeout(()=>{
+  watchRetryTimers.delete(id)
+  if(!stopped&&botGroup(id))void connect(id).catch(()=>{})
+ },delay)
+ timer.unref?.()
+ watchRetryTimers.set(id,timer)
+}
 async function connect(id:string){
- if(stopped||watches.has(id)||!botGroup(id)?.bot?.browserUrl)return
+ const g=botGroup(id)
+ if(stopped||watches.has(id)||!g?.bot)return
+ const nativeReady=await isNativeBotTransportReady(g.bot.provider,g.bot)
+ if(!g.bot.browserUrl&&!nativeReady)return
  // Concurrent refresh/send calls await the same subscription becoming ready.
  return flights.run('watch:'+id,async()=>{
- try{
-  const watch=watchRemote(botGroup(id)!.bot!,async m=>{if(!stopped&&!messagesReadOnly(id).some(message=>message.bot?.delivery==='sending'))await withCaller(operatorContext(),()=>receive(id,m)).catch(e=>console.error('[Bot receive]',e.message))},()=>{watches.get(id)?.close();watches.delete(id)})
-  if(stopped||!botGroup(id)){watch.close();watches.delete(id)}else watches.set(id,watch)
- }catch{watches.delete(id)}
+  if(stopped||watches.has(id)||!botGroup(id))return
+  clearWatchRetry(id)
+  try{
+   const knownIds=new Set(messagesReadOnly(id).filter(m=>m.bot?.remoteId).map(m=>m.bot!.remoteId))
+   const watch=watchRemote(
+    botGroup(id)!.bot!,
+    async m=>{
+     // Never drop assistant replies while an outgoing user message is in flight (`delivery === 'sending'`).
+     if(stopped)return
+     if(m.role==='user'&&messagesReadOnly(id).some(message=>message.bot?.delivery==='sending'))return
+     await withCaller(operatorContext(),()=>receive(id,m)).catch(e=>console.error('[Bot receive]',e.message))
+    },
+    ()=>{
+     watches.get(id)?.close()
+     watches.delete(id)
+     // Never permanently kill a watch on transient errors: reconnect with backoff while bot is active.
+     if(!stopped&&botGroup(id))scheduleWatchReconnect(id)
+    },
+    event=>{
+     if(!stopped)emitBotStream({...event,botId:id})
+    },
+    knownIds,
+   )
+   if(stopped||!botGroup(id)){watch.close();watches.delete(id)}
+   else{
+    watches.set(id,watch);watchRetryAttempts.delete(id)
+    if(watch.ready){
+     await Promise.race([
+      watch.ready.catch(()=>{}),
+      new Promise<void>(resolve=>{const t=setTimeout(resolve,2500);t.unref?.()}),
+     ])
+    }
+   }
+  }catch{
+   watches.delete(id)
+   if(!stopped&&botGroup(id))scheduleWatchReconnect(id)
+  }
  })
 }
+const skipNavigationLabel = (label?: string) =>
+ /^(?:skip to (?:main )?content|跳[至到](?:主要)?(?:内容|正文))$/i.test(label?.trim() ?? '')
+
+async function syncNativeGrokDirectoryAndWatches(){
+ if(stopped||process.env.AEXUS_BOT_CHATS_FIXTURE==='1'||process.env.AEXUS_BOT_DISABLE_BOT_SYNC==='1')return
+ try{
+  const ready=await isNativeBotTransportReady('grok')
+  if(!ready||stopped)return
+  const remote=await remoteBots('grok',{fresh:true})
+  if(stopped||!remote.length)return
+  const removed=Object.values(removedBots())
+  const remoteIds=new Set(remote.map(b=>b.nativeId||b.id))
+  let dirChanged=false
+  for(const bot of remote){
+   const isRemoved=removed.some(r=>r.group.bot?.provider===bot.provider&&(r.group.bot.remoteId===bot.id||(bot.nativeId&&r.group.bot.nativeId===bot.nativeId)))
+   if(isRemoved)continue
+   const before=catalogReadOnly().groups.find(g=>g.bot?.provider===bot.provider&&(g.bot.remoteId===bot.id||(bot.nativeId&&g.bot.nativeId===bot.nativeId)))
+   const prevRev=before?.revision??0
+   const saved=importBot(bot)
+   if(!before||saved.revision!==prevRev)dirChanged=true
+   if(saved.bot?.nativeId)missingRemoteStrikes.delete(saved.bot.nativeId)
+   // Keep real-time transcript watchers connected for all Grok bots AND Grok groups!
+   if(!watches.has(saved.id)){
+    void connect(saved.id).catch(()=>{})
+   }
+  }
+  // Archive native Grok bots/groups that disappeared from two consecutive full remote directory polls.
+  const localGrok=catalogReadOnly().groups.filter(g=>g.bot?.provider==='grok'&&g.bot.transport==='native'&&g.bot.nativeId&&!g.bot.remoteId.startsWith('browser_'))
+  for(const g of localGrok){
+   const nid=g.bot!.nativeId!
+   if(remoteIds.has(nid)){
+    missingRemoteStrikes.delete(nid)
+    continue
+   }
+   const strikes=(missingRemoteStrikes.get(nid)??0)+1
+   missingRemoteStrikes.set(nid,strikes)
+   if(strikes>=2){
+    missingRemoteStrikes.delete(nid)
+    await withCaller(operatorContext(),()=>botRequest('bot.delete',{id:g.id})).catch(()=>{})
+    dirChanged=true
+   }
+  }
+  if(dirChanged){
+   emitCoreEvent({channel:'bot:changed',payload:{provider:'grok',at:Date.now()}})
+  }
+ }catch{
+  // Silent background real-time sync: never interrupt user work on transient network errors.
+ }
+}
+
+async function pollNativeGrokStatuses(){
+ if(stopped||process.env.AEXUS_BOT_CHATS_FIXTURE==='1'||process.env.AEXUS_BOT_DISABLE_BOT_SYNC==='1')return
+ try{
+  const grokGroups=catalogReadOnly().groups.filter(g=>g.bot?.provider==='grok'&&g.bot.transport!=='chrome_extension'&&(g.bot.nativeId||g.bot.remoteId))
+  if(!grokGroups.length)return
+  const ready=await isNativeBotTransportReady('grok')
+  if(!ready||stopped)return
+  const ids=[...new Set(grokGroups.map(g=>g.bot!.nativeId||g.bot!.remoteId).filter(id=>id&&!id.startsWith('browser_')))]
+  if(!ids.length)return
+  const statuses=await remoteBotStatuses('grok',ids)
+  if(stopped||!statuses.length)return
+  const byId=new Map(statuses.map(s=>[s.agentId,s]))
+  for(const g of grokGroups){
+   const key=g.bot!.nativeId||g.bot!.remoteId
+   const st=byId.get(key)
+   const nextLive:NonNullable<ChatGroup['bot']>['liveState']=st?.isRunning?(st.liveState??(st.isComposingMessage?'streaming':'thinking')):'idle'
+   const nextMember=st?.isRunning?st.activeGroupMemberId:undefined
+   const nextActivity=st?.isRunning?(st.activity||undefined):undefined
+   const prevActivity=lastBotActivity.get(g.id)
+   const stateChanged=g.bot!.liveState!==nextLive||g.bot!.activeGroupMemberId!==nextMember||g.bot!.liveActivity!==nextActivity
+   if(stateChanged||prevActivity!==nextActivity){
+    if(nextActivity)lastBotActivity.set(g.id,nextActivity)
+    else lastBotActivity.delete(g.id)
+    if(stateChanged){
+     mutate(g.id,saved=>{
+      saved.bot!.liveState=nextLive
+      if(nextMember)saved.bot!.activeGroupMemberId=nextMember
+      else delete saved.bot!.activeGroupMemberId
+      if(nextActivity)saved.bot!.liveActivity=nextActivity
+      else delete saved.bot!.liveActivity
+     })
+    }
+    if(nextLive==='thinking'||nextLive==='searching'||nextLive==='working'||nextLive==='streaming'){
+     const activeMemberGroup=nextMember?catalogReadOnly().groups.find(m=>m.bot?.provider==='grok'&&(m.bot.nativeId===nextMember||m.bot.remoteId===nextMember)):undefined
+     emitBotStream({botId:g.id,kind:'thinking',status:nextLive,...(nextMember?{activeAgentId:nextMember}:{}),...(activeMemberGroup?.name?{authorName:activeMemberGroup.name}:{}),...(nextActivity?{activity:nextActivity}:{}),timestamp:Date.now()})
+    }else if(g.bot!.liveState&&g.bot!.liveState!=='idle'){
+     emitBotStream({botId:g.id,kind:'done',timestamp:Date.now()})
+    }
+   }
+  }
+ }catch{
+  // Silent live presence poll.
+ }
+}
+
+function scheduleBackgroundBotSync(){
+ if(stopped||process.env.AEXUS_BOT_CHATS_FIXTURE==='1'||process.env.AEXUS_BOT_DISABLE_BOT_SYNC==='1')return
+ if(!dirSyncTimer){
+  const runDir=async()=>{
+   dirSyncTimer=null
+   if(stopped)return
+   await syncNativeGrokDirectoryAndWatches()
+   if(!stopped){
+    dirSyncTimer=setTimeout(()=>void runDir(),GROK_DIR_SYNC_INTERVAL_MS)
+    dirSyncTimer.unref?.()
+   }
+  }
+  dirSyncTimer=setTimeout(()=>void runDir(),1200)
+  dirSyncTimer.unref?.()
+ }
+ if(!statusSyncTimer){
+  const runStatus=async()=>{
+   statusSyncTimer=null
+   if(stopped)return
+   await pollNativeGrokStatuses()
+   if(!stopped){
+    statusSyncTimer=setTimeout(()=>void runStatus(),GROK_STATUS_SYNC_INTERVAL_MS)
+    statusSyncTimer.unref?.()
+   }
+  }
+  statusSyncTimer=setTimeout(()=>void runStatus(),2400)
+  statusSyncTimer.unref?.()
+ }
+ // One-time background self-heal for any Dot conversations that contain broken 0-byte placeholder attachments.
+ if(!dotRepairTimer){
+  dotRepairTimer=setTimeout(()=>{
+   dotRepairTimer=null
+   if(stopped)return
+   for(const g of catalogReadOnly().groups){
+    if(g.bot?.provider!=='dots')continue
+    const hasBroken=messagesReadOnly(g.id).some(m=>m.attachments?.some(a=>a.kind==='file'&&a.bytes===0&&(a.name==='attachment'||a.mimeType==='application/octet-stream')))
+    if(hasBroken)void syncMessages(g.id).catch(()=>{})
+   }
+  },2200)
+  dotRepairTimer.unref?.()
+ }
+}
+
 export function startBotWorkers(){
  stopped=false
- for(const g of catalog().groups.filter(g=>g.bot)){const all=messages(g.id);let changed=false;for(const m of all)if(m.bot?.delivery==='sending'){m.bot.delivery='uncertain';m.bot.error='Core stopped before delivery confirmation; inspect the Chrome conversation before sending again';changed=true}if(changed)saveMessages(g.id,all,all.at(-1)!)}
+ for(const group of catalog().groups){
+  if(!group.bot)continue
+  const dot=group.bot.provider==='dots'
+  let name=group.name
+  if(dot && !group.bot.displayName && skipNavigationLabel(name)){
+   name='Dot'
+   mutate(group.id,saved=>{
+    saved.name=name
+    if(saved.bot!.browserUrl)saved.bot!.browserUrl=botBrowserUrl('dots',saved.bot!.browserUrl!)
+   })
+  }
+  const all=messages(group.id)
+  let changed=false
+  for(const message of all){
+   if(message.bot?.delivery==='sending'){
+    message.bot.delivery='uncertain'
+    message.bot.error='Core stopped before delivery confirmation; inspect the Chrome conversation before sending again'
+    changed=true
+   }
+   if(dot && message.author.kind==='agent' && message.author.employeeId===group.id &&
+      skipNavigationLabel(message.authorName) && message.authorName!==name){
+    message.authorName=name
+    changed=true
+   }
+  }
+  // Repair any Dot conversation whose historical backfill messages landed out of chronological order.
+  if(dot && all.length>1){
+   let outOfOrder=false
+   for(let i=1;i<all.length;i++){
+    if(typeof all[i].createdAt==='number'&&typeof all[i-1].createdAt==='number'&&all[i].createdAt<all[i-1].createdAt-60_000){
+     outOfOrder=true
+     break
+    }
+   }
+   if(outOfOrder){
+    const indexed=all.map((m,idx)=>({m,idx}))
+    indexed.sort((a,b)=>(a.m.createdAt-b.m.createdAt)||(a.idx-b.idx))
+    for(let i=0;i<indexed.length;i++){
+     indexed[i].m.sequence=i+1
+     all[i]=indexed[i].m
+    }
+    changed=true
+    mutate(group.id,saved=>{
+     saved.readSequence=Math.min(saved.readSequence,all.length)
+     saved.lastIncomingSequence=all.length
+    },false)
+   }
+  }
+  if(changed && all.length)saveMessages(group.id,all,all.at(-1)!)
+ }
+ scheduleBackgroundBotSync()
 }
-export async function stopBotWorkers(){stopped=true;for(const watch of watches.values())watch.close();watches.clear()}
+export async function stopBotWorkers(){
+ stopped=true
+ if(dirSyncTimer){clearTimeout(dirSyncTimer);dirSyncTimer=null}
+ if(statusSyncTimer){clearTimeout(statusSyncTimer);statusSyncTimer=null}
+ if(dotRepairTimer){clearTimeout(dotRepairTimer);dotRepairTimer=null}
+ missingRemoteStrikes.clear()
+ lastBotActivity.clear()
+ for(const timer of watchRetryTimers.values())clearTimeout(timer);watchRetryTimers.clear();watchRetryAttempts.clear()
+ for(const watch of watches.values())watch.close();watches.clear()
+}
 export async function botRequest(command:string,args:Record<string,any>):Promise<any>{
  if(command==='bot.list')return listBots(args.includeRemoved===true)
  requireAppAdministrator()
+ if(command==='bot.stop'){
+  const group=requireBot(args.id)
+  const res=await remoteStop(group.bot!)
+  if((group.bot!.liveState&&group.bot!.liveState!=='idle')||group.bot!.liveActivity||group.bot!.activeGroupMemberId){
+   mutate(group.id,saved=>{saved.bot!.liveState='idle';delete saved.bot!.activeGroupMemberId;delete saved.bot!.liveActivity})
+  }
+  lastBotActivity.delete(group.id)
+  emitBotStream({botId:group.id,kind:'done',timestamp:Date.now()})
+  return {id:group.id,stopped:res.stopped}
+ }
+ if(command==='bot.follow'){
+  const group=requireBot(args.id)
+  void connect(group.id).catch(()=>{})
+  if(group.bot!.provider==='dots'&&messagesReadOnly(group.id).some(m=>m.attachments?.some(a=>a.kind==='file'&&a.bytes===0&&(a.name==='attachment'||a.mimeType==='application/octet-stream')))){
+   void syncMessages(group.id).catch(()=>{})
+  }
+  const all=messagesReadOnly(group.id)
+  const latest=all.at(-1)
+  return {botId:group.id,provider:group.bot!.provider,connected:watches.has(group.id)||group.bot!.connection==='connected',latestMessageId:latest?.id??null,count:all.length}
+ }
  if(command==='bot.refresh'){
   const group=requireBot(args.id)
-  if(!group.bot!.browserUrl)throw Error('Link the official conversation in Chrome first.')
-  await syncMessages(group.id);await connect(group.id)
+  const nativeReady=await isNativeBotTransportReady(group.bot!.provider,group.bot!)
+  if(!group.bot!.browserUrl&&!nativeReady)throw Error('Link the official conversation in Chrome first.')
+  if(args.background===true){
+   if(!flights.has('refresh:'+group.id)){
+    void flights.run('refresh:'+group.id,async()=>{await syncMessages(group.id);await connect(group.id)}).catch(()=>{})
+   }
+   return botGroup(group.id)
+  }
+  await flights.run('refresh:'+group.id,async()=>{await syncMessages(group.id);await connect(group.id)})
   return botGroup(group.id)
  }
  if(command==='bot.composer-options'){
   const {id,bot}=requireBot(args.id)
-  if(!bot?.browserUrl)throw Error('Link the official conversation in Chrome first.')
-  const scope=JSON.stringify(['bot',id,bot.provider,bot.browserUrl])
+  const nativeReady=await isNativeBotTransportReady(bot!.provider,bot!)
+  if(!bot?.browserUrl&&!nativeReady)throw Error('Link the official conversation in Chrome first.')
+  const scope=JSON.stringify(['bot',id,bot!.provider,bot!.browserUrl??bot!.remoteId])
   const query=args.query??''
-  if(args.refresh!==true)return cachedComposerChoices(scope,args.trigger,query)
-  const items=await botPage<ChatComposerChoice[]>(bot.provider,bot.browserUrl,'composerOptions',{
-   trigger:args.trigger,query,confirmedLink:bot.browserLinkConfirmed===true,
-  })
+  if(args.refresh!==true){
+   const cached=cachedComposerChoices(scope,args.trigger,query)
+   if(cached.length>0||!nativeReady)return cached
+  }
+  const items=await remoteComposerOptions(bot!,args.trigger,query,args.refresh===true)
   return saveComposerChoices(scope,args.trigger,query,items)
  }
  if(command==='bot.browser-link'){
@@ -175,7 +585,7 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
    if(catalogReadOnly().groups.some(other=>other.id!==group.id&&other.bot?.browserUrl===url))throw Error('This Chrome link belongs to another saved conversation.')
    await botPage(bot.provider,url,'surface',{confirmedLink:true})
    requireAppAdministrator()
-   watches.get(group.id)?.close();watches.delete(group.id)
+   clearWatchRetry(group.id);watches.get(group.id)?.close();watches.delete(group.id)
    return mutate(group.id,saved=>{if(args.expectedRevision!==(saved.bot!.profileRevision??1))throw Error('Conversation settings changed. Open them again before saving.');saved.bot!.browserUrl=url;saved.bot!.browserLinkConfirmed=true;delete saved.bot!.issue;delete saved.bot!.error;saved.bot!.profileRevision=(saved.bot!.profileRevision??1)+1})
   }
   const provider=args.provider as BotProvider,kind=args.kind??'private',name=String(args.name??'').trim()
@@ -209,7 +619,15 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
   if(provider!=='dots'&&provider!=='grok')throw Error('Choose Dot or Grok.')
   const url=botBrowserUrl(provider,group?.bot!.browserUrl??BOT_BROWSER_HOMES[provider])
   const {extBridge}=await ensureChatsRuntime()
-  if(!extBridge.connected)throw Object.assign(Error('Connect the Aexus Chrome extension to open this webpage.'),{code:'BOT_CHROME_REQUIRED',status:503})
+  if(!extBridge.connected){
+   const nativeHost=getNativeWebHost()
+   if(nativeHost?.isAvailable()){
+    const nativeProvider=provider==='grok'?'grokbot':'dots'
+    const res=await nativeHost.openAuthWindow(nativeProvider,url)
+    return {opened:Boolean(res.opened),url:res.url||url,transport:'native_webview'}
+   }
+   throw Object.assign(Error('Connect the Aexus Chrome extension to open this webpage.'),{code:'BOT_CHROME_REQUIRED',status:503})
+  }
   try {
    await extBridge.openBotPage(provider,url)
   } catch(cause) {
@@ -235,7 +653,7 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
  if(command==='bot.delete'){
   const removed=removedBots();if(removed[args.id]){cancelGroupPersist(String(args.id));const cur=getView();if(cur.chatId===args.id)setView({kind:'chats',chatsSubpage:'dot-grok',shared:cur.shared});return {removed:true,id:args.id}}
   const g=requireBot(args.id),store=catalog();removed[g.id]={group:g,removedAt:Date.now()};atomicJson(removedFile,removed,true)
-  watches.get(g.id)?.close();watches.delete(g.id);flushGroupIfNotInFlight(g.id);cancelGroupPersist(g.id);store.groups=store.groups.filter(item=>item.id!==g.id);atomicJson(indexFile,store,true);removeIndexedConversation('group:'+g.id);emitChatChange(g.id);controlChanged('group:'+g.id)
+  clearWatchRetry(g.id);watches.get(g.id)?.close();watches.delete(g.id);flushGroupIfNotInFlight(g.id);cancelGroupPersist(g.id);store.groups=store.groups.filter(item=>item.id!==g.id);atomicJson(indexFile,store,true);removeIndexedConversation('group:'+g.id);emitChatChange(g.id);controlChanged('group:'+g.id)
   const cur=getView();if(cur.chatId===g.id)setView({kind:'chats',chatsSubpage:'dot-grok',shared:cur.shared})
   return {removed:true,id:g.id}
  }
@@ -249,9 +667,10 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
  }
  if(command==='bot.sync'){
   const providers=await Promise.all((['dots','grok'] as BotProvider[]).map(async provider=>{
-   try{const remote=await remoteBots(provider),removed=Object.values(removedBots()),bots=remote.filter(b=>!removed.some(r=>r.group.bot?.provider===b.provider&&r.group.bot.remoteId===b.id));for(const bot of bots)importBot(bot);return {provider,connected:true,count:bots.length}}
+   try{const remote=await remoteBots(provider,{fresh:true}),removed=Object.values(removedBots()),bots=remote.filter(b=>!removed.some(r=>r.group.bot?.provider===b.provider&&(r.group.bot.remoteId===b.id||(b.nativeId&&r.group.bot.nativeId===b.nativeId))));for(const bot of bots){const saved=importBot(bot);if(provider==='grok'&&!watches.has(saved.id))void connect(saved.id).catch(()=>{})}return {provider,connected:true,count:bots.length}}
    catch(error){return {provider,connected:false,error:(error as Error).message}}
   }))
+  emitCoreEvent({channel:'bot:changed',payload:{at:Date.now()}})
   return {providers,conversations:listBots()}
  }
  if(command==='bot.access'){
@@ -272,18 +691,33 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
  }
  if(command==='bot.create'||command==='bot.group-create'){
   if(typeof args.name!=='string'||!args.name.trim()||args.name.length>80||typeof args.clientRequestId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(args.clientRequestId))throw Error('Provide a name and stable UUID clientRequestId')
-  const members=command==='bot.group-create'?args.members?.map((id:string)=>{const g=requireBot(id);if(g.bot!.provider!=='grok'||g.bot!.kind!=='private')throw Error('Choose native Grok bots');return g.bot!.remoteId}):undefined
-  if(command==='bot.group-create'&&(!Array.isArray(members)||!members.length||members.length>50))throw Error('Choose 1–50 Grok bots')
+  let members:string[]|undefined
+  if(command==='bot.group-create'){
+   const rawMembers=Array.isArray(args.members)?args.members:[]
+   if(!rawMembers.length||rawMembers.length>50)throw Error('Choose 1–50 Grok bots')
+   const nativeList=await remoteBots('grok').catch(()=>[])
+   members=rawMembers.map((id:string)=>{
+    const local=botGroup(id)
+    if(local){
+     if(local.bot!.provider!=='grok'||local.bot!.kind!=='private')throw Error('Choose native Grok bots')
+     return local.bot!.nativeId||local.bot!.remoteId
+    }
+    const remoteMatch=nativeList.find(b=>b.kind==='private'&&(b.nativeId===id||b.id===id))
+    if(remoteMatch)return remoteMatch.nativeId||remoteMatch.id
+    throw Error('Choose native Grok bots')
+   })
+  }
   const file=path.join(APP_HOME,'bot-requests.json'),requests=readJson<Record<string,{fingerprint:string;id?:string}>>(file,()=>({})),key=args.clientRequestId,fingerprint=hash([command,args.name,args.description??'',members??null]),previous=requests[key]
   if(previous&&previous.fingerprint!==fingerprint)throw Error('Creation request ID already used with different arguments')
   if(previous?.id&&botGroup(previous.id))return botGroup(previous.id)
   if(previous?.id&&removedBots()[previous.id])throw Error('This bot was removed; use bot.restore to reconnect it')
   requests[key]={fingerprint};atomicJson(file,requests,true)
   return flights.run('create:'+key,async()=>{
-   const existing=(await remoteBots('grok')).find(b=>b.id===key)
+   const existing=(await remoteBots('grok',{fresh:true})).find(b=>b.id===key||b.nativeId===key)
    if(existing&&(existing.name!==args.name.trim()||existing.kind!==(members?'group':'private')))throw Error('This remote creation identity belongs to another native conversation')
    const remote=existing??await remoteCreate(args.name.trim(),args.description??'',key,members),g=importBot(remote)
    const latest=readJson<typeof requests>(file,()=>({}));latest[key]={fingerprint,id:g.id};atomicJson(file,latest,true)
+   emitCoreEvent({channel:'bot:changed',payload:{provider:'grok',at:Date.now()}})
    await syncMessages(g.id);await connect(g.id);return botGroup(g.id)
   })
  }
@@ -313,10 +747,23 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
  if(flights.has(flightKey)){await flights.get(flightKey);return sendBotMessage(args)}
  return flights.run(flightKey,async()=>{
   requireBot(id)
-  await prepareRemote(g.bot!)
-  await connect(id)
+  const nativeReady=await isNativeBotTransportReady(g.bot!.provider,g.bot!)
+  if(nativeReady){
+   // Native protocol path: kick off the live watch without stalling message dispatch for 2.5s on cold WebSocket handshakes.
+   if(!watches.has(id)){
+    const watchPromise=connect(id).catch(()=>{})
+    await Promise.race([
+     watchPromise,
+     new Promise<void>(resolve=>{const t=setTimeout(resolve,350);t.unref?.()}),
+    ])
+   }
+  }else{
+   await prepareRemote(g.bot!)
+   await connect(id)
+  }
   const requestId=randomUUID(),attachmentSources=[...images.map(p=>({p,kind:'image' as const})),...files.map(p=>({p,kind:'file' as const}))],prepared:Array<{descriptor:MessageAttachment;source:FileEndpoint;stat:any}>=[]
-  for(const {p,kind} of attachmentSources){const source=sourceFor(g,p),info=await endpointRead(source,'copy-info',{path:source.path});prepared.push({source,stat:info,descriptor:attachmentInfo(p,info,kind,kind==='image'?(/\.png$/i.test(p)?'image/png':'image/jpeg'):undefined)})}
+  rememberOutgoingBotRequest(requestId,id)
+  for(const {p,kind} of attachmentSources){const source=sourceFor(g,p),info=await endpointRead(source,'copy-info',{path:source.path});prepared.push({source,stat:info,descriptor:attachmentInfo(p,info,kind)})}
   const all=messages(id)
   const entry:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,kind:'message',mentions:[],deliveries:[],clientMessageId:key,fingerprint,attachments:prepared.map(p=>p.descriptor),replyTo:args.crossReply?undefined:args.replyTo,...(quote?{replyQuote:quote}:{}),...(args.crossReply?{reply:args.crossReply}:{}),bot:{remoteId:requestId,revision:fingerprint,requestId,delivery:'sending'}}
   all.push(entry);saveMessages(id,all,entry)
@@ -328,8 +775,15 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
    // Re-read: an instant remote reply may have appended while the request was in flight.
    const current=messages(id),saved=current.find(m=>m.id===entry.id)!
    saved.bot={...saved.bot!,remoteId:saved.bot!.remoteId===requestId?receipt.id:saved.bot!.remoteId,delivery:'accepted'};saveMessages(id,current,saved)
-   void syncMessages(id).catch(()=>{});await connect(id)
-   watches.get(id)?.wake(receipt.id)
+   // Omit outgoing user `saved.id` from `thinking` so live assistant stream never collides with the user bubble.
+   emitBotStream({botId:id,kind:'thinking',status:'thinking',timestamp:Date.now()})
+   if(nativeReady){
+    void connect(id).catch(()=>{})
+    watches.get(id)?.wake(receipt.id)
+   }else{
+    void syncMessages(id).catch(()=>{});await connect(id)
+    watches.get(id)?.wake(receipt.id)
+   }
    return {message:saved,sent:true,status:'accepted',directMessageId:saved.id,clientMessageId:key}
   }catch(error){
    if(botGroup(id)){
@@ -337,6 +791,7 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
     // An uncertain network outcome is never retried automatically with a new remote identity.
     if(saved){saved.bot={...saved.bot!,delivery:'uncertain',error:(error as Error).message};saveMessages(id,current,saved)}
    }
+   emitBotStream({botId:id,kind:'error',error:(error as Error).message,timestamp:Date.now()})
    throw error
   }
  })
@@ -360,7 +815,9 @@ export async function readBotFile(args:Record<string,any>){
  if(operation==='chunk')return endpoint.read!('copy-read',{offset:args.offset??0,length:262144})
  if(!['image','read'].includes(operation))throw Error('Unsupported bot attachment read')
  const info=await endpoint.read!('copy-info',{});if(info.bytes>10*1024*1024)throw Error('Download this attachment with conversation.download')
- const chunks:Buffer[]=[];for(let offset=0;offset<info.bytes;){const c=await endpoint.read!('copy-read',{offset,length:Math.min(262144,info.bytes-offset)});if(!c.bytes)throw Error('Attachment read was interrupted');chunks.push(Buffer.from(c.data,'base64'));offset+=c.bytes}
+ const chunks:Buffer[]=[];let chunkMime:string|undefined
+ for(let offset=0;offset<info.bytes;){const c=await endpoint.read!('copy-read',{offset,length:Math.min(262144,info.bytes-offset)});if(!c.bytes)throw Error('Attachment read was interrupted');if(c.mimeType&&c.mimeType!=='application/octet-stream')chunkMime=c.mimeType;chunks.push(Buffer.from(c.data,'base64'));offset+=c.bytes}
  const bytes=Buffer.concat(chunks),file=messages(args.id).flatMap(m=>m.attachments??[]).find(f=>f.path===args.path)!
- return operation==='image'?{data:bytes.toString('base64'),mimeType:file.mimeType,bytes:bytes.length}:{content:bytes.toString('utf8'),bytes:bytes.length}
+ const resolvedMime=(file.mimeType&&file.mimeType!=='application/octet-stream'?file.mimeType:chunkMime)||file.mimeType
+ return operation==='image'?{data:bytes.toString('base64'),mimeType:resolvedMime,bytes:bytes.length}:{content:bytes.toString('utf8'),bytes:bytes.length}
 }

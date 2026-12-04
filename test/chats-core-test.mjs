@@ -104,10 +104,9 @@ function connectSocketFollow(authToken, cmd, args) {
 try {
   await f.until(() => fetch(`${webUrl}/api/health`).then((r) => r.ok).catch(() => false), 'web health')
 
-  // 1. CLI Parse-Only Contract for all 21 chats.* commands (+ attachment-only chats.send)
+  // 1. CLI parse-only contracts, including attachment-only sends and generated files.
   const cliCases = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/cli-chats-cases.json'), 'utf8'))
-  assert.ok(cliCases.length >= 21, 'cli-chats-cases.json must cover all 21 chats.* commands')
-  assert.equal(new Set(cliCases.map((c) => c.expected.cmd)).size, 21, 'cli-chats-cases.json must cover all 21 unique chats.* commands')
+  assert.equal(new Set(cliCases.map((c) => c.expected.cmd)).size, 23, 'Expected 23 Chats CLI command fixtures')
   for (const c of cliCases) {
     const parsed = spawnSync(process.execPath, [path.join(root, 'bin/agents'), ...c.args, '--json'], {
       cwd: root,
@@ -119,7 +118,7 @@ try {
     if (actual.cmd) actual.args ??= {}
     assert.deepEqual(actual, c.expected, c.args.join(' '))
   }
-  pass('all 21 chats.* CLI parse-only contracts match cli-chats-cases.json')
+  pass('Chats CLI parse-only contracts match cli-chats-cases.json')
 
   // 2. Startup status & config isolation
   const status0 = await f.cli('chats', 'status')
@@ -133,6 +132,8 @@ try {
   let nextTabId = 100
   const tabStates = new Map()
   const stopCalls = []
+  let heldGeminiCatalog
+  let holdGeminiCatalog = false
 
   extWs = new WebSocket(`ws://127.0.0.1:${status0.extensionPort}/ext-ws`)
   sockets.push(extWs)
@@ -217,7 +218,7 @@ try {
             },
           })
         } else if (op === 'extractMeta') {
-          reply(true, {
+          const sendMeta = () => reply(true, {
             ok: true,
             data: {
               currentModel: st.model,
@@ -230,6 +231,8 @@ try {
               currentUrl: st.url,
             },
           })
+          if (holdGeminiCatalog && p.adapter?.id === 'gemini' && p.probeToolMenu) heldGeminiCatalog = sendMeta
+          else sendMeta()
         } else if (op === 'readModels') {
           reply(true, {
             ok: true,
@@ -378,6 +381,25 @@ try {
   assert.deepEqual(remotePage.messages, [{ role: 'assistant', text: 'Imported assistant reply' }])
   assert.equal(remotePage.nextBefore, 1)
   pass('models, model-set (model+currentModel), tool-toggle, chrome-sessions (sessions+conversations), and chrome-open origin validation work end-to-end')
+
+  const geminiCatalog = await f.cli('chats', 'create', '--provider-id', 'gemini', '--name', 'Gemini catalog')
+  holdGeminiCatalog = true
+  const slowCatalog = f.cli('chats', 'models', '--character-id', geminiCatalog.id, '--refresh')
+  await f.until(() => typeof heldGeminiCatalog === 'function', 'Gemini catalog entered native probe')
+  const startedCatalog = performance.now()
+  const otherCatalog = f.cli('chats', 'models', '--character-id', charA.id, '--refresh')
+  let timer
+  const responsiveCatalog = await Promise.race([
+    otherCatalog.then(value => ({ value, ms: Math.round(performance.now() - startedCatalog) })),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), 1800) }),
+  ]).finally(() => {
+    clearTimeout(timer)
+    holdGeminiCatalog = false
+    heldGeminiCatalog?.()
+  })
+  await Promise.all([slowCatalog, otherCatalog])
+  assert.ok(responsiveCatalog?.value.models.length, 'ChatGPT catalog must finish while Gemini is still probing its menu')
+  pass(`ChatGPT catalog finished in ${responsiveCatalog.ms}ms while Gemini menu inspection was held`)
 
   // Stop test on Chrome Extension mode
   const slowSend = await f.cli('chats', 'send', '--characters', JSON.stringify([charA.id]), '--prompt', '[[slow]] keep generating', '--async')

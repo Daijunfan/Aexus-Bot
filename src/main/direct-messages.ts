@@ -1,4 +1,6 @@
 import {validateMessageImages} from '../shared/message-inline-images'
+import {synthesizeLayoutText,validateMessageLayout} from '../shared/message-layout'
+import {imageDimensions} from './image-dimensions'
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
@@ -442,7 +444,9 @@ const binding=(employee:string)=>{const c=executionEmployee(readStoreReadOnly(),
 const effectiveDeliveryState=(entry:Entry)=>entry.delivery?(entry.delivery.boot!==boot&&['preparing','queued'].includes(entry.delivery.state)?'interrupted':entry.delivery.state):undefined
 const isUnsentDirectEntry=(entry:Entry)=>{const s=effectiveDeliveryState(entry);return s==='preparing'||s==='queued'||s==='interrupted'}
 const body=(entry:Entry):Item=>{
- const images=entry.attachments.filter(attachment=>attachment.kind==='image'),media={images:images.map(attachment=>attachment.path),imageNames:images.length?Object.fromEntries(images.map(attachment=>[attachment.path,attachment.name])):undefined,files:entry.attachments.filter(attachment=>attachment.kind==='file'),...(entry.visualCards?.length?{visualCards:entry.visualCards}:{})}
+ const images=entry.attachments.filter(attachment=>attachment.kind==='image')
+ const dimsEntries=images.filter(a=>typeof a.width==='number'&&typeof a.height==='number').map(a=>[a.path,{width:a.width!,height:a.height!}] as const)
+ const media={images:images.map(attachment=>attachment.path),imageNames:images.length?Object.fromEntries(images.map(attachment=>[attachment.path,attachment.name])):undefined,...(dimsEntries.length?{imageDimensions:Object.fromEntries(dimsEntries)}:{}),files:entry.attachments.filter(attachment=>attachment.kind==='file'),...(entry.layout?{layout:entry.layout}:{}),...(entry.visualCards?.length?{visualCards:entry.visualCards}:{})}
  const deliveryState=effectiveDeliveryState(entry)
  return entry.author.kind==='operator'||entry.delivery
  ?{role:'user',id:entry.id,directSequence:entry.sequence,createdAt:entry.createdAt,author:entry.author,text:entry.text,...media,reply:entry.reply,outbound:entry.outbound,delivery:entry.delivery?{state:deliveryState!,error:entry.delivery.error}:undefined}
@@ -451,6 +455,116 @@ const body=(entry:Entry):Item=>{
 
 /** Public items are an independent ledger, never a projection of native Agent history. */
 export function directItems(employee:string){readable(employee);return state(employee).entries.map(body)}
+/** Internal read-only snapshot for authorized clone extraction (caller already authorized card.clone). */
+export function readDirectItemsForClone(employee:string):Item[]{return state(employee).entries.map(body)}
+/** Copy published direct-message history independently for a cloned employee without mutating the source. */
+export function copyDirectHistory(sourceId:string,targetId:string):{count:number;lastEntryId?:string}{
+ const sourceState=state(sourceId)
+ if(!sourceState.entries.length)return {count:0}
+ const sourceMediaBase=path.resolve(mediaDirectory(sourceId))
+ const targetMediaBase=path.resolve(mediaDirectory(targetId))
+ const copiedEntries:Entry[]=sourceState.entries.map(raw=>{
+  const cloned=structuredClone(raw)
+  delete (cloned as {clientMessageId?:string}).clientMessageId
+  if(cloned.delivery){
+   const effective=effectiveDeliveryState(raw)??'accepted'
+   cloned.delivery={...cloned.delivery,state:effective==='preparing'||effective==='queued'?'accepted':effective,boot}
+  }
+  if(cloned.sources){
+   const nextSources:Record<string,AttachmentSource>={}
+   for(const [ref,src] of Object.entries(cloned.sources)){
+    if(ref.startsWith(DIRECT_UPLOAD_PREFIX))continue
+    if(!src.remote){
+     const resolvedRoot=path.resolve(src.root)
+     if(resolvedRoot===sourceMediaBase||resolvedRoot.startsWith(sourceMediaBase+path.sep)){
+      const relDir=path.relative(sourceMediaBase,resolvedRoot)
+      const srcFile=path.join(resolvedRoot,src.path)
+      try{
+       const st=fs.lstatSync(srcFile)
+       if(st.isFile()&&!st.isSymbolicLink()){
+        const dstDir=path.join(targetMediaBase,relDir)
+        const dstFile=path.join(dstDir,src.path)
+        fs.mkdirSync(path.dirname(dstFile),{recursive:true,mode:0o700})
+        fs.copyFileSync(srcFile,dstFile)
+        const dstStat=fs.lstatSync(dstFile)
+        nextSources[ref]={...src,root:dstDir,bytes:dstStat.size,modifiedAt:dstStat.mtimeMs,binding:undefined}
+        continue
+       }
+      }catch{}
+     }
+    }
+    const {binding:_b,...rest}=src
+    nextSources[ref]=rest
+   }
+   cloned.sources=Object.keys(nextSources).length?nextSources:undefined
+  }
+  return cloned
+ })
+ const last=copiedEntries[copiedEntries.length-1]
+ const targetState:State={version:1,revision:1,readSequence:last?.sequence??0,entries:copiedEntries}
+ writeDirectSync(targetId,targetState)
+ return {count:copiedEntries.length,lastEntryId:last?.id}
+}
+/** Materialize any legacy workspace-bound DM attachments locally before migrating an employee off-host/folder. */
+export async function materializeLegacyDirectAttachments(employee:string):Promise<number>{
+ const current=state(employee)
+ if(!current.entries.length)return 0
+ const mediaBase=path.resolve(mediaDirectory(employee))
+ let migrated=0
+ const nextEntries=await Promise.all(current.entries.map(async raw=>{
+  if(!raw.sources||!Object.keys(raw.sources).length)return raw
+  let changed=false
+  const nextSources:Record<string,AttachmentSource>={...raw.sources}
+  for(const [ref,src] of Object.entries(raw.sources)){
+   if(ref.startsWith(DIRECT_UPLOAD_PREFIX))continue
+   const resolvedRoot=src.remote?'':path.resolve(src.root)
+   const alreadyLocalMedia=!src.remote&&(resolvedRoot===mediaBase||resolvedRoot.startsWith(mediaBase+path.sep))
+   if(alreadyLocalMedia&&!src.binding)continue
+   if(alreadyLocalMedia&&src.binding){
+    const {binding:_b,...clean}=src
+    nextSources[ref]=clean
+    changed=true
+    migrated++
+    continue
+   }
+   const folder=path.join(mediaDirectory(employee),raw.id)
+   const fileUuid=randomUUID()
+   try{
+    if(src.remote){
+     const info=await remoteFiles('direct-mig-'+employee,src.remote,'copy-info',{path:src.path})
+     if(!info?.exists||!info.regular||info.symlink)continue
+     const stored=await storeRemoteCopy(folder,fileUuid,'direct-mig-'+employee,src.remote,src.path,{...info,exists:true,regular:true,bytes:Number(info.bytes),modifiedAt:Number(info.modifiedAt)},src.name??path.basename(src.path),'file',raw.id)
+     nextSources[ref]=stored.source
+     changed=true
+     migrated++
+    }else{
+     const srcFull=path.join(src.root,src.path)
+     if(!fs.existsSync(srcFull))continue
+     const info=workspaceFiles(src.root,'copy-info',{path:src.path})
+     if(!info?.exists||!info.regular||info.symlink)continue
+     const stored=await storeLocalCopy(folder,fileUuid,srcFull,src.root,src.path,{...info,exists:true,regular:true,bytes:Number(info.bytes),modifiedAt:Number(info.modifiedAt)},src.name??path.basename(src.path),'file',raw.id)
+     nextSources[ref]=stored.source
+     changed=true
+     migrated++
+    }
+   }catch{
+    /* Best-effort: leave unreadable legacy reference intact rather than failing migration. */
+   }
+  }
+  return changed?{...raw,sources:nextSources}:raw
+ }))
+ closeRemote('direct-mig-'+employee)
+ if(migrated>0){
+  writeDirectSync(employee,{...current,revision:current.revision+1,entries:nextEntries})
+ }
+ return migrated
+}
+/** Remove a target employee's direct-message ledger and copied media (rollback or cleanup). */
+export function deleteDirectHistory(employee:string):void{
+ deleteDirectFileSafe(employee)
+ fs.rmSync(mediaDirectory(employee),{recursive:true,force:true})
+ fs.rmSync(uploadsDirectory(employee),{recursive:true,force:true})
+}
 export function directPublishedEntry(employee:string,id:string){
  readable(employee);const entry=state(employee).entries.find(e=>e.id===id);if(!entry)throw Error('Private message is unavailable')
  return {id:entry.id,sequence:entry.sequence,createdAt:entry.createdAt,author:entry.author,text:entry.text,attachments:entry.attachments,reply:entry.reply}
@@ -509,7 +623,12 @@ export function directUploadEndpoint(employee:string,reference:string):FileEndpo
   if(!info.exists||!info.regular||info.symlink)throw Error('Staged private upload is unavailable')
  }}
 }
-async function storeLocalCopy(folder:string,fileUuid:string,sourceFull:string,sourceRoot:string,sourcePath:string,info:{bytes:number;modifiedAt:number},name:string,kind:'image'|'file',id:string,mimeType?:string){
+function readImageMeta(res:any):{mimeType?:string;dimensions?:{width:number;height:number}}{
+ if(!res)return {}
+ const dims=typeof res.width==='number'&&typeof res.height==='number'?{width:res.width,height:res.height}:typeof res.data==='string'?imageDimensions(Buffer.from(res.data,'base64')):undefined
+ return {mimeType:res.mimeType,dimensions:dims}
+}
+async function storeLocalCopy(folder:string,fileUuid:string,sourceFull:string,sourceRoot:string,sourcePath:string,info:{bytes:number;modifiedAt:number},name:string,kind:'image'|'file',id:string,mimeType?:string,dimensions?:{width:number;height:number}){
  fs.mkdirSync(folder,{recursive:true,mode:0o700})
  const target=path.join(folder,fileUuid),reference=DIRECT_ATTACHMENT_PREFIX+id+'/'+fileUuid
  await fs.promises.copyFile(sourceFull,target,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE)
@@ -517,10 +636,10 @@ async function storeLocalCopy(folder:string,fileUuid:string,sourceFull:string,so
  const after=workspaceFiles(sourceRoot,'copy-info',{path:sourcePath})
  if(!after.exists||!after.regular||after.bytes!==info.bytes||after.modifiedAt!==info.modifiedAt)throw Error('Attachment changed while sending; retry with the unchanged file')
  const copied=workspaceFiles(folder,'copy-info',{path:fileUuid})
- const descriptor={...attachmentInfo(name,info,kind,mimeType),path:reference}
+ const descriptor={...attachmentInfo(name,info,kind,mimeType,dimensions),path:reference}
  return {descriptor,source:{root:folder,path:fileUuid,name:descriptor.name,bytes:Number(copied.bytes),modifiedAt:Number(copied.modifiedAt)} as AttachmentSource}
 }
-async function storeRemoteCopy(folder:string,fileUuid:string,sessionKey:string,remote:NonNullable<FileEndpoint['remote']>,sourcePath:string,info:{bytes:number;modifiedAt:number},name:string,kind:'image'|'file',id:string,mimeType?:string){
+async function storeRemoteCopy(folder:string,fileUuid:string,sessionKey:string,remote:NonNullable<FileEndpoint['remote']>,sourcePath:string,info:{bytes:number;modifiedAt:number},name:string,kind:'image'|'file',id:string,mimeType?:string,dimensions?:{width:number;height:number}){
  fs.mkdirSync(folder,{recursive:true,mode:0o700})
  const target=path.join(folder,fileUuid),reference=DIRECT_ATTACHMENT_PREFIX+id+'/'+fileUuid
  const fd=await fs.promises.open(target,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600)
@@ -538,7 +657,7 @@ async function storeRemoteCopy(folder:string,fileUuid:string,sessionKey:string,r
  const after=await remoteFiles(sessionKey,remote,'copy-info',{path:sourcePath})
  if(!after.exists||!after.regular||after.bytes!==info.bytes||after.modifiedAt!==info.modifiedAt)throw Error('Attachment changed while sending; retry with the unchanged file')
  const copied=workspaceFiles(folder,'copy-info',{path:fileUuid})
- const descriptor={...attachmentInfo(name,info,kind,mimeType),path:reference}
+ const descriptor={...attachmentInfo(name,info,kind,mimeType,dimensions),path:reference}
  return {descriptor,source:{root:folder,path:fileUuid,name:descriptor.name,bytes:Number(copied.bytes),modifiedAt:Number(copied.modifiedAt)} as AttachmentSource}
 }
 
@@ -555,8 +674,8 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
   if(value.startsWith(DIRECT_UPLOAD_PREFIX)){
    const upload=uploadLocation(employee,value),info=workspaceFiles(upload.root,'copy-info',{path:upload.name})
    if(!info.exists||!info.regular||info.symlink)throw Error('Only existing regular files can be sent')
-   const mimeType=kind==='image'?(workspaceFiles(upload.root,'read-image',{path:upload.name}) as {mimeType:string}).mimeType:undefined
-   const stored=await storeLocalCopy(folder,fileUuid,upload.full,upload.root,upload.name,info,upload.name,kind,id,mimeType)
+   const meta=kind==='image'?readImageMeta(workspaceFiles(upload.root,'read-image',{path:upload.name})):{}
+   const stored=await storeLocalCopy(folder,fileUuid,upload.full,upload.root,upload.name,info,upload.name,kind,id,meta.mimeType,meta.dimensions)
    sources[stored.descriptor.path]=stored.source;result.push(stored.descriptor)
    continue
   }
@@ -566,14 +685,14 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
    if(existing.remote){
     const info=await remoteFiles('direct-post-'+id,existing.remote,'copy-info',{path:existing.path})
     if(!info.exists||!info.regular||info.symlink)throw Error('Only existing regular files can be sent')
-    const mimeType=kind==='image'?(await remoteFiles('direct-post-'+id,existing.remote,'read-image',{path:existing.path})).mimeType:undefined
-    const stored=await storeRemoteCopy(folder,fileUuid,'direct-post-'+id,existing.remote,existing.path,info,name,kind,id,mimeType)
+    const meta=kind==='image'?readImageMeta(await remoteFiles('direct-post-'+id,existing.remote,'read-image',{path:existing.path})):{}
+    const stored=await storeRemoteCopy(folder,fileUuid,'direct-post-'+id,existing.remote,existing.path,info,name,kind,id,meta.mimeType,meta.dimensions)
     sources[stored.descriptor.path]=stored.source;result.push(stored.descriptor)
    }else{
     const info=workspaceFiles(existing.root,'copy-info',{path:existing.path})
     if(!info.exists||!info.regular||info.symlink)throw Error('Only existing regular files can be sent')
-    const mimeType=kind==='image'?(workspaceFiles(existing.root,'read-image',{path:existing.path}) as {mimeType:string}).mimeType:undefined
-    const stored=await storeLocalCopy(folder,fileUuid,path.join(existing.root,existing.path),existing.root,existing.path,info,name,kind,id,mimeType)
+    const meta=kind==='image'?readImageMeta(workspaceFiles(existing.root,'read-image',{path:existing.path})):{}
+    const stored=await storeLocalCopy(folder,fileUuid,path.join(existing.root,existing.path),existing.root,existing.path,info,name,kind,id,meta.mimeType,meta.dimensions)
     sources[stored.descriptor.path]=stored.source;result.push(stored.descriptor)
    }
    continue
@@ -582,10 +701,10 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
   if(stampBinding===undefined)stampBinding=binding(employee)
   const request=(operation:string)=>c.remote?remoteFiles('direct-post-'+id,c.remote,operation,{path:value}):Promise.resolve(workspaceFiles(root,operation,{path:value}))
   const info=await request('copy-info');if(!info.exists||!info.regular||info.symlink)throw Error('Only existing regular files can be sent')
-  const mimeType=kind==='image'?(await request('read-image')).mimeType:undefined
+  const meta=kind==='image'?readImageMeta(await request('read-image')):{}
   const stored=c.remote
-   ?await storeRemoteCopy(folder,fileUuid,'direct-post-'+id,c.remote,value,info,value,kind,id,mimeType)
-   :await storeLocalCopy(folder,fileUuid,workspacePath(root,value),root,value,info,value,kind,id,mimeType)
+   ?await storeRemoteCopy(folder,fileUuid,'direct-post-'+id,c.remote,value,info,value,kind,id,meta.mimeType,meta.dimensions)
+   :await storeLocalCopy(folder,fileUuid,workspacePath(root,value),root,value,info,value,kind,id,meta.mimeType,meta.dimensions)
   sources[stored.descriptor.path]=stored.source;result.push(stored.descriptor)
  }
  if(stampBinding!==undefined&&binding(employee)!==stampBinding)throw Error('Employee workspace changed while sending')
@@ -595,11 +714,14 @@ async function attachments(employee:string,id:string,images:unknown,files:unknow
  }
 }
 async function append(employee:string,args:Record<string,any>,author:PrincipalRef,incoming:boolean){
- readable(employee);const text=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId
- if(typeof text!=='string'||text.length>(incoming?100000:64000)||!text.trim()&&!images.length&&!files.length)throw Error('Provide text, images or files')
+ readable(employee);const rawText=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId
+ if(typeof rawText!=='string')throw Error('Provide text, images or files')
+ const layout=validateMessageLayout(args.layout,images.length)
+ const text=synthesizeLayoutText(rawText,layout)
+ if(text.length>(incoming?100000:64000)||!text.trim()&&!images.length&&!files.length)throw Error('Provide text, images or files')
  if(typeof key!=='string'||!key||key!==key.trim()||key.length>160)throw Error('Provide a stable clientMessageId')
- validateMessageImages(text,images.length)
- const fingerprint=hash([text,images,files,args.replyTo??null,args.replyQuote??null,args.replyConversation??null]),find=()=>state(employee).entries.find(e=>sameAuthor(e.author,author)&&!!e.delivery===incoming&&e.clientMessageId===key),previous=find()
+ validateMessageImages(text,images.length,layout)
+ const fingerprint=hash([text,images,files,layout??null,args.replyTo??null,args.replyQuote??null,args.replyConversation??null]),find=()=>state(employee).entries.find(e=>sameAuthor(e.author,author)&&!!e.delivery===incoming&&e.clientMessageId===key),previous=find()
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Client message ID already used for different private content');return previous}
  const result=await pending.run(employee+'/'+hash([author,key,incoming]),async()=>{
   const known=find();if(known){if(known.fingerprint!==fingerprint)throw Error('Client message ID already used for different private content');return known}
@@ -607,15 +729,15 @@ async function append(employee:string,args:Record<string,any>,author:PrincipalRe
   try{
    const media=await attachments(employee,id,images,files)
    authorize(incoming?'direct.send':'direct.post',{employee},employee);readable(employee)
-   const reply=args.resolvedReply??(args.replyTo?directReply(employee,args.replyTo,args.replyQuote):undefined),value=state(employee),initialDeliveryState=args.initialDeliveryState==='queued'?'queued':'preparing',entry:Entry={id,sequence:(value.entries.at(-1)?.sequence??0)+1,createdAt:Date.now(),author,text,clientMessageId:key,fingerprint,...media,...(reply?{reply}:{}),...(incoming?{delivery:{state:initialDeliveryState,boot}}:{})}
+   const reply=args.resolvedReply??(args.replyTo?directReply(employee,args.replyTo,args.replyQuote):undefined),value=state(employee),initialDeliveryState=args.initialDeliveryState==='queued'?'queued':'preparing',entry:Entry={id,sequence:(value.entries.at(-1)?.sequence??0)+1,createdAt:Date.now(),author,text,clientMessageId:key,fingerprint,...media,...(layout?{layout}:{}),...(reply?{reply}:{}),...(incoming?{delivery:{state:initialDeliveryState,boot}}:{})}
    value.entries.push(entry);save(employee,value);if(!incoming)published(employee,{messageId:entry.id,sequence:entry.sequence});return entry
   }catch(error){fs.rmSync(path.join(directory,'media',employee,id),{recursive:true,force:true});throw error}
  });if(result.fingerprint!==fingerprint)throw Error('Client message ID already used for different private content');return result
 }
 export async function postDirectMessage(args:Record<string,any>){
- for(const key of Object.keys(args))if(!['text','images','files','replyTo','replyQuote','clientMessageId'].includes(key))throw Error('Unknown direct.post field: '+key)
+ for(const key of Object.keys(args))if(!['text','images','files','layout','replyTo','replyQuote','clientMessageId'].includes(key))throw Error('Unknown direct.post field: '+key)
  const principal=requestContext().principal;if(principal.kind!=='agent')throw Error('direct.post publishes the authenticated employee’s own private reply; use direct.send for user input')
- const entry=await append(principal.employeeId,args,principal,false);return {sent:true,id:entry.id,sequence:entry.sequence,conversation:'employee:'+principal.employeeId,createdAt:entry.createdAt,attachments:entry.attachments}
+ const entry=await append(principal.employeeId,args,principal,false);return {sent:true,id:entry.id,sequence:entry.sequence,conversation:'employee:'+principal.employeeId,createdAt:entry.createdAt,attachments:entry.attachments,...(entry.layout?{layout:entry.layout}:{})}
 }
 export function linkDirectQuestion(employee:string,messageId:string,questionId:string){const value=state(employee),entry=value.entries.find(entry=>entry.id===messageId);if(!entry)throw Error('Question publication is unavailable');entry.questionId=questionId;save(employee,value)}
 export async function publishDirectVisual(

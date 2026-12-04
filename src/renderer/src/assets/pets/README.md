@@ -1,6 +1,6 @@
 # Companion collection
 
-The live picker enables 60 chibi head portraits by default, grouped into Fate, Attack on Titan, Hunter × Hunter, and Demon Slayer. The anime-style Fate variants and previous Aexus engineer portraits are available from the archive.
+The live picker enables 70 chibi head portraits by default, grouped into Fate, Attack on Titan, Hunter × Hunter, Demon Slayer, and The Garden of Sinners. The anime-style Fate variants and previous Aexus engineer portraits are available from the archive.
 
 The eight previously imported OpenAI atlases are restored byte-for-byte from project history (8 columns × 9 rows). Hoots comes from the installed official OpenAI extension 26.917.61114 (8 × 11). All cells are 192 × 208. Source URLs or versioned extension resource paths, sizes and SHA-256 values are in `sources.json`.
 

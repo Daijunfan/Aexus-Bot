@@ -83,7 +83,7 @@ html[data-client-mode=web] :is(.office-panel-wrap,.group-editor-overlay,.plan-ed
 html[data-client-mode=web] .message-workspace.message-workspace{width:min(1060px,calc(var(--web-vw) - 56px));height:min(800px,calc(var(--web-vh) - 56px));max-height:calc(var(--web-vh) - 56px)}
 html[data-client-mode=web] .spotlight-backdrop{right:auto;bottom:auto;width:var(--web-vw);height:var(--web-vh);padding:min(calc(var(--web-vh) * .11),88px) 16px 24px;box-sizing:border-box}
 html[data-client-mode=web] .spotlight-dialog{width:min(660px,calc(var(--web-vw) - 32px));max-width:calc(var(--web-vw) - 32px);max-height:min(600px,calc(var(--web-vh) - 56px))}
-html[data-client-mode=web] .shortcuts-dialog{width:min(740px,calc(var(--web-vw) - 32px));max-width:calc(var(--web-vw) - 32px);max-height:min(640px,calc(var(--web-vh) - 56px))}
+html[data-client-mode=web] .shortcuts-dialog{width:min(720px,calc(var(--web-vw) - 32px));max-width:calc(var(--web-vw) - 32px);height:min(640px,calc(var(--web-vh) - 48px));max-height:min(640px,calc(var(--web-vh) - 48px))}
 html[data-client-mode=web] :is(.hub-peek-drawer,.agent-peek-drawer,.peek-overlay>.peek-panel){max-width:min(100%,var(--web-vw));max-height:100%}
 html[data-client-mode=web] :is(#aexus-library-portal,#aexus-mission-portal) [role=dialog]{max-width:min(100%,calc(var(--web-vw) - 24px));max-height:min(100%,calc(var(--web-vh) - 24px))}
 html[data-client-mode=web] .library-modal-backdrop .library-modal-card{max-width:min(100%,calc(var(--web-vw) - 32px));max-height:calc(var(--web-vh) * .9)}
