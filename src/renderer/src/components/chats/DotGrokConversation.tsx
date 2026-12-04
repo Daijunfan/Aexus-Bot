@@ -54,7 +54,7 @@ export function DotGrokConversation({
   // Resolve a specific member bot's binding (official shape, color, avatar photo) for group messages & live presence!
   const resolveMemberBinding = useCallback(
     (fallbackBot: BotBinding, authorAgentId?: string, authorName?: string): { binding: BotBinding; name?: string } => {
-      if (fallbackBot.kind !== 'group' && !authorAgentId) {
+      if (fallbackBot.kind !== 'group') {
         const enriched: BotBinding = nativeTarget
           ? {
               ...fallbackBot,
@@ -136,6 +136,10 @@ export function DotGrokConversation({
     () => ({
       bot,
       providerLabel: botProviderLabel(bot.provider),
+      resolveAuthorName: (b, opts) =>
+        b.kind === 'private'
+          ? props.group.name
+          : resolveMemberBinding(b, opts?.authorAgentId, opts?.authorName).name || opts?.authorName || props.group.name,
       webviewOpen,
       onToggleWebview: () => setWebviewOpen((open) => !open),
       renderWebview: (overlayBlocked) => (

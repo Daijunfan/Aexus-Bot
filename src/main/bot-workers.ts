@@ -93,7 +93,7 @@ function mutate(id:string,fn:(g:ChatGroup)=>void,notify=true){const store=catalo
 function saveMessages(id:string,rows:ChatMessage[],changed:ChatMessage,incoming=false,updated=false){
  if(!botGroup(id))throw Error('External Worker no longer exists')
  saveChatMessages(id,rows,'coalesced')
- mutate(id,g=>{const latest=rows.at(-1)!;g.lastMessage={id:latest.id,sequence:latest.sequence,text:(latest.text||latest.attachments?.map(f=>f.name).join(', ')||'').slice(0,240),createdAt:latest.createdAt,author:latest.author,authorName:latest.authorName};if(incoming)g.lastIncomingSequence=Math.max(g.lastIncomingSequence,changed.sequence)},!updated)
+ mutate(id,g=>{const latest=rows.at(-1)!;const resolvedLastAuthor=latest.author.kind==='operator'?'You':g.bot!.kind==='private'?g.name:latest.authorName;g.lastMessage={id:latest.id,sequence:latest.sequence,text:(latest.text||latest.attachments?.map(f=>f.name).join(', ')||'').slice(0,240),createdAt:latest.createdAt,author:latest.author,authorName:resolvedLastAuthor,...(latest.bot?.authorAgentId?{authorAgentId:latest.bot.authorAgentId}:{})};if(incoming)g.lastIncomingSequence=Math.max(g.lastIncomingSequence,changed.sequence)},!updated)
  emitChatChange(id,updated?changed.id:undefined,incoming?changed.id:undefined,updated?'metadata':undefined)
 }
 function sameStringArray(a?:string[],b?:string[]){
@@ -101,11 +101,62 @@ function sameStringArray(a?:string[],b?:string[]){
  if(!a||!b||a.length!==b.length)return false
  return a.every((v,i)=>v===b[i])
 }
-function importBot(remote:RemoteBot){
+function propagateBotRename(groupId:string,provider:BotProvider,nativeId:string|undefined,remoteId:string,previousName:string|undefined,nextName:string){
+ const target=botGroup(groupId)
+ if(target?.bot?.kind==='private'){
+  const rows=messages(groupId)
+  let msgUpdated=false
+  for(const row of rows){
+   if(row.author.kind==='agent'&&row.authorName!==nextName){row.authorName=nextName;msgUpdated=true}
+  }
+  if(msgUpdated){
+   saveChatMessages(groupId,rows,'coalesced')
+   emitChatChange(groupId,undefined,undefined,'metadata')
+  }
+  if(target.lastMessage?.author?.kind==='agent'&&target.lastMessage.authorName!==nextName){
+   mutate(groupId,g=>{if(g.lastMessage?.author?.kind==='agent')g.lastMessage.authorName=nextName})
+  }
+  const memberIds=new Set([nativeId,remoteId].filter((v):v is string=>Boolean(v)))
+  if(memberIds.size){
+   for(const other of catalogReadOnly().groups){
+    if(other.id===groupId||other.bot?.provider!==provider||other.bot.kind!=='group')continue
+    const groupRows=messages(other.id)
+    let otherMsgUpdated=false
+    for(const row of groupRows){
+     if(row.author.kind==='agent'&&row.bot?.authorAgentId&&memberIds.has(row.bot.authorAgentId)&&row.authorName!==nextName){
+      row.authorName=nextName
+      otherMsgUpdated=true
+     }
+    }
+    if(otherMsgUpdated){
+     saveChatMessages(other.id,groupRows,'coalesced')
+     emitChatChange(other.id,undefined,undefined,'metadata')
+    }
+    const latestRow=groupRows.at(-1)
+    const lastAgentId=other.lastMessage?.authorAgentId??latestRow?.bot?.authorAgentId
+    const lastMatches=Boolean(other.lastMessage?.author?.kind==='agent'&&((lastAgentId&&memberIds.has(lastAgentId))||(previousName&&other.lastMessage.authorName===previousName)))
+    if(lastMatches&&other.lastMessage!.authorName!==nextName){
+     mutate(other.id,g=>{if(g.lastMessage?.author?.kind==='agent')g.lastMessage.authorName=nextName})
+    }
+   }
+  }
+ }
+}
+let quickDirRefreshTimer:NodeJS.Timeout|null=null
+function scheduleQuickGrokDirectoryRefresh(){
+ if(stopped||quickDirRefreshTimer||process.env.AEXUS_BOT_CHATS_FIXTURE==='1'||process.env.AEXUS_BOT_DISABLE_BOT_SYNC==='1')return
+ quickDirRefreshTimer=setTimeout(()=>{
+  quickDirRefreshTimer=null
+  if(!stopped)void syncNativeGrokDirectoryAndWatches()
+ },700)
+ quickDirRefreshTimer.unref?.()
+}
+function importBot(remote:RemoteBot,options:{forceRemoteName?:boolean}={}){
  const current=catalog().groups.find(g=>g.bot?.provider===remote.provider&&(g.bot.remoteId===remote.id||Boolean(remote.nativeId&&g.bot.nativeId===remote.nativeId)||Boolean(remote.browserUrl&&g.bot.browserUrl===remote.browserUrl)))
  if(current){
   const curBot=current.bot!
-  const nextName=curBot.displayName??remote.name
+  const previousName=current.name
+  const nextName=options.forceRemoteName?remote.name:(curBot.displayName??remote.name)
   const nextNativeId=curBot.nativeId??remote.nativeId
   const nextBrowserUrl=remote.browserUrl??curBot.browserUrl
   const nextKind=remote.kind
@@ -117,12 +168,21 @@ function importBot(remote:RemoteBot){
   const nextDesc=remote.description!==undefined?remote.description:curBot.description
   const nextPrimary=remote.primary!==undefined?remote.primary:curBot.primary
   const nextTransport=remote.transport??curBot.transport
-  const changed=current.name!==nextName||curBot.nativeId!==nextNativeId||curBot.browserUrl!==nextBrowserUrl||curBot.kind!==nextKind||!sameStringArray(curBot.participantIds,nextParticipants)||curBot.grokShape!==nextShape||curBot.grokColor!==nextColor||curBot.avatarUrl!==nextAvatarUrl||curBot.title!==nextTitle||curBot.description!==nextDesc||curBot.primary!==nextPrimary||curBot.transport!==nextTransport
+  const clearDisplayName=Boolean(options.forceRemoteName&&curBot.displayName!==undefined)
+  const lastAuthorStale=Boolean(nextKind==='private'&&current.lastMessage?.author?.kind==='agent'&&current.lastMessage.authorName!==nextName)
+  const changed=current.name!==nextName||clearDisplayName||lastAuthorStale||curBot.nativeId!==nextNativeId||curBot.browserUrl!==nextBrowserUrl||curBot.kind!==nextKind||!sameStringArray(curBot.participantIds,nextParticipants)||curBot.grokShape!==nextShape||curBot.grokColor!==nextColor||curBot.avatarUrl!==nextAvatarUrl||curBot.title!==nextTitle||curBot.description!==nextDesc||curBot.primary!==nextPrimary||curBot.transport!==nextTransport
   if(!changed)return current
-  return mutate(current.id,g=>{
+  const updated=mutate(current.id,g=>{
    g.name=nextName
-   g.bot={...g.bot!,nativeId:nextNativeId,browserUrl:nextBrowserUrl,browserLinkConfirmed:remote.browserUrl&&remote.browserUrl!==g.bot!.browserUrl?undefined:g.bot!.browserLinkConfirmed,kind:nextKind,participantIds:nextParticipants,grokShape:nextShape,grokColor:nextColor,avatarUrl:nextAvatarUrl,title:nextTitle,description:nextDesc,primary:nextPrimary,transport:nextTransport}
+   const nextBot={...g.bot!,nativeId:nextNativeId,browserUrl:nextBrowserUrl,browserLinkConfirmed:remote.browserUrl&&remote.browserUrl!==g.bot!.browserUrl?undefined:g.bot!.browserLinkConfirmed,kind:nextKind,participantIds:nextParticipants,grokShape:nextShape,grokColor:nextColor,avatarUrl:nextAvatarUrl,title:nextTitle,description:nextDesc,primary:nextPrimary,transport:nextTransport}
+   if(clearDisplayName)delete nextBot.displayName
+   g.bot=nextBot
+   if(nextKind==='private'&&g.lastMessage?.author?.kind==='agent')g.lastMessage.authorName=nextName
   })
+  if(previousName!==nextName||lastAuthorStale){
+   propagateBotRename(updated.id,remote.provider,nextNativeId,updated.bot!.remoteId,previousName,nextName)
+  }
+  return updated
  }
  const now=Date.now(),group:ChatGroup={id:'cg_'+randomUUID(),name:remote.name,ownerId:null,adminIds:[],memberIds:[],createdAt:now,updatedAt:now,revision:1,readSequence:0,lastIncomingSequence:0,bot:{provider:remote.provider,remoteId:remote.id,nativeId:remote.nativeId,browserUrl:remote.browserUrl,kind:remote.kind,role:'worker',participantIds:remote.participantIds,grokShape:remote.grokShape,grokColor:remote.grokColor,avatarUrl:remote.avatarUrl,title:remote.title,description:remote.description,primary:remote.primary,transport:remote.transport}}
  reviveGroupCache(group.id)
@@ -221,11 +281,12 @@ async function receive(id:string,message:RemoteMessage,bootstrap=false){
  if(message.role==='assistant'&&message.turnId)for(const row of all)if(row.bot?.turnId===message.turnId&&row.bot.failure)delete row.bot.failure
  const resolvedAuthorName=(()=>{
   if(message.role==='user')return 'You'
-  if(message.authorName?.trim())return message.authorName.trim()
+  if(group.bot!.kind==='private')return group.name
   if(message.authorAgentId){
    const member=catalogReadOnly().groups.find(g=>g.bot?.provider===group.bot!.provider&&(g.bot.nativeId===message.authorAgentId||g.bot.remoteId===message.authorAgentId))
    if(member?.name)return member.name
   }
+  if(message.authorName?.trim())return message.authorName.trim()
   return group.name
  })()
  const entry:ChatMessage=matched??{id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:message.createdAt,author:message.role==='user'?{kind:'operator'}:{kind:'agent',employeeId:id},authorName:resolvedAuthorName,text:message.text,kind:'message',mentions:[],deliveries:[],clientMessageId:'remote:'+message.id,fingerprint:message.revision}
@@ -248,7 +309,10 @@ async function receive(id:string,message:RemoteMessage,bootstrap=false){
  saveMessages(id,all,entry,message.role==='assistant'&&!bootstrap&&!matched&&!isBackfill,Boolean(matched||isBackfill))
  if(message.role==='assistant'&&!bootstrap&&!isBackfill){
   emitBotStream({botId:id,kind:'message',text:message.text,messageId:entry.id,...(message.authorAgentId?{activeAgentId:message.authorAgentId}:{}),...(resolvedAuthorName?{authorName:resolvedAuthorName}:{}),timestamp:Date.now()})
-  if(!message.generating)emitBotStream({botId:id,kind:'done',messageId:entry.id,timestamp:Date.now()})
+  if(!message.generating){
+   emitBotStream({botId:id,kind:'done',messageId:entry.id,timestamp:Date.now()})
+   if(group.bot!.provider==='grok')scheduleQuickGrokDirectoryRefresh()
+  }
  }
  if(bootstrap)mutate(id,g=>{g.readSequence=Math.max(g.readSequence,entry.sequence);if(message.role==='assistant')g.lastIncomingSequence=Math.max(g.lastIncomingSequence,entry.sequence)})
  if(group.bot!.cursor!==message.cursor)mutate(id,g=>{g.bot!.cursor=message.cursor})
@@ -520,6 +584,7 @@ export function startBotWorkers(){
 export async function stopBotWorkers(){
  stopped=true
  if(dirSyncTimer){clearTimeout(dirSyncTimer);dirSyncTimer=null}
+ if(quickDirRefreshTimer){clearTimeout(quickDirRefreshTimer);quickDirRefreshTimer=null}
  if(statusSyncTimer){clearTimeout(statusSyncTimer);statusSyncTimer=null}
  if(dotRepairTimer){clearTimeout(dotRepairTimer);dotRepairTimer=null}
  missingRemoteStrikes.clear()
@@ -640,7 +705,7 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
  }
  if(['bot.catalog','bot.profile','bot.connect','bot.configure','bot.members','bot.native-create','bot.control','bot.native-delete'].includes(command))return manageBotRequest(command,args,{
   connections:()=>listBots(true),
-  updated:profile=>{const g=catalog().groups.find(g=>matchesNative(g,profile));if(g)importBot(asRemote(profile,g.bot!.remoteId))},
+  updated:profile=>{const g=catalog().groups.find(g=>matchesNative(g,profile));if(g)importBot(asRemote(profile,g.bot!.remoteId),{forceRemoteName:command==='bot.configure'})},
   archive:async profile=>{for(const g of catalog().groups.filter(g=>matchesNative(g,profile)))await botRequest('bot.delete',{id:g.id})},
   connect:connectManagedBot
  })
@@ -648,7 +713,10 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
   const g=requireBot(args.id)
   if(args.expectedRevision!==(g.bot!.profileRevision??1))throw Error('Bot profile changed; reload before saving')
   if(typeof args.name!=='string'||!args.name.trim()||args.name.trim().length>80)throw Error('Choose a bot name up to 80 characters')
-  return mutate(g.id,g=>{g.name=args.name.trim();g.bot!.displayName=g.name;g.bot!.profileRevision=(g.bot!.profileRevision??1)+1})
+  const previousName=g.name,nextName=args.name.trim()
+  const updated=mutate(g.id,saved=>{saved.name=nextName;saved.bot!.displayName=nextName;saved.bot!.profileRevision=(saved.bot!.profileRevision??1)+1;if(saved.bot!.kind==='private'&&saved.lastMessage?.author?.kind==='agent')saved.lastMessage.authorName=nextName})
+  if(previousName!==nextName)propagateBotRename(updated.id,updated.bot!.provider,updated.bot!.nativeId,updated.bot!.remoteId,previousName,nextName)
+  return updated
  }
  if(command==='bot.delete'){
   const removed=removedBots();if(removed[args.id]){cancelGroupPersist(String(args.id));const cur=getView();if(cur.chatId===args.id)setView({kind:'chats',chatsSubpage:'dot-grok',shared:cur.shared});return {removed:true,id:args.id}}

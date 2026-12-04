@@ -601,6 +601,29 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                   if (detail) return detail
                   return bot.provider === 'dots' ? 'OpenAI Dot' : 'Grok Bot'
                 })()
+                const snippetAuthor = (() => {
+                  const lm = group.lastMessage
+                  if (!lm) return ''
+                  if (lm.author?.kind === 'operator') return uiText('You')
+                  if (bot.kind === 'private') return group.name
+                  if (lm.authorAgentId) {
+                    const fromDir = nativeBotItems.find(
+                      (item) =>
+                        item.provider === bot.provider &&
+                        item.kind === 'private' &&
+                        (item.nativeId === lm.authorAgentId || item.messagingId === lm.authorAgentId),
+                    )
+                    if (fromDir?.name) return fromDir.name
+                    const fromConn = botGroups.find(
+                      (g) =>
+                        g.bot?.provider === bot.provider &&
+                        g.bot.kind === 'private' &&
+                        (g.bot.nativeId === lm.authorAgentId || g.bot.remoteId === lm.authorAgentId),
+                    )
+                    if (fromConn?.name) return fromConn.name
+                  }
+                  return lm.authorName || group.name
+                })()
                 const snippet = bot.issue ? (
                   <span className="message-bot-issue">
                     <Icon name="warning" />
@@ -609,9 +632,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 ) : group.lastMessage ? (
                   <>
                     <b className="message-snippet-author">
-                      {group.lastMessage.author?.kind === 'operator'
-                        ? uiText('You')
-                        : group.lastMessage.authorName}
+                      {snippetAuthor}
                       :{' '}
                     </b>
                     {group.lastMessage.removed

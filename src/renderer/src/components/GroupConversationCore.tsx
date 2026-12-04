@@ -85,6 +85,7 @@ export type BotConversationAdapter={
  renderWebview?:(overlayBlocked:boolean)=>ReactNode
  renderGroupAvatar:(group:ChatGroupView,store:Store,large?:boolean,opts?:{state?:'idle'|'working'|'responding';activeMemberId?:string})=>ReactNode
  renderAuthorAvatar:(bot:NonNullable<ChatGroupView['bot']>,opts?:{authorAgentId?:string;authorName?:string;state?:'idle'|'working'|'responding'})=>ReactNode
+ resolveAuthorName?:(bot:NonNullable<ChatGroupView['bot']>,opts?:{authorAgentId?:string;authorName?:string})=>string
  renderHeaderAvatar:(waiting:boolean,onOpenAppearance:()=>void,groupAvatar:ReactNode,activeMemberId?:string,state?:'idle'|'working'|'responding')=>ReactNode
  renderHeaderSubtitle:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
  renderBanner:(bot:NonNullable<ChatGroupView['bot']>)=>ReactNode
@@ -163,7 +164,7 @@ type GroupMessageRowProps={
  conversation:string
  botMode:boolean
  bot:ChatGroupView['bot']
- botProviderName?:string
+ botAuthorName?:string
  renderBotAuthorAvatar?:(opts?:{authorAgentId?:string;authorName?:string;state?:'idle'|'working'|'responding'})=>ReactNode
  renderBotRowNotice?:(message:ChatMessage)=>ReactNode
  isBotReplyFlag:boolean
@@ -200,7 +201,7 @@ type GroupMessageRowProps={
 }
 
 const GroupMessageRow=memo(function GroupMessageRow({
- message,group,store,conversation,botMode,bot,botProviderName,renderBotAuthorAvatar,renderBotRowNotice,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onHandoff,
+ message,group,store,conversation,botMode,bot,botAuthorName,renderBotAuthorAvatar,renderBotRowNotice,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onHandoff,
 }:GroupMessageRowProps){
  useI18n()
  const imagePaths=useMemo(()=>{
@@ -226,8 +227,8 @@ const GroupMessageRow=memo(function GroupMessageRow({
   {message.deletedAt?<div className="group-message-withdrawn" data-chat-item={message.id} data-group-message={message.id} title={formatMessageDateTime(message.deletedAt,true)}><span>{uiText(message.deletedBy?'Message withdrawn':'Message expired')}</span>{isNewest&&<span className="reply-seen-marker" data-group-read={message.id}/>}</div>:<div className={`group-message-row ${isBotReplyFlag?'is-incoming':'is-outgoing'}`} data-bubble-group={bubbleGroup}>
    {botMode&&isBotReplyFlag&&renderBotAuthorAvatar?renderBotAuthorAvatar({authorAgentId:message.bot?.authorAgentId,authorName:message.authorName,state:message.bot?.generating?'responding':'idle'}):<MessageAuthorAvatar author={message.author} authorName={message.authorName} authorAvatar={message.authorAvatar} authorColor={message.authorColor} fallbackEmployee={channelFallback} store={store} profile={profile}/>}
    <article data-message-layout={messageLayout(message.text)} data-sticker={!message.text&&message.attachments?.length===1&&message.attachments[0].kind==='image'&&message.attachments[0].name.startsWith('sticker-')||undefined} data-emoji-count={!message.reply&&!message.replyTo&&!message.attachments?.length&&!message.mentions.length?emojiCount(message.text):undefined} data-bubble-group={bubbleGroup} data-selecting={selecting||undefined} data-selected={selected||undefined} onClickCapture={event=>{if(selecting&&event.currentTarget.contains(event.target as Node)&&!(event.target as Element).closest('.message-select-toggle')){event.preventDefault();event.stopPropagation();onToggleSelection(message.id)}}} data-chat-item={message.id} className={`group-message ${isBotReplyFlag?'from-employee':'from-user'}`} data-group-message={message.id}>
-    <MessageBubbleTail/><MessageCheckbox conversation={conversation} id={message.id}/><div className="group-message-heading"><strong>{botMode&&isBotReplyFlag?(bot!.kind==='group'?message.authorName:botProviderName):message.author.kind==='operator'?uiText('You'):message.authorName}</strong>{!['message','summary'].includes(message.kind)&&!message.pollId&&!message.checklistId&&<span className={`group-kind kind-${message.kind}`}>{uiText(message.kind)}</span>}</div>
-    {message.reply?<ReplyPreview reply={message.reply} author={replyAuthor(message.reply,'',names)} onNavigate={()=>onNavigateReply(message.reply!,message.id)}/>:message.replyTo&&(()=>{const quotedSnippet=message.replyQuote?.text??(replyTargetMessage?.text?plainMessagePreview(replyTargetMessage.text):'');const targetAuthor=replyTargetMessage?(replyTargetMessage.author.kind==='operator'?uiText('You'):replyTargetMessage.authorName):undefined;return <button className="group-reply-link" onClick={()=>onJumpReply(message)}><strong>{uiText("Replying to")} {targetAuthor??uiText("an earlier message")}</strong>{quotedSnippet&&<small>{quotedSnippet}</small>}</button>})()}
+    <MessageBubbleTail/><MessageCheckbox conversation={conversation} id={message.id}/><div className="group-message-heading"><strong>{botMode&&isBotReplyFlag?(botAuthorName||(bot!.kind==='private'?group.name:message.authorName)):message.author.kind==='operator'?uiText('You'):message.authorName}</strong>{!['message','summary'].includes(message.kind)&&!message.pollId&&!message.checklistId&&<span className={`group-kind kind-${message.kind}`}>{uiText(message.kind)}</span>}</div>
+    {message.reply?<ReplyPreview reply={message.reply} author={replyAuthor(message.reply,'',names)} onNavigate={()=>onNavigateReply(message.reply!,message.id)}/>:message.replyTo&&(()=>{const quotedSnippet=message.replyQuote?.text??(replyTargetMessage?.text?plainMessagePreview(replyTargetMessage.text):'');const targetAuthor=replyTargetMessage?(replyTargetMessage.author.kind==='operator'?uiText('You'):botMode&&bot?.kind==='private'?group.name:replyTargetMessage.authorName):undefined;return <button className="group-reply-link" onClick={()=>onJumpReply(message)}><strong>{uiText("Replying to")} {targetAuthor??uiText("an earlier message")}</strong>{quotedSnippet&&<small>{quotedSnippet}</small>}</button>})()}
     <ConversationNoticeBadge notice={message.notice}/>{message.pollId?<GroupPollCard groupId={group.id} id={message.pollId}/>:message.checklistId?<GroupChecklistCard group={group} id={message.checklistId}/>:message.questionId?<ChatQuestionCard id={message.questionId} fallback={message.text}/>:<MessageRichBody group={group.id} text={message.text} paths={imagePaths} layout={message.layout} dimensions={imageDimensions} messageId={message.id}/>}{!message.deletedAt&&!!message.visualCards?.length&&<MessageVisualCards cards={message.visualCards} group={group.id} messageId={message.id}/>}{!message.deletedAt&&(message.pollId||message.checklistId||message.questionId)&&<MessageImages group={group.id} paths={allImagePaths} messageId={message.id} caption={message.text}/>}{!message.deletedAt&&fileAttachments.map(file=><MessageFile messageId={message.id} key={file.path} conversation={conversation} file={file}/>)}
     {botMode&&message.bot?.delivery==='uncertain'&&<p className="bot-delivery-uncertain" role="status">{uiText('Delivery unconfirmed. Check history before resending.')}</p>}
     {botMode&&renderBotRowNotice?.(message)}
@@ -956,7 +957,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const handleRetryDeliveries=useCallback(async(messageId:string,employeeIds:string[])=>{const result=await api.call<{message:ChatMessage;retriedEmployeeIds:string[];skippedEmployeeIds:string[]}>('chat.retry',{id:group.id,messageId,employeeIds});mergeHistory([result.message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current);if(!result.retriedEmployeeIds.length&&result.skippedEmployeeIds.length)throw Error(uiText('Some deliveries may have already started. Open their private conversations before sending again.'))},[group.id,scopeKey,mergeHistory])
  const handleReassignDelivery=useCallback(async(messageId:string,fromEmployeeId:string,toEmployeeId:string)=>{const result=await api.call<{message:ChatMessage;fromEmployeeId:string;toEmployeeId:string}>('chat.reassign',{id:group.id,messageId,fromEmployeeId,toEmployeeId});mergeHistory([result.message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current)},[group.id,scopeKey,mergeHistory])
  const handleInterruptAll=useCallback(async()=>{const targets=thinkingMembers.map(entry=>entry.session);if(!targets.length)return;await Promise.allSettled(targets.map(session=>api.call('session.interrupt',{id:session.id,expectedMessageId:session.currentTask?.messageId})));emitAmbientFeedback({icon:'primitive-square',tone:'info',label:uiText('Interrupted {0} active turn(s)',[targets.length])})},[thinkingMembers])
- const resolveGroupMessageAuthor=useCallback((message:ChatMessage)=>message.author.kind==='operator'?uiText('You'):botMode?(bot!.kind==='group'?message.authorName:botAdapter!.providerLabel):memberName(message.author.employeeId),[botMode,bot,botAdapter,memberName])
+ const resolveGroupMessageAuthor=useCallback((message:ChatMessage)=>message.author.kind==='operator'?uiText('You'):botMode?(botAdapter?.resolveAuthorName?.(bot!,{authorAgentId:message.bot?.authorAgentId,authorName:message.authorName})??(bot!.kind==='private'?group.name:message.authorName)):memberName(message.author.employeeId),[botMode,bot,botAdapter,group.name,memberName])
  const quoteMessages=useMemo(()=>history.map(message=>({id:message.id,source:message.text,authorName:resolveGroupMessageAuthor(message)})),[history,resolveGroupMessageAuthor])
  const handleHandoff=useCallback((message:ChatMessage)=>{composerHandle.current?.handoff(message)},[])
  const deliveryMembersRef=useRef<DeliveryMemberInfo[]>([])
@@ -1075,7 +1076,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      conversation={conversation}
      botMode={botMode}
      bot={bot}
-     botProviderName={botAdapter?.providerLabel}
+     botAuthorName={botMode&&bot?(botAdapter?.resolveAuthorName?.(bot,{authorAgentId:message.bot?.authorAgentId,authorName:message.authorName})??(bot.kind==='private'?group.name:message.authorName)):undefined}
      renderBotAuthorAvatar={renderBotAuthorAvatar}
      renderBotRowNotice={botAdapter?.renderRowNotice}
      isBotReplyFlag={botMode?isBotReply(message):message.author.kind==='agent'}
@@ -1117,7 +1118,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      <article className="group-message from-employee is-streaming">
       <MessageBubbleTail/>
       <div className="group-message-heading">
-       <strong>{liveBotStream.authorName || (bot?.kind==='private'?group.name:botAdapter?.providerLabel)}</strong>
+       <strong>{bot&&botAdapter?.resolveAuthorName?botAdapter.resolveAuthorName(bot,{authorAgentId:liveBotStream.activeAgentId,authorName:liveBotStream.authorName}):(bot?.kind==='private'?group.name:liveBotStream.authorName||botAdapter?.providerLabel)}</strong>
        <span className="chats-streaming-dot" aria-hidden="true"/>
       </div>
       <MessageRichBody group={group.id} text={liveBotStream.text} paths={[]}/>
