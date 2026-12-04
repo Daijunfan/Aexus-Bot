@@ -17,15 +17,8 @@
   },
   {
     "id": "dewey",
-    "crop": {
-      "left": 14,
-      "top": 18,
-      "width": 164,
-      "height": 180
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -33,15 +26,8 @@
   },
   {
     "id": "fireball",
-    "crop": {
-      "left": 40,
-      "top": 28,
-      "width": 112,
-      "height": 175
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -49,15 +35,8 @@
   },
   {
     "id": "rocky",
-    "crop": {
-      "left": 20,
-      "top": 50,
-      "width": 152,
-      "height": 154
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -65,15 +44,8 @@
   },
   {
     "id": "seedy",
-    "crop": {
-      "left": 40,
-      "top": 18,
-      "width": 112,
-      "height": 180
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -81,15 +53,8 @@
   },
   {
     "id": "stacky",
-    "crop": {
-      "left": 37,
-      "top": 18,
-      "width": 118,
-      "height": 180
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -97,15 +62,8 @@
   },
   {
     "id": "bsod",
-    "crop": {
-      "left": 38,
-      "top": 18,
-      "width": 116,
-      "height": 180
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -113,15 +71,8 @@
   },
   {
     "id": "null-signal",
-    "crop": {
-      "left": 51,
-      "top": 18,
-      "width": 90,
-      "height": 180
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -129,15 +80,8 @@
   },
   {
     "id": "hoots",
-    "crop": {
-      "left": 8,
-      "top": 11,
-      "width": 176,
-      "height": 186
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -145,15 +89,8 @@
   },
   {
     "id": "woodi",
-    "crop": {
-      "left": 25,
-      "top": 5,
-      "width": 142,
-      "height": 198
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -161,15 +98,8 @@
   },
   {
     "id": "marmalade",
-    "crop": {
-      "left": 21,
-      "top": 5,
-      "width": 150,
-      "height": 198
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -177,15 +107,8 @@
   },
   {
     "id": "voltcoin",
-    "crop": {
-      "left": 36,
-      "top": 5,
-      "width": 119,
-      "height": 198
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -193,15 +116,8 @@
   },
   {
     "id": "inky",
-    "crop": {
-      "left": 5,
-      "top": 13,
-      "width": 182,
-      "height": 181
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -209,15 +125,8 @@
   },
   {
     "id": "byte",
-    "crop": {
-      "left": 42,
-      "top": 5,
-      "width": 107,
-      "height": 198
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,
@@ -225,15 +134,8 @@
   },
   {
     "id": "wondercube",
-    "crop": {
-      "left": 5,
-      "top": 24,
-      "width": 182,
-      "height": 160
-    },
-    "frame": {
-      "width": 192,
-      "height": 208
+    "layout": {
+      "source": "prebuilt portrait"
     },
     "width": 256,
     "height": 256,

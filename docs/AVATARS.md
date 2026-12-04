@@ -60,11 +60,6 @@ The character picker previews locally. Cancel, Escape, the close button or an ou
 click retain the original form/appearance; confirming applies the chosen character.
 Settings → Characters manages enabled/archived entries through the same Core API.
 
-Complete pre-rework animation sources, previews, portraits, generators, provenance
-and licenses are backed up in `Archive/Avatars/2026-11-07`. The manifest records each
-file's SHA-256. Archiving does not establish additional redistribution permissions.
-
-
 The five active series use individually drawn, two-frame chibi head portraits.
 The approved Levi portrait and the selected Gilgamesh, Giyu and Gon sheet guide
 their facial perspective, ink, cel shading and scale. Each 512-pixel cell includes the complete
@@ -73,8 +68,4 @@ portrait comes from the same open-eye cell as the animated preview. Archiving a
 character remains persistent after an application restart.
 
 `src/renderer/src/assets/pets/portraits/companion-sources.json` records the prompts,
-source hashes and packed artwork. The previous Fate portraits are preserved in
-`Archive/Avatars/2026-11-29/fate-original-portraits`. The old Titan art is under
-`Archive/Avatars/2026-11-29/titan-static`.
-The preceding 60 head pairs, static portraits and their source records are in
-`Archive/Avatars/2026-11-30/previous-chibi-heads.tar.gz`.
+source hashes and packed artwork.

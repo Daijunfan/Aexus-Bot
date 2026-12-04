@@ -23,7 +23,7 @@ export function sourceFiles(){
     :fs.existsSync(manifest)?new Set(JSON.parse(fs.readFileSync(manifest,'utf8')).files.map(item=>item.file)):undefined
   const files=[]
   for(const directory of topDirectories)walk(path.join(root,directory),files)
-  for(const file of fs.readdirSync(root,{withFileTypes:true}))if(file.isFile()&&file.name!=='UI.png'&&(controlled?controlled.has(file.name):rootFiles.has(file.name)))files.push(path.join(root,file.name))
+  for(const file of fs.readdirSync(root,{withFileTypes:true}))if(file.isFile()&&(controlled?controlled.has(file.name):rootFiles.has(file.name)))files.push(path.join(root,file.name))
   for(const file of ['build/entitlements.mac.plist','build/ICON.md'])if(fs.existsSync(path.join(root,file)))files.push(path.join(root,file))
   const lock=JSON.parse(fs.readFileSync(path.join(root,'plugins.lock.json'),'utf8'))
   for(const plugin of lock.plugins)walk(path.join(root,'PlugIns',plugin.directory),files)

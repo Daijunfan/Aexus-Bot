@@ -20,6 +20,14 @@ for(const id of [...Object.keys(SPRITE_REST_FRAMES),...ANIME_AVATARS]){
     report.push({id,layout:{source:'authored head pair'},frame:{width:height,height},width:256,height:256,bytes:portrait.length})
     continue
   }
+  const existingPortrait=path.join(out,id+'.webp')
+  if(!fs.existsSync(source)){
+    if(fs.existsSync(existingPortrait)){
+      report.push({id,layout:{source:'prebuilt portrait'},width:256,height:256,bytes:fs.statSync(existingPortrait).size})
+      continue
+    }
+    throw Error('Missing source or prebuilt portrait: '+id)
+  }
   const meta=await sharp(source).metadata(),width=family?meta.width/8:192,height=family?meta.height:208
   if(family){
     const {portrait,animation,layout}=await buildHeadPortrait(id,source,width,height)

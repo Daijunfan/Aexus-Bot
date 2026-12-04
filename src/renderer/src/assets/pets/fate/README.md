@@ -6,7 +6,7 @@ The PNG source sheets were generated with the built-in image_gen tool, then mech
 
 `./sources.json` records every full prompt, file hash and frame layout. Character/identity references: [Fate/stay night](https://www.fate-sn.com/) and [Fate/Zero official character page](https://www.fate-zero.jp/characters/).
 
-Each full strip contains eight 384 × 416 transparent cells. Frame pairs: 0–1 attentive/blink; 2–3 laptop work; 4–5 greeting; 6–7 rest. Each preview strip contains the same eight cells at 192 × 208. `scripts/build-pet-previews.mjs` regenerates previews from the shipped full strips.
+Each archived `*-anime` strip contains eight 384 × 416 transparent cells. Frame pairs: 0–1 attentive/blink; 2–3 laptop work; 4–5 greeting; 6–7 rest. `scripts/build-avatar-portraits.mjs` regenerates static portraits and head-motion loops.
 
 The picker and conversation avatars use a head-only neutral and blink pair. The
 portrait build anchors the chin and head size to the original Fate style and uses
