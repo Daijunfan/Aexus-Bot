@@ -60,13 +60,13 @@
 
 ---
 
-### 2. Channels · X 富媒体信息流与信源精准聚焦
+### 2. Channels · X 多列情报画板与作者精准聚焦
 
-告别算法干扰与网页标签爆炸：在同一窗口内按作者芯片（`Hacker News`、`Google AI`、`Google Research`、`NVIDIA AI`、`Mistral AI`、`Sakana AI` 等）一键过滤，原汁原味呈现高清配图与长推文，看到高价值线索直接 `Ask Bot`、`Save` 或 `Copy`。
+告别算法干扰与网页标签爆炸：在同一窗口内切换 **Auto 多列瀑布流画板（Board）**，按作者徽章（`Google DeepMind`、`Andrej Karpathy`、`NVIDIA AI`、`Google Research`、`Mistral AI`、`Sakana AI`、`Hacker News` 等）一键筛选，高密度呈现基准图表、架构图与形式化证明卡片，随时点击展开并 `Ask Bot`、`Save` 或 `Copy`。
 
 <div align="center">
-  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X 富媒体信息流与作者筛选" width="100%" />
-  <sub><em>Channels · X 信息流：作者徽章快速筛选、高清富媒体卡片呈现、未读计数跳转与底部快捷工具条</em></sub>
+  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X 多列富媒体画板与作者筛选" width="100%" />
+  <sub><em>Channels · X 多列画板：作者徽章一键过滤、高密度多列瀑布流呈现研究图表、架构图与代码卡片</em></sub>
 </div>
 
 ---
@@ -88,7 +88,7 @@
 
 <div align="center">
   <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Chats Multi-AI Board 四模型并行广播对比" width="100%" />
-  <sub><em>Multi-AI Board：多模型 2×2 并行作答、可折叠思考过程、对比表格、KaTeX 公式与一键综合提炼</em></sub>
+  <sub><em>Multi-AI Board：四模型 2×2 并行作答、可折叠思考过程、对比表格、KaTeX 公式、代码高亮与一键综合提炼</em></sub>
 </div>
 
 ---

@@ -1,23 +1,23 @@
 # Product Showcase Screenshots
 
-All six screenshots in this directory are genuine 2× Retina desktop captures from **Aexus Bot 0.58.1** taken in an isolated temporary `AEXUS_BOT_HOME` environment with hidden Electron windows (`AEXUS_BOT_HIDDEN=1`), zero real user data, and zero billed model calls.
+All six screenshots in this directory are genuine 2× Retina desktop captures from **Aexus Bot 0.58.1** rendered in the native `violet` (`#7852ce`) + `purple-gradient` frosted-glass theme, captured in an isolated temporary `AEXUS_BOT_HOME` environment with hidden Electron windows (`AEXUS_BOT_HIDDEN=1`), transparent native macOS window drop-shadows (adapting seamlessly to both GitHub Light and Dark themes), zero real user data, and zero billed model calls.
 
 | Image | Surface & Highlights | Dimensions | Size |
 | --- | --- | --- | --- |
-| `channels-telegram-board.png` | **Channels · Telegram 2-Column Masonry Board** — Pinned chibi AI briefing channels + 6 platform feeds + 2-column visual masonry cards | 3024 × 1944 | 1.7 MB |
-| `channels-briefings.png` | **Channels · Autonomous AI Briefings** — Animated chibi publisher team + structured research memo + dual-color indigo in-app / teal external links | 3024 × 1944 | 1.3 MB |
-| `channels-x-feed.png` | **Channels · X Rich Media Stream** — Source icon filter chips + embedded rich visual card + `Ask Bot / Save / Copy` toolbar | 3024 × 1944 | 1.4 MB |
-| `chats-cloud-bots.png` | **Chats · Cloud Bots** — Grok Bots, 3-member overlapping cutout Groups & OpenAI Dot side-by-side + `+ New Group` + structured research | 3024 × 1944 | 1.5 MB |
-| `hero-chats-board.png` | **Chats · Multi-AI Board** — 4-model parallel side-by-side comparison (`Gemini / ChatGPT / Claude / Grok`) + `Synthesize` | 3024 × 1944 | 1.2 MB |
-| `settings-schedules.png` | **Settings Studio · Schedules** — `⌘Q`-persistent background schedules (`Menu bar & login guard active`) assigned to animated chibi agents | 3024 × 1944 | 939 KB |
+| `channels-telegram-board.png` | **Channels · Telegram 2-Column Masonry Board** — Pinned chibi AI briefing channels + 6 platform feeds + 2-column visual masonry cards | 2528 × 1836 | 1.4 MB |
+| `channels-briefings.png` | **Channels · Autonomous AI Briefings** — Animated chibi publisher team + full structured research memo + dual-color indigo in-app / teal external links + `Ask Bot / Save / Copy` | 2368 × 1976 | 1.0 MB |
+| `channels-x-feed.png` | **Channels · X Multi-Column Intelligence Board** — Author filter chips + dense 3-column Auto Masonry Board with benchmark charts, architecture diagrams, GPU telemetry & Lean 4 proof cards | 2528 × 1836 | 1.4 MB |
+| `chats-cloud-bots.png` | **Chats · Cloud Bots** — Grok Bots (`Archer`, `King`, `Saber`, `Nova`, `Atlas`), 3-member overlapping cutout Group (`Research Squad`) & OpenAI `Dot` side-by-side + `+ New Group` | 2448 × 1836 | 1.5 MB |
+| `hero-chats-board.png` | **Chats · Multi-AI Board** — 7-board sidebar + 4-model 2×2 parallel side-by-side responses (`Gemini 2.5 Pro`, `ChatGPT o3`, `Claude`, `Grok 4`) with Thought Process, table, KaTeX math, syntax-highlighted SQL & `Synthesize` | 2808 × 2046 | 1.5 MB |
+| `settings-schedules.png` | **Settings Studio · Schedules** — `⌘Q`-persistent background schedules (`Menu bar & login guard active`), animated chibi agents & succeeded run history | 2528 × 1916 | 616 KB |
 
 ## Checksums (SHA-256)
 
 | File | SHA-256 |
 | --- | --- |
-| `channels-telegram-board.png` | `a4aefa64b319ab745f8eb11f4aa5d659a2862180b331f48a487835da4e91e16a` |
-| `channels-briefings.png` | `eb8237e2b76bfd5ca5e2514f4cae939ec56412c485a0b66113114246aa6858ef` |
-| `channels-x-feed.png` | `c074178e09df26a4079663a6232eb0f74bf936089de64d36b8199543dc1aa895` |
-| `chats-cloud-bots.png` | `70c6011a0bfcab2bc9cab075ea13536e90688222744d83ef1345c6c76c2d2173` |
-| `hero-chats-board.png` | `db120861862306f451898158abf61e31623932323a9bebb7568c614b1535c2c6` |
-| `settings-schedules.png` | `8ad1c923ee7e2c92ae21b7aeff00f9730df38840b4564a750546876023eaf795` |
+| `channels-telegram-board.png` | `e9856ad97a53c187d1a518480c80d09e1883c17da94d2f7c6892d06bdaa11030` |
+| `channels-briefings.png` | `43761832548be97d4b677cdc687fb21ab70a1e59803b39653930007b36aa07d4` |
+| `channels-x-feed.png` | `ed91142d848bc81987af7fd08a8168ab040d1e3d0d9b0efd1c543ba38d0dc52f` |
+| `chats-cloud-bots.png` | `7c7af182d987160da5c81f0cca69c7e4f3afe20c6731991a8a341152061064b1` |
+| `hero-chats-board.png` | `51ef1c5cefa8bfa1de04c10fac8347884ee20170e999f9f4beb1eb0ddf972d7f` |
+| `settings-schedules.png` | `395e6d81f0c82c3115ff6c8a21f2351be3e4930c49ca7e7d10e82b519c638005` |

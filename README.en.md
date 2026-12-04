@@ -60,13 +60,13 @@ Assign specialized AI analysts and editors to synthesize your subscribed feeds i
 
 ---
 
-### 2. Channels · X Rich Media Stream & Author Filtering
+### 2. Channels · X Multi-Column Intelligence Board & Author Filtering
 
-Cut through algorithmic noise and browser tab sprawl. Filter across high-signal authors (`Hacker News`, `Google AI`, `Google Research`, `NVIDIA AI`, `Mistral AI`, `Sakana AI`) in one click, read rich media cards cleanly, and send any post straight to `Ask Bot` or your local `Library`.
+Cut through algorithmic noise and browser tab sprawl. Switch to the **Auto Multi-Column Masonry Board**, filter across high-signal authors (`Google DeepMind`, `Andrej Karpathy`, `NVIDIA AI`, `Google Research`, `Mistral AI`, `Sakana AI`, `Hacker News`) in one click, and browse dense benchmark charts, architecture diagrams, and formal proof cards with instant `Ask Bot`, `Save`, or `Copy`.
 
 <div align="center">
-  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X Rich Media Feed" width="100%" />
-  <sub><em>Channels · X Stream: source icon filter chips, crisp embedded rich media cards, unread jump bar, and instant Ask Bot / Save / Copy actions</em></sub>
+  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X Multi-Column Rich Media Board" width="100%" />
+  <sub><em>Channels · X Board: author filter chips paired with a dense multi-column masonry grid of research charts, diagrams, and technical threads</em></sub>
 </div>
 
 ---
@@ -88,7 +88,7 @@ Broadcast a single prompt simultaneously to **Gemini, ChatGPT, Claude, and Grok*
 
 <div align="center">
   <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Chats Multi-AI Board Side-by-Side Comparison" width="100%" />
-  <sub><em>Multi-AI Board: 2×2 parallel responses with expandable thought process, structured tables, KaTeX math, and one-click Synthesis</em></sub>
+  <sub><em>Multi-AI Board: 2×2 parallel responses with expandable thought process, comparison tables, KaTeX math, syntax-highlighted code, and one-click Synthesis</em></sub>
 </div>
 
 ---
