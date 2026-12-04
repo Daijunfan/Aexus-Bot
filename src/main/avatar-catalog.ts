@@ -3,16 +3,26 @@ import {KARA_AVATARS} from '../shared/garden-of-sinners-avatars'
 import {ANIME_COLLECTION,ANIME_COLLECTION_EDITION,AVATAR_CATALOG,displayAvatar,distributePortraits,enabledAvatarIds,listAvatars,type AvatarCatalogState} from '../shared/avatars'
 import {AVATARS,DEFAULT_AVATAR,SELECTABLE_AVATARS,isAnimeAvatar,currentAvatar,type AvatarKind} from '../shared/office'
 import {readStore,transactStore,STORE_NO_WRITE} from './store'
-import {ARCHIVED_ENGINEER_AVATAR_IDS} from '../shared/engineer-avatars'
 
 export const activeAvatarIds=()=>enabledAvatarIds(readStore().avatarCatalog)
 export function migrateAvatarCollection(){
  transactStore(store=>{
   const catalog=store.avatarCatalog
+  const validEnabled=(ids?:AvatarKind[])=>{const filtered=(ids??[]).filter(id=>AVATARS.includes(id));return filtered.length?filtered:[...SELECTABLE_AVATARS]}
   if(catalog?.collection===ANIME_COLLECTION){
-   if(catalog.edition===ANIME_COLLECTION_EDITION)return STORE_NO_WRITE
-   const added=catalog.edition===2?KARA_AVATARS:[...DEMON_AVATARS,...KARA_AVATARS]
-   store.avatarCatalog={...catalog,enabled:[...new Set([...catalog.enabled,...added])],edition:ANIME_COLLECTION_EDITION,revision:catalog.revision+1}
+   const cleanedEnabled=validEnabled(catalog.enabled)
+   const enabledChanged=cleanedEnabled.length!==catalog.enabled.length
+   const hasStaleSession=store.sessions.some(employee=>!employee.deleting&&employee.avatar&&!AVATARS.includes(employee.avatar))
+   const hasStaleTemplate=Boolean(store.lastEmployeeTemplate?.avatar&&!AVATARS.includes(store.lastEmployeeTemplate.avatar))
+   if(catalog.edition===ANIME_COLLECTION_EDITION&&!enabledChanged&&!hasStaleSession&&!hasStaleTemplate)return STORE_NO_WRITE
+   const added=catalog.edition===ANIME_COLLECTION_EDITION?[]:catalog.edition===2?KARA_AVATARS:[...DEMON_AVATARS,...KARA_AVATARS]
+   const enabled=[...new Set([...cleanedEnabled,...added])]
+   if(hasStaleSession){
+    const next=distributePortraits(enabled,store.sessions.filter(employee=>!employee.deleting&&employee.avatar&&AVATARS.includes(employee.avatar)).map(employee=>employee.avatar))
+    for(const employee of store.sessions)if(!employee.deleting&&employee.avatar&&!AVATARS.includes(employee.avatar))employee.avatar=next()
+   }
+   if(hasStaleTemplate&&store.lastEmployeeTemplate)store.lastEmployeeTemplate.avatar=DEFAULT_AVATAR
+   store.avatarCatalog={...catalog,enabled,edition:ANIME_COLLECTION_EDITION,revision:catalog.revision+1}
    return true
   }
   const enabled=[...SELECTABLE_AVATARS]
@@ -48,7 +58,6 @@ export function updateAvatar(args:{id:string;enabled:boolean;expectedRevision?:n
  if(typeof args.enabled!=='boolean')throw Error('enabled must be true or false')
  const item=AVATARS.includes(args.id as AvatarKind)&&AVATAR_CATALOG.find(item=>item.id===currentAvatar(args.id as AvatarKind))
  if(!item)throw Error('Unknown character; discover current IDs with avatar.list --all')
- if(args.enabled&&ARCHIVED_ENGINEER_AVATAR_IDS.some(id=>id===item.id))throw Error('This historical portrait is available from the asset archive.')
  transactStore(store=>{
   const before=enabledAvatarIds(store.avatarCatalog),revision=store.avatarCatalog?.revision??0
   if(args.expectedRevision!==undefined&&args.expectedRevision!==revision)throw Error('Character catalog changed; read avatar.get and retry with its revision')

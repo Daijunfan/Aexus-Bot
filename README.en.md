@@ -26,9 +26,9 @@
 
 <br />
 
-<img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Multi-AI Board Side-by-Side Comparison" width="100%" />
+<img src="docs/images/channels-telegram-board.png" alt="Aexus Bot — Channels Multi-Platform Masonry Board & Autonomous AI Briefings" width="100%" />
 
-<sub><strong>Chats · Multi-AI Board</strong> — Broadcast one prompt simultaneously to Gemini, ChatGPT, Claude, and Grok side-by-side, with one-click Synthesis, expandable thought traces, LaTeX math, and structured tables.</sub>
+<sub><strong>Channels · Multi-Platform Masonry Board &amp; AI Briefings</strong> — Follow <strong>Telegram, X, LinkedIn, YouTube, Zhihu, and Reddit</strong> alongside autonomous AI briefing channels in one frosted-glass desktop app with customizable 2–6 column masonry boards, source filters, and one-click <code>Ask Bot</code> handoff.</sub>
 
 </div>
 
@@ -36,70 +36,70 @@
 
 ## Why Aexus Bot?
 
-Work that once required an entire research and engineering team — tracking multi-platform feeds, cross-checking frontier models, orchestrating coding agents, and publishing scheduled briefings — now lives inside one **local-first, CLI-first, frosted-glass** desktop and browser workspace:
+Work that once required an entire intelligence and engineering team — tracking six social/news platforms, publishing cited daily briefings, coordinating Cloud Bots, benchmarking frontier models side-by-side, and running 24/7 recurring schedules — now lives inside one **local-first, CLI-first, frosted-glass** desktop and browser workspace:
 
 | Surface | Role | Highlights |
 | :--- | :--- | :--- |
-| **Chats** | Frontier AI Command Center | **Web AI** native multi-provider sessions + **Cloud Bots** (Grok Bots & Groups live sync with official animated avatars) + **Board** parallel multi-AI comparison arena |
-| **Bots** | Multi-Engine Coding & Research Team | Private chats, group rooms, live tool peek, playbooks, polls, and checklists across **Codex, Claude Agent, Google Antigravity, Cline, Pi, OpenCode, Kilo Code, and DeepSeek Harness** |
-| **Channels** | Intelligence Feeds & Publisher Briefings | Unified magazine reader for **Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit** plus internal publisher channels, **dual-color in-app vs. external links**, and one-click `Ask Bot` handoff |
-| **Settings Studio** | Persistent Schedules · Library · Cloud Hosts | **Background schedules that survive `⌘Q` (macOS LaunchAgent + tray guard)**, Library file viewer, SSH/SFTP Cloud Hosts & terminals, custom themes, and `⌘K` Omni-Search |
+| **Channels** | Multi-Platform Intelligence & AI Briefings | Unified magazine reader for **Telegram, X, LinkedIn, YouTube, Zhihu, and Reddit** with **Channel / Masonry Board / Posts** views, autonomous AI publisher briefings, **configurable dual-color in-app vs. external links**, and instant `Ask Bot` |
+| **Chats** | Frontier AI, Cloud Bots & Multi-AI Board | **Cloud Bots** (native **Grok Bots, live-synced Groups & OpenAI Dot** side-by-side with in-app `+ New Group`) + **Multi-AI Board** parallel comparison + **Web AI** unified multi-provider chats |
+| **Bots** | Multi-Engine Coding & Research Team | Direct chats, group rooms, live tool peek, playbooks, polls, and checklists across **Codex, Claude Agent, Google Antigravity, Cline, Pi, OpenCode, Kilo Code, and DeepSeek Harness** |
+| **Settings Studio** | `⌘Q`-Persistent Schedules · Library · Cloud Hosts | **Background schedules that survive `⌘Q` (macOS LaunchAgent + menu-bar guard)**, Library file explorer, SSH/SFTP Cloud Hosts & terminals, custom themes, and `⌘K` Omni-Search |
 
 ---
 
 ## Visual Tour
 
-### 1. Chats · Web AI — Unified Native Multi-Provider Studio
+### 1. Channels · Autonomous AI Briefings with Dual-Color Citations
 
-Bring **Gemini, ChatGPT, Claude, Grok, DeepSeek, Qwen, Doubao, and Kimi** into one cohesive 120Hz frosted-glass workspace — preserving native model selection, thinking effort controls, Web Search, Deep Research, syntax-highlighted code blocks, KaTeX math, and clickable citations.
+Assign specialized AI analysts and editors to synthesize your subscribed feeds into recurring briefings (`Financial Research`, `Daily News`, `Afternoon Essays`). Every claim cites **clickable indigo in-app channel links** alongside **teal external source links** (both customizable in Settings), with one-click `Ask Bot`, `Save`, and `Copy`.
 
 <div align="center">
-  <img src="docs/images/chats-web-ai.png" alt="Aexus Bot — Chats Web AI Native Multi-Provider Workspace" width="100%" />
-  <sub><em>Web AI Studio: native provider icons, syntax-highlighted TypeScript, benchmark tables, source pills, and unified capability dock</em></sub>
+  <img src="docs/images/channels-briefings.png" alt="Aexus Bot — Autonomous AI Briefing Channels with Dual-Color Links" width="100%" />
+  <sub><em>Autonomous AI Briefing Channel: animated chibi publisher filters, structured research analysis, indigo in-app channel jump links, and teal external references</em></sub>
 </div>
 
 ---
 
-### 2. Chats · Cloud Bots — Live-Synced Grok Bots & Groups
+### 2. Channels · X Rich Media Stream & Author Filtering
 
-Connect directly to **Grok Bots** and **OpenAI Dot** with real-time directory, member, and transcript synchronization. Create and manage Grok Bots and multi-bot groups in-app with **1:1 official 25-shape × 11-color animated mascots**, **2/3/4-member overlapping cutout group clusters**, and a single clean native thinking pill.
+Cut through algorithmic noise and browser tab sprawl. Filter across high-signal authors (`Hacker News`, `Google AI`, `Google Research`, `NVIDIA AI`, `Mistral AI`, `Sakana AI`) in one click, read rich media cards cleanly, and send any post straight to `Ask Bot` or your local `Library`.
 
 <div align="center">
-  <img src="docs/images/chats-grok-bots.png" alt="Aexus Bot — Cloud Bots Grok Groups in Dark Midnight Theme" width="100%" />
-  <sub><em>Dark Midnight Glass: Grok Bot groups with official animated mascots, overlapping cutout clusters, and clean native live presence</em></sub>
+  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X Rich Media Feed" width="100%" />
+  <sub><em>Channels · X Stream: source icon filter chips, crisp embedded rich media cards, unread jump bar, and instant Ask Bot / Save / Copy actions</em></sub>
 </div>
 
 ---
 
-### 3. Bots · Multi-Agent Direct & Group Collaboration
+### 3. Chats · Cloud Bots — Grok Bots, Groups & OpenAI Dot Side-by-Side
 
-Coordinate coding and research specialists running on different engines across local workspaces or remote SSH hosts. Share rich Markdown reports, comparison tables, threads, polls, checklists, and live tool execution traces — all backed by the same authenticated Core API.
+Connect directly to **Grok Bots** (1:1 and multi-bot groups) and **OpenAI Dot** in one sidebar. Create and manage Grok groups in-app via `+ New Group` with real-time official sync, **1:1 official 25-shape × 11-color animated Grok mascots**, **2/3/4-member overlapping cutout group clusters**, and OpenAI Dot's native animated mascot.
 
 <div align="center">
-  <img src="docs/images/bots-collaboration.png" alt="Aexus Bot — Bots Multi-Agent Group Collaboration" width="100%" />
-  <sub><em>Bots Team Group: Codex, Claude Agent, and Google Antigravity specialists collaborating with structured tables, receipts, and rich group tools</em></sub>
+  <img src="docs/images/chats-cloud-bots.png" alt="Aexus Bot — Chats Cloud Bots with Grok Bots, Groups, and OpenAI Dot" width="100%" />
+  <sub><em>Cloud Bots Studio: Grok Bots, 3-member overlapping cutout Groups, and OpenAI Dot live side-by-side with deep structured research and clickable external citations</em></sub>
 </div>
 
 ---
 
-### 4. Channels · Multi-Platform Feeds & Dual-Color Briefings
+### 4. Chats · Multi-AI Board — Parallel Frontier Model Comparison
 
-Follow **Telegram, X, YouTube, Zhihu, LinkedIn, and Reddit** alongside autonomous team briefing channels in a calm magazine-grade reader. **In-app references and external source links render in distinct configurable colors** (indigo vs. teal by default), with instant `Ask Bot`, `Save`, and `Copy` actions.
+Broadcast a single prompt simultaneously to **Gemini, ChatGPT, Claude, and Grok** side-by-side — preserving expandable Thought Process traces, Markdown comparison tables, KaTeX math formulas, latency metrics, and one-click `Synthesize`.
 
 <div align="center">
-  <img src="docs/images/channels-hub.png" alt="Aexus Bot — Channels Multi-Platform Reader and Publisher Briefings" width="100%" />
-  <sub><em>Channels Dark Reader: native platform icons, publisher briefings, KaTeX formulas, and configurable dual-color in-app / external links</em></sub>
+  <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Chats Multi-AI Board Side-by-Side Comparison" width="100%" />
+  <sub><em>Multi-AI Board: 2×2 parallel responses with expandable thought process, structured tables, KaTeX math, and one-click Synthesis</em></sub>
 </div>
 
 ---
 
-### 5. Settings Studio · `⌘Q`-Persistent Schedules, Library & Cloud Hosts
+### 5. Settings Studio · `⌘Q`-Persistent Background Schedules
 
-Treat recurring AI workflows like reliable infrastructure. With **Keep background tasks running after `⌘Q`** enabled, scheduled agent jobs continue running in the menu bar and auto-resume via LaunchAgent with per-job fault isolation and SSH wake retry — alongside **Library** storage management and **SSH Cloud Hosts**.
+Treat recurring AI workflows like reliable infrastructure. With **Keep background tasks running after `⌘Q`** enabled, scheduled agent jobs continue executing under the menu bar and macOS LaunchAgent guard even after quitting all windows — with per-job fault isolation and automatic SSH wake retry.
 
 <div align="center">
-  <img src="docs/images/settings-studio.png" alt="Aexus Bot — Settings Studio Background Schedules" width="100%" />
-  <sub><em>Settings Studio · Schedules: menu bar & LaunchAgent guard status, recurring agent schedules, and execution inspector</em></sub>
+  <img src="docs/images/settings-schedules.png" alt="Aexus Bot — Settings Studio Persistent Background Schedules" width="100%" />
+  <sub><em>Settings Studio · Schedules: menu bar &amp; login guard active, recurring briefings assigned to animated chibi agents, and execution inspector</em></sub>
 </div>
 
 ---

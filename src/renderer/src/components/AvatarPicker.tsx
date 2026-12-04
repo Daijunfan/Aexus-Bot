@@ -23,8 +23,6 @@ export function AvatarPicker({value,onApply,onClose,loading=false,loadError=''}:
   {family:'hunter',title:'Hunter × Hunter'},
   {family:'demon',title:'Demon Slayer'},
   {family:'kara',title:'The Garden of Sinners'},
-  {family:'engineer',title:'Aexus Engineers'},
-  {family:'research',title:'Aexus Research'},
   {family:'archive',title:'Other avatars'},
  ] as const
  const visibleGroups=groups.filter(group=>available.some(id=>avatarDescription(id).family===group.family))

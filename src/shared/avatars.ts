@@ -1,7 +1,6 @@
 import {DEMON_CHARACTERS} from './demon-slayer-avatars'
 import {KARA_CHARACTERS} from './garden-of-sinners-avatars'
 import {AVATARS,AVATAR_LABELS,SELECTABLE_AVATARS,DEFAULT_AVATAR,LEGACY_AVATARS,FATE_CHARACTERS,TITAN_CHARACTERS,HUNTER_CHARACTERS,SPRITE_COLORS,currentAvatar,type AvatarKind} from './office'
-import {ENGINEER_AVATARS,isEngineerAvatar} from './engineer-avatars'
 
 export const ANIME_COLLECTION = 'anime-companions' as const
 export const ANIME_COLLECTION_EDITION=3 as const
@@ -144,8 +143,8 @@ export const AVATAR_CATALOG=[...new Set(AVATARS.map(currentAvatar))].map(id=>{
   const aliases=kara?[...kara.aliases,'空之境界','空の境界','The Garden of Sinners','Kara no Kyoukai']:demon?[...demon.aliases,'鬼灭之刃','Demon Slayer','Kimetsu no Yaiba']:hunter?[...hunter.aliases,'全职猎人','Hunter x Hunter','Hunter × Hunter']:
     titan?[...titan.aliases,'进击的巨人','Attack on Titan']:
     character?[character.identity,'圣杯战争','Fate',...(character.id==='gilgamesh'?['英雄王','金闪闪','Gilgamesh']:[])]:id==='marmalade'?['老虎','tiger']:[]
-  const family: 'fate' | 'titan' | 'hunter' | 'demon' | 'kara' | 'engineer' | 'research' | 'archive' =
-    character?'fate':titan?'titan':hunter?'hunter':demon?'demon':kara?'kara':isEngineerAvatar(id)?ENGINEER_AVATARS[id].family:'archive'
+  const family: 'fate' | 'titan' | 'hunter' | 'demon' | 'kara' | 'archive' =
+    character?'fate':titan?'titan':hunter?'hunter':demon?'demon':kara?'kara':'archive'
   const role=kara??demon??hunter??titan??character
   const characterId=role?.id??id
   const characterEn=CHARACTER_EN_NAMES[characterId]??CHARACTER_EN_NAMES[id]??AVATAR_LABELS[id]
@@ -166,8 +165,7 @@ export function listAvatars(options:{query?:string;style?:string;all?:boolean;en
   if(options.query!==undefined&&typeof options.query!=='string')throw Error('query must be text')
   const query=normalize(options.query??''),style=styleValue(options.style)
   const enabled=options.enabled??SELECTABLE_AVATARS
-  const familyTerms = {fate:[],titan:[],hunter:[],demon:[],kara:[],engineer:['aexus','engineer','工程师'],research:['aexus','research','scientist','科研','科学家'],archive:[]}
-  return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query))||familyTerms[item.family].some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
+  return AVATAR_CATALOG.filter(item=>(options.all||enabled.includes(item.id))&&(!style||item.style===style)&&(!query||searchNames(item).some(name=>name.includes(query)))).map(item=>({...item,selectable:enabled.includes(item.id)}))
 }
 /** Exact known names/aliases only. Ambiguity and unknown characters never become a cat. */
 export function resolveAvatar(input:AvatarSelection,enabled:readonly AvatarKind[]=SELECTABLE_AVATARS):AvatarKind|undefined{
@@ -189,7 +187,7 @@ export function resolveAvatar(input:AvatarSelection,enabled:readonly AvatarKind[
   if(!enabled.includes(currentAvatar(selected)))throw Error('Character is archived; query avatar.list --all and ask the user or Secretary to enable it with avatar.update')
   return selected
 }
-export function avatarDescription(id:AvatarKind){return AVATAR_CATALOG.find(item=>item.id===currentAvatar(id))!}
+export function avatarDescription(id:AvatarKind){return AVATAR_CATALOG.find(item=>item.id===currentAvatar(id))??AVATAR_CATALOG.find(item=>item.id===DEFAULT_AVATAR)!}
 export function employeeAppearance(card:{avatar?:AvatarKind;engine:string;role?:string}){
   const appearance=avatarDescription(card.avatar??(card.engine==='codex'?'robot':'cat'))
   return {avatar:appearance.id,avatarName:appearance.name,character:appearance.character,avatarStyle:appearance.style,profession:card.role??''}

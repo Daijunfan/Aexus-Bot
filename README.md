@@ -26,9 +26,9 @@
 
 <br />
 
-<img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Multi-AI Board 并行讨论板" width="100%" />
+<img src="docs/images/channels-telegram-board.png" alt="Aexus Bot — Channels 多平台 2 列杂志画板与 AI 自动简报工作台" width="100%" />
 
-<sub><strong>Chats · Multi-AI Board</strong> — 一次提问，向 Gemini、ChatGPT、Claude、Grok 等前沿模型并行广播并排对比，支持一键 Synthesize 综合提炼、思考过程展开、LaTeX 公式与表格排版。</sub>
+<sub><strong>Channels · 多平台情报画板与 AI 简报工作台</strong> — 在同一个毛玻璃桌面中汇集 <strong>Telegram、X、LinkedIn、YouTube、知乎、Reddit</strong> 订阅源与 AI 员工自动出品的深度简报频道，支持 2–6 列自定义瀑布流画板（Board）、信源精准筛选与一键 <code>Ask Bot</code> 深入研判。</sub>
 
 </div>
 
@@ -36,70 +36,70 @@
 
 ## 为什么是 Aexus Bot？
 
-过去需要一支分析与工程团队分工完成的信息追踪、文献研读、模型横向对比、代码协作与定时简报，现在全部收敛进一个**本地优先、CLI-First、全端共享权限**的毛玻璃桌面与 Web 工作台：
+过去需要一支投研与工程团队分工完成的多平台信息追踪、每日简报编撰、云端 Bot 协同、前沿模型横向对比与后台定时巡检，现在全部收敛进一个**本地优先、CLI-First、全端共享权限**的毛玻璃桌面与 Web 工作台：
 
 | 核心工作台 | 定位 | 关键体验 |
 | :--- | :--- | :--- |
-| **Chats** | 前沿 AI 统一对话与并行广播台 | **Web AI** 多厂商原生会话 + **Cloud Bots**（Grok Bots / 群组实时同步与官方动态形象）+ **Board** 多模型并行对比讨论板 |
+| **Channels** | 多平台资讯画板与 AI 自动简报中心 | 统一阅读 **Telegram、X、LinkedIn、YouTube、知乎、Reddit**，支持 **Channel / Board 多列瀑布流 / Posts** 三种视图、AI 员工定时自动出品深度简报、**站内/站外双色链接区分**与一键 `Ask Bot` |
+| **Chats** | 前沿 AI 统一对话、云端 Bot 与并行讨论板 | **Cloud Bots**（原生直连 **Grok Bots / 多人群组 + OpenAI Dot**，支持软件内 `+ New Group` 实时建群与官方动画形象）+ **Board** 多模型并行对比 + **Web AI** 多厂商原生会话 |
 | **Bots** | 多引擎 Coding & Research Agent 团队 | 私聊、群组讨论、工具实况透视、模板/投票/清单协作，覆盖 **Codex、Claude Agent、Google Antigravity、Cline、Pi、OpenCode、Kilo Code、DeepSeek Harness** |
-| **Channels** | 多平台资讯聚合与团队简报频道 | 统一阅读 **Telegram、X、YouTube、知乎、LinkedIn、Reddit** 订阅源与内部发布频道，支持**站内/站外双色链接区分**与一键交办给 Bot |
-| **Settings Studio** | 后台持久化定时任务 · 资料库 · SSH 云主机 | **`⌘Q` 退出仍持续运行的后台定时任务（LaunchAgent + 菜单栏守护）**、Library 全景文件预览、SFTP/SSH 云主机终端与 `⌘K` 全局超级检索 |
+| **Settings Studio** | `⌘Q` 持久后台定时任务 · 资料库 · SSH 云主机 | **按下 `⌘Q` 退出应用后定时任务仍在菜单栏与 macOS LaunchAgent 守护下准时执行**、Library 全景文件预览、SFTP/SSH 云主机终端与 `⌘K` 全局超级检索 |
 
 ---
 
 ## 界面一览
 
-### 1. Chats · Web AI — 统一原生多厂商工作台
+### 1. Channels · AI 员工自动出品深度简报（站内 / 站外双色引用）
 
-把 **Gemini、ChatGPT、Claude、Grok、DeepSeek、Qwen、Doubao、Kimi** 汇聚到一致的高刷新率毛玻璃界面中，保留各厂商原生模型、思考深度、Web Search、Deep Research 与会话导入能力，支持代码高亮、KaTeX 公式、结构化表格与来源引用直达。
+让多位各具专长的 AI 员工按时读取订阅频道并自动撰写《金融投研简报》《每日新闻简报》《16点观点文章》。每条核心判断都附带可点击的**站内频道一手信源链接（靛蓝色）**与**站外原始文献链接（青碧色）**（均可在设置中自由配色），一键 `Ask Bot` 继续深挖或 `Save` 归档至 Library。
 
 <div align="center">
-  <img src="docs/images/chats-web-ai.png" alt="Aexus Bot — Chats Web AI 多厂商原生对话台" width="100%" />
-  <sub><em>Web AI 原生会话：代码高亮、表格对比、可点击来源引用与统一能力停靠栏（模型选择 · Deep Research · Search）</em></sub>
+  <img src="docs/images/channels-briefings.png" alt="Aexus Bot — AI 员工自动出品金融投研简报与双色链接引用" width="100%" />
+  <sub><em>AI 自动发布简报频道：可爱动画角色发布员筛选、结构化投研结论、站内靛蓝频道跳转链接与站外青碧参考链接一目了然</em></sub>
 </div>
 
 ---
 
-### 2. Chats · Cloud Bots — Grok Bots 与群组 1:1 实时同步
+### 2. Channels · X 富媒体信息流与信源精准聚焦
 
-原生协议直连 **Grok Bots** 与 **Dot**：支持在软件内直接创建与管理 Grok Bot 和多人群组，1:1 还原官方 **25 种形状 × 11 种配色**物理形变动画、**2/3/4 人重叠挖空群头像**，以及清爽克制的单一原生思考状态指示条。
+告别算法干扰与网页标签爆炸：在同一窗口内按作者芯片（`Hacker News`、`Google AI`、`Google Research`、`NVIDIA AI`、`Mistral AI`、`Sakana AI` 等）一键过滤，原汁原味呈现高清配图与长推文，看到高价值线索直接 `Ask Bot`、`Save` 或 `Copy`。
 
 <div align="center">
-  <img src="docs/images/chats-grok-bots.png" alt="Aexus Bot — Cloud Bots Grok 群组实时协作（深色午夜主题）" width="100%" />
-  <sub><em>深色午夜毛玻璃主题下的 Grok 群组协作：官方动态角色头像、重叠挖空群图标与单一条原生实时活动胶囊</em></sub>
+  <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X 富媒体信息流与作者筛选" width="100%" />
+  <sub><em>Channels · X 信息流：作者徽章快速筛选、高清富媒体卡片呈现、未读计数跳转与底部快捷工具条</em></sub>
 </div>
 
 ---
 
-### 3. Bots · 多智能体团队私聊与群组协作
+### 3. Chats · Cloud Bots — Grok Bots、群组与 OpenAI Dot 同屏协同
 
-将多个不同引擎的 AI 员工编排在同一工作空间中：支持本地集中工作区或远端 SSH 云主机目录，支持结构化结果卡片、图文交替长消息、讨论串、投票、协作清单、实时工具运行透视以及跨会话精确引用。
+原生协议直连 **Grok Bots**（单聊与多人群组）与 **OpenAI Dot**：无需切出应用，支持软件内点击 `+ New Group` 实时建群同步官方，1:1 还原官方 **25 种形状 × 11 种配色**动态形象、**2/3/4 人重叠挖空群头像**与 Dot 原生动画形象，并支持长篇研报整理与站外参考链接直达。
 
 <div align="center">
-  <img src="docs/images/bots-collaboration.png" alt="Aexus Bot — Bots 多智能体团队群组协作" width="100%" />
-  <sub><em>Bots 团队群组：Codex、Claude Agent 与 Google Antigravity 员工协同输出架构基准表、实测指标与结论摘要</em></sub>
+  <img src="docs/images/chats-cloud-bots.png" alt="Aexus Bot — Chats Cloud Bots（Grok Bots、群组与 OpenAI Dot 同屏）" width="100%" />
+  <sub><em>Cloud Bots 工作台：Grok Bots、3 人重叠挖空群组与 OpenAI Dot 同屏在线，原生支持新建群组与长文深度研究</em></sub>
 </div>
 
 ---
 
-### 4. Channels · 多平台资讯订阅与双色链接简报
+### 4. Chats · Multi-AI Board — 前沿大模型并行广播对比
 
-告别在六个平台之间来回切换：在一个专注的杂志级阅读器里统一管理 **Telegram、X、YouTube、知乎、LinkedIn、Reddit** 订阅与 AI 员工自动发布的简报频道。**站内资料链接与站外原始链接默认采用双色区分**（可在设置中自由配色），看到关键线索一键 `Ask Bot` 深入研究或 `Save` 剪藏到 Library。
+一次输入问题，同时广播给 **Gemini、ChatGPT、Claude、Grok** 等多家前沿模型并排作答：保留各模型思考过程（Thought Process）、LaTeX 公式、Markdown 对比表格与响应耗时标注，并支持一键 `Synthesize` 综合裁决。
 
 <div align="center">
-  <img src="docs/images/channels-hub.png" alt="Aexus Bot — Channels 多平台资讯中心与双色链接简报" width="100%" />
-  <sub><em>Channels 杂志阅读模式：原生平台图标 + 团队自动发布简报 + LaTeX 公式 + 站内靛蓝 / 站外青碧双色链接区分</em></sub>
+  <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Chats Multi-AI Board 四模型并行广播对比" width="100%" />
+  <sub><em>Multi-AI Board：多模型 2×2 并行作答、可折叠思考过程、对比表格、KaTeX 公式与一键综合提炼</em></sub>
 </div>
 
 ---
 
-### 5. Settings Studio · `⌘Q` 持久后台定时任务与资料云主机中心
+### 5. Settings Studio · `⌘Q` 持久后台定时任务与资料云主机
 
-把定时任务真正做成可靠基础设施：开启 **「退出应用后保持后台任务运行」** 后，即使按下 `⌘Q` 关闭所有窗口，后台定时任务仍会在菜单栏与 macOS LaunchAgent 守护下按时执行，支持单任务故障隔离与睡眠唤醒后 SSH 自动重试；同时内置 **Library 资料库** 与 **SSH 云主机管理**。
+把定时任务做成真正可靠的生产级基础设施：开启 **「退出应用后保持后台任务运行（Keep background tasks running after ⌘Q）」** 后，即使按下 `⌘Q` 关闭所有应用窗口，定时任务仍由菜单栏与 macOS LaunchAgent 持续守护执行，支持单任务故障隔离与睡眠唤醒后 SSH 自动重试。
 
 <div align="center">
-  <img src="docs/images/settings-studio.png" alt="Aexus Bot — Settings Studio 后台持久化定时任务管理" width="100%" />
-  <sub><em>Settings Studio · Schedules：菜单栏 & 登录守护状态一目了然，集中编排每日简报、行情追踪与周度审计任务</em></sub>
+  <img src="docs/images/settings-schedules.png" alt="Aexus Bot — Settings Studio ⌘Q 后台持久化定时任务管理" width="100%" />
+  <sub><em>Settings Studio · Schedules：⌘Q 后台守护常驻状态一目了然，按 AI 员工与频道编排每日盘前研报、新闻速览与深度观点定时任务</em></sub>
 </div>
 
 ---

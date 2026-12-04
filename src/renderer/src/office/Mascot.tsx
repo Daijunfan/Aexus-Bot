@@ -1,8 +1,6 @@
 import type {CSSProperties} from 'react'
 import { avatarTint, isAnimeAvatar, type Accessory, type AvatarKind } from '../../../shared/office'
-import {isEngineerAvatar} from '../../../shared/engineer-avatars'
 import { useDisplayedAvatar } from '../components/AvatarCatalog'
-import {EngineerAvatarImage} from '../components/EngineerAvatarImage'
 import {AnimeCompanion} from './AnimeCompanion'
 
 const portraits = import.meta.glob<string>('../assets/pets/portraits/*.webp', {
@@ -45,12 +43,6 @@ export function Mascot({ kind = 'fireball', color, working = false, pose, compac
   const status = pose === 'think' ? 'approval' : working ? 'thinking' : 'idle'
   const px = compact ? 28 : 36
   const accent = display.color || '#6366f1'
-  if (isEngineerAvatar(display.avatar)) {
-    return <span className="message-avatar portrait-image mascot" data-portrait={display.avatar} data-status={status}
-      aria-hidden="true" style={{width:'100%',height:'100%',display:'grid',placeItems:'center'}}>
-      <EngineerAvatarImage id={display.avatar}/>
-    </span>
-  }
   if (portraitUrl) {
     return (
       <span

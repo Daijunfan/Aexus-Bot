@@ -945,8 +945,6 @@ export const zhCN:Record<string,string> = {
   "Hunter × Hunter": "全职猎人",
   "Demon Slayer": "鬼灭之刃",
   "The Garden of Sinners": "空之境界",
-  "Aexus Engineers": "Aexus 工程师",
-  "Aexus Research": "Aexus 科研人物",
   "Other avatars": "其他形象",
   "Character animation": "角色动画",
   "Character series": "角色系列",
