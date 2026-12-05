@@ -218,8 +218,10 @@ try {
   await expect(dialog.locator('[data-chats-import-session="true"]')).toHaveCount(3, { timeout: 10_000 })
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'ux-05-import-existing-modal-light.png') })
 
-  // 1-click import "分布式 Raft 共识协议设计复盘" as a standalone character!
+  // Select "分布式 Raft 共识协议设计复盘" and click Import!
   await dialog.locator('[data-chats-import-session="true"]').filter({ hasText: '分布式 Raft 共识协议设计复盘' }).click()
+  await expect(dialog.locator('[data-chats-import-tray="true"]')).toBeVisible()
+  await dialog.locator('[data-chats-import-submit="true"]').click()
   await expect(dialog).toHaveCount(0, { timeout: 12_000 })
   await expect(page.locator('.chats-stage-toolbar h2')).toContainText('分布式 Raft 共识协议设计复盘', { timeout: 12_000 })
   await expect(page.locator('.chats-focus-scroll')).toContainText('Election Restriction', { timeout: 10_000 })

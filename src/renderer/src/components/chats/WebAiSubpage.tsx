@@ -183,6 +183,41 @@ type WebAiOptions = {
 }
 const EMPTY_DRAFT: Draft = { prompt: '', attachments: [] }
 const NO_TARGETS: string[] = []
+type ImportSelectionItem = {
+  key: string
+  providerId: ChatProviderId
+  id?: string
+  url: string
+  title: string
+}
+
+function normalizeImportUrl(url?: string | null): string {
+  return String(url || '').trim().split('#')[0].replace(/\/+$/, '')
+}
+
+function importSelectionKey(providerId: ChatProviderId, item: { url?: string; id?: string }): string {
+  return `${providerId}::${normalizeImportUrl(item.url) || (item.id || '').trim()}`
+}
+
+function parseImportUrls(raw: string, fallbackProvider: ChatProviderId): ImportSelectionItem[] {
+  const tokens = raw
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter((part) => /^https?:\/\//i.test(part))
+  const seen = new Set<string>()
+  const out: ImportSelectionItem[] = []
+  for (const rawUrl of tokens) {
+    const url = normalizeImportUrl(rawUrl)
+    if (!url) continue
+    const providerId = detectProviderFromConversationUrl(url) ?? fallbackProvider
+    const key = importSelectionKey(providerId, { url })
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ key, providerId, url, title: '' })
+  }
+  return out
+}
+
 const WEB_AI_MODAL_PROVIDERS: readonly ChatProviderId[] = [
   'chatgpt',
   'gemini',
@@ -250,6 +285,16 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const [importLink, setImportLink] = useState('')
   const [importCustomName, setImportCustomName] = useState('')
   const [importSearch, setImportSearch] = useState('')
+  const [importSelected, setImportSelected] = useState<ImportSelectionItem[]>([])
+  const [importProgress, setImportProgress] = useState<{
+    done: number
+    total: number
+    currentTitle?: string
+    currentProviderId?: ChatProviderId
+  } | null>(null)
+  const [importBatchError, setImportBatchError] = useState('')
+  const importSessionsCacheRef = useRef<Partial<Record<ChatProviderId, ChatChromeConversation[]>>>({})
+  const lastImportIndexRef = useRef<number | null>(null)
   const [newProvider, setNewProvider] = useState<ChatProviderId>('chatgpt')
   const [claudeAccount, setClaudeAccount] = useState('')
   const [claudeAccounts, setClaudeAccounts] = useState<ClaudeAccount[]>([])
@@ -310,6 +355,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const dragDepth = useRef(0)
   const [chromeProvider, setChromeProvider] = useState<ChatProviderId>('chatgpt')
   const [chromeSessions, setChromeSessions] = useState<ChatChromeConversation[]>([])
+  const [chromeSessionsProvider, setChromeSessionsProvider] = useState<ChatProviderId>('chatgpt')
   const [chromeLoading, setChromeLoading] = useState(false)
   const [chromeError, setChromeError] = useState('')
   const [openingChrome, setOpeningChrome] = useState(false)
@@ -1126,7 +1172,10 @@ export const WebAiSubpage = memo(function WebAiSubpage({
           }>('chats.chrome-sessions', { providerId: prov, refresh }),
         )
       if (request === chromeRequest.current) {
-        setChromeSessions(res.conversations ?? res.sessions ?? [])
+        const list = res.conversations ?? res.sessions ?? []
+        importSessionsCacheRef.current[prov] = list
+        setChromeSessions(list)
+        setChromeSessionsProvider(prov)
         setChromeError('')
       }
     } catch (cause) {
@@ -1168,7 +1217,16 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const importListActive = active && (sidebarTab === 'web' || (createOpen && createTab === 'import'))
   useEffect(() => {
     if (importListActive && chromeProviderConnected) {
+      lastImportIndexRef.current = null
+      const cached = importSessionsCacheRef.current[chromeProvider]
+      if (cached && cached.length > 0) {
+        setChromeSessions(cached)
+        setChromeSessionsProvider(chromeProvider)
+        setChromeError('')
+        return
+      }
       setChromeSessions([])
+      setChromeSessionsProvider(chromeProvider)
       void loadChromeSessions(chromeProvider)
       return () => {
         chromeRequest.current++
@@ -1234,6 +1292,11 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     setImportLink('')
     setImportCustomName('')
     setImportSearch('')
+    setImportSelected([])
+    setImportProgress(null)
+    setImportBatchError('')
+    importSessionsCacheRef.current = {}
+    lastImportIndexRef.current = null
     setCreateOpen(true)
   }, [])
 
@@ -1245,6 +1308,11 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     setImportLink('')
     setImportCustomName('')
     setImportSearch('')
+    setImportSelected([])
+    setImportProgress(null)
+    setImportBatchError('')
+    importSessionsCacheRef.current = {}
+    lastImportIndexRef.current = null
     setCreateOpen(true)
   }, [focusProviderId])
 
@@ -2694,6 +2762,222 @@ export const WebAiSubpage = memo(function WebAiSubpage({
       }
     },
     [characters, chromeProvider, isZh, loadCharacters, openCharacter],
+  )
+
+  const handleToggleImportSelection = useCallback(
+    (
+      sess: ChatChromeConversation,
+      providerId: ChatProviderId,
+      rowIndex: number,
+      visibleUnlinked: Array<{ sess: ChatChromeConversation; index: number }>,
+      shiftKey: boolean,
+    ) => {
+      const key = importSelectionKey(providerId, sess)
+      const makeItem = (s: ChatChromeConversation): ImportSelectionItem => ({
+        key: importSelectionKey(providerId, s),
+        providerId,
+        id: s.id,
+        url: s.url,
+        title: s.title || s.url,
+      })
+      setImportBatchError('')
+      const anchorIndex = lastImportIndexRef.current
+      lastImportIndexRef.current = rowIndex
+      setImportSelected((prev) => {
+        const exists = prev.some((item) => item.key === key)
+        if (shiftKey && anchorIndex !== null) {
+          const from = Math.min(anchorIndex, rowIndex)
+          const to = Math.max(anchorIndex, rowIndex)
+          const rangeItems = visibleUnlinked
+            .filter((entry) => entry.index >= from && entry.index <= to)
+            .map((entry) => makeItem(entry.sess))
+          const nextMap = new Map(prev.map((item) => [item.key, item]))
+          for (const item of rangeItems) {
+            if (exists) nextMap.delete(item.key)
+            else nextMap.set(item.key, item)
+          }
+          return Array.from(nextMap.values())
+        }
+        if (exists) return prev.filter((item) => item.key !== key)
+        return [...prev, makeItem(sess)]
+      })
+    },
+    [],
+  )
+
+  const handleAddImportUrlsToSelection = useCallback(() => {
+    const parsed = parseImportUrls(importLink, chromeProvider)
+    if (!parsed.length) return
+    setImportBatchError('')
+    setImportSelected((prev) => {
+      const next = new Map(prev.map((item) => [item.key, item]))
+      for (const item of parsed) {
+        if (!next.has(item.key)) {
+          next.set(item.key, {
+            ...item,
+            title: parsed.length === 1 && importCustomName.trim() ? importCustomName.trim() : item.url,
+          })
+        }
+      }
+      return Array.from(next.values())
+    })
+    setImportLink('')
+    if (parsed.length === 1) setImportCustomName('')
+  }, [chromeProvider, importCustomName, importLink])
+
+  const handleBatchImportSessions = useCallback(
+    async (itemsInput: ImportSelectionItem[], opts?: { customName?: string }) => {
+      if (openingChrome || !itemsInput.length) return
+      const deduped: ImportSelectionItem[] = []
+      const seen = new Set<string>()
+      for (const item of itemsInput) {
+        if (seen.has(item.key)) continue
+        seen.add(item.key)
+        deduped.push(item)
+      }
+      if (deduped.length === 1) {
+        const only = deduped[0]
+        const onlyNormUrl = normalizeImportUrl(only.url)
+        const linked = onlyNormUrl && characters.find((chat) =>
+          !chat.groupId && chat.providerId === only.providerId && normalizeImportUrl(chat.sessionUrl) === onlyNormUrl,
+        )
+        if (linked) {
+          openCharacter(linked.id)
+          setSidebarTab('characters')
+          setCreateOpen(false)
+          setImportSelected([])
+          setImportLink('')
+          setImportCustomName('')
+          emitAmbientFeedback({
+            icon: 'comment-discussion',
+            tone: 'success',
+            label: isZh ? `已打开已有会话「${linked.name}」` : `Opened "${linked.name}"`,
+          })
+          return
+        }
+      }
+
+      setOpeningChrome(true)
+      setActionError('')
+      setImportBatchError('')
+      const succeeded: ChatCharacter[] = []
+      const alreadyLinked: ChatCharacterSummary[] = []
+      const failed: Array<{ item: ImportSelectionItem; error: string }> = []
+      let totalMessages = 0
+      const succeededProviders = new Set<ChatProviderId>()
+
+      try {
+        for (let i = 0; i < deduped.length; i++) {
+          const item = deduped[i]
+          const itemNormUrl = normalizeImportUrl(item.url)
+          const linked = itemNormUrl && characters.find((chat) =>
+            !chat.groupId && chat.providerId === item.providerId && normalizeImportUrl(chat.sessionUrl) === itemNormUrl,
+          )
+          if (linked) {
+            alreadyLinked.push(linked)
+            continue
+          }
+          setImportProgress({
+            done: i,
+            total: deduped.length,
+            currentTitle: item.title || item.url,
+            currentProviderId: item.providerId,
+          })
+          const chosenName =
+            (deduped.length === 1 ? opts?.customName?.trim() : undefined) ||
+            (item.title && item.title !== item.url ? item.title.trim() : undefined)
+          const payload = {
+            providerId: item.providerId,
+            ...(item.url ? { url: item.url } : {}),
+            ...(item.id ? { remoteId: item.id } : {}),
+            ...(item.title && item.title !== item.url ? { title: item.title } : {}),
+            ...(chosenName ? { name: chosenName } : {}),
+          }
+          try {
+            const res = await api
+              .call<{ character: ChatCharacter; importedMessages?: number }>('chats.remote-open', payload)
+              .catch(() =>
+                api.call<{ character: ChatCharacter; importedMessages?: number }>('chats.chrome-open', payload),
+              )
+            succeeded.push(res.character)
+            succeededProviders.add(item.providerId)
+            if (typeof res.importedMessages === 'number') totalMessages += res.importedMessages
+          } catch (cause) {
+            failed.push({ item, error: (cause as Error).message || String(cause) })
+          }
+        }
+
+        setImportProgress({ done: deduped.length, total: deduped.length })
+        if (succeeded.length > 0) {
+          await loadCharacters()
+          openCharacter(succeeded[0].id)
+          setSidebarTab('characters')
+        } else if (alreadyLinked.length > 0 && failed.length === 0) {
+          openCharacter(alreadyLinked[0].id)
+          setSidebarTab('characters')
+        }
+
+        if (failed.length === 0) {
+          setCreateOpen(false)
+          setImportSelected([])
+          setImportLink('')
+          setImportCustomName('')
+          setImportBatchError('')
+          if (succeeded.length === 1) {
+            const onlyChar = succeeded[0]
+            emitAmbientFeedback({
+              icon: 'check',
+              tone: 'success',
+              label:
+                totalMessages > 0
+                  ? isZh
+                    ? `已导入会话「${onlyChar.name}」（${totalMessages} 条消息）`
+                    : `Imported "${onlyChar.name}" (${totalMessages} messages)`
+                  : isZh
+                    ? `已导入会话「${onlyChar.name}」`
+                    : `Imported "${onlyChar.name}"`,
+            })
+          } else if (succeeded.length > 1) {
+            const providerNames = Array.from(succeededProviders)
+              .map((pid) => getProviderShortLabel(getProviderProfile(pid), isZh))
+              .join(isZh ? '、' : ', ')
+            emitAmbientFeedback({
+              icon: 'check',
+              tone: 'success',
+              label: isZh
+                ? `已导入 ${succeeded.length} 个会话（${providerNames}${totalMessages > 0 ? `，共 ${totalMessages} 条消息` : ''}）`
+                : `Imported ${succeeded.length} conversations (${providerNames}${totalMessages > 0 ? `, ${totalMessages} messages` : ''})`,
+            })
+          } else if (alreadyLinked.length > 0) {
+            emitAmbientFeedback({
+              icon: 'comment-discussion',
+              tone: 'success',
+              label: isZh
+                ? `已打开已有会话「${alreadyLinked[0].name}」`
+                : `Opened "${alreadyLinked[0].name}"`,
+            })
+          }
+        } else {
+          setImportSelected(failed.map((f) => f.item))
+          setImportLink('')
+          const firstReason = failed[0].error
+          const summary =
+            succeeded.length > 0
+              ? isZh
+                ? `已成功导入 ${succeeded.length} 个，另有 ${failed.length} 个导入失败：${firstReason}`
+                : `Imported ${succeeded.length}; ${failed.length} failed: ${firstReason}`
+              : isZh
+                ? `${failed.length} 个会话导入失败：${firstReason}`
+                : `Failed to import ${failed.length} conversation(s): ${firstReason}`
+          setImportBatchError(summary)
+          setActionError(summary)
+        }
+      } finally {
+        setOpeningChrome(false)
+        setImportProgress(null)
+      }
+    },
+    [characters, isZh, loadCharacters, openCharacter, openingChrome],
   )
 
   const handleToggleSidebarTab = useCallback(() => {
@@ -4511,12 +4795,13 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             onSubmit={(e) => {
               if (createTab === 'import') {
                 e.preventDefault()
-                const trimmedUrl = importLink.trim()
-                if (!openingChrome && trimmedUrl) {
-                  void handleOpenChromeSession(
-                    { url: trimmedUrl, title: importCustomName.trim() },
-                    { providerId: chromeProvider, customName: importCustomName.trim(), closeModal: true },
-                  )
+                if (openingChrome) return
+                const parsedUrls = parseImportUrls(importLink, chromeProvider)
+                const combined = [...importSelected, ...parsedUrls]
+                if (combined.length > 0) {
+                  void handleBatchImportSessions(combined, {
+                    customName: combined.length === 1 ? importCustomName.trim() || undefined : undefined,
+                  })
                 }
                 return
               }
@@ -4526,7 +4811,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             <div className="chats-create-modal-head">
               <h3 style={{ margin: 0, fontSize: 15 }}>
                 {createTab === 'import'
-                  ? isZh ? '导入会话' : 'Import Conversation'
+                  ? isZh ? '导入会话' : 'Import Conversations'
                   : isZh ? '新建 Web AI 对话' : 'New Web AI Chat'}
               </h3>
               <button
@@ -4547,7 +4832,11 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 data-chats-create-tab="new"
                 aria-selected={createTab === 'new'}
                 className={`chats-create-mode-tab${createTab === 'new' ? ' is-active' : ''}`}
-                onClick={() => setCreateTab('new')}
+                onClick={() => {
+                  setImportBatchError('')
+                  lastImportIndexRef.current = null
+                  setCreateTab('new')
+                }}
               >
                 <Icon name="add" />
                 <span>{isZh ? '新建空白对话' : 'New Chat'}</span>
@@ -4562,6 +4851,8 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                   if (newProvider !== 'fixture' && !isRetiredChatProvider(newProvider)) {
                     setChromeProvider(newProvider)
                   }
+                  setImportBatchError('')
+                  lastImportIndexRef.current = null
                   setCreateTab('import')
                 }}
               >
@@ -4735,10 +5026,47 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                       : activeProvView?.status === 'unauthenticated'),
                 )
                 const term = importSearch.trim().toLowerCase()
+                const activeProviderSessions = chromeSessionsProvider === chromeProvider ? chromeSessions : []
                 const filteredImportSessions = term
-                  ? chromeSessions.filter((sess) => `${sess.title || ''} ${sess.url || ''}`.toLowerCase().includes(term))
-                  : chromeSessions
-                const detectedFromLink = detectProviderFromConversationUrl(importLink)
+                  ? activeProviderSessions.filter((sess) => `${sess.title || ''} ${sess.url || ''}`.toLowerCase().includes(term))
+                  : activeProviderSessions
+                const selectedKeySet = new Set(importSelected.map((item) => item.key))
+                const selectedCountByProvider = new Map<ChatProviderId, number>()
+                for (const item of importSelected) {
+                  selectedCountByProvider.set(item.providerId, (selectedCountByProvider.get(item.providerId) ?? 0) + 1)
+                }
+                const visibleUnlinkedEntries = filteredImportSessions
+                  .map((sess, index) => {
+                    const sessNormUrl = normalizeImportUrl(sess.url)
+                    return {
+                      sess,
+                      index,
+                      linked: Boolean(
+                        sessNormUrl &&
+                          characters.some(
+                            (c) =>
+                              !c.groupId &&
+                              c.providerId === chromeProvider &&
+                              normalizeImportUrl(c.sessionUrl) === sessNormUrl,
+                          ),
+                      ),
+                    }
+                  })
+                  .filter((entry) => !entry.linked)
+                const allVisibleSelected =
+                  visibleUnlinkedEntries.length > 0 &&
+                  visibleUnlinkedEntries.every((entry) => selectedKeySet.has(importSelectionKey(chromeProvider, entry.sess)))
+                const parsedInputUrls = parseImportUrls(importLink, chromeProvider)
+                const detectedFromLink = parsedInputUrls.length === 1 ? detectProviderFromConversationUrl(parsedInputUrls[0].url) : null
+                const combinedKeySet = new Set([...selectedKeySet, ...parsedInputUrls.map((u) => u.key)])
+                const totalToImport = combinedKeySet.size
+                const combinedProviders = new Set<ChatProviderId>([
+                  ...importSelected.map((i) => i.providerId),
+                  ...parsedInputUrls.map((u) => u.providerId),
+                ])
+                const selectedProviderLabels = Array.from(selectedCountByProvider.keys()).map((pid) =>
+                  getProviderShortLabel(getProviderProfile(pid), isZh),
+                )
                 return (
                   <div className="chats-import-modal-body" data-chats-import-panel="true">
                     <div className="chats-import-provider-row">
@@ -4746,6 +5074,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                         {importProviderIds.map((pid) => {
                           const prof = getProviderProfile(pid)
                           const isSelected = chromeProvider === pid
+                          const countForProvider = selectedCountByProvider.get(pid) ?? 0
                           return (
                             <button
                               key={pid}
@@ -4753,11 +5082,15 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                               role="radio"
                               aria-checked={isSelected}
                               data-import-provider={pid}
-                              className={`chats-import-provider-chip${isSelected ? ' is-selected' : ''}`}
+                              data-import-provider-count={countForProvider > 0 ? String(countForProvider) : undefined}
+                              className={`chats-import-provider-chip${isSelected ? ' is-selected' : ''}${countForProvider > 0 ? ' has-picked' : ''}`}
                               onClick={() => setChromeProvider(pid)}
                             >
                               <WebAiProviderAvatar providerId={pid} size={15} />
                               <span>{getProviderShortLabel(prof, isZh)}</span>
+                              {countForProvider > 0 && (
+                                <em className="chats-import-provider-count">{countForProvider}</em>
+                              )}
                             </button>
                           )
                         })}
@@ -4771,7 +5104,10 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                           type="search"
                           data-chats-import-search="true"
                           value={importSearch}
-                          onChange={(e) => setImportSearch(e.target.value)}
+                          onChange={(e) => {
+                            lastImportIndexRef.current = null
+                            setImportSearch(e.target.value)
+                          }}
                           placeholder={isZh ? `搜索 ${activeProviderLabel} 已有会话…` : `Filter ${activeProviderLabel} conversations…`}
                         />
                         {importSearch && (
@@ -4780,7 +5116,10 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                             className="chats-icon-btn"
                             title={isZh ? '清空' : 'Clear'}
                             aria-label={isZh ? '清空' : 'Clear'}
-                            onClick={() => setImportSearch('')}
+                            onClick={() => {
+                              lastImportIndexRef.current = null
+                              setImportSearch('')
+                            }}
                           >
                             <Icon name="close" />
                           </button>
@@ -4797,6 +5136,51 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                         <span>{chromeLoading ? (isZh ? '加载中…' : 'Loading…') : (isZh ? '刷新' : 'Refresh')}</span>
                       </button>
                     </div>
+
+                    {visibleUnlinkedEntries.length > 0 && (
+                      <div className="chats-import-list-toolbar">
+                        <span className="chats-import-list-hint">
+                          {isZh
+                            ? '勾选会话批量导入（切换上方平台可跨厂商多选）'
+                            : 'Pick sessions to import (switch providers to multi-select)'}
+                        </span>
+                        <button
+                          type="button"
+                          className="chats-import-select-all-btn"
+                          data-chats-import-select-all="true"
+                          disabled={openingChrome}
+                          onClick={() => {
+                            setImportBatchError('')
+                            setImportSelected((prev) => {
+                              const next = new Map(prev.map((item) => [item.key, item]))
+                              if (allVisibleSelected) {
+                                for (const entry of visibleUnlinkedEntries) {
+                                  next.delete(importSelectionKey(chromeProvider, entry.sess))
+                                }
+                              } else {
+                                for (const entry of visibleUnlinkedEntries) {
+                                  const key = importSelectionKey(chromeProvider, entry.sess)
+                                  if (!next.has(key)) {
+                                    next.set(key, {
+                                      key,
+                                      providerId: chromeProvider,
+                                      id: entry.sess.id,
+                                      url: entry.sess.url,
+                                      title: entry.sess.title || entry.sess.url,
+                                    })
+                                  }
+                                }
+                              }
+                              return Array.from(next.values())
+                            })
+                          }}
+                        >
+                          {allVisibleSelected
+                            ? isZh ? '取消当前全选' : 'Deselect all'
+                            : isZh ? `全选当前 (${visibleUnlinkedEntries.length})` : `Select all (${visibleUnlinkedEntries.length})`}
+                        </button>
+                      </div>
+                    )}
 
                     <div className="chats-import-session-list" aria-busy={chromeLoading || openingChrome}>
                       {!chromeProviderConnected ? (
@@ -4856,34 +5240,64 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                           </span>
                         </div>
                       ) : (
-                        filteredImportSessions.map((sess) => {
+                        filteredImportSessions.map((sess, rowIdx) => {
+                          const sessNormUrl = normalizeImportUrl(sess.url)
                           const linked = Boolean(
-                            sess.url && characters.some((c) => !c.groupId && c.providerId === chromeProvider && c.sessionUrl === sess.url),
+                            sessNormUrl &&
+                              characters.some(
+                                (c) =>
+                                  !c.groupId &&
+                                  c.providerId === chromeProvider &&
+                                  normalizeImportUrl(c.sessionUrl) === sessNormUrl,
+                              ),
                           )
+                          const rowKey = importSelectionKey(chromeProvider, sess)
+                          const checked = !linked && selectedKeySet.has(rowKey)
                           return (
                             <button
                               key={sess.id || sess.url}
                               type="button"
+                              role={linked ? undefined : 'checkbox'}
+                              aria-checked={linked ? undefined : checked}
                               data-chats-import-session="true"
+                              data-import-provider-row={chromeProvider}
                               data-remote-imported={linked ? 'true' : undefined}
-                              className={`chats-import-session-row${linked ? ' is-imported' : ''}`}
+                              data-selected={checked ? 'true' : undefined}
+                              className={`chats-import-session-row${linked ? ' is-imported' : ''}${checked ? ' is-selected' : ''}`}
                               disabled={openingChrome}
-                              onClick={() =>
-                                void handleOpenChromeSession(sess, {
-                                  providerId: chromeProvider,
-                                  customName: importCustomName.trim() || undefined,
-                                  closeModal: true,
-                                })
-                              }
+                              onClick={(e) => {
+                                if (linked) {
+                                  void handleOpenChromeSession(sess, {
+                                    providerId: chromeProvider,
+                                    closeModal: true,
+                                  })
+                                  return
+                                }
+                                handleToggleImportSelection(
+                                  sess,
+                                  chromeProvider,
+                                  rowIdx,
+                                  visibleUnlinkedEntries,
+                                  e.shiftKey,
+                                )
+                              }}
                             >
+                              <span
+                                className={`chats-import-checkbox${checked ? ' is-checked' : ''}${linked ? ' is-linked' : ''}`}
+                                aria-hidden="true"
+                              >
+                                {(checked || linked) && <Icon name="check" />}
+                              </span>
                               <WebAiProviderAvatar providerId={chromeProvider} size={18} />
                               <span className="chats-import-session-title" title={sess.title || sess.url}>
                                 {sess.title || sess.url}
                               </span>
-                              <span className={`chats-remote-import-tag${linked ? ' is-imported' : ''}`}>
+                              <span className={`chats-remote-import-tag${linked ? ' is-imported' : checked ? ' is-selected' : ''}`}>
                                 {linked
                                   ? isZh ? '已导入 · 打开' : 'Imported · Open'
-                                  : isZh ? '导入会话' : 'Import'}
+                                  : checked
+                                    ? isZh ? '已选' : 'Selected'
+                                    : isZh ? '选择' : 'Select'}
                               </span>
                             </button>
                           )
@@ -4891,22 +5305,93 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                       )}
                     </div>
 
+                    {importSelected.length > 0 && (
+                      <div className="chats-import-selection-tray" data-chats-import-tray="true">
+                        <div className="chats-import-tray-head">
+                          <span>
+                            {isZh
+                              ? `已选 ${importSelected.length} 个会话${selectedProviderLabels.length > 1 ? `（跨 ${selectedProviderLabels.length} 个平台：${selectedProviderLabels.join('、')}）` : `（${selectedProviderLabels[0]}）`}`
+                              : `${importSelected.length} selected (${selectedProviderLabels.join(', ')})`}
+                          </span>
+                          <button
+                            type="button"
+                            className="chats-import-tray-clear"
+                            data-chats-import-clear="true"
+                            disabled={openingChrome}
+                            onClick={() => {
+                              setImportSelected([])
+                              setImportBatchError('')
+                              lastImportIndexRef.current = null
+                            }}
+                          >
+                            {isZh ? '清空' : 'Clear'}
+                          </button>
+                        </div>
+                        <div className="chats-import-tray-chips">
+                          {importSelected.map((item) => (
+                            <span
+                              key={item.key}
+                              className="chats-import-tray-chip"
+                              data-chats-import-chip-provider={item.providerId}
+                              title={`${getProviderShortLabel(getProviderProfile(item.providerId), isZh)} · ${item.title || item.url}`}
+                            >
+                              <WebAiProviderAvatar providerId={item.providerId} size={13} />
+                              <span className="chats-import-tray-chip-label">{item.title || item.url}</span>
+                              <button
+                                type="button"
+                                className="chats-import-tray-chip-remove"
+                                disabled={openingChrome}
+                                aria-label={isZh ? `移除 ${item.title || item.url}` : `Remove ${item.title || item.url}`}
+                                onClick={() => setImportSelected((prev) => prev.filter((x) => x.key !== item.key))}
+                              >
+                                <Icon name="close" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {importProgress && openingChrome && (
+                      <div className="chats-import-progress-banner" data-chats-import-progress="true" role="status">
+                        {importProgress.currentProviderId && (
+                          <WebAiProviderAvatar providerId={importProgress.currentProviderId} size={15} />
+                        )}
+                        <span className="chats-import-progress-text">
+                          {isZh
+                            ? `正在导入 (${Math.min(importProgress.done + 1, importProgress.total)}/${importProgress.total})${importProgress.currentTitle ? `：${importProgress.currentTitle}` : '…'}`
+                            : `Importing (${Math.min(importProgress.done + 1, importProgress.total)}/${importProgress.total})${importProgress.currentTitle ? `: ${importProgress.currentTitle}` : '…'}`}
+                        </span>
+                      </div>
+                    )}
+
+                    {importBatchError && (
+                      <div className="chats-import-error-banner" role="alert">
+                        <Icon name="warning" />
+                        <span>{importBatchError}</span>
+                      </div>
+                    )}
+
                     <div className="chats-import-url-section">
                       <span className="chats-create-field-label">
-                        {isZh ? '或粘贴已有会话链接（自动识别平台）' : 'Or paste an existing conversation URL (auto-detects provider)'}
+                        {isZh ? '或粘贴已有会话链接（支持多个链接，自动识别平台）' : 'Or paste existing conversation URL(s) (auto-detects providers)'}
                       </span>
                       <div className="chats-import-url-inputs">
                         <input
-                          type="url"
+                          type="text"
                           data-chats-import-url="true"
                           value={importLink}
                           onChange={(e) => {
                             const val = e.target.value
                             setImportLink(val)
-                            const detected = detectProviderFromConversationUrl(val)
-                            if (detected && detected !== chromeProvider) setChromeProvider(detected)
+                            setImportBatchError('')
+                            const parsedNow = parseImportUrls(val, chromeProvider)
+                            if (parsedNow.length === 1) {
+                              const detected = detectProviderFromConversationUrl(parsedNow[0].url)
+                              if (detected && detected !== chromeProvider) setChromeProvider(detected)
+                            }
                           }}
-                          placeholder="https://chatgpt.com/c/... / gemini.google.com/app/... / grok.com/c/..."
+                          placeholder="https://chatgpt.com/c/... / gemini.google.com/app/... / claude.ai/chat/..."
                           className="chats-modal-input"
                         />
                         {detectedFromLink && (
@@ -4915,24 +5400,64 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                             <span>{getProviderShortLabel(getProviderProfile(detectedFromLink), isZh)}</span>
                           </span>
                         )}
+                        {parsedInputUrls.length > 1 && (
+                          <span className="chats-import-detected-badge" data-detected-url-count={String(parsedInputUrls.length)}>
+                            <span>
+                              {isZh ? `${parsedInputUrls.length} 个链接` : `${parsedInputUrls.length} URLs`}
+                            </span>
+                          </span>
+                        )}
+                        {parsedInputUrls.length > 0 && (
+                          <button
+                            type="button"
+                            className="chats-toolbar-btn chats-import-add-url-btn"
+                            data-chats-import-add-url="true"
+                            disabled={openingChrome}
+                            title={isZh ? '加入待导入列表以继续多选' : 'Add to selection queue'}
+                            onClick={handleAddImportUrlsToSelection}
+                          >
+                            <Icon name="add" />
+                            <span>{isZh ? '加入待选' : 'Add'}</span>
+                          </button>
+                        )}
                       </div>
-                      <input
-                        type="text"
-                        data-chats-import-name="true"
-                        value={importCustomName}
-                        onChange={(e) => setImportCustomName(e.target.value)}
-                        placeholder={isZh ? '自定义会话名称（可选，留空自动使用原会话标题）' : 'Custom conversation name (optional, defaults to conversation title)'}
-                        className="chats-modal-input"
-                      />
+                      {totalToImport <= 1 && (
+                        <input
+                          type="text"
+                          data-chats-import-name="true"
+                          value={importCustomName}
+                          onChange={(e) => setImportCustomName(e.target.value)}
+                          placeholder={isZh ? '自定义会话名称（可选，留空自动使用原会话标题）' : 'Custom conversation name (optional, defaults to conversation title)'}
+                          className="chats-modal-input"
+                        />
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 2 }}>
-                      <button type="button" className="chats-toolbar-btn" onClick={() => setCreateOpen(false)}>
+                      <button type="button" className="chats-toolbar-btn" disabled={openingChrome} onClick={() => setCreateOpen(false)}>
                         {isZh ? '取消' : 'Cancel'}
                       </button>
-                      <button type="submit" className="chats-new-btn" data-chats-import-submit="true" disabled={openingChrome || !importLink.trim()}>
+                      <button type="submit" className="chats-new-btn" data-chats-import-submit="true" disabled={openingChrome || totalToImport === 0}>
                         <Icon name="cloud-download" />
-                        <span>{openingChrome ? (isZh ? '正在导入…' : 'Importing…') : (isZh ? '导入会话' : 'Import Conversation')}</span>
+                        <span>
+                          {openingChrome && importProgress
+                            ? isZh
+                              ? `正在导入 ${Math.min(importProgress.done + 1, importProgress.total)}/${importProgress.total}…`
+                              : `Importing ${Math.min(importProgress.done + 1, importProgress.total)}/${importProgress.total}…`
+                            : openingChrome
+                              ? isZh ? '正在导入…' : 'Importing…'
+                              : totalToImport === 0
+                                ? isZh ? '导入会话' : 'Import Conversations'
+                                : totalToImport === 1
+                                  ? isZh ? '导入 1 个会话' : 'Import 1 Conversation'
+                                  : combinedProviders.size > 1
+                                    ? isZh
+                                      ? `导入 ${totalToImport} 个会话（${combinedProviders.size} 个平台）`
+                                      : `Import ${totalToImport} Conversations (${combinedProviders.size} providers)`
+                                    : isZh
+                                      ? `导入 ${totalToImport} 个会话`
+                                      : `Import ${totalToImport} Conversations`}
+                        </span>
                       </button>
                     </div>
                   </div>

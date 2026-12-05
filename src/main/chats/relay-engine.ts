@@ -322,6 +322,7 @@ export class RelayEngine {
   }
 
   private _useNativeDriver(providerId: ChatProviderId, transport?: ChatTransportMode): boolean {
+    if (process.env.AEXUS_BOT_CHATS_DISABLE_NATIVE === '1') return false
     if (this._isFixtureProvider(providerId)) return false
     if (transport === 'chrome_extension' || transport === 'mac_ax') return false
     if (!isNativeDriverSupported(providerId)) return false
@@ -3324,7 +3325,19 @@ export class RelayEngine {
         (rawCurrentModel && cachedModels.length > 0
           ? projectSelectedModels(cachedModels, rawCurrentModel).resolvedModelName
           : '') || rawCurrentModel
-      return { ok: true as const, providerId: adapter.id, url, title: title || pageTitle || adapter.name,
+      const metaMatchedTitle = Array.isArray(meta?.conversations)
+        ? meta.conversations
+            .find((item: { url?: string; title?: string }) => {
+              if (!item?.url) return false
+              try {
+                return conversationKey(validateProviderUrl(adapter, item.url)) === conversationKey(url)
+              } catch {
+                return false
+              }
+            })
+            ?.title?.trim() || ''
+        : ''
+      return { ok: true as const, providerId: adapter.id, url, title: title || metaMatchedTitle || pageTitle || adapter.name,
         currentModel: resolvedCurrentModel, messages }
     })
   }

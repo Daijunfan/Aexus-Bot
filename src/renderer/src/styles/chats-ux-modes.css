@@ -333,10 +333,15 @@
   box-sizing: border-box;
 }
 
-.chats-import-provider-chip > span {
+.chats-import-provider-chip > span:not(.chats-import-provider-count) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chats-import-provider-chip > .chats-import-provider-count {
+  flex: none;
+  overflow: visible;
 }
 
 .chats-import-search-bar {
