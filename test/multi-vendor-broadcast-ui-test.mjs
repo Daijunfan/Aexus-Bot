@@ -862,12 +862,14 @@ async function main() {
 
     // 4. Create a Board selecting ALL 10 targets across ALL 7 vendors!
     await page.locator('[data-board-create]').click()
+    await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+    await page.locator('[data-board-empty-add="true"]').click()
     const modal = page.locator('.chats-board-modal')
     await expect(modal).toBeVisible({ timeout: 5_000 })
     const nameInput = modal.locator('input[type="text"], input:not([type])').first()
     await nameInput.fill('全厂商大群发')
     await modal.getByRole('button', { name: /全选|Select All/i }).first().click()
-    await modal.getByRole('button', { name: /创建|Create Board/i }).first().click()
+    await modal.getByRole('button', { name: /保存|Save Changes/i }).first().click()
     await expect(modal).toBeHidden({ timeout: 6_000 })
 
     // 5. Type real Chinese prompt and click Broadcast (群发)!

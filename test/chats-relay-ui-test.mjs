@@ -317,11 +317,13 @@ try {
     call('chats.create', { providerId: 'chatgpt', name })))
   await page.locator('[data-chats-subpage="board"]').click()
   await page.locator('[data-board-create]').click()
-  const dialog = page.getByRole('dialog', { name: 'Create Custom Board' })
+  await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+  await page.locator('[data-board-empty-add="true"]').click()
+  const dialog = page.locator('.chats-board-modal')
   for (const target of [first, second]) {
     await dialog.locator('label.chats-board-target-row').filter({ hasText: target.name }).click()
   }
-  await dialog.getByRole('button', { name: 'Create Board' }).click()
+  await dialog.getByRole('button', { name: 'Save Changes' }).click()
   await page.locator('.chats-board-composer-input').fill('Spacing: board')
   await Promise.all([
     page.getByRole('button', { name: 'Broadcast', exact: true }).click(),

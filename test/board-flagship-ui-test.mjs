@@ -560,10 +560,12 @@ async function main() {
     await harness.openNavView(page, 'chats')
     await page.locator('[data-chats-subpage="board"]').click()
     await page.locator('[data-board-create]').click()
+    await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+    await page.locator('[data-board-empty-add="true"]').click()
     const modal = page.locator('.chats-board-modal')
     await modal.locator('input[type="text"], input:not([type])').first().fill('旗舰智囊团 Board')
     await modal.getByRole('button', { name: /全选|Select All/i }).first().click()
-    await modal.getByRole('button', { name: /创建|Create Board/i }).first().click()
+    await modal.getByRole('button', { name: /保存|Save Changes/i }).first().click()
     await expect(modal).toBeHidden({ timeout: 6_000 })
 
     // Verify clean member-count badge carries ≥0.5s shared-vendor tooltip (no noisy engineering shield pill in toolbar!)

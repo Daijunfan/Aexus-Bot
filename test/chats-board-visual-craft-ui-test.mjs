@@ -172,6 +172,25 @@ try {
   const m1220Light = await inspectBoard('board-light-1220', true)
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-02-board-light-1220.png`) })
 
+  // Verify instant +New Board creation (ZERO blocking modal, immediate creation + inline title rename + in-board config!)
+  const beforeCount = await page.locator('[data-board-item]').count()
+  await page.locator('[data-board-create="true"]').click()
+  await expect(page.locator('[data-board-item]')).toHaveCount(beforeCount + 1, { timeout: 5_000 })
+  await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+  await expect(page.locator('[data-board-empty-quick="true"]')).toBeVisible({ timeout: 5_000 })
+  await expect(page.locator('[data-board-empty-add="true"]')).toBeVisible({ timeout: 5_000 })
+  // Inline rename inside Board header without any modal
+  await page.locator('.chats-board-toolbar-title').click()
+  const inlineInput = page.locator('.chats-board-inline-title-input')
+  await expect(inlineInput).toBeVisible({ timeout: 3_000 })
+  await inlineInput.fill('Instant Board')
+  await inlineInput.press('Enter')
+  await expect(page.locator('.chats-board-toolbar-title')).toHaveText('Instant Board')
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-04-instant-new-board-light.png`) })
+  // Switch back to Board 2 for Dark Mode screenshot
+  await page.locator(`[data-board-item="${board.id}"]`).click()
+  await expect(page.locator('[data-board-card]')).toHaveCount(6, { timeout: 8_000 })
+
   await electronCall('settings.set', {
     language: 'zh-CN',
     theme: 'midnight',

@@ -1921,7 +1921,14 @@ export function useChatsBoard(
     const now = Date.now()
     let createdBoard: BoardDefinition | null = null
     setStored((prev) => {
-      const boardName = patch.name?.trim() || (isZh ? `讨论板 ${prev.boards.length + 1}` : `Board ${prev.boards.length + 1}`)
+      const usedNames = new Set(prev.boards.map((b) => b.name.trim().toLowerCase()))
+      let seq = prev.boards.length + 1
+      let fallbackName = isZh ? `讨论板 ${seq}` : `Board ${seq}`
+      while (usedNames.has(fallbackName.toLowerCase())) {
+        seq += 1
+        fallbackName = isZh ? `讨论板 ${seq}` : `Board ${seq}`
+      }
+      const boardName = patch.name?.trim() || fallbackName
       const nextBoard: BoardDefinition = {
         id,
         name: boardName,

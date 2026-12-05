@@ -1629,10 +1629,17 @@ export const BoardSubpage = memo(function BoardSubpage({
     void onRefreshStatus()
   }, [loadCharacters, onRefreshStatus])
 
-  const openCreateModal = useCallback(() => {
+  const [editingTitleBoardId, setEditingTitleBoardId] = useState<string | null>(null)
+  const [editingTitleDraft, setEditingTitleDraft] = useState('')
+  const inlineTitleInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleInstantCreateBoard = useCallback(() => {
     void loadCharacters()
-    setEditorState({ mode: 'create' })
-  }, [loadCharacters])
+    setBoardSearch('')
+    setEditorState(null)
+    setEditingTitleBoardId(null)
+    createBoard()
+  }, [createBoard, loadCharacters])
 
   const openEditModal = useCallback(
     (boardId: string) => {
@@ -1641,6 +1648,25 @@ export const BoardSubpage = memo(function BoardSubpage({
     },
     [loadCharacters],
   )
+
+  const beginInlineTitleEdit = useCallback(
+    (boardId: string, currentName: string) => {
+      setEditingTitleBoardId(boardId)
+      setEditingTitleDraft(currentName)
+      requestAnimationFrame(() => {
+        inlineTitleInputRef.current?.focus()
+        inlineTitleInputRef.current?.select()
+      })
+    },
+    [],
+  )
+
+  const commitInlineTitleEdit = useCallback(() => {
+    if (!editingTitleBoardId) return
+    const next = editingTitleDraft.trim()
+    if (next) updateBoard(editingTitleBoardId, { name: next })
+    setEditingTitleBoardId(null)
+  }, [editingTitleBoardId, editingTitleDraft, updateBoard])
 
   const handleSaveEditor = useCallback(
     (patch: BoardPatch) => {
@@ -1711,8 +1737,8 @@ export const BoardSubpage = memo(function BoardSubpage({
             <button
               type="button"
               className="chats-board-mini-action"
-              onClick={openCreateModal}
-              title={isZh ? '新建自定义讨论板' : 'New Custom Board'}
+              onClick={handleInstantCreateBoard}
+              title={isZh ? '立即新建讨论板' : 'Create new board instantly'}
               data-board-create="true"
             >
               <Icon name="add" />
@@ -1923,9 +1949,34 @@ export const BoardSubpage = memo(function BoardSubpage({
               <Icon name={activeBoard.icon} />
             </span>
             <div className="chats-board-toolbar-heading" key={activeBoard.id}>
-              <h2 className="chats-board-toolbar-title" title={activeBoardDisplayName}>
-                {activeBoardDisplayName}
-              </h2>
+              {editingTitleBoardId === activeBoard.id ? (
+                <input
+                  ref={inlineTitleInputRef}
+                  type="text"
+                  className="chats-board-inline-title-input"
+                  value={editingTitleDraft}
+                  aria-label={isZh ? '讨论板名称' : 'Board name'}
+                  onChange={(e) => setEditingTitleDraft(e.target.value)}
+                  onBlur={commitInlineTitleEdit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      commitInlineTitleEdit()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setEditingTitleBoardId(null)
+                    }
+                  }}
+                />
+              ) : (
+                <h2
+                  className="chats-board-toolbar-title is-editable"
+                  title={isZh ? `${activeBoardDisplayName}（点击重命名）` : `${activeBoardDisplayName} (click to rename)`}
+                  onClick={() => beginInlineTitleEdit(activeBoard.id, activeBoardDisplayName)}
+                >
+                  {activeBoardDisplayName}
+                </h2>
+              )}
               {activeBoard.description && (
                 <span className="chats-board-toolbar-desc" title={activeBoard.description}>
                   {activeBoard.description}

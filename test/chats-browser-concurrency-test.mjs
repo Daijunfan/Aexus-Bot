@@ -108,9 +108,11 @@ try {
   }
   await page.locator('[data-chats-subpage="board"]').click()
   await page.locator('[data-board-create]').click()
-  const dialog=page.getByRole('dialog',{name:'Create Custom Board'})
+  await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+  await page.locator('[data-board-empty-add="true"]').click()
+  const dialog=page.locator('.chats-board-modal')
   for(const target of [gemini,doubao])await dialog.locator('label.chats-board-target-row').filter({hasText:target.name}).click()
-  await dialog.getByRole('button',{name:'Create Board'}).click()
+  await dialog.getByRole('button',{name:'Save Changes'}).click()
   await page.locator('[data-chats-subpage="web"]').click()
   await startUpload('first-image.png','Read the attached sketch.')
   const chatgptTab=chrome.pages().find(p=>p.url().startsWith('https://chatgpt.com/'))
