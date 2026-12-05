@@ -796,7 +796,8 @@ export class GeminiNativeDriver implements NativeProviderDriver {
 
     const targetUrl = req.newChat ? GEMINI_APP_URL : req.sessionUrl || buildGeminiUrl(req.remoteConversationId)
     const effectiveTools = applySlashSelectionsToTools(req.tools, req.composerSelections)
-    const taskModeRequested = req.providerMode === 'task' || effectiveTools.includes('task')
+    const taskModeRequested =
+      req.providerMode === 'task' || req.providerMode === 'work' || effectiveTools.includes('task')
     const deepResearchRequested = effectiveTools.includes('deep_research')
     const canvasRequested = effectiveTools.includes('canvas')
     const imageRequested = effectiveTools.includes('image')
@@ -1152,8 +1153,8 @@ export class GeminiNativeDriver implements NativeProviderDriver {
                   !b.closest('nav, aside, [role="navigation"]') &&
                   re.test((b.innerText || b.textContent || b.getAttribute('aria-label') || '').trim()),
               );
-            const taskRe = /^(?:task|tasks|任务|任务模式|task mode)$/i;
-            const chatRe = /^(?:chat|对话|聊天)$/i;
+            const taskRe = /^(?:task|tasks|work|任务|任务模式|task mode|work mode|工作|工作模式)$/i;
+            const chatRe = /^(?:chat|对话|聊天|chat mode)$/i;
             const taskBtn = findSegBtn(taskRe);
             const chatBtn = findSegBtn(chatRe);
             if (taskBtn || chatBtn) {
@@ -1177,8 +1178,8 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             }
             return setComposerTool(
               wantOn,
-              ['任务模式', 'Task mode', 'Task', '任务'],
-              /(?:取消选择|移除|Deselect|Remove).*(?:任务模式|Task mode|任务|Task)/i
+              ['任务模式', 'Task mode', 'Work mode', 'Work', 'Task', '任务', '工作模式'],
+              /(?:取消选择|移除|Deselect|Remove).*(?:任务模式|Task mode|Work mode|工作模式|任务|Task|Work)/i
             );
           };
 
@@ -1389,7 +1390,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         const hasPickedChips = pickedHandles.length > 0
         const beforeCountForCheck = prep.beforeCount ?? 0
         const beforeUserCountForCheck = prep.beforeUserCount ?? 0
-        const geminiSlot = await beginVendorSendSlot('gemini', req.signal, { maxHoldMs: 1200 })
+        const geminiSlot = await beginVendorSendSlot('gemini', req.signal, { maxHoldMs: 5500 })
         let sent: { ok: boolean; needsTrustedEnter?: boolean; error?: string; url?: string } | undefined
         try {
           sent = await host.executeInView<{ ok: boolean; needsTrustedEnter?: boolean; error?: string; url?: string }>(
@@ -1520,32 +1521,32 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             return { ok: true, url: location.href };
           })()`,
           )
+          if (!sent?.ok && sent?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
+            await host.pressKeyInView(viewKey, 'Enter', geminiInputSelector)
+            const afterEnter = await host.executeInView<{ started: boolean }>(
+              viewKey,
+              `(async () => {
+                const beforeCount = ${JSON.stringify(beforeCountForCheck)};
+                const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
+                const sleep = ms => new Promise(r => setTimeout(r, ms));
+                const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
+                const getElText = () => (el?.innerText || el?.textContent || '').trim();
+                const until = Date.now() + 2000;
+                while (Date.now() < until) {
+                  if (!getElText() || document.querySelectorAll('user-query').length > beforeUserCount || document.querySelectorAll('model-response').length > beforeCount) {
+                    return { started: true };
+                  }
+                  await sleep(100);
+                }
+                return { started: false };
+              })()`,
+            )
+            if (afterEnter?.started || rpcRequestSeen) {
+              sent = { ok: true, url: activeUrl }
+            }
+          }
         } finally {
           geminiSlot.release()
-        }
-        if (!sent?.ok && sent?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
-          await host.pressKeyInView(viewKey, 'Enter', geminiInputSelector)
-          const afterEnter = await host.executeInView<{ started: boolean }>(
-            viewKey,
-            `(async () => {
-              const beforeCount = ${JSON.stringify(beforeCountForCheck)};
-              const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
-              const sleep = ms => new Promise(r => setTimeout(r, ms));
-              const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
-              const getElText = () => (el?.innerText || el?.textContent || '').trim();
-              const until = Date.now() + 2000;
-              while (Date.now() < until) {
-                if (!getElText() || document.querySelectorAll('user-query').length > beforeUserCount || document.querySelectorAll('model-response').length > beforeCount) {
-                  return { started: true };
-                }
-                await sleep(100);
-              }
-              return { started: false };
-            })()`,
-          )
-          if (afterEnter?.started || rpcRequestSeen) {
-            sent = { ok: true, url: activeUrl }
-          }
         }
         if (!sent?.ok && !rpcRequestSeen) {
           throw new Error(sent?.error || 'Gemini send failed (page submission did not start). Check sign-in or page status.')

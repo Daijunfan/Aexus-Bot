@@ -2465,8 +2465,8 @@
   },
   {
     "name": "chats.send",
-    "args": "--characters JSON [--prompt TEXT] [--attachments JSON] [--composer-selections JSON] [--new-chat] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--async]",
-    "summary": "User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs",
+    "args": "--characters JSON [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--composer-selections JSON] [--new-chat] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--async]",
+    "summary": "User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters (with optional @skills packed onto the wire) and stream outputs",
     "gui": "多角色并发发送",
     "inputSchema": {
       "type": "object",
@@ -2493,6 +2493,15 @@
             "minLength": 1
           },
           "maxItems": 20
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         },
         "newChat": {
           "type": "boolean"
@@ -2889,8 +2898,8 @@
   },
   {
     "name": "chats.request",
-    "args": "ID --prompt TEXT --client-request-id KEY",
-    "summary": "Submit one text prompt in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.",
+    "args": "ID --prompt TEXT --client-request-id KEY [--skill-ids JSON]",
+    "summary": "Submit one text prompt (with optional reusable @skills) in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.",
     "gui": "Delegated Chats request",
     "inputSchema": {
       "type": "object",
@@ -2911,6 +2920,15 @@
           "minLength": 1,
           "maxLength": 160,
           "pattern": "\\S"
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -4419,8 +4437,8 @@
   },
   {
     "name": "chats.board-send",
-    "args": "ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true|false] [--async]",
-    "summary": "User or Secretary: broadcast a prompt or attachments to all enabled (or specified) targets of a Multi-AI Board",
+    "args": "ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--targets JSON] [--use-prefix true|false] [--async]",
+    "summary": "User or Secretary: broadcast a prompt or attachments (with optional @skills) to all enabled (or specified) targets of a Multi-AI Board; same-vendor submissions strictly obey the >=500ms (±10ms) safety lock",
     "gui": "Board 广播发送",
     "inputSchema": {
       "type": "object",
@@ -4441,6 +4459,15 @@
             "minLength": 1
           },
           "maxItems": 20
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         },
         "targetKeys": {
           "type": "array",
@@ -4463,6 +4490,144 @@
       },
       "required": [
         "id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "prompt"
+          ],
+          "properties": {
+            "prompt": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "required": [
+            "attachments"
+          ],
+          "properties": {
+            "attachments": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-quick-send",
+    "args": "--slots JSON|@file [--board-id ID] [--board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--include-existing true|false] [--use-prefix true|false] [--async]",
+    "summary": "User or Secretary: auto-spawn Web AI sessions across any providers, cloud-native modes (e.g. Gemini Chat/Work, Grok Chat/Builder), and counts, attach them to a Multi-AI Board, and broadcast in one step with a strict >=500ms (±10ms) same-vendor pacing guarantee",
+    "gui": "Board 一键自动建会话并群发",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "boardId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "boardName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "providerId": {
+                "enum": [
+                  "gemini",
+                  "chatgpt",
+                  "claude_code",
+                  "grok",
+                  "deepseek",
+                  "doubao",
+                  "qwen",
+                  "claude",
+                  "kimi",
+                  "perplexity",
+                  "aistudio",
+                  "fixture"
+                ]
+              },
+              "mode": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12
+              },
+              "model": {
+                "type": "string"
+              },
+              "effort": {
+                "type": "string"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maxItems": 20
+              },
+              "namePrefix": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "providerId",
+              "count"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 20
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "includeExisting": {
+          "type": "boolean"
+        },
+        "usePrefix": {
+          "type": "boolean"
+        },
+        "async": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "slots"
       ],
       "anyOf": [
         {
@@ -4658,8 +4823,8 @@
   },
   {
     "name": "chats.board-request",
-    "args": "ID --prompt TEXT --client-request-id KEY [--targets JSON]",
-    "summary": "Submit one text broadcast to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).",
+    "args": "ID --prompt TEXT --client-request-id KEY [--targets JSON] [--skill-ids JSON]",
+    "summary": "Submit one text broadcast (with optional reusable @skills) to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).",
     "gui": "员工委派 Board 发送",
     "inputSchema": {
       "type": "object",
@@ -4692,6 +4857,15 @@
           "maxItems": 50,
           "uniqueItems": true,
           "minItems": 1
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -4848,6 +5022,191 @@
         },
         "pinned": {
           "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.provider-modes",
+    "args": "[--provider-id ID]",
+    "summary": "List cloud-native modes supported by each Web AI provider (e.g. Gemini Chat vs Work/Task, Grok Chat vs Builder/Think/DeepSearch, ChatGPT Chat/Deep Research/Canvas) and same-vendor pacing policy",
+    "gui": "查询平台云原生模式",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerId": {
+          "enum": [
+            "gemini",
+            "chatgpt",
+            "claude_code",
+            "grok",
+            "deepseek",
+            "doubao",
+            "qwen",
+            "claude",
+            "kimi",
+            "perplexity",
+            "aistudio",
+            "fixture"
+          ]
+        }
+      },
+      "required": []
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.skill-list",
+    "args": "[--query TEXT] [--category TEXT]",
+    "summary": "List local reusable Aexus @Skills available for Web AI chats, Multi-AI Boards, and Cloud Bots",
+    "gui": "本地技能列表",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.skill-get",
+    "args": "ID_OR_SLUG",
+    "summary": "Read one local reusable Aexus @Skill by ID or @slug handle",
+    "gui": "读取本地技能详情",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.skill-save",
+    "args": "--slug SLUG --name NAME --instructions TEXT [--id ID --expected-revision N] [--description TEXT] [--icon ICON] [--accent ACCENT] [--category TEXT] [--pinned true|false]",
+    "summary": "User or Secretary: create or update a local reusable Aexus @Skill that packages into wire text on send while displaying as a native skill pill in UI",
+    "gui": "新建或编辑本地技能",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40000,
+          "pattern": "\\S"
+        },
+        "icon": {
+          "enum": [
+            "sparkle",
+            "code",
+            "book",
+            "search-fuzzy",
+            "edit",
+            "layers",
+            "star",
+            "zap",
+            "target",
+            "shield",
+            "globe",
+            "checklist",
+            "terminal",
+            "cpu",
+            "notebook",
+            "gem"
+          ]
+        },
+        "accent": {
+          "enum": [
+            "violet",
+            "indigo",
+            "blue",
+            "emerald",
+            "teal",
+            "amber",
+            "rose",
+            "slate"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "slug",
+        "name",
+        "instructions"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.skill-delete",
+    "args": "ID_OR_SLUG",
+    "summary": "User or Secretary: delete a local reusable Aexus @Skill (historical rounds retain their skill snapshots)",
+    "gui": "删除本地技能",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -5859,7 +6218,7 @@
   },
   {
     "name": "direct.send",
-    "args": "--employee ID --text TEXT [--images JSON --files JSON --layout JSON --mode send|enqueue|steer --client-message-id KEY --reply-to ID --persistent-mission --composer-selections JSON]",
+    "args": "--employee ID --text TEXT [--images JSON --files JSON --layout JSON --mode send|enqueue|steer --client-message-id KEY --reply-to ID --persistent-mission --composer-selections JSON --skill-ids JSON]",
     "summary": "Send a private message using employee ID. Supports structured text/image layout via --layout (placement before/after, interleaved blocks, row/grid-2x2/grid-3x3/hero/compare/masonry/strip presets, size/maxWidth/maxHeight/aspect/fit). Ordinary Secretary private chats run as normal single-turn conversations; pass --persistent-mission (persistentMission: true) only when explicitly creating a durable supervised Mission. For an external Dot/Grok Worker ID from bot.list, any employee with bot.access may explicitly delegate raw text/images/files; no Aexus context is injected. Native session.send/enqueue alone do not publish private messages.",
     "gui": "Message private composer",
     "inputSchema": {
@@ -6392,6 +6751,15 @@
               "kind"
             ]
           }
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -15934,7 +16302,7 @@
   },
   {
     "name": "chat.send",
-    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON|all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON]",
+    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON|all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON] [--skill-ids JSON]",
     "summary": "Deliver to current members; mentions and user replies select work, other recipients receive context. Supports structured single-message text/image layout via --layout.",
     "gui": "Shared views / group conversations",
     "inputSchema": {
@@ -16471,6 +16839,15 @@
               "kind"
             ]
           }
+        },
+        "skillIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "uniqueItems": true
         }
       },
       "required": [

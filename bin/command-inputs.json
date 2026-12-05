@@ -1862,6 +1862,13 @@
         false
       ],
       [
+        "skillIds",
+        "skill-ids",
+        "json",
+        false,
+        false
+      ],
+      [
         "newChat",
         "new-chat",
         "boolean",
@@ -2140,6 +2147,13 @@
         "client-request-id",
         "text",
         true,
+        false
+      ],
+      [
+        "skillIds",
+        "skill-ids",
+        "json",
+        false,
         false
       ]
     ]
@@ -3140,9 +3154,83 @@
         false
       ],
       [
+        "skillIds",
+        "skill-ids",
+        "json",
+        false,
+        false
+      ],
+      [
         "targetKeys",
         "targets",
         "json",
+        false,
+        false
+      ],
+      [
+        "usePrefix",
+        "use-prefix",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-quick-send": {
+    "fields": [
+      [
+        "boardId",
+        "board-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "boardName",
+        "board-name",
+        "text",
+        false,
+        false
+      ],
+      [
+        "slots",
+        "slots",
+        "json",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "attachments",
+        "attachments",
+        "json",
+        false,
+        false
+      ],
+      [
+        "skillIds",
+        "skill-ids",
+        "json",
+        false,
+        false
+      ],
+      [
+        "includeExisting",
+        "include-existing",
+        "boolean-value",
         false,
         false
       ],
@@ -3323,6 +3411,13 @@
         "json",
         false,
         false
+      ],
+      [
+        "skillIds",
+        "skill-ids",
+        "json",
+        false,
+        false
       ]
     ]
   },
@@ -3440,6 +3535,131 @@
         "pinned",
         "boolean-value",
         false,
+        false
+      ]
+    ]
+  },
+  "chats.provider-modes": {
+    "fields": [
+      [
+        "providerId",
+        "provider-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.skill-list": {
+    "fields": [
+      [
+        "query",
+        "query",
+        "text",
+        false,
+        false
+      ],
+      [
+        "category",
+        "category",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.skill-get": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.skill-save": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "slug",
+        "slug",
+        "text",
+        true,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        true,
+        false
+      ],
+      [
+        "description",
+        "description",
+        "text",
+        false,
+        false
+      ],
+      [
+        "instructions",
+        "instructions",
+        "text",
+        true,
+        false
+      ],
+      [
+        "icon",
+        "icon",
+        "text",
+        false,
+        false
+      ],
+      [
+        "accent",
+        "accent",
+        "text",
+        false,
+        false
+      ],
+      [
+        "category",
+        "category",
+        "text",
+        false,
+        false
+      ],
+      [
+        "pinned",
+        "pinned",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.skill-delete": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
         false
       ]
     ]
@@ -4266,6 +4486,13 @@
       [
         "composerSelections",
         "composer-selections",
+        "json",
+        false,
+        false
+      ],
+      [
+        "skillIds",
+        "skill-ids",
         "json",
         false,
         false

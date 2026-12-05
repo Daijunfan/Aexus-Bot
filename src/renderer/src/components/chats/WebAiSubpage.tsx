@@ -13,6 +13,8 @@ import {
   type ChatProviderId,
   type ChatProviderModelOption,
   type ChatRound,
+  type ChatSkill,
+  type ChatSkillRef,
   type ChatStatusSnapshot,
   type ChatsStreamEvent,
   type ChatToolState,
@@ -43,7 +45,10 @@ import { Icon } from '../Icon'
 import { MessageMenu, messageContextAnchor } from '../MessageMenu'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
 import { ChatsAccessModal } from './ChatsAccessModal'
+import { ChatSkillChips, skillToRef } from './ChatSkillBadges'
+import { ChatsSkillModal } from './ChatsSkillModal'
 import { ChatsTransport } from './ChatsTransport'
+import { useChatSkills } from './useChatSkills'
 import { NativeComposerChips, NativeComposerOptions, useNativeComposerPicker } from './NativeComposerPicker'
 import { useWebAiSessions } from './useWebAiSessions'
 import {
@@ -242,6 +247,11 @@ function mergeDrafts(first: Draft, second: Draft): Draft {
         ]),
       ).values(),
     ].slice(0, 6),
+    skills: [
+      ...new Map(
+        [...(first.skills ?? []), ...(second.skills ?? [])].map((skill) => [skill.slug.toLowerCase(), skill]),
+      ).values(),
+    ].slice(0, 10),
   }
 }
 
@@ -262,6 +272,13 @@ export const WebAiSubpage = memo(function WebAiSubpage({
 }: Props) {
   const { language, t: uiText } = useI18n()
   const isZh = language === 'zh-CN'
+  const { skills: localSkills, saveSkill, deleteSkill } = useChatSkills(active)
+  const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null } | null>(null)
+  const resolvedUiTheme: 'light' | 'dark' =
+    typeof document !== 'undefined' &&
+    document.querySelector('.chats-view')?.getAttribute('data-theme') === 'dark'
+      ? 'dark'
+      : 'light'
 
   const [sidebarTab, setSidebarTab] = useState<'characters' | 'web'>('characters')
   const [search, setSearch] = useState('')
@@ -805,7 +822,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const stopping = Boolean(scopedRun?.stopRequested)
   const overlappingRun =
     !scopedRun && Object.values(runs).some((run) => run.targets.some((id) => targetCharacterIds.includes(id)))
-  const { prompt, attachments, composerSelections = [] } = drafts[draftKey] ?? EMPTY_DRAFT
+  const { prompt, attachments, composerSelections = [], skills: draftSkills = [] } = drafts[draftKey] ?? EMPTY_DRAFT
   const hasImageDraft = attachments.some(file => file.isImage ?? Boolean(file.preview || /\.(?:png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name)))
   const imageAccountIds = hasImageDraft ? targetCharacterIds.flatMap(id => {
     const target = summaries.get(id)
@@ -910,14 +927,38 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     : (isZh ? '输入消息…' : 'Type a message…')
   const composerHint = viewMode === 'group'
     ? ''
-    : isZh ? `（/ 指令${nativeTarget ? ' · @ 技能与应用' : ''}）`
-      : ` (/ commands${nativeTarget ? ' · @ skills & apps' : ''})`
+    : isZh ? '（/ 指令 · @ 技能与应用）'
+      : ' (/ commands · @ skills & apps)'
+  const attachLocalSkillToDraft = useCallback(
+    (skill: ChatSkill) => {
+      const ref = skillToRef(skill)
+      updateDraft((draft) => {
+        const cur = draft.skills ?? []
+        if (cur.some((s) => s.slug.toLowerCase() === ref.slug.toLowerCase())) return draft
+        return { ...draft, skills: [...cur, ref].slice(0, 10) }
+      })
+    },
+    [updateDraft],
+  )
+  const removeLocalSkillFromDraft = useCallback(
+    (skill: ChatSkillRef) => {
+      updateDraft((draft) => ({
+        ...draft,
+        skills: (draft.skills ?? []).filter((s) => s.slug.toLowerCase() !== skill.slug.toLowerCase()),
+      }))
+    },
+    [updateDraft],
+  )
   const nativePicker = useNativeComposerPicker({
     target: nativeTarget,
     input: composerRef,
     text: prompt,
     selections: composerSelections,
     update: (text, selections) => updateDraft((draft) => ({ ...draft, prompt: text, composerSelections: selections })),
+    localSkills,
+    selectedSkills: draftSkills,
+    onPickSkill: attachLocalSkillToDraft,
+    allowLocalAt: viewMode !== 'group' && !axSelected,
   })
   const nativeSlashChoices = useMemo<
     Array<{
@@ -2117,10 +2158,10 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const willQueue = sending || overlappingRun || Boolean(currentOutbox?.messages.length)
 
   const dispatchMessage = async (key: string, message: OutboxMessage, direct = false) => {
-    const { id, targets, prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections, groupRevision } = message
+    const { id, targets, prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections, skills: msgSkills, groupRevision } = message
     const run: WebAiRun = { key, targets, completed: new Map() }
     activeRuns.current[key] = run
-    unconfirmedDrafts.current[key] = { prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections }
+    unconfirmedDrafts.current[key] = { prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections, skills: msgSkills }
     if (!direct) {
       updateOutbox(key, (box) => ({ ...box, messages: box.messages.filter((entry) => entry.id !== id) }))
     }
@@ -2139,7 +2180,11 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         groupRevision === undefined ? 'chats.send' : 'chats.group-send',
         {
           ...(groupRevision === undefined
-            ? { characterIds: targets, ...(msgSelections?.length ? { composerSelections: msgSelections } : {}) }
+            ? {
+                characterIds: targets,
+                ...(msgSelections?.length ? { composerSelections: msgSelections } : {}),
+                ...(msgSkills?.length ? { skillIds: msgSkills.map((s) => s.id) } : {}),
+              }
             : { id: key, expectedRevision: groupRevision }),
           prompt: outgoing,
           ...(msgAttachments.length ? { attachments: msgAttachments.map((attachment) => attachment.id) } : {}),
@@ -2166,7 +2211,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         // Restore rejected direct send straight back to the editable composer so nothing is lost.
         setDrafts((prev) => ({
           ...prev,
-          [key]: mergeDrafts({ prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections }, prev[key] ?? EMPTY_DRAFT),
+          [key]: mergeDrafts({ prompt: outgoing, attachments: msgAttachments, composerSelections: msgSelections, skills: msgSkills }, prev[key] ?? EMPTY_DRAFT),
         }))
         setActionError(errMessage)
       } else {
@@ -2197,8 +2242,9 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   }
 
   const handleSend = async (fromKeyboard = false) => {
-    if (showNativePicker && nativePicker.selected) {
-      nativePicker.pick(nativePicker.selected)
+    if (showNativePicker && (nativePicker.selectedSkill || nativePicker.selected)) {
+      if (nativePicker.selectedSkill) nativePicker.pickSkill(nativePicker.selectedSkill)
+      else if (nativePicker.selected) nativePicker.pick(nativePicker.selected)
       return
     }
     const trimmed = prompt.trim()
@@ -2252,7 +2298,12 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     const outgoing = trimmed.startsWith('/translate ')
       ? `${isZh ? '请翻译以下内容：' : 'Translate the following:'}\n${trimmed.slice('/translate '.length)}`
       : trimmed
-    const nextDraft: Draft = { prompt: outgoing, attachments, composerSelections }
+    const nextDraft: Draft = {
+      prompt: outgoing,
+      attachments,
+      composerSelections,
+      ...(draftSkills.length ? { skills: draftSkills } : {}),
+    }
     setActionError('')
     updateDraft(() => EMPTY_DRAFT)
     followLatest((value) => value + 1)
@@ -4143,7 +4194,20 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 })}
               </div>
             )}
-            {showNativePicker && <NativeComposerOptions picker={nativePicker} isZh={isZh} nativeEngine={nativeEngine} />}
+            {showNativePicker && (
+              <NativeComposerOptions
+                picker={nativePicker}
+                isZh={isZh}
+                nativeEngine={nativeEngine}
+                onOpenSkillModal={(mode) => setSkillModalState({ mode })}
+              />
+            )}
+            <ChatSkillChips
+              skills={draftSkills}
+              isZh={isZh}
+              onRemove={removeLocalSkillFromDraft}
+              onInspect={(skill) => setSkillModalState({ mode: 'browse', skillId: skill.id })}
+            />
             <NativeComposerChips selections={composerSelections} onRemove={nativePicker.remove} isZh={isZh} />
 
             {viewMode === 'grid' && targetCharacterIds.length > 0 && (
@@ -4436,17 +4500,30 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 >
                   <Icon name="layers" />
                 </button>
-                {nativeTarget && (
-                  <button
-                    type="button"
-                    className="chats-icon-btn native-composer-trigger"
-                    data-chats-mention-trigger="true"
-                    aria-label={isZh ? '选择网页原生技能和应用' : 'Choose native skills and apps'}
-                    title={isZh ? '调用网页原生技能与应用 (@)' : 'Invoke native skills & apps (@)'}
-                    onClick={() => nativePicker.openWith('@')}
-                  >
-                    @
-                  </button>
+                {viewMode !== 'group' && !axSelected && (
+                  <>
+                    <button
+                      type="button"
+                      className={`chats-icon-btn native-composer-trigger${showNativePicker ? ' is-active' : ''}`}
+                      data-chats-mention-trigger="true"
+                      disabled={gridNoTargets}
+                      aria-label={isZh ? '调用本地技能与网页应用 (@)' : 'Invoke local skills & native apps (@)'}
+                      title={isZh ? '调用本地 @Skill 与网页原生应用 (@)' : 'Invoke local @Skills & native apps (@)'}
+                      onClick={() => nativePicker.openWith('@')}
+                    >
+                      @
+                    </button>
+                    <button
+                      type="button"
+                      className="chats-icon-btn"
+                      data-chats-skills-library-btn="true"
+                      aria-label={isZh ? '管理本地技能库' : 'Manage local skills'}
+                      title={isZh ? '本地技能库（新建 / 编辑 @Skill）' : 'Local Skills Library (Create / Edit @Skills)'}
+                      onClick={() => setSkillModalState({ mode: localSkills.length ? 'browse' : 'create' })}
+                    >
+                      <Icon name="sparkle" />
+                    </button>
+                  </>
                 )}
                 {viewMode !== 'group' && (
                   <button
@@ -5760,6 +5837,19 @@ export const WebAiSubpage = memo(function WebAiSubpage({
           targetName={accessModalChat.name}
           onClose={() => setAccessModalChat(null)}
           onSaved={() => void loadCharacters()}
+        />
+      )}
+      {skillModalState && (
+        <ChatsSkillModal
+          theme={resolvedUiTheme}
+          isZh={isZh}
+          skills={localSkills}
+          initialMode={skillModalState.mode}
+          initialSkillId={skillModalState.skillId}
+          onSave={saveSkill}
+          onDelete={deleteSkill}
+          onPickSkill={attachLocalSkillToDraft}
+          onClose={() => setSkillModalState(null)}
         />
       )}
     </div>

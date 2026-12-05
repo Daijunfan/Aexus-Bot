@@ -54,6 +54,7 @@ export function projectChatRound(round: ChatRound) {
   return {
     id: round.id, prompt: round.prompt, assistantText: round.assistantText, status: round.status,
     model: round.model, createdAt: round.createdAt, updatedAt: round.updatedAt,
+    ...(round.skills?.length ? { skills: round.skills.map(({ slug, name, icon, accent, description }) => ({ id: slug, slug, name, ...(icon ? { icon } : {}), ...(accent ? { accent } : {}), ...(description ? { description } : {}) })) } : {}),
     attachments: round.attachments.map(({ id, name, mimeType, size, isImage }) => ({ id, name, mimeType, size, isImage })),
     ...(replyDocuments?.length ? { replyDocuments } : {}),
   }
@@ -147,10 +148,11 @@ function requestReceipt(id: string, round: ChatRound, reply = round.assistantTex
   }
 }
 
-export async function submitChatRequest(rt: ChatsRuntime, id: string, prompt: string, clientRequestId: string) {
+export async function submitChatRequest(rt: ChatsRuntime, id: string, prompt: string, clientRequestId: string, skillIds?: string[]) {
   const caller = requestContext()
   const chat = readGrantedChat(rt, id, 'send')
   const value = prompt.trim()
+  const resolvedSkills = skillIds?.length ? rt.skills.resolveRefs(skillIds) : undefined
   const request = { principal: caller.principal, clientRequestId }
   const requestKey = chatRequestKey(request)
   if (chat.retiredRequestKeys?.includes(requestKey)) {
@@ -172,6 +174,7 @@ export async function submitChatRequest(rt: ChatsRuntime, id: string, prompt: st
   const result = (async () => {
     const accepted = await rt.engine.sendToCharacters({
       characterIds: [id], prompt: value, async: true,
+      ...(resolvedSkills?.length ? { skills: resolvedSkills } : {}),
       request,
       assertRequestAccess,
     })

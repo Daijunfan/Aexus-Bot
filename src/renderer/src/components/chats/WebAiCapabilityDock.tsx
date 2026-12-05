@@ -457,6 +457,7 @@ export const WebAiCapabilityBar = memo(function WebAiCapabilityBar({
   // Generic tools popover excludes Task (Gemini segmented switch), Connectors (dedicated Connectors popover),
   // and Grok's Think/DeepSearch (dedicated Grok mode switcher).
   const isGeminiTaskMode = character.providerId === 'gemini' && (character.providerMode === 'task' || character.tools.includes('task'))
+  const isGrokBuilderMode = isGrok && (character.providerMode === 'builder' || character.providerMode === 'build')
   const popoverCapabilities = useMemo(
     () =>
       capabilities.filter(
@@ -1322,14 +1323,56 @@ export const WebAiCapabilityBar = memo(function WebAiCapabilityBar({
               disabled={busy || switchingModel || switchingEffort || !canConnect || controlsRequireAuth}
               title={
                 isZh
-                  ? '任务模式：多步自主执行、远程工具与 MCP 连接器协同'
-                  : 'Task Mode: autonomous multi-step delegation & MCP tools'
+                  ? 'Work / 任务模式：多步自主执行、远程工具与 MCP 连接器协同'
+                  : 'Work / Task Mode: autonomous multi-step delegation & MCP tools'
               }
               className={`chats-mode-segment${isGeminiTaskMode ? ' is-active' : ''}`}
               onClick={() => onSelectMode('task')}
             >
               <Icon name="checklist" />
-              <span>{isZh ? '任务' : 'Task'}</span>
+              <span>{isZh ? 'Work' : 'Work'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Grok authentic Chat | Builder segmented switch right after Model pill */}
+        {isGrok && onSelectMode && (
+          <div
+            className="chats-mode-segmented"
+            role="radiogroup"
+            aria-label={isZh ? 'Grok Chat 与 Builder 模式' : 'Grok Chat or Builder mode'}
+            data-chats-grok-surface-mode="true"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isGrokBuilderMode}
+              data-chats-mode-option="default"
+              disabled={busy || switchingModel || switchingEffort || !canConnect || controlsRequireAuth}
+              title={isZh ? 'Chat 模式：标准 Grok 对话与分析' : 'Chat Mode: standard Grok conversation'}
+              className={`chats-mode-segment${!isGrokBuilderMode ? ' is-active' : ''}`}
+              onClick={() => onSelectMode('default')}
+            >
+              <Icon name="comment-discussion" />
+              <span>{isZh ? 'Chat' : 'Chat'}</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isGrokBuilderMode}
+              data-chats-mode-option="builder"
+              data-chats-mode-toggle="builder"
+              disabled={busy || switchingModel || switchingEffort || !canConnect || controlsRequireAuth}
+              title={
+                isZh
+                  ? 'Builder 模式：Grok Build 可交互应用与实时代码构建'
+                  : 'Builder Mode: Grok Build interactive app & live preview mode'
+              }
+              className={`chats-mode-segment${isGrokBuilderMode ? ' is-active' : ''}`}
+              onClick={() => onSelectMode('builder')}
+            >
+              <Icon name="tools" />
+              <span>Builder</span>
             </button>
           </div>
         )}

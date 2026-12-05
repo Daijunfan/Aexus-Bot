@@ -1015,3 +1015,389 @@ export function detectProviderFromConversationUrl(rawUrl: string): ChatProviderI
   }
   return null
 }
+
+// ---------------------------------------------------------------------------
+// Cloud-Native Provider Modes Catalog (Single source of truth for UI, Core & CLI)
+// ---------------------------------------------------------------------------
+
+export type ProviderModeOption = {
+  id: string
+  label: string
+  labelZh: string
+  shortLabel: string
+  shortLabelZh: string
+  description: string
+  descriptionZh: string
+  icon: string
+  aliases?: readonly string[]
+  isDefault?: boolean
+  /** Applied to ChatCharacter.providerMode when spawning or switching to this mode (`null` = standard Chat). */
+  applyProviderMode?: string | null
+  /** Applied to ChatCharacter.tools when spawning a new session in this mode. */
+  applyTools?: readonly string[]
+  /** Applied to ChatCharacter.effort when spawning a new session in this mode. */
+  applyEffort?: string
+}
+
+const STANDARD_CHAT_MODE: ProviderModeOption = {
+  id: 'chat',
+  label: 'Chat Mode',
+  labelZh: 'Chat 模式',
+  shortLabel: 'Chat',
+  shortLabelZh: 'Chat',
+  description: 'Standard interactive conversation',
+  descriptionZh: '标准日常多轮对话模式',
+  icon: 'comment-discussion',
+  aliases: ['default', 'chat'],
+  isDefault: true,
+  applyProviderMode: null,
+  applyTools: [],
+}
+
+export const PROVIDER_MODE_CATALOG: Record<ChatProviderId, readonly ProviderModeOption[]> = {
+  gemini: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'task',
+      label: 'Work / Task Mode',
+      labelZh: 'Work / 任务模式',
+      shortLabel: 'Work',
+      shortLabelZh: 'Work',
+      description: 'Autonomous Gemini Work / Task execution with multi-step plans & MCP connectors',
+      descriptionZh: 'Gemini 自主任务/工作模式，支持多步执行、规划与 MCP 工具协同',
+      icon: 'checklist',
+      aliases: ['task', 'work', 'agent'],
+      applyProviderMode: 'task',
+      applyTools: [],
+    },
+    {
+      id: 'deep_research',
+      label: 'Deep Research',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step web investigation with cited report',
+      descriptionZh: '多轮网页检索与深度综合分析，输出带出处报告',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+  ],
+  grok: [
+    {
+      ...STANDARD_CHAT_MODE,
+      aliases: ['default', 'chat', 'auto'],
+      applyEffort: 'Auto',
+    },
+    {
+      id: 'builder',
+      label: 'Builder Mode',
+      labelZh: 'Builder 模式',
+      shortLabel: 'Builder',
+      shortLabelZh: 'Builder',
+      description: 'Grok Build Mode for interactive apps, dashboards, and live code previews',
+      descriptionZh: 'Grok Builder 构建模式，直接生成可交互应用、页面与实时代码预览',
+      icon: 'tools',
+      aliases: ['builder', 'build', 'grok_builder', 'work'],
+      applyProviderMode: 'builder',
+      applyTools: [],
+    },
+    {
+      id: 'think',
+      label: 'Think Mode',
+      labelZh: '思考模式',
+      shortLabel: 'Think',
+      shortLabelZh: '思考',
+      description: 'Step-by-step Grok reasoning',
+      descriptionZh: '开启 Grok 分步深度推理',
+      icon: 'lightbulb',
+      aliases: ['think', 'reasoning'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+      applyEffort: 'Think',
+    },
+    {
+      id: 'deep_search',
+      label: 'DeepSearch',
+      labelZh: '深度搜索',
+      shortLabel: 'DeepSearch',
+      shortLabelZh: '深度搜索',
+      description: 'Multi-step web & X search synthesis',
+      descriptionZh: '多轮全网与 X 实时检索与综合研判',
+      icon: 'search-fuzzy',
+      aliases: ['deep_search', 'deepsearch', 'deep_research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+      applyEffort: 'DeepSearch',
+    },
+  ],
+  chatgpt: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'deep_research',
+      label: 'Deep Research',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step web investigation with cited report',
+      descriptionZh: '多轮联网深度研究与带引用报告',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+    {
+      id: 'canvas',
+      label: 'Canvas Mode',
+      labelZh: '画布模式',
+      shortLabel: 'Canvas',
+      shortLabelZh: '画布',
+      description: 'Side-by-side writing and code editing workspace',
+      descriptionZh: '在独立画布中协作编辑文档与代码',
+      icon: 'layout',
+      aliases: ['canvas'],
+      applyProviderMode: null,
+      applyTools: ['canvas'],
+    },
+  ],
+  claude: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'think',
+      label: 'Extended Thinking',
+      labelZh: '深度思考',
+      shortLabel: 'Think',
+      shortLabelZh: '思考',
+      description: 'Extended step-by-step Claude reasoning',
+      descriptionZh: '开启 Claude 分步深度推理',
+      icon: 'lightbulb',
+      aliases: ['think', 'thinking'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+    },
+    {
+      id: 'deep_research',
+      label: 'Research Mode',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step cited research across web sources',
+      descriptionZh: '多轮联网检索与综合分析',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+  ],
+  deepseek: [
+    {
+      ...STANDARD_CHAT_MODE,
+      label: 'Chat (V3)',
+      labelZh: '对话 (V3)',
+      shortLabel: 'Chat',
+      shortLabelZh: '对话',
+    },
+    {
+      id: 'think',
+      label: 'DeepThink (R1)',
+      labelZh: '深度思考 (R1)',
+      shortLabel: 'Think R1',
+      shortLabelZh: '思考 R1',
+      description: 'DeepSeek R1 step-by-step reasoning',
+      descriptionZh: '开启 DeepSeek R1 深度推理',
+      icon: 'lightbulb',
+      aliases: ['think', 'r1', 'reasoner'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+    },
+  ],
+  qwen: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'think',
+      label: 'Deep Think',
+      labelZh: '深度思考',
+      shortLabel: 'Think',
+      shortLabelZh: '思考',
+      description: 'Step-by-step reasoning mode',
+      descriptionZh: '开启分步深度推理',
+      icon: 'lightbulb',
+      aliases: ['think'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+    },
+    {
+      id: 'deep_research',
+      label: 'Deep Research',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step web investigation',
+      descriptionZh: '多轮联网深度研究',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+  ],
+  doubao: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'think',
+      label: 'Deep Think',
+      labelZh: '深度思考',
+      shortLabel: 'Think',
+      shortLabelZh: '思考',
+      description: 'Step-by-step reasoning mode',
+      descriptionZh: '开启分步深度推理',
+      icon: 'lightbulb',
+      aliases: ['think'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+    },
+    {
+      id: 'deep_research',
+      label: 'Deep Research',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step web investigation',
+      descriptionZh: '多轮联网深度研究',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+  ],
+  kimi: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'think',
+      label: 'Deep Think',
+      labelZh: '深度思考',
+      shortLabel: 'Think',
+      shortLabelZh: '思考',
+      description: 'Step-by-step reasoning mode',
+      descriptionZh: '开启分步深度推理',
+      icon: 'lightbulb',
+      aliases: ['think'],
+      applyProviderMode: null,
+      applyTools: ['think'],
+    },
+    {
+      id: 'deep_research',
+      label: 'Deep Research',
+      labelZh: '深度研究',
+      shortLabel: 'Research',
+      shortLabelZh: '深度研究',
+      description: 'Multi-step web investigation',
+      descriptionZh: '多轮联网深度研究',
+      icon: 'search-fuzzy',
+      aliases: ['deep_research', 'research'],
+      applyProviderMode: null,
+      applyTools: ['deep_research'],
+    },
+  ],
+  claude_code: [STANDARD_CHAT_MODE],
+  perplexity: [STANDARD_CHAT_MODE],
+  aistudio: [STANDARD_CHAT_MODE],
+  fixture: [
+    STANDARD_CHAT_MODE,
+    {
+      id: 'task',
+      label: 'Work / Task Mode',
+      labelZh: 'Work / 任务模式',
+      shortLabel: 'Work',
+      shortLabelZh: 'Work',
+      description: 'Deterministic fixture Work / Task mode',
+      descriptionZh: '确定性测试 Work / 任务模式',
+      icon: 'checklist',
+      aliases: ['task', 'work'],
+      applyProviderMode: 'task',
+      applyTools: [],
+    },
+    {
+      id: 'builder',
+      label: 'Builder Mode',
+      labelZh: 'Builder 模式',
+      shortLabel: 'Builder',
+      shortLabelZh: 'Builder',
+      description: 'Deterministic fixture Builder mode',
+      descriptionZh: '确定性测试 Builder 模式',
+      icon: 'tools',
+      aliases: ['builder', 'build'],
+      applyProviderMode: 'builder',
+      applyTools: [],
+    },
+  ],
+}
+
+/** Active Web AI providers surfaced in Board Quick-Dispatch & Auto-Spawn UI. */
+export const QUICK_DISPATCH_PROVIDER_IDS: readonly ChatProviderId[] = [
+  'gemini',
+  'chatgpt',
+  'grok',
+  'claude',
+  'deepseek',
+  'qwen',
+  'doubao',
+  'kimi',
+] as const
+
+export function getProviderModes(providerId: ChatProviderId): readonly ProviderModeOption[] {
+  return PROVIDER_MODE_CATALOG[providerId] ?? [STANDARD_CHAT_MODE]
+}
+
+export function resolveProviderMode(
+  providerId: ChatProviderId,
+  rawMode?: string | null,
+): ProviderModeOption | null {
+  const modes = getProviderModes(providerId)
+  const clean = String(rawMode ?? '').trim().toLowerCase()
+  if (!clean || clean === 'default' || clean === 'chat') {
+    return modes.find((m) => m.isDefault) ?? modes[0] ?? null
+  }
+  for (const mode of modes) {
+    if (mode.id.toLowerCase() === clean) return mode
+    if (mode.aliases?.some((a) => a.toLowerCase() === clean)) return mode
+  }
+  return null
+}
+
+export function detectCharacterModeId(
+  providerId: ChatProviderId,
+  providerMode?: string | null,
+  tools?: readonly string[],
+  effort?: string | null,
+): string {
+  const modes = getProviderModes(providerId)
+  if (providerMode) {
+    const resolved = resolveProviderMode(providerId, providerMode)
+    if (resolved) return resolved.id
+  }
+  const toolSet = new Set((tools ?? []).map((t) => t.toLowerCase()))
+  const eff = String(effort ?? '').trim().toLowerCase()
+  if (providerId === 'gemini' && toolSet.has('task')) return 'task'
+  if (providerId === 'grok' && (eff === 'deep_search' || eff === 'deepsearch' || eff === 'deeper_search' || toolSet.has('deep_research'))) {
+    return 'deep_search'
+  }
+  if (providerId === 'grok' && (eff === 'think' || toolSet.has('think'))) return 'think'
+  if (toolSet.has('deep_research') && modes.some((m) => m.id === 'deep_research')) return 'deep_research'
+  if (toolSet.has('canvas') && modes.some((m) => m.id === 'canvas')) return 'canvas'
+  if (toolSet.has('think') && modes.some((m) => m.id === 'think')) return 'think'
+  return modes.find((m) => m.isDefault)?.id ?? 'chat'
+}
+
+export function formatProviderModeLabel(
+  providerId: ChatProviderId,
+  modeId: string | undefined | null,
+  isZh: boolean,
+  short = true,
+): string {
+  const opt = resolveProviderMode(providerId, modeId)
+  if (!opt) return String(modeId ?? '').trim()
+  if (short) return isZh ? opt.shortLabelZh : opt.shortLabel
+  return isZh ? opt.labelZh : opt.label
+}
+

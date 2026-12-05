@@ -1,11 +1,19 @@
 import type { ChatsDraftFile } from './composer-attachments'
-import { chatModelLabel, getProviderProfile, getProviderShortLabel } from '../../../../shared/chats-capabilities'
+import {
+  chatModelLabel,
+  detectCharacterModeId,
+  formatProviderModeLabel,
+  getProviderProfile,
+  getProviderShortLabel,
+} from '../../../../shared/chats-capabilities'
 import { isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from '../../../../shared/chats'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatGroupView, ChatHistory, ChatMessage } from '../../../../shared/chat-groups'
 import type {
+  ChatBoardQuickSlot,
   ChatBoardTurn,
   ChatBoardView,
+  ChatCharacter,
   ChatCharacterSummary,
   ChatCitation,
   ChatImageGenState,
@@ -14,6 +22,7 @@ import type {
   ChatProviderModelOption,
   ChatReplyDocument,
   ChatRound,
+  ChatSkillRef,
   ChatStatusSnapshot,
   ChatsResearchState,
   ChatsStreamEvent,
@@ -131,6 +140,8 @@ export type BoardTarget = {
   accentColor: string
   model?: string
   rawModel?: string
+  providerMode?: string
+  modeLabel?: string
   availableModels?: ChatProviderModelOption[]
   supportsModelSwitch?: boolean
   transport?: ChatTransportMode
@@ -194,6 +205,7 @@ export type BoardTurn = {
   prompt: string
   images?: ChatsDraftFile[]
   appliedPrefix?: string
+  skills?: ChatSkillRef[]
   createdAt: number
   targetKeys: string[]
   results: Record<string, BoardTargetResult>
@@ -524,6 +536,7 @@ export function useChatsBoard(
             prompt: ct.prompt,
             ...(existing?.images ? { images: existing.images } : {}),
             ...(ct.appliedPrefix ? { appliedPrefix: ct.appliedPrefix } : {}),
+            ...(ct.skills?.length ? { skills: ct.skills } : existing?.skills?.length ? { skills: existing.skills } : {}),
             createdAt: ct.createdAt,
             targetKeys: ct.targetKeys,
             results: mergedResults,
@@ -649,6 +662,8 @@ export function useChatsBoard(
         const cap = getProviderProfile(char.providerId)
         const fallback = VENDOR_META[char.providerId] ?? { label: char.providerId, color: '#6366f1' }
         const localizedVendor = getProviderShortLabel(cap, isZh) || fallback.label
+        const detectedMode = detectCharacterModeId(char.providerId, char.providerMode, char.tools, char.effort)
+        const modeLabel = detectedMode !== 'chat' ? formatProviderModeLabel(char.providerId, detectedMode, isZh, true) : undefined
         return {
           key: `web:${char.id}`,
           kind: 'web',
@@ -659,6 +674,7 @@ export function useChatsBoard(
           accentColor: char.color || pInfo?.accentHex || fallback.color,
           model: chatModelLabel(char.providerId, char.model),
           rawModel: char.model,
+          ...(detectedMode !== 'chat' ? { providerMode: detectedMode, modeLabel } : {}),
           availableModels: pInfo?.models ?? [],
           supportsModelSwitch: cap.supportsModelSwitch && (pInfo?.models?.length ?? 0) > 1,
           transport: char.transport,
@@ -1188,7 +1204,15 @@ export function useChatsBoard(
   }, [isStreaming, reconcileRun, refreshBotReply])
 
   const dispatchTargets = useCallback(
-    async (boardId: string, turnId: string, targets: BoardTarget[], prompt: string, files: ChatsDraftFile[]) => {
+    async (
+      boardId: string,
+      turnId: string,
+      targets: BoardTarget[],
+      prompt: string,
+      files: ChatsDraftFile[],
+      skills?: ChatSkillRef[],
+    ) => {
+      const skillIds = skills?.length ? skills.map((s) => s.id || s.slug) : undefined
       const webNormal = targets.filter((t) => t.kind === 'web' && t.transport !== 'mac_ax')
       const webMacAx = targets.filter((t) => t.kind === 'web' && t.transport === 'mac_ax')
       const bots = targets.filter((t) => t.kind === 'bot')
@@ -1215,6 +1239,7 @@ export function useChatsBoard(
             characterIds: members.map((t) => t.id),
             prompt,
             async: true,
+            ...(skillIds?.length ? { skillIds } : {}),
             ...(effectiveAttachments.length ? { attachments: effectiveAttachments.map((file) => file.id) } : {}),
           })
           if (dispatch.stopped) {
@@ -1280,6 +1305,7 @@ export function useChatsBoard(
             const sent = await api.call<ChatMessage>('chat.send', {
               id: t.id,
               text: prompt,
+              ...(skillIds?.length ? { skillIds } : {}),
               ...(imageDestinations.length ? { images: imageDestinations } : {}),
               ...(fileDestinations.length ? { files: fileDestinations } : {}),
             })
@@ -1317,10 +1343,11 @@ export function useChatsBoard(
   const sendPrompt = useCallback(
     async (
       rawPrompt: string,
-      options?: { usePrefix?: boolean; images?: ChatsDraftFile[]; targetKeysOverride?: string[] },
+      options?: { usePrefix?: boolean; images?: ChatsDraftFile[]; targetKeysOverride?: string[]; skills?: ChatSkillRef[] },
     ) => {
       const prompt = rawPrompt.trim()
       const files = options?.images ?? []
+      const skills = options?.skills?.length ? options.skills : undefined
       const targets =
         options?.targetKeysOverride && options.targetKeysOverride.length > 0
           ? options.targetKeysOverride
@@ -1346,6 +1373,7 @@ export function useChatsBoard(
         id: turnId,
         prompt,
         ...(files.length ? { images: files } : {}),
+        ...(skills ? { skills } : {}),
         appliedPrefix: prefix || undefined,
         createdAt: now,
         targetKeys: targets.map((t) => t.key),
@@ -1355,9 +1383,119 @@ export function useChatsBoard(
         ...prev,
         [boardId]: [...(prev[boardId] ?? []), turn],
       }))
-      await dispatchTargets(boardId, turnId, targets, dispatchedPrompt, files)
+      await dispatchTargets(boardId, turnId, targets, dispatchedPrompt, files, skills)
     },
     [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, enabledTargets, setTurnsByBoard, targetsByKey],
+  )
+
+  const quickLaunchSend = useCallback(
+    async (opts: {
+      slots: ChatBoardQuickSlot[]
+      prompt: string
+      images?: ChatsDraftFile[]
+      skills?: ChatSkillRef[]
+      includeExisting?: boolean
+      usePrefix?: boolean
+    }) => {
+      const prompt = opts.prompt.trim()
+      const files = opts.images ?? []
+      if ((!prompt && !files.length) || !opts.slots.length) return
+      await persistBoardToCore(activeBoard)
+      const res = await api.call<{
+        ok: true
+        board: ChatBoardView
+        createdCharacters: ChatCharacter[]
+        spawnedTargetKeys: string[]
+        boardId: string
+        turnId: string
+        runIds: string[]
+        turn: ChatBoardTurn
+      }>('chats.board-quick-send', {
+        boardId: activeBoard.id,
+        slots: opts.slots,
+        prompt,
+        ...(files.length ? { attachments: files.map((f) => f.id) } : {}),
+        ...(opts.skills?.length ? { skillIds: opts.skills.map((s) => s.id || s.slug) } : {}),
+        includeExisting: Boolean(opts.includeExisting),
+        usePrefix: opts.usePrefix !== false,
+        async: true,
+      })
+
+      // Immediately hydrate newly spawned characters & updated board targets in local state
+      if (Array.isArray(res.createdCharacters) && res.createdCharacters.length > 0) {
+        const summaries: ChatCharacterSummary[] = res.createdCharacters.map((c) => ({
+          id: c.id,
+          name: c.name,
+          avatar: c.avatar,
+          ...(c.color ? { color: c.color } : {}),
+          providerId: c.providerId,
+          sessionUrl: c.sessionUrl,
+          ...(c.model ? { model: c.model } : {}),
+          ...(c.effort ? { effort: c.effort } : {}),
+          ...(c.providerMode ? { providerMode: c.providerMode } : {}),
+          tools: c.tools ?? [],
+          ...(c.connectors ? { connectors: c.connectors } : {}),
+          roundCount: c.rounds?.length ?? 0,
+          createdAt: c.createdAt,
+          updatedAt: c.updatedAt,
+        }))
+        setCharacters((prev) => {
+          const byId = new Map(prev.map((c) => [c.id, c]))
+          for (const s of summaries) byId.set(s.id, s)
+          return [...byId.values()]
+        })
+      }
+      if (res.board) {
+        setStored((prev) => ({
+          ...prev,
+          boards: prev.boards.map((b) =>
+            b.id === res.board.id
+              ? {
+                  ...b,
+                  targetKeys: res.board.targetKeys,
+                  mutedKeys: res.board.mutedKeys ?? [],
+                  revision: res.board.revision,
+                  updatedAt: res.board.updatedAt,
+                }
+              : b,
+          ),
+        }))
+      }
+      if (res.turn) {
+        const boardTurn: BoardTurn = {
+          id: res.turn.id,
+          prompt: res.turn.prompt,
+          ...(files.length ? { images: files } : {}),
+          ...(res.turn.appliedPrefix ? { appliedPrefix: res.turn.appliedPrefix } : {}),
+          ...(res.turn.skills?.length ? { skills: res.turn.skills } : opts.skills?.length ? { skills: opts.skills } : {}),
+          createdAt: res.turn.createdAt,
+          targetKeys: res.turn.targetKeys,
+          results: res.turn.results as Record<string, BoardTargetResult>,
+        }
+        setTurnsByBoard((prev) => ({
+          ...prev,
+          [res.boardId]: [...(prev[res.boardId] ?? []).filter((t) => t.id !== boardTurn.id), boardTurn],
+        }))
+        // Attach live stream reconcilers for every spawned web run
+        const roundIdsByRun = new Map<string, Record<string, string>>()
+        for (const [key, r] of Object.entries(res.turn.results)) {
+          if (key.startsWith('web:') && r.runId && r.roundId) {
+            const map = roundIdsByRun.get(r.runId) ?? {}
+            map[key.slice(4)] = r.roundId
+            roundIdsByRun.set(r.runId, map)
+          }
+        }
+        for (const [runId, roundIds] of roundIdsByRun.entries()) {
+          const info: WebRun = { boardId: res.boardId, turnId: res.turnId, roundIds }
+          activeRunsRef.current.set(runId, info)
+          void reconcileRun(runId, info).catch(() => {})
+        }
+      }
+      void loadCharacters()
+      void loadCoreBoards()
+      return res
+    },
+    [activeBoard, loadCharacters, loadCoreBoards, persistBoardToCore, reconcileRun, setTurnsByBoard],
   )
 
   const retryTarget = useCallback(
@@ -1405,7 +1543,7 @@ export function useChatsBoard(
         }))
       }
 
-      await dispatchTargets(boardId, resolvedTurnId, [target], dispatchedPrompt, files)
+      await dispatchTargets(boardId, resolvedTurnId, [target], dispatchedPrompt, files, existingTurn?.skills)
     },
     [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, setTurnsByBoard, targetsByKey, updateTurnResult],
   )
@@ -2030,6 +2168,7 @@ export function useChatsBoard(
     selectBoard,
     selectAllTargets,
     sendPrompt,
+    quickLaunchSend,
     retryTarget,
     retryFailed,
     stopTarget,

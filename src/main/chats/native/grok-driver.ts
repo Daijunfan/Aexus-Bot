@@ -713,6 +713,8 @@ export class GrokNativeDriver implements NativeProviderDriver {
       (c) => this.remoteConnectorIds.get(c.toLowerCase()) || c,
     )
     const tools = applySlashSelectionsToTools(req.tools, req.composerSelections)
+    const providerModeLower = String(req.providerMode || '').trim().toLowerCase()
+    const isBuilderMode = providerModeLower === 'builder' || providerModeLower === 'build' || providerModeLower === 'grok_builder'
     const effortLower = (req.effort || '').toLowerCase()
     const isThinking = tools.includes('think') || effortLower === 'think' || effortLower === 'high'
     const isDeepSearch =
@@ -1102,8 +1104,8 @@ export class GrokNativeDriver implements NativeProviderDriver {
       let rawErrorBody = ''
       callbacks.onStatus('waiting_reply')
 
-      const meta = uploadHitFallback
-        ? { ok: false, status: 403, statusText: 'Forbidden', url: endpoint, headers: {} }
+      const meta = uploadHitFallback || isBuilderMode
+        ? { ok: false, status: 403, statusText: isBuilderMode ? 'Builder View Route' : 'Forbidden', url: endpoint, headers: {} }
         : await (async () => {
             const slot = await beginVendorSendSlot('grok', req.signal)
             try {
@@ -1152,7 +1154,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
       let interactiveActions: ChatInteractiveAction[] = []
       let nativeSelections: string[] = [...requestedConnectors]
       let viewDomImageUrls: string[] = []
-      if (!meta.ok && !fullText && !hasGeneratedImage() && (meta.status === 403 || meta.status === 400 || meta.status === 429)) {
+      if (isBuilderMode || (!meta.ok && !fullText && !hasGeneratedImage() && (meta.status === 403 || meta.status === 400 || meta.status === 429))) {
         // Fallback to genuine in-app WebContentsView official submission when Grok requires page runtime headers.
         usingViewFallback = true
         tracker.markFallback()
@@ -1364,6 +1366,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
           const prompt = ${JSON.stringify(req.prompt)};
           const wantModel = ${JSON.stringify(req.model || '')};
           const wantEffort = ${JSON.stringify(req.effort || '')};
+          const wantBuilder = ${JSON.stringify(/^(?:builder|build|grok_builder)$/i.test(String(req.providerMode || '').trim()))};
           const wantTools = ${JSON.stringify(req.tools ?? [])};
           const connectors = ${JSON.stringify(connectors)};
           const files = ${JSON.stringify(stagedFiles)};
@@ -1414,6 +1417,42 @@ export class GrokNativeDriver implements NativeProviderDriver {
               b.getAttribute('aria-checked') === 'true' ||
               b.getAttribute('data-state') === 'on' ||
               /\\b(?:active|selected|checked)\\b|bg-button-filled/i.test(String(b.className || ''));
+
+            // 0. Grok Chat vs Build / Builder mode switch (grok.com mode selector)
+            if (wantBuilder) {
+              const builderRe = /^(?:build|builder|grok\\s*build|build\\s*mode|构建|构建模式)$/i;
+              const isModeActive = (n) =>
+                Boolean(
+                  n &&
+                    (isBtnActive(n) ||
+                      n.getAttribute('aria-selected') === 'true' ||
+                      /selected|active|checked/i.test(String(n.className || ''))),
+                );
+              const findBuilderBtn = () =>
+                [...document.querySelectorAll('button, [role="tab"], [role="radio"], [role="menuitem"], [role="menuitemradio"], a')].find((b) => {
+                  if (!isVisible(b)) return false;
+                  const txt = ((b.innerText || b.textContent || b.getAttribute('aria-label') || '').trim());
+                  return txt.length > 0 && txt.length <= 28 && builderRe.test(txt);
+                });
+              let buildBtn = findBuilderBtn();
+              if (!buildBtn) {
+                const modeTrigger = [...document.querySelectorAll('button[aria-haspopup="menu"], button[aria-label*="Mode" i], button[data-testid*="mode" i]')]
+                  .find((b) => isVisible(b) && !isNavExcluded(b));
+                if (modeTrigger) {
+                  modeTrigger.click();
+                  await sleep(220);
+                  buildBtn = findBuilderBtn();
+                }
+              }
+              if (buildBtn) {
+                if (!isModeActive(buildBtn)) {
+                  buildBtn.click();
+                  await sleep(320);
+                }
+              } else {
+                return { ok: false, error: 'Grok Builder Mode was not detected on grok.com for this account; message was not sent. Check account access in the web view.' };
+              }
+            }
 
             // 1. Temp / Private Chat toggle
             const wantTemp = wantTools.includes('temp_chat');

@@ -39,10 +39,11 @@ import {
   loadDismissedErrorKeys,
   persistDismissedErrorKeys,
 } from './chatErrorUtils'
+import { ChatSkillBadges } from './ChatSkillBadges'
 
 const NO_ROUNDS: ChatRound[] = []
 
-export type WebAiOutgoingMessage = Pick<ChatRound, 'prompt' | 'composerSelections'> & {
+export type WebAiOutgoingMessage = Pick<ChatRound, 'prompt' | 'composerSelections' | 'skills'> & {
   attachments: (Pick<ChatRound['attachments'][number], 'id' | 'name'> & { preview?: string; isImage?: boolean; size?: number })[]
 }
 
@@ -880,7 +881,15 @@ const Reply = memo(function Reply({
   const localizedError = formatLocalizedChatError(round?.error, isZh, providerDisplayLabel)
   const syncingThisAuth = Boolean(providerId && (syncingChromeAuthFor === providerId || syncingChromeAuthFor === 'all'))
   const modelLabel = chatModelLabel(providerId,round?.model)
-  const replySource = [modelLabel || provider, round?.providerMode === 'task' ? (isZh ? '任务模式' : 'Task') : undefined, round?.accountId].filter(Boolean).join(' · ')
+  const replySource = [
+    modelLabel || provider,
+    round?.providerMode === 'builder'
+      ? (isZh ? 'Builder 模式' : 'Builder')
+      : round?.providerMode === 'task'
+        ? (isZh ? 'Work / 任务模式' : 'Work (Task)')
+        : undefined,
+    round?.accountId,
+  ].filter(Boolean).join(' · ')
   const phase = round?.statusPhase
   const researchPhase = phase?.includes('研究') ? (isZh ? phase :
     phase.includes('补充') ? 'Waiting for research details…' : 'Research in progress…') : ''
@@ -971,6 +980,13 @@ const Reply = memo(function Reply({
               </form>
             ) : (
               <>
+                {Boolean(outgoing?.skills?.length) && (
+                  <ChatSkillBadges
+                    skills={outgoing?.skills}
+                    isZh={isZh}
+                    theme={typeof document !== 'undefined' && document.querySelector('.chats-view')?.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'}
+                  />
+                )}
                 {Boolean(outgoing?.composerSelections?.length) && <div className="chats-sent-mentions">
                   {outgoing?.composerSelections?.map(selection => {
                     const confirmed = round?.nativeSelections?.includes(selection.label) === true

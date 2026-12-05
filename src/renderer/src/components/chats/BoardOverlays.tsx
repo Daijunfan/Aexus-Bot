@@ -6,6 +6,7 @@ import { translate as uiText } from '../../i18n'
 import { MessageImages } from '../../chat/MessageImage'
 import { MessageFile } from '../../chat/MessageAttachments'
 import { BoardTargetAvatar } from './BoardTargetAvatar'
+import { ChatSkillBadges } from './ChatSkillBadges'
 import { WebAiMarkdown } from './WebAiMarkdown'
 import { formatLocalizedChatError, isErrorAutoRecovered } from './chatErrorUtils'
 import { WebAiReplyDocument, WebAiRoundAttachment } from './WebAiRoundAttachment'
@@ -698,6 +699,9 @@ export const BoardFocusModal = memo(function BoardFocusModal({
                       <Icon name="lightbulb" />
                       <span>{isZh ? '预设指令' : 'Prefix'}</span>
                     </span>
+                  )}
+                  {Boolean(turn.skills?.length) && (
+                    <ChatSkillBadges skills={turn.skills} isZh={isZh} theme={theme} compact />
                   )}
                   <span>{turn.prompt}</span>
                   {!!turn.images?.length && (

@@ -1,9 +1,17 @@
-import { isRetiredChatProvider, type ClaudeAccount, type ChatProviderId } from '../../shared/chats'
+import { isRetiredChatProvider, type ChatBoardQuickSlot, type ClaudeAccount, type ChatProviderId } from '../../shared/chats'
 import {
+  QUICK_DISPATCH_PROVIDER_IDS,
   detectProviderFromConversationUrl,
+  getProviderModes,
+  getProviderProfile,
   normalizeConnectorKey,
   normalizeConversationImportUrl,
 } from '../../shared/chats-capabilities'
+import {
+  MIN_VENDOR_SEND_GAP_MS,
+  VENDOR_SEND_BASE_MS,
+  VENDOR_SEND_JITTER_MS,
+} from '../chats/provider-send'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +30,7 @@ import {
   getBoardRequest,
   projectBoardForEmployee,
   projectBoardTurnForEmployee,
+  quickSendBoardTurn,
   readGrantedBoard,
   sendBoardTurn,
   stopBoardRuns,
@@ -400,10 +409,12 @@ export const chatsDomain: DomainModule = {
     },
     'chats.send': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
+      const skills = Array.isArray(a.skillIds) && a.skillIds.length ? rt.skills.resolveRefs(a.skillIds as string[]) : undefined
       return await rt.engine.sendToCharacters({
         characterIds: Array.isArray(a.characterIds) ? a.characterIds : [],
         prompt: typeof a.prompt === 'string' ? a.prompt : '',
         attachments: Array.isArray(a.attachments) ? a.attachments : undefined,
+        ...(skills?.length ? { skills } : {}),
         newChat: Boolean(a.newChat),
         model: a.model,
         effort: a.effort,
@@ -463,7 +474,13 @@ export const chatsDomain: DomainModule = {
       return await rt.engine.fetchReplyDocument(a.id, a.roundId, a.fileId)
     },
     'chats.request': async ({ args: a }) =>
-      submitChatRequest(await ensureChatsRuntime(), a.id, a.prompt, a.clientRequestId),
+      submitChatRequest(
+        await ensureChatsRuntime(),
+        a.id,
+        a.prompt,
+        a.clientRequestId,
+        Array.isArray(a.skillIds) ? (a.skillIds as string[]) : undefined,
+      ),
     'chats.request-status': async ({ args: a }) =>
       waitForChatRequest(await ensureChatsRuntime(), a.id, a.clientRequestId, a.waitSeconds),
     'chats.request-cancel': async ({ args: a }) =>
@@ -990,11 +1007,30 @@ export const chatsDomain: DomainModule = {
     'chats.board-send': async ({ args: a, publishEvent }) => {
       requireAppAdministrator()
       const rt = await ensureChatsRuntime()
+      const skills = Array.isArray(a.skillIds) && a.skillIds.length ? rt.skills.resolveRefs(a.skillIds as string[]) : undefined
       return await sendBoardTurn(rt, {
         boardId: String(a.id),
         prompt: typeof a.prompt === 'string' ? a.prompt : '',
         attachments: Array.isArray(a.attachments) ? (a.attachments as string[]) : undefined,
+        ...(skills?.length ? { skills } : {}),
         targetKeys: Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
+        usePrefix: a.usePrefix !== false,
+        async: Boolean(a.async),
+        publishEvent,
+      })
+    },
+    'chats.board-quick-send': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const skills = Array.isArray(a.skillIds) && a.skillIds.length ? rt.skills.resolveRefs(a.skillIds as string[]) : undefined
+      return await quickSendBoardTurn(rt, {
+        boardId: a.boardId ? String(a.boardId) : undefined,
+        boardName: a.boardName ? String(a.boardName) : undefined,
+        slots: Array.isArray(a.slots) ? (a.slots as ChatBoardQuickSlot[]) : [],
+        prompt: typeof a.prompt === 'string' ? a.prompt : '',
+        attachments: Array.isArray(a.attachments) ? (a.attachments as string[]) : undefined,
+        ...(skills?.length ? { skills } : {}),
+        includeExisting: Boolean(a.includeExisting),
         usePrefix: a.usePrefix !== false,
         async: Boolean(a.async),
         publishEvent,
@@ -1060,6 +1096,7 @@ export const chatsDomain: DomainModule = {
         String(a.clientRequestId),
         Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
         publishEvent,
+        Array.isArray(a.skillIds) ? (a.skillIds as string[]) : undefined,
       )
     },
     'chats.board-request-status': async ({ args: a }) => {
@@ -1094,6 +1131,77 @@ export const chatsDomain: DomainModule = {
       const updated = await rt.store.update(current.id, { pinned: nextPinned })
       publishEvent('chats:changed', { kind: 'character', characterId: updated.id })
       return updated
+    },
+    'chats.provider-modes': async ({ args: a }) => {
+      const providerIds: ChatProviderId[] = a.providerId
+        ? [a.providerId as ChatProviderId]
+        : [...QUICK_DISPATCH_PROVIDER_IDS, 'claude_code']
+      return {
+        providers: providerIds.map((id) => {
+          const profile = getProviderProfile(id)
+          return {
+            id,
+            label: profile.label,
+            shortLabel: profile.shortLabel,
+            shortLabelZh: profile.shortLabelZh ?? profile.shortLabel,
+            modes: getProviderModes(id).map((m) => ({
+              id: m.id,
+              label: m.label,
+              labelZh: m.labelZh,
+              shortLabel: m.shortLabel,
+              shortLabelZh: m.shortLabelZh,
+              description: m.description,
+              descriptionZh: m.descriptionZh,
+              icon: m.icon,
+              ...(m.aliases?.length ? { aliases: [...m.aliases] } : {}),
+              ...(m.isDefault ? { isDefault: true } : {}),
+            })),
+          }
+        }),
+        vendorRateLimit: {
+          minGapMs: MIN_VENDOR_SEND_GAP_MS,
+          baseGapMs: VENDOR_SEND_BASE_MS,
+          jitterMs: VENDOR_SEND_JITTER_MS,
+        },
+      }
+    },
+    'chats.skill-list': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return {
+        skills: rt.skills.list({
+          query: typeof a.query === 'string' ? a.query : undefined,
+          category: typeof a.category === 'string' ? a.category : undefined,
+        }),
+      }
+    },
+    'chats.skill-get': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return rt.skills.get(String(a.id))
+    },
+    'chats.skill-save': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const saved = rt.skills.save({
+        id: a.id ? String(a.id) : undefined,
+        slug: String(a.slug),
+        name: String(a.name),
+        description: typeof a.description === 'string' ? a.description : undefined,
+        instructions: String(a.instructions),
+        icon: a.icon,
+        accent: a.accent,
+        category: typeof a.category === 'string' ? a.category : undefined,
+        pinned: typeof a.pinned === 'boolean' ? a.pinned : undefined,
+        expectedRevision: a.expectedRevision,
+      })
+      publishEvent('chats:changed', { kind: 'skills', skillId: saved.id })
+      return saved
+    },
+    'chats.skill-delete': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const deleted = rt.skills.delete(String(a.id))
+      publishEvent('chats:changed', { kind: 'skills', skillId: deleted.id })
+      return deleted
     },
   },
 }

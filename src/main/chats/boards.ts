@@ -2,20 +2,30 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type {
-  ChatAccess,
-  ChatAccessLevel,
-  ChatBoardAccentId,
-  ChatBoardDefinition,
-  ChatBoardGridCols,
-  ChatBoardIconId,
-  ChatBoardSynthesisMode,
-  ChatBoardTargetResult,
-  ChatBoardTargetSummary,
-  ChatBoardTurn,
-  ChatBoardView,
+import {
+  isRetiredChatProvider,
+  type ChatAccess,
+  type ChatAccessLevel,
+  type ChatBoardAccentId,
+  type ChatBoardDefinition,
+  type ChatBoardGridCols,
+  type ChatBoardIconId,
+  type ChatBoardQuickSlot,
+  type ChatBoardSynthesisMode,
+  type ChatBoardTargetResult,
+  type ChatBoardTargetSummary,
+  type ChatBoardTurn,
+  type ChatBoardView,
+  type ChatCharacter,
+  type ChatSkillRef,
 } from '../../shared/chats'
-import { getProviderProfile } from '../../shared/chats-capabilities'
+import {
+  detectCharacterModeId,
+  getProviderModes,
+  getProviderProfile,
+  resolveProviderMode,
+} from '../../shared/chats-capabilities'
+import { getVendorSendMetrics } from './provider-send'
 import type { PrincipalRef } from '../../shared/management'
 import { atomicJson, invalidateCachedJsonFile, readJson } from '../atomic-file'
 import { isAppAdministrator } from '../application-authority'
@@ -509,6 +519,7 @@ export function resolveBoardTargets(rt: ChatsRuntime, board: ChatBoardDefinition
       const ch = rt.store.getOptional(charId)
       if (!ch || ch.groupId) continue
       const profile = getProviderProfile(ch.providerId)
+      const resolvedModeId = detectCharacterModeId(ch.providerId, ch.providerMode, ch.tools, ch.effort)
       targets.push({
         key,
         kind: 'web',
@@ -517,6 +528,7 @@ export function resolveBoardTargets(rt: ChatsRuntime, board: ChatBoardDefinition
         vendorId: ch.providerId,
         vendorLabel: profile.shortLabel,
         ...(ch.model ? { model: ch.model } : {}),
+        ...(resolvedModeId && resolvedModeId !== 'chat' ? { providerMode: resolvedModeId } : {}),
         ...(muted.has(key) ? { muted: true } : {}),
       })
     } else if (key.startsWith('bot:')) {
@@ -549,13 +561,14 @@ export function buildBoardView(rt: ChatsRuntime, board: ChatBoardDefinition): Ch
 
 export function projectBoardForEmployee(rt: ChatsRuntime, board: ChatBoardDefinition, principal: PrincipalRef) {
   const stats = rt.boards.turnStats(board.id)
-  const targets = resolveBoardTargets(rt, board).map(({ key, kind, name, vendorId, vendorLabel, model, muted }) => ({
+  const targets = resolveBoardTargets(rt, board).map(({ key, kind, name, vendorId, vendorLabel, model, providerMode, muted }) => ({
     key,
     kind,
     name,
     vendorId,
     ...(vendorLabel ? { vendorLabel } : {}),
     ...(model ? { model } : {}),
+    ...(providerMode ? { providerMode } : {}),
     ...(muted ? { muted } : {}),
   }))
   return {
@@ -608,6 +621,18 @@ export function projectBoardTurnForEmployee(turn: ChatBoardTurn) {
     boardId: turn.boardId,
     prompt: turn.prompt,
     ...(turn.appliedPrefix ? { appliedPrefix: turn.appliedPrefix } : {}),
+    ...(turn.skills?.length
+      ? {
+          skills: turn.skills.map(({ slug, name, icon, accent, description }) => ({
+            id: slug,
+            slug,
+            name,
+            ...(icon ? { icon } : {}),
+            ...(accent ? { accent } : {}),
+            ...(description ? { description } : {}),
+          })),
+        }
+      : {}),
     targetKeys: turn.targetKeys,
     results,
     createdAt: turn.createdAt,
@@ -762,6 +787,7 @@ export async function sendBoardTurn(
     boardId: string
     prompt?: string
     attachments?: string[]
+    skills?: ChatSkillRef[]
     targetKeys?: string[]
     usePrefix?: boolean
     async?: boolean
@@ -803,6 +829,7 @@ export async function sendBoardTurn(
   }
 
   const appliedPrefix = opts.usePrefix !== false && board.systemPrefix?.trim() ? board.systemPrefix.trim() : undefined
+  const attachedSkills = opts.skills?.length ? opts.skills : undefined
   const dispatchedPrompt = appliedPrefix && promptText ? `${appliedPrefix}\n\n${promptText}` : promptText
   const now = Date.now()
   const turnId = `bt_${randomUUID()}`
@@ -824,6 +851,7 @@ export async function sendBoardTurn(
     boardId: board.id,
     prompt: promptText,
     ...(appliedPrefix ? { appliedPrefix } : {}),
+    ...(attachedSkills ? { skills: attachedSkills } : {}),
     targetKeys: targets.map((t) => t.key),
     results: initialResults,
     ...(opts.request ? { request: opts.request } : {}),
@@ -845,6 +873,7 @@ export async function sendBoardTurn(
         characterIds,
         prompt: dispatchedPrompt,
         attachments,
+        ...(attachedSkills ? { skills: attachedSkills } : {}),
         async: true,
         ...(opts.assertBoardAccess ? { assertRequestAccess: opts.assertBoardAccess } : {}),
       })
@@ -891,6 +920,7 @@ export async function sendBoardTurn(
             {
               id: t.id,
               text: dispatchedPrompt,
+              ...(attachedSkills ? { skills: attachedSkills } : {}),
               clientMessageId: `${turnId}:${t.id}`,
             },
             opts.assertBoardAccess ? { assertAccess: opts.assertBoardAccess } : undefined,
@@ -962,10 +992,12 @@ export async function submitBoardRequest(
   clientRequestId: string,
   targetKeys?: string[],
   publishEvent?: (channel: string, payload: unknown) => void,
+  skillIds?: string[],
 ) {
   const caller = requestContext()
   const board = readGrantedBoard(rt, boardId, 'send')
   const value = prompt.trim()
+  const resolvedSkills = skillIds?.length ? rt.skills.resolveRefs(skillIds) : undefined
   const request = { principal: caller.principal, clientRequestId }
   const reqKey = boardRequestKey(request)
   const existing = rt.boards.findTurnByRequest(boardId, caller.principal, clientRequestId)
@@ -993,6 +1025,7 @@ export async function submitBoardRequest(
     const dispatched = await sendBoardTurn(rt, {
       boardId,
       prompt: value,
+      ...(resolvedSkills?.length ? { skills: resolvedSkills } : {}),
       targetKeys,
       async: true,
       request,
@@ -1143,5 +1176,171 @@ export async function synthesizeBoardTurn(
     runId: res.runId,
     roundId: res.roundIds?.[synthChar.id],
     results: res.results,
+  }
+}
+
+const MAX_QUICK_SPAWN_TOTAL = 24
+
+function uniqueSessionName(baseName: string, existingNames: Set<string>, startIndex: number): string {
+  let idx = Math.max(1, startIndex)
+  for (;;) {
+    const candidate = `${baseName} #${idx}`
+    if (!existingNames.has(candidate.toLowerCase())) {
+      existingNames.add(candidate.toLowerCase())
+      return candidate
+    }
+    idx += 1
+  }
+}
+
+/**
+ * One-click Multi-AI Board Quick Dispatch:
+ * Auto-spawns Web AI sessions across any combination of providers, cloud-native modes
+ * (e.g. Gemini Chat / Work(Task), Grok Chat / Builder / Think / DeepSearch, ChatGPT Chat / Deep Research / Canvas),
+ * and counts, attaches them to the target (or newly created) Board, and broadcasts in one step.
+ * Every same-vendor dispatch strictly passes through provider-send.ts's >=500ms (±10ms) hard lock.
+ */
+export async function quickSendBoardTurn(
+  rt: ChatsRuntime,
+  opts: {
+    boardId?: string
+    boardName?: string
+    slots: ChatBoardQuickSlot[]
+    prompt?: string
+    attachments?: string[]
+    skills?: ChatSkillRef[]
+    includeExisting?: boolean
+    usePrefix?: boolean
+    async?: boolean
+    publishEvent?: (channel: string, payload: unknown) => void
+  },
+): Promise<{
+  ok: true
+  board: ChatBoardView
+  createdCharacters: ChatCharacter[]
+  spawnedTargetKeys: string[]
+  boardId: string
+  turnId: string
+  runIds: string[]
+  turn: ChatBoardTurn
+  vendorRateLimit: ReturnType<typeof getVendorSendMetrics>
+}> {
+  if (!Array.isArray(opts.slots) || opts.slots.length === 0) {
+    throw Object.assign(Error('Specify at least one provider slot to spawn.'), { code: 'INVALID_ARGS', status: 400 })
+  }
+
+  let totalSpawnCount = 0
+  const validatedSlots = opts.slots.map((slot) => {
+    if (isRetiredChatProvider(String(slot.providerId))) {
+      throw Object.assign(Error(`Provider ${slot.providerId} has been retired from Chats.`), {
+        code: 'INVALID_PROVIDER',
+        status: 400,
+      })
+    }
+    const count = Number(slot.count)
+    if (!Number.isInteger(count) || count < 1 || count > 12) {
+      throw Object.assign(Error(`Slot count for ${slot.providerId} must be an integer between 1 and 12.`), {
+        code: 'INVALID_ARGS',
+        status: 400,
+      })
+    }
+    totalSpawnCount += count
+    const modeOption = resolveProviderMode(slot.providerId, slot.mode)
+    if (!modeOption) {
+      const supported = getProviderModes(slot.providerId).map((m) => m.id).join(', ')
+      throw Object.assign(
+        Error(`Unsupported mode "${slot.mode}" for ${slot.providerId}. Supported cloud-native modes: ${supported}`),
+        { code: 'INVALID_MODE', status: 400 },
+      )
+    }
+    return { slot, count, modeOption }
+  })
+
+  if (totalSpawnCount > MAX_QUICK_SPAWN_TOTAL) {
+    throw Object.assign(
+      Error(`Quick Dispatch supports spawning at most ${MAX_QUICK_SPAWN_TOTAL} sessions per broadcast (requested ${totalSpawnCount}).`),
+      { code: 'TOO_MANY_SLOTS', status: 400 },
+    )
+  }
+
+  const promptText = (opts.prompt ?? '').trim()
+  const attachments = opts.attachments?.length ? opts.attachments : undefined
+  if (!promptText && !attachments?.length) {
+    throw Object.assign(Error('Provide a prompt or at least one attachment.'), { code: 'INVALID_ARGS', status: 400 })
+  }
+
+  // Validate target board before creating any characters so invalid boardId fails cleanly with zero orphaned sessions.
+  const existingBoard = opts.boardId ? rt.boards.get(opts.boardId) : null
+  const existingNames = new Set(rt.store.list().map((c) => c.name.trim().toLowerCase()))
+  const createdCharacters: ChatCharacter[] = []
+  const spawnedTargetKeys: string[] = []
+
+  for (const { slot, count, modeOption } of validatedSlots) {
+    const profile = getProviderProfile(slot.providerId)
+    const baseName =
+      slot.namePrefix?.trim() ||
+      (modeOption.isDefault ? `${profile.shortLabel} · Chat` : `${profile.shortLabel} · ${modeOption.shortLabel}`)
+    const tools = Array.from(new Set([...(modeOption.applyTools ?? []), ...(slot.tools ?? [])]))
+    const effort = slot.effort?.trim() || modeOption.applyEffort
+    const providerMode = modeOption.applyProviderMode ?? undefined
+
+    for (let i = 1; i <= count; i++) {
+      const name = uniqueSessionName(baseName, existingNames, i)
+      const created = await rt.store.create({
+        name,
+        providerId: slot.providerId,
+        ...(slot.model?.trim() ? { model: slot.model.trim() } : {}),
+        ...(effort ? { effort } : {}),
+        ...(providerMode ? { providerMode } : {}),
+        ...(tools.length ? { tools } : {}),
+      })
+      createdCharacters.push(created)
+      spawnedTargetKeys.push(`web:${created.id}`)
+      opts.publishEvent?.('chats:changed', { kind: 'character', characterId: created.id })
+    }
+  }
+
+  let boardDef: ChatBoardDefinition
+  if (existingBoard) {
+    boardDef = rt.boards.addMembers(existingBoard.id, spawnedTargetKeys, existingBoard.revision)
+  } else {
+    const summaryLabel = validatedSlots
+      .slice(0, 3)
+      .map(({ slot, count, modeOption }) => {
+        const label = getProviderProfile(slot.providerId).shortLabel
+        return modeOption.isDefault ? `${label}×${count}` : `${label} ${modeOption.shortLabel}×${count}`
+      })
+      .join(' · ')
+    boardDef = rt.boards.save({
+      name: opts.boardName?.trim() || `Quick Board (${summaryLabel})`,
+      targetKeys: spawnedTargetKeys,
+      icon: 'zap',
+      accent: 'violet',
+    })
+  }
+  opts.publishEvent?.('chats:changed', { kind: 'boards', boardId: boardDef.id })
+
+  const targetKeysForTurn = opts.includeExisting
+    ? undefined
+    : spawnedTargetKeys
+
+  const sent = await sendBoardTurn(rt, {
+    boardId: boardDef.id,
+    prompt: promptText,
+    attachments,
+    skills: opts.skills,
+    targetKeys: targetKeysForTurn,
+    usePrefix: opts.usePrefix,
+    async: opts.async,
+    publishEvent: opts.publishEvent,
+  })
+
+  return {
+    ok: true,
+    board: buildBoardView(rt, rt.boards.get(boardDef.id)),
+    createdCharacters,
+    spawnedTargetKeys,
+    ...sent,
+    vendorRateLimit: getVendorSendMetrics(),
   }
 }

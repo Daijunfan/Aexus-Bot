@@ -5,6 +5,7 @@ import { wakeChromeRelay } from './chrome-launcher'
 import { getChatsConfig } from './config'
 import { ExtensionBridgeServer } from './ext-ws-server'
 import { RelayEngine } from './relay-engine'
+import { ChatSkillStore } from './skills'
 import { ChatCharacterStore } from './store'
 import type { ChatsConfig, ChatsEmitFn, ChatsFollowSnapshot } from './types'
 
@@ -12,6 +13,7 @@ export type ChatsRuntime = {
   config: ChatsConfig
   store: ChatCharacterStore
   boards: ChatBoardStore
+  skills: ChatSkillStore
   extBridge: ExtensionBridgeServer
   engine: RelayEngine
   pendingConnect?: Promise<boolean>
@@ -31,17 +33,20 @@ export function startChatsRuntime(
   const store = new ChatCharacterStore(config.chatsRootDir)
   store.recoverInterruptedRounds()
   const boards = new ChatBoardStore(config.chatsRootDir)
+  const skills = new ChatSkillStore(config.chatsRootDir)
 
   const extBridge = new ExtensionBridgeServer()
   const engine = new RelayEngine(config, store, {
     extBridge,
     emit,
+    skills,
   })
 
   const runtime: ChatsRuntime = {
     config,
     store,
     boards,
+    skills,
     extBridge,
     engine,
     boundExtPort: 0,
@@ -146,6 +151,7 @@ export { HeadlessChromeLauncher, readLiveDevToolsEndpoint, reapStaleHeadlessChro
 export { discoverChromeProfile, syncChromeProfile, copySqliteSafe } from './profile-sync'
 export { ChatCharacterStore } from './store'
 export { ChatBoardStore } from './boards'
+export { ChatSkillStore } from './skills'
 export { RelayEngine } from './relay-engine'
 export { stageAttachment, resolveStagedAttachment } from './attachments'
 export { guessMimeType, MIME_MAP } from './web-features'

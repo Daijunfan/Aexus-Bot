@@ -10,7 +10,7 @@
 
 | 角色 | Web AI 1:1 会话 (`chats.*`) | Multi-AI Board (`chats.board-*`) | 私有员工 / Cloud Bot (`direct.*` / `session.*` / `bot.*`) |
 | --- | --- | --- | --- |
-| **用户 / Secretary** | 完整管理权：查看、创建、单条/跨厂商批量导入、修改、置顶、单条/批量删除、发送、停止、授权 (`chats.access`) | 完整管理权：列出、查看、新建/编辑、增删成员、删除 Board、广播发送、停止、清空历史、综合裁决、授权 (`chats.board-access`) | 遵循既有应用管理与角色策略 |
+| **用户 / Secretary** | 完整管理权：查看、创建、单条/跨厂商批量导入、修改、置顶、单条/批量删除、发送、停止、本地技能管理 (`chats.skill-*`)、授权 (`chats.access`) | 完整管理权：列出、查看、新建/编辑、增删成员、删除 Board、广播发送、**一键自动建会话并群发 (`chats.board-quick-send`)**、停止、清空历史、综合裁决、授权 (`chats.board-access`) | 遵循既有应用管理与角色策略 |
 | **仅获单聊授权的员工**（`chats.access`） | 仅可访问显式获权的单聊会话（`read` 只读，`send` 可通过 `chats.request` 发送） | **完全不可访问（`403 CHATS_BOARD_ACCESS_REQUIRED`）**。即使该员工同时拥有某个 Board 内**全部**网页端成员会话的个人单聊授权，也**绝不能**发现、读取或发送该 Board，必须通过 `chats.board-access` 单独授权 | 仅限既有个人授权范围 |
 | **仅获 Board 授权的员工**（`chats.board-access`） | **完全不可访问（`403 CHATS_ACCESS_REQUIRED`）**。不能列出、读取或发送任何单个 1:1 网页会话，包括该 Board 内的成员会话 | 仅可访问显式获权的该 Board：`read` 支持 `board-list` / `board-get` / `board-history` / `board-turn`；`send` 额外支持 `board-request` / `board-request-status` / `board-request-cancel` | **完全不可访问**其他私有员工（`direct.*`/`session.*`）或未单独授权的 Cloud Bot（`bot.*`/`chat.*`） |
 
@@ -94,8 +94,8 @@ agents chats fork "$CHAT_ID" --name "分支方案" --json
 ### 2.4 发送、跟踪、停止与编辑重发
 
 ```sh
-# 向一个或多个 1:1 会话并发发送
-agents chats send --characters '["cc_id_1","cc_id_2"]' --prompt "对比两种方案的延迟" --async --json
+# 向一个或多个 1:1 会话并发发送（可附带本地 @Skill 技能 ID 或 slug，Core 自动打包为模型指令，UI 展示为技能插件）
+agents chats send --characters '["cc_id_1","cc_id_2"]' --prompt "对比两种方案的延迟" --skill-ids '["code-review"]' --async --json
 agents chats follow "$RUN_ID" --json
 agents chats stop --run-id "$RUN_ID" --json
 
@@ -103,6 +103,46 @@ agents chats stop --run-id "$RUN_ID" --json
 agents chats regenerate "$CHAT_ID" --json
 agents chats round-edit "$CHAT_ID" --round-id "$ROUND_ID" --prompt "补充边界条件分析" --json
 ```
+
+### 2.5 本地可复用技能库 (`chats.skill-*`) 与透明打包机制
+
+无需在每个网页端（ChatGPT / Gemini / Claude / Grok 等）重复创建自定义 Skill。用户与 Secretary 可在软件内统一管理本地 `@Skill`，发送时 Core 自动将技能指令打包为结构化文本送达模型，而在软件界面与历史记录中依然以清爽的技能插件胶囊展示（含重导入远端历史时的自动还原）：
+
+```sh
+# 列出与查看本地技能（用户、Secretary 与员工均可只读查询）
+agents chats skill-list --json
+agents chats skill-list --query "review" --json
+agents chats skill-get "code-review" --json
+
+# 新建或更新本地技能（仅用户 / Secretary）
+agents chats skill-save \
+  --slug "code-review" \
+  --name "深度代码评审" \
+  --description "排查边界条件、并发隐患与安全风险" \
+  --icon code \
+  --accent indigo \
+  --category "研发工程" \
+  --instructions "请扮演首席工程师逐行审查代码，优先指出正确性、并发与权限漏洞。" \
+  --json
+
+# 删除本地技能（仅用户 / Secretary；历史记录仍保留当时的技能快照）
+agents chats skill-delete "code-review" --json
+```
+
+### 2.6 云原生模式查询与同厂商 `>= 500ms (±10ms)` 硬间隔兜底
+
+```sh
+# 查询各 LLM 厂商实际支持的云原生模式（如 Gemini Chat / Work(task) / Deep Research，Grok Chat / Builder / Think / DeepSearch 等）及同厂商限流策略
+agents chats provider-modes --json
+agents chats provider-modes --provider-id gemini --json
+agents chats provider-modes --provider-id grok --json
+
+# 切换单个会话的云原生模式（支持 work/task、builder/build、default/chat 等别名）
+agents chats mode-set "$GEMINI_ID" work --json
+agents chats mode-set "$GROK_ID" builder --json
+```
+
+> **绝对安全兜底保证**：Node Core 内的 `provider-send` 限流器按规范厂商分组（`openai`: ChatGPT + Dot；`google`: Gemini + AI Studio；`xai`: Grok + Grok Bot；`anthropic`: Claude + Claude Portal；以及 DeepSeek / Doubao / Qwen / Kimi 等独立分组）全局串行排队，**强制保证同一 LLM 厂商下任意两个会话的最短发送时间间隔 `>= 500ms`（基线 `510ms ± 10ms` = `[500ms, 520ms]` 密码学抖动，且不可跳过）**，不同 LLM 厂商之间保持并行发送。
 
 ---
 
@@ -145,8 +185,26 @@ agents chats board-delete "$BOARD_ID" --json
 ### 3.2 Board 广播发送、停止、历史查询与跨 AI 汇总
 
 ```sh
-# 向 Board 全部启用成员广播发送（默认等待 Web AI 完成并返回完整 turn；传 --async 立即返回）
-agents chats board-send "$BOARD_ID" --prompt "比较 Raft、Multi-Paxos 与 EPaxos 的跨区提交延迟" --json
+# 向 Board 全部启用成员广播发送（支持 --skill-ids 附带本地 @Skill；默认等待 Web AI 完成并返回完整 turn；传 --async 立即返回）
+agents chats board-send "$BOARD_ID" --prompt "比较 Raft、Multi-Paxos 与 EPaxos 的跨区提交延迟" --skill-ids '["code-review"]' --json
+
+# 一键自动建会话并群发（无需提前手动新建会话！按厂商 × 云原生模式 × 数量自动创建会话、加入 Board 并立即群发，严格遵守同厂商 >=500ms±10ms 硬间隔）
+agents chats board-quick-send \
+  --board-id "$BOARD_ID" \
+  --slots '[
+    {"providerId":"gemini","mode":"chat","count":2},
+    {"providerId":"gemini","mode":"work","count":2},
+    {"providerId":"grok","mode":"builder","count":2}
+  ]' \
+  --skill-ids '["code-review"]' \
+  --prompt "设计并评审一个高并发本地任务队列架构" \
+  --async --json
+
+# 若省略 --board-id，将自动新建一个 Board 并挂载所有自动生成的会话
+agents chats board-quick-send \
+  --board-name "Gemini & Grok 并发评测" \
+  --slots '[{"providerId":"gemini","mode":"work","count":2},{"providerId":"grok","mode":"chat","count":1}]' \
+  --prompt "输出 3 套候选方案" --json
 
 # 仅向 Board 内指定子集成员发送，或禁用预设指令
 agents chats board-send "$BOARD_ID" --prompt "仅由这两位补充基准数据" --targets '["web:cc_gpt","web:cc_claude"]' --use-prefix false --async --json

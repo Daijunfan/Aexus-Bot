@@ -1,6 +1,8 @@
 import { isChatGptResearchPlaceholder, isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from '../../shared/chats'
-import type { ChatCitation, ChatConnectorItem, ChatImageGenState, ChatInteractiveAction, ChatProtocolMetrics, ChatToolCall } from '../../shared/chats'
-import { getVendorSendMetrics, waitForProviderSendGap, withProviderSend } from './provider-send'
+import type { ChatCitation, ChatConnectorItem, ChatImageGenState, ChatInteractiveAction, ChatProtocolMetrics, ChatSkillRef, ChatToolCall } from '../../shared/chats'
+import { packPromptWithSkills, unpackPackedSkillsPrompt } from '../../shared/chats-skills'
+import { beginVendorSendSlot, getVendorSendMetrics, waitForProviderSendGap, withProviderSend } from './provider-send'
+import type { ChatSkillStore } from './skills'
 import { watchRelayResponse } from './response-watch'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -12,7 +14,7 @@ import { NativeDriverRegistry, isNativeDriverSupported } from './native'
 import { dotNativeTransport } from '../bot-bridge/dot-native'
 import { grokBotNativeTransport } from '../bot-bridge/grok-bot-native'
 import { atomicJson, readJson } from '../atomic-file'
-import { DEFAULT_GROK_CONNECTORS, getProviderProfile, matchesModelName, normalizeConnectorKey, projectSelectedModels } from '../../shared/chats-capabilities'
+import { DEFAULT_GROK_CONNECTORS, getProviderProfile, matchesModelName, normalizeConnectorKey, projectSelectedModels, resolveProviderMode } from '../../shared/chats-capabilities'
 
 const REASONING_EFFORT_NOISE_RE =
   /^(?:instant|pro|extra\s+high|very\s+high|high|medium|low|light|standard|extended|minimal|max|fast\s+thinking|deep\s+thinking|standard\s+thinking|extended\s+thinking|thinking\s+time|reasoning\s+effort|thinking\s+effort|thinking\s+level|思考强度|思考时间|思考等级|推理强度|标准|轻度|极高|最高|高|中|低|即时|专业)$/i
@@ -229,26 +231,36 @@ type RunBuffer = {
   createdAt: number
 }
 
-function matchesSubmittedPrompt(renderedText: string, submitted: string) {
+function matchesSubmittedPrompt(renderedText: string, submitted: string, wirePrompt?: string) {
   const normalize = (text: string) => text.replace(/\s+/g,' ').trim()
-  const rendered = normalize(renderedText), prompt = normalize(submitted)
-  // Gemini renders the full prompt alongside a repeated or ellipsized preview.
-  const preview = rendered.endsWith(' ' + prompt) ? rendered.slice(0,-prompt.length).trimEnd() : ''
-  return rendered === prompt || rendered === prompt + prompt || preview === prompt ||
-    (/(?:…|\.\.\.)$/.test(preview) && prompt.startsWith(preview.replace(/(?:…|\.\.\.)$/,'').trimEnd()))
+  const rendered = normalize(renderedText)
+  const check = (candidate: string) => {
+    const prompt = normalize(candidate)
+    if (!prompt) return false
+    // Gemini renders the full prompt alongside a repeated or ellipsized preview.
+    const preview = rendered.endsWith(' ' + prompt) ? rendered.slice(0,-prompt.length).trimEnd() : ''
+    return rendered === prompt || rendered === prompt + prompt || preview === prompt ||
+      (/(?:…|\.\.\.)$/.test(preview) && prompt.startsWith(preview.replace(/(?:…|\.\.\.)$/,'').trimEnd()))
+  }
+  if (check(submitted)) return true
+  if (wirePrompt && check(wirePrompt)) return true
+  const unpacked = unpackPackedSkillsPrompt(renderedText)
+  if (unpacked.hadPackedSkills && check(unpacked.prompt)) return true
+  return false
 }
 
-function matchesGrokPrompt(rendered: string, submitted: string, selections: readonly string[] = []) {
-  if (matchesSubmittedPrompt(rendered, submitted)) return true
+function matchesGrokPrompt(rendered: string, submitted: string, selections: readonly string[] = [], wirePrompt?: string) {
+  if (matchesSubmittedPrompt(rendered, submitted, wirePrompt)) return true
   const prefix = selections.map(label => `${label} skill`).join(' ')
   return Boolean(prefix && rendered.startsWith(prefix) &&
-    matchesSubmittedPrompt(rendered.slice(prefix.length).trimStart(), submitted))
+    matchesSubmittedPrompt(rendered.slice(prefix.length).trimStart(), submitted, wirePrompt))
 }
 
 export class RelayEngine {
   public readonly config: ChatsConfig
   public readonly store: ChatCharacterStore
   public readonly extBridge: ExtensionBridgeLike | null
+  private readonly skills: ChatSkillStore | null
   private readonly logger: ChatsLogger
   private readonly emitEvent: ChatsEmitFn
   private readonly adapters: ProviderAdapter[]
@@ -779,16 +791,19 @@ export class RelayEngine {
       extBridge = null,
       emit = () => {},
       logger = console,
+      skills = null,
     }: {
       providers?: ProviderAdapter[] | null
       extBridge?: ExtensionBridgeLike | null
       emit?: ChatsEmitFn
       logger?: ChatsLogger
+      skills?: ChatSkillStore | null
     } = {},
   ) {
     this.config = config
     this.store = store
     this.extBridge = extBridge
+    this.skills = skills
     this.emitEvent = emit
     this.logger = logger
     this.adapters = getProviderAdapters(providers)
@@ -3380,7 +3395,7 @@ export class RelayEngine {
           !assistant ||
           !reply ||
           mayHaveLateReply(reply) ||
-          !matchesSubmittedPrompt(users.at(-1)?.text ?? '', round.prompt)
+          !matchesSubmittedPrompt(users.at(-1)?.text ?? '', round.prompt, round.wirePrompt)
         ) {
           return
         }
@@ -3409,9 +3424,9 @@ export class RelayEngine {
       if (character.accountId && (assistant?.accountId !== character.accountId || users.at(-1)?.accountId !== character.accountId)) return
       // Match the whole confirmed prefix as well as the new prompt. A repeated "hi"
       // must never pick up the answer to a prior turn or replace a changed conversation.
-      if (!assistant || (!reply && !assistant.error) || !(verifyGrok ? matchesGrokPrompt(users.at(-1)?.text ?? '', round.prompt, round.nativeSelections) : matchesSubmittedPrompt(users.at(-1)?.text ?? '', round.prompt)) || mayHaveLateReply(reply) || answers.length !== previous.length + 1 ||
+      if (!assistant || (!reply && !assistant.error) || !(verifyGrok ? matchesGrokPrompt(users.at(-1)?.text ?? '', round.prompt, round.nativeSelections, round.wirePrompt) : matchesSubmittedPrompt(users.at(-1)?.text ?? '', round.prompt, round.wirePrompt)) || mayHaveLateReply(reply) || answers.length !== previous.length + 1 ||
         users.length !== previousUsers.length + 1 ||
-        previousUsers.some((item, i) => !(verifyGrok ? matchesGrokPrompt(users[i].text, item.prompt, item.nativeSelections) : matchesSubmittedPrompt(users[i].text, item.prompt))) ||
+        previousUsers.some((item, i) => !(verifyGrok ? matchesGrokPrompt(users[i].text, item.prompt, item.nativeSelections, item.wirePrompt) : matchesSubmittedPrompt(users[i].text, item.prompt, item.wirePrompt))) ||
         (!verifyGrok && previous.some((item,i) => item.assistantText.trim() !== answers[i].text.trim()))) return
       const current = this.store.getOptional(character.id)
       const last = current?.rounds.at(-1)
@@ -3517,9 +3532,14 @@ export class RelayEngine {
     for (const msg of scrapeResult.messages) {
       const timestamp = typeof msg.created === 'number' ? new Date(msg.created * 1000).toISOString() : now
       if (msg.role === 'user') {
+        const unpacked = unpackPackedSkillsPrompt(msg.text)
+        const restoredSkills = unpacked.hadPackedSkills
+          ? (this.skills ? this.skills.enrichRefs(unpacked.skills) : unpacked.skills)
+          : undefined
         importedRounds.push({
           id: `cr_${randomUUID()}`,
-          prompt: msg.text,
+          prompt: unpacked.hadPackedSkills ? unpacked.prompt : msg.text,
+          ...(restoredSkills?.length ? { skills: restoredSkills, wirePrompt: msg.text } : {}),
           attachments: [],
           ...(msg.accountId ? {accountId:msg.accountId} : {}),
           assistantText: '',
@@ -4685,16 +4705,37 @@ export class RelayEngine {
   async switchCharacterMode(characterId: string, mode: string) {
     const current = this.store.get(characterId)
     const clean = String(mode ?? '').trim()
-    const nextMode = clean && clean !== 'default' && clean !== 'chat' ? clean : null
-    const shouldStripTaskTool =
-      current.providerId === 'gemini' &&
-      nextMode !== 'task' &&
-      (current.tools || []).includes('task')
+    const resolved = resolveProviderMode(current.providerId, clean)
+    const nextMode = resolved
+      ? (resolved.applyProviderMode ?? null)
+      : (clean && clean !== 'default' && clean !== 'chat' ? clean : null)
+
+    const currentTools = new Set(current.tools || [])
+    if (resolved) {
+      // Clear mutually exclusive mode-backed tools when switching between cloud-native modes.
+      if (current.providerId === 'gemini') {
+        currentTools.delete('task')
+        if (resolved.id === 'chat' || resolved.id === 'task') currentTools.delete('deep_research')
+      } else if (current.providerId === 'grok') {
+        currentTools.delete('think')
+        currentTools.delete('deep_research')
+      } else if (resolved.id === 'chat') {
+        currentTools.delete('task')
+        currentTools.delete('deep_research')
+        currentTools.delete('think')
+        currentTools.delete('canvas')
+      }
+      for (const toolId of resolved.applyTools ?? []) {
+        currentTools.add(toolId)
+      }
+    } else if (current.providerId === 'gemini' && nextMode !== 'task') {
+      currentTools.delete('task')
+    }
+
     const updated = await this.store.update(characterId, {
       providerMode: nextMode,
-      ...(shouldStripTaskTool
-        ? { tools: (current.tools || []).filter((t) => t !== 'task') }
-        : {}),
+      tools: [...currentTools],
+      ...(resolved?.applyEffort ? { effort: resolved.applyEffort } : {}),
       preserveUpdatedAt: true,
     })
     this.emitEvent('chats:changed', { kind: 'character', characterId: updated.id })
@@ -4826,6 +4867,7 @@ export class RelayEngine {
       tools: target.tools ?? chat.tools,
       connectors: target.connectors ?? chat.connectors,
       composerSelections: target.composerSelections,
+      ...(target.skills?.length ? { skills: target.skills } : {}),
       regeneratedFromRoundId: target.id,
       branchAction: 'regenerate',
       sourceRoundIndex: targetIndex,
@@ -4849,6 +4891,7 @@ export class RelayEngine {
       tools: target.tools ?? chat.tools,
       connectors: target.connectors ?? chat.connectors,
       composerSelections: target.composerSelections,
+      ...(target.skills?.length ? { skills: target.skills } : {}),
       editedFromRoundId: target.id,
       branchAction: 'edit',
       sourceRoundIndex: targetIndex,
@@ -4869,6 +4912,7 @@ export class RelayEngine {
     tools?: string[]
     connectors?: string[]
     composerSelections?: ChatComposerChoice[]
+    skills?: ChatSkillRef[]
     editedFromRoundId?: string
     regeneratedFromRoundId?: string
     branchAction?: 'regenerate' | 'edit'
@@ -4905,6 +4949,8 @@ export class RelayEngine {
     }
 
     const promptText = typeof opts.prompt === 'string' ? opts.prompt : ''
+    const attachedSkills = opts.skills?.length ? opts.skills : undefined
+    const wirePromptText = attachedSkills?.length ? packPromptWithSkills(promptText, attachedSkills) : promptText
     const selections = opts.composerSelections?.length ? opts.composerSelections : undefined
     const axTargets = characters.filter(character => character.transport === 'mac_ax' && !this._isFixtureProvider(character.providerId))
     if (axTargets.length) {
@@ -4990,6 +5036,7 @@ export class RelayEngine {
       if (retryInPlaceTarget) {
         await this.store.updateRound(char.id, roundId, {
           prompt: promptText,
+          ...(attachedSkills ? { skills: attachedSkills, wirePrompt: wirePromptText } : { skills: undefined, wirePrompt: undefined }),
           attachments: resolvedAttachments,
           assistantText: '',
           status: 'streaming',
@@ -5021,6 +5068,7 @@ export class RelayEngine {
         const round: ChatRound = {
           id: roundId,
           prompt: promptText,
+          ...(attachedSkills ? { skills: attachedSkills, wirePrompt: wirePromptText } : {}),
           attachments: resolvedAttachments,
           assistantText: '',
           status: 'streaming',
@@ -5103,53 +5151,61 @@ export class RelayEngine {
               opts.assertRequestAccess?.()
               const latestChar = this.store.get(char.id)
               if (this._isFixtureProvider(adapter.id)) {
-                return await this.fixtureDriver.runPrompt({
-                  character: latestChar,
-                  prompt: promptText,
-                  attachments: resolvedAttachments,
-                  newChat: Boolean(opts.newChat),
-                  model: opts.model,
-                  tools: opts.tools,
-                  signal: ctrl.signal,
-                  onStatus: (phase) => {
-                    this._recordStreamEvent(runId, {
-                      runId,
-                      characterId: char.id,
-                      roundId,
-                      providerId: char.providerId,
-                      event: 'status',
-                      phase,
-                    })
-                  },
-                  onChunk: (delta, fullText) => {
-                    latestText = fullText
-                    this._recordStreamEvent(runId, {
-                      runId,
-                      characterId: char.id,
-                      roundId,
-                      providerId: char.providerId,
-                      event: 'chunk',
-                      delta,
-                      fullText,
-                    })
-                  },
-                }) as {
-                  fullText: string
-                  currentUrl: string
-                  remoteConversationId?: string
-                  thinkingText?: string
-                  researchState?: ChatsResearchState
-                  interactiveActions?: ChatInteractiveAction[]
-                  nativeSelections?: string[]
-                  toolCalls?: ChatToolCall[]
-                  citations?: ChatCitation[]
-                  protocolMetrics?: ChatProtocolMetrics
-                  providerHistoryVerified?: true
-                  replyDocuments?: ChatReplyDocument[]
+                // Enforce the exact same >=500ms (±10ms) canonical vendor lock on fixture runs too!
+                const fixtureSlot = await beginVendorSendSlot(char.providerId, ctrl.signal, { maxHoldMs: 800 })
+                try {
+                  return await this.fixtureDriver.runPrompt({
+                    character: latestChar,
+                    prompt: wirePromptText,
+                    attachments: resolvedAttachments,
+                    newChat: Boolean(opts.newChat),
+                    model: opts.model,
+                    tools: opts.tools,
+                    signal: ctrl.signal,
+                    onStatus: (phase) => {
+                      fixtureSlot.release()
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'status',
+                        phase,
+                      })
+                    },
+                    onChunk: (delta, fullText) => {
+                      fixtureSlot.release()
+                      latestText = fullText
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'chunk',
+                        delta,
+                        fullText,
+                      })
+                    },
+                  }) as {
+                    fullText: string
+                    currentUrl: string
+                    remoteConversationId?: string
+                    thinkingText?: string
+                    researchState?: ChatsResearchState
+                    interactiveActions?: ChatInteractiveAction[]
+                    nativeSelections?: string[]
+                    toolCalls?: ChatToolCall[]
+                    citations?: ChatCitation[]
+                    protocolMetrics?: ChatProtocolMetrics
+                    providerHistoryVerified?: true
+                    replyDocuments?: ChatReplyDocument[]
+                  }
+                } finally {
+                  fixtureSlot.release()
                 }
               }
 
-              return await this._runCharacterPrompt(latestChar, adapter, promptText, {
+              return await this._runCharacterPrompt(latestChar, adapter, wirePromptText, {
                 newChat: Boolean(opts.newChat || (opts.request && !latestChar.sessionUrl)),
                 attachments: resolvedAttachments,
                 model: opts.model,
@@ -5814,6 +5870,7 @@ export class RelayEngine {
             .map((t) => String(t.id || '').toLowerCase()),
         )
         for (const toolId of effectiveTools) {
+          if (toolId === 'task' || toolId === 'builder') continue
           if (activeOnPage.has(toolId.toLowerCase())) continue
           const result = await raceActive(
             this.extBridge!.tabOp(tabId!, 'toggleTool', { adapter, toolIdOrName: toolId, enabled: true }).catch(async cause => {

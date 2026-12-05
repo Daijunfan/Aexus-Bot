@@ -1,11 +1,13 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import type { BotBinding } from '../../../../shared/bot-workers'
-import type { ChatComposerChoice, ChatComposerTrigger } from '../../../../shared/chats'
+import type { ChatComposerChoice, ChatComposerTrigger, ChatSkill, ChatSkillRef } from '../../../../shared/chats'
+import { skillAccentHex, skillMatchesQuery } from '../../../../shared/chats-skills'
 import { api } from '../../api'
 import { BotAvatar } from '../BotAvatar'
 import { ConnectedBotsContext, NativeBotDirectoryContext } from '../BotDirectory'
 import { Icon } from '../Icon'
 import '../../styles/native-composer.css'
+import '../../styles/chats-skills.css'
 
 export type NativeComposerGroupMember = {
   id: string
@@ -90,13 +92,28 @@ function resolveMemberBinding(
   return undefined
 }
 
-export function useNativeComposerPicker({ target, input, text, selections, update, autoRefresh = true }: {
+export function useNativeComposerPicker({
+  target,
+  input,
+  text,
+  selections,
+  update,
+  autoRefresh = true,
+  localSkills,
+  selectedSkills = [],
+  onPickSkill,
+  allowLocalAt = false,
+}: {
   target?: { id: string; binding?: string | null; command: 'chats.composer-options' | 'bot.composer-options' }
   input: RefObject<HTMLTextAreaElement | null>
   text: string
   selections: ChatComposerChoice[]
   update: (text: string, selections: ChatComposerChoice[]) => void
   autoRefresh?: boolean
+  localSkills?: readonly ChatSkill[]
+  selectedSkills?: readonly ChatSkillRef[]
+  onPickSkill?: (skill: ChatSkill) => void
+  allowLocalAt?: boolean
 }) {
   const listId = useId()
   const [cursor, setCursor] = useState<number | null>(null)
@@ -114,13 +131,21 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
   const match = /(?:^|[\s(])([@/])([\p{L}\p{N}_-]{0,80})$/u.exec(text.slice(0, startOfQuery))
   const trigger = match?.[1] as ChatComposerTrigger | undefined
   const query = match?.[2] ?? ''
-  const menuKey = catalogKey && trigger ? JSON.stringify([catalogKey, trigger]) : undefined
+  const supportsLocalAt = Boolean(allowLocalAt && onPickSkill)
+  const effectiveCatalogKey = catalogKey ?? (supportsLocalAt && trigger === '@' ? 'local-skills-only' : undefined)
+  const menuKey = effectiveCatalogKey && trigger ? JSON.stringify([effectiveCatalogKey, trigger]) : undefined
   const key = menuKey ? JSON.stringify([menuKey, query, startOfQuery]) : undefined
-  const open = Boolean(key && key !== dismissed && selections.length < 6)
-  const ready = trigger && catalog?.key === catalogKey ? catalog?.items[trigger] : undefined
+  const hasCapacity = trigger === '@' ? selections.length < 6 || selectedSkills.length < 10 : selections.length < 6
+  const open = Boolean(key && key !== dismissed && hasCapacity)
+  const ready = trigger && catalogKey && catalog?.key === catalogKey ? catalog?.items[trigger] : undefined
+  const skillChoices = useMemo(() => {
+    if (!open || trigger !== '@' || !supportsLocalAt || !localSkills?.length) return []
+    const pickedSlugs = new Set(selectedSkills.map((s) => s.slug.toLowerCase()))
+    return localSkills.filter((skill) => !pickedSlugs.has(skill.slug.toLowerCase()) && skillMatchesQuery(skill, query))
+  }, [open, trigger, supportsLocalAt, localSkills, selectedSkills, query])
   const choices = useMemo(
     () =>
-      open
+      open && catalogKey
         ? ready?.filter(
             (item) =>
               (item.label.toLowerCase().includes(query.toLowerCase()) ||
@@ -128,10 +153,13 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
               !selections.some((choice) => choiceKey(choice) === choiceKey(item)),
           ) ?? []
         : [],
-    [open, ready, query, selections],
+    [open, catalogKey, ready, query, selections],
   )
-  const selected = choices[active] ?? choices[0]
-  const refreshing = Boolean(menuKey && job?.key === menuKey && !job.error)
+  const totalCount = skillChoices.length + choices.length
+  const clampedActive = totalCount > 0 ? Math.min(active, totalCount - 1) : 0
+  const selectedSkill = clampedActive < skillChoices.length ? skillChoices[clampedActive] : undefined
+  const selected = !selectedSkill ? choices[clampedActive - skillChoices.length] ?? choices[0] : undefined
+  const refreshing = Boolean(catalogKey && menuKey && job?.key === menuKey && !job.error)
 
   useEffect(() => {
     if (!catalogKey || !id || !command) return
@@ -214,6 +242,22 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
     })
   }
 
+  function pickSkill(skill: ChatSkill) {
+    if (!onPickSkill) return
+    const start = trigger ? startOfQuery - query.length - 1 : text.length
+    const prefix = trigger ? text.slice(0, start) : text
+    const suffix = trigger ? text.slice(startOfQuery) : ''
+    const next = prefix + (!prefix || /\s$/.test(prefix) ? suffix.replace(/^ /, '') : suffix)
+    update(next, selections)
+    onPickSkill(skill)
+    setDismissed(key)
+    setCursor(prefix.length)
+    requestAnimationFrame(() => {
+      input.current?.focus({ preventScroll: true })
+      input.current?.setSelectionRange(prefix.length, prefix.length)
+    })
+  }
+
   function openWith(symbol: ChatComposerTrigger) {
     const at = input.current?.selectionStart ?? text.length
     const prefix = at && !/\s/.test(text[at - 1]) ? ' ' : ''
@@ -232,14 +276,14 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
     if (!open) return false
     if (event.key === 'Escape') {
       setDismissed(key)
-    } else if (choices.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
-      const index = selected ? choices.indexOf(selected) : 0
-      const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length
+    } else if (totalCount && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      const next = (clampedActive + (event.key === 'ArrowDown' ? 1 : -1) + totalCount) % totalCount
       setActive(next)
       document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: 'nearest' })
-    } else if (selected && !event.shiftKey && (event.key === 'Tab' || event.key === 'Enter')) {
-      pick(selected)
-    } else if (allowFallback || ready || event.shiftKey || event.key !== 'Enter') {
+    } else if ((selectedSkill || selected) && !event.shiftKey && (event.key === 'Tab' || event.key === 'Enter')) {
+      if (selectedSkill) pickSkill(selectedSkill)
+      else if (selected) pick(selected)
+    } else if (allowFallback || ready || !catalogKey || event.shiftKey || event.key !== 'Enter') {
       return false
     }
     event.preventDefault()
@@ -252,14 +296,18 @@ export function useNativeComposerPicker({ target, input, text, selections, updat
     trigger,
     listId,
     selected,
+    selectedSkill,
+    skillChoices,
     choices,
+    hasRemoteTarget: Boolean(catalogKey),
     cachedFor,
-    loading: !ready,
+    loading: Boolean(catalogKey && !ready),
     refreshing,
     refresh,
     refreshTrigger,
-    error: menuKey && job?.key === menuKey && job.error,
+    error: catalogKey && menuKey && job?.key === menuKey && job.error,
     pick,
+    pickSkill,
     sync,
     openWith,
     onKeyDown,
@@ -274,11 +322,13 @@ export function NativeComposerOptions({
   isZh,
   nativeEngine = false,
   groupMembers,
+  onOpenSkillModal,
 }: {
   picker: ReturnType<typeof useNativeComposerPicker>
   isZh: boolean
   nativeEngine?: boolean
   groupMembers?: NativeComposerGroupMember[]
+  onOpenSkillModal?: (mode: 'browse' | 'create') => void
 }) {
   const memberLookup = useGrokMemberLookup(groupMembers)
 
@@ -331,33 +381,99 @@ export function NativeComposerOptions({
 
   if (!picker.open) return null
   const isSlash = picker.trigger === '/'
+  const isAt = picker.trigger === '@'
   const hasMembers = grouped.some((g) => g.kind === 'member')
+  const hasSkills = isAt && picker.skillChoices.length > 0
   const label = isSlash
     ? isZh ? '原生指令 (/)' : 'Native commands (/)'
     : hasMembers
-      ? grouped.length === 1
-        ? isZh ? '群成员 (@)' : 'Group Members (@)'
-        : isZh ? '群成员与插件 (@)' : 'Group Members & Plugins (@)'
-      : isZh ? '插件、应用与技能 (@)' : 'Plugins, apps & skills (@)'
+      ? isZh ? '成员与技能 (@)' : 'Members & Skills (@)'
+      : picker.hasRemoteTarget
+        ? isZh ? '技能与插件 (@)' : 'Skills & Apps (@)'
+        : isZh ? '本地技能 (@Skill)' : 'Local Skills (@Skill)'
   const refreshLabel = nativeEngine ? (isZh ? '刷新列表' : 'Refresh') : (isZh ? '同步列表' : 'Sync')
 
-  return <div className="native-composer-options">
+  return <div className="native-composer-options" data-chats-at-popover="true">
     <header className="native-composer-options-header">
       <strong>{label}</strong>
-      <button type="button" disabled={picker.refreshing} onMouseDown={event => event.preventDefault()} onClick={() => void picker.refresh()}>
-        <Icon name="refresh" />
-        {picker.refreshing ? (isZh ? '正在读取…' : 'Reading…') : refreshLabel}
-      </button>
+      <div className="native-composer-header-actions">
+        {isAt && onOpenSkillModal && (
+          <>
+            <button
+              type="button"
+              className="native-composer-skill-action is-primary"
+              data-at-create-skill="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                picker.close()
+                onOpenSkillModal('create')
+              }}
+            >
+              <Icon name="add" />
+              <span>{isZh ? '新建技能' : 'New Skill'}</span>
+            </button>
+            <button
+              type="button"
+              className="native-composer-skill-action"
+              data-at-manage-skills="true"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                picker.close()
+                onOpenSkillModal('browse')
+              }}
+            >
+              <Icon name="sliders" />
+              <span>{isZh ? '管理' : 'Manage'}</span>
+            </button>
+          </>
+        )}
+        {picker.hasRemoteTarget && (
+          <button type="button" disabled={picker.refreshing} onMouseDown={event => event.preventDefault()} onClick={() => void picker.refresh()}>
+            <Icon name="refresh" />
+            {picker.refreshing ? (isZh ? '正在读取…' : 'Reading…') : refreshLabel}
+          </button>
+        )}
+      </div>
     </header>
-    {picker.error && <p role="status">{nativeEngine
+    {picker.error && !hasSkills && <p role="status">{nativeEngine
       ? (isZh ? '读取失败，请确认已在应用内登录该平台后重试。' : 'Sync failed. Make sure you are signed in to this provider and retry.')
       : (isZh ? '读取失败，请确认已连接并登录该网页后重试。' : 'Sync failed. Make sure you are connected and signed in.')}</p>}
     <div className="native-composer-options-list" id={picker.listId} role="listbox" aria-label={label}>
+    {hasSkills && (
+      <div className="native-composer-group is-local-skills">
+        <div className="native-composer-group-title">{isZh ? '我的本地技能 (@Skill)' : 'My Local Skills (@Skill)'}</div>
+        {picker.skillChoices.map((skill, idx) => (
+          <button
+            key={`local-skill:${skill.id}`}
+            id={`${picker.listId}-${idx}`}
+            type="button"
+            role="option"
+            data-chats-skill-option={skill.slug}
+            aria-selected={picker.selectedSkill === skill}
+            style={{ '--skill-accent': skillAccentHex(skill.accent) } as CSSProperties}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => picker.pickSkill(skill)}
+          >
+            <span className="native-composer-skill-orb" aria-hidden="true">
+              <Icon name={skill.icon || 'sparkle'} />
+            </span>
+            <span className="native-composer-option-copy">
+              <strong>
+                {skill.name}
+                <span className="native-composer-option-slug">@{skill.slug}</span>
+              </strong>
+              {skill.description && <span className="native-composer-option-desc">{skill.description}</span>}
+            </span>
+            <small>{isZh ? '技能' : 'Skill'}</small>
+          </button>
+        ))}
+      </div>
+    )}
     {grouped.map((group) => (
       <div key={group.kind} className={`native-composer-group${group.kind === 'member' ? ' is-members' : ''}`}>
-        {(grouped.length > 1 || group.kind === 'member') && <div className="native-composer-group-title">{group.title}</div>}
+        {(grouped.length > 1 || hasSkills || group.kind === 'member') && <div className="native-composer-group-title">{group.title}</div>}
         {group.items.map(({ item, memberBinding }) => {
-          const flatIndex = picker.choices.indexOf(item)
+          const flatIndex = picker.skillChoices.length + picker.choices.indexOf(item)
           const description =
             memberBinding && (item.description === 'Grok Bot member' || item.description === 'Grok Bot 群成员')
               ? (isZh ? 'Grok Bot 群成员' : 'Grok Bot member')
@@ -392,10 +508,12 @@ export function NativeComposerOptions({
       </div>
     ))}
     </div>
-    {!picker.choices.length && !picker.error && <p role="status">{picker.refreshing
+    {!picker.skillChoices.length && !picker.choices.length && !picker.error && <p role="status">{picker.refreshing
       ? (isZh ? '正在读取可用插件与技能列表…' : 'Reading live plugins & skills…')
       : picker.loading ? (isZh ? '正在加载…' : 'Loading…')
-      : (isZh ? '当前没有匹配项，点击右上角刷新按钮同步。' : 'No matching items. Click Refresh above to sync.')}</p>}
+      : isAt && onOpenSkillModal
+        ? (isZh ? '还没有匹配的本地技能，点击上方「新建技能」立即创建一个。' : 'No matching skills yet — click "New Skill" above to create one.')
+        : (isZh ? '当前没有匹配项，点击右上角刷新按钮同步。' : 'No matching items. Click Refresh above to sync.')}</p>}
   </div>
 }
 

@@ -26,7 +26,9 @@ import type {BotStreamEvent} from './bot-bridge/transport'
 import {manageBotRequest} from './bot-management'
 import {getView,setView} from './presentation'
 import type {NativeBotProfile} from '../shared/bot-management'
-import type {ChatComposerChoice} from '../shared/chats'
+import type {ChatComposerChoice,ChatSkillRef} from '../shared/chats'
+import {packPromptWithSkills,unpackPackedSkillsPrompt} from '../shared/chats-skills'
+import {getChatsRuntime} from './chats'
 import {BOT_BROWSER_HOMES,botBrowserUrl} from '../shared/bot-browser'
 import {ensureChatsRuntime} from './chats'
 import {getNativeWebHost} from './chats/native-host'
@@ -233,11 +235,13 @@ async function receive(id:string,message:RemoteMessage,bootstrap=false){
   const ownerGroupId=recentOutgoingByRequestId.get(message.requestId)
   if(ownerGroupId&&ownerGroupId!==id)return
  }
+ const unpackedIncoming=message.role==='user'?unpackPackedSkillsPrompt(message.text):{skills:[],prompt:message.text,hadPackedSkills:false}
+ const normalizedIncomingText=unpackedIncoming.hadPackedSkills?unpackedIncoming.prompt:message.text
  let all=messages(id),matched=all.find(m=>m.bot?.remoteId===message.id||message.role==='user'&&message.requestId&&m.bot?.requestId===message.requestId)
  const dot=group.bot!.provider==='dots',dotReply=dot&&message.role==='assistant'
  if(!matched&&message.role==='user'&&!message.files.length){
   const candidates=all.filter(row=>row.author.kind==='operator'&&(!row.bot?.remoteId||row.bot.remoteId===message.id||row.bot.remoteId===row.bot.requestId)&&!row.attachments?.length&&!row.replyTo&&!row.reply
-   &&Math.abs(row.createdAt-message.createdAt)<120000&&row.text.trim()===message.text.trim())
+   &&Math.abs(row.createdAt-message.createdAt)<120000&&(row.text.trim()===message.text.trim()||unpackedIncoming.hadPackedSkills&&row.text.trim()===normalizedIncomingText.trim()))
   if(candidates.length>=1)matched=candidates[candidates.length-1]
  }
  // A provider may briefly render just the caption while it hydrates media.
@@ -290,8 +294,9 @@ async function receive(id:string,message:RemoteMessage,bootstrap=false){
   if(message.authorName?.trim())return message.authorName.trim()
   return group.name
  })()
- const entry:ChatMessage=matched??{id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:message.createdAt,author:message.role==='user'?{kind:'operator'}:{kind:'agent',employeeId:id},authorName:resolvedAuthorName,text:message.text,kind:'message',mentions:[],deliveries:[],clientMessageId:'remote:'+message.id,fingerprint:message.revision}
- entry.text=message.text;entry.authorName=resolvedAuthorName;entry.attachments=attachments;entry.bot={...matched?.bot,generating:message.generating,remoteId:message.id,revision:message.revision,version:message.version,files,requestId:message.requestId,turnId:message.turnId,...(message.authorAgentId?{authorAgentId:message.authorAgentId}:{}),...(message.role==='user'?{delivery:'accepted' as const}:{})}
+ const enrichedIncomingSkills=unpackedIncoming.hadPackedSkills?(()=>{try{return getChatsRuntime().skills.enrichRefs(unpackedIncoming.skills)}catch{return unpackedIncoming.skills}})():undefined
+ const entry:ChatMessage=matched??{id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:message.createdAt,author:message.role==='user'?{kind:'operator'}:{kind:'agent',employeeId:id},authorName:resolvedAuthorName,text:normalizedIncomingText,...(enrichedIncomingSkills?.length?{skills:enrichedIncomingSkills}:{}),kind:'message',mentions:[],deliveries:[],clientMessageId:'remote:'+message.id,fingerprint:message.revision}
+ entry.text=message.role==='user'&&matched?.skills?.length?matched.text:normalizedIncomingText;if(enrichedIncomingSkills?.length&&!entry.skills?.length)entry.skills=enrichedIncomingSkills;entry.authorName=resolvedAuthorName;entry.attachments=attachments;entry.bot={...matched?.bot,generating:message.generating,remoteId:message.id,revision:message.revision,version:message.version,files,requestId:message.requestId,turnId:message.turnId,...(message.authorAgentId?{authorAgentId:message.authorAgentId}:{}),...(message.role==='user'?{delivery:'accepted' as const}:{})}
  let isBackfill=false
  if(matched){entry.editRevision=(entry.editRevision??0)+1;if(dotReply)delete entry.editedAt}
  else {
@@ -830,14 +835,20 @@ export async function sendBotMessage(args:Record<string,any>,internalOpts?:{asse
  const g=checkBot(),principal=requestContext().principal,text=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId??requestContext().requestId
  const selections:ChatComposerChoice[]|undefined=args.composerSelections?.length?args.composerSelections:undefined
  if(selections)requireAppAdministrator()
+ const attachedSkills:ChatSkillRef[]|undefined=Array.isArray(args.skills)&&args.skills.length
+  ?args.skills
+  :Array.isArray(args.skillIds)&&args.skillIds.length
+   ?getChatsRuntime().skills.resolveRefs(args.skillIds)
+   :undefined
  if(typeof text!=='string'||text.length>64000||!text.trim()&&!images.length&&!files.length||images.length+files.length>16)throw Error('Provide text, images or files (at most 16)')
  if(typeof key!=='string'||!key.trim()||key.length>160)throw Error('Provide a stable clientMessageId')
  if(args.mode&&args.mode!=='enqueue'&&args.mode!=='send')throw Error('Native bot delivery supports send or enqueue, not steer')
  const quote=args.replyQuote===undefined?undefined:quoteShape(args.replyQuote),original=args.replyTo&&!args.crossReply?messages(id).find(m=>m.id===args.replyTo):undefined
  if(args.replyTo&&!args.crossReply&&!original)throw Error('Unknown bot reply target')
  if(quote&&!args.crossReply){if(!original)throw Error('A selected quote requires a reply target');validateQuote(original.text,quote)}
- const quoted=args.crossReply?.text??quote?.text,remoteText=quoted?quoted.split('\n').map((s:string)=>'> '+s).join('\n')+'\n\n'+text:text
- const fingerprint=hash([text,images,files,args.replyTo??null,quote??null,args.crossReply??null,...(selections?[selections]:[])]),same=(m:ChatMessage)=>m.clientMessageId===key&&JSON.stringify(m.author)===JSON.stringify(principal),previous=messages(id).find(same)
+ const quoted=args.crossReply?.text??quote?.text,baseRemoteText=quoted?quoted.split('\n').map((s:string)=>'> '+s).join('\n')+'\n\n'+text:text
+ const remoteText=attachedSkills?.length?packPromptWithSkills(baseRemoteText,attachedSkills):baseRemoteText
+ const fingerprint=hash([text,images,files,args.replyTo??null,quote??null,args.crossReply??null,...(selections?[selections]:[]),...(attachedSkills?[attachedSkills.map(s=>s.slug)]:[])]),same=(m:ChatMessage)=>m.clientMessageId===key&&JSON.stringify(m.author)===JSON.stringify(principal),previous=messages(id).find(same)
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Client message ID already used with different content');return {message:previous,sent:previous.bot?.delivery==='accepted',status:previous.bot?.delivery,directMessageId:previous.id,clientMessageId:key}}
  const flightKey='send:'+id+':'+hash([principal,key])
  if(flights.has(flightKey)){await flights.get(flightKey);return sendBotMessage(args,internalOpts)}
@@ -862,7 +873,7 @@ export async function sendBotMessage(args:Record<string,any>,internalOpts?:{asse
   rememberOutgoingBotRequest(requestId,id)
   for(const {p,kind} of attachmentSources){const source=sourceFor(g,p),info=await endpointRead(source,'copy-info',{path:source.path});prepared.push({source,stat:info,descriptor:attachmentInfo(p,info,kind)})}
   const all=messages(id)
-  const entry:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,kind:'message',mentions:[],deliveries:[],clientMessageId:key,fingerprint,attachments:prepared.map(p=>p.descriptor),replyTo:args.crossReply?undefined:args.replyTo,...(quote?{replyQuote:quote}:{}),...(args.crossReply?{reply:args.crossReply}:{}),bot:{remoteId:requestId,revision:fingerprint,requestId,delivery:'sending'}}
+  const entry:ChatMessage={id:'gm_'+randomUUID(),sequence:(all.at(-1)?.sequence??0)+1,createdAt:Date.now(),author:principal,authorName:callerEmployee()?.title??'You',text,...(attachedSkills?.length?{skills:attachedSkills}:{}),kind:'message',mentions:[],deliveries:[],clientMessageId:key,fingerprint,attachments:prepared.map(p=>p.descriptor),replyTo:args.crossReply?undefined:args.replyTo,...(quote?{replyQuote:quote}:{}),...(args.crossReply?{reply:args.crossReply}:{}),bot:{remoteId:requestId,revision:fingerprint,requestId,delivery:'sending'}}
   all.push(entry);saveMessages(id,all,entry)
   try{
    const uploads:Array<{path:string;name:string}>=[]

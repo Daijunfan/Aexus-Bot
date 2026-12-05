@@ -1,7 +1,17 @@
 import { booleanSchema, nonemptySchema, objectSchema, textSchema } from './api-schema.ts'
+import {
+  CHAT_SKILL_ACCENTS,
+  CHAT_SKILL_ICONS,
+  type ChatSkill,
+  type ChatSkillAccentId,
+  type ChatSkillIconId,
+  type ChatSkillRef,
+} from './chats-skills.ts'
 import type { CliSpec } from './cli-contract.ts'
 import type { PrincipalRef } from './management.ts'
 import type { AvatarKind } from './office.ts'
+
+export type { ChatSkill, ChatSkillAccentId, ChatSkillIconId, ChatSkillRef }
 
 export const CHAT_PROVIDER_IDS = [
   'gemini',
@@ -277,6 +287,10 @@ export type ChatRound = {
   tools?: string[]
   connectors?: string[]
   composerSelections?: ChatComposerChoice[]
+  /** Local Aexus Skills packaged into the wire prompt while rendered cleanly as plugin badges in UI. */
+  skills?: ChatSkillRef[]
+  /** Compiled wire prompt (including packed local skills) actually submitted to the remote LLM. */
+  wirePrompt?: string
   /** Selection labels confirmed in the provider's composer immediately before sending. */
   nativeSelections?: string[]
   toolCalls?: ChatToolCall[]
@@ -398,7 +412,19 @@ export type ChatBoardTargetSummary = {
   vendorId: string
   vendorLabel?: string
   model?: string
+  providerMode?: string
   muted?: boolean
+}
+
+export type ChatBoardQuickSlot = {
+  providerId: ChatProviderId
+  /** Cloud-native mode ID or alias (e.g. chat, task/work for Gemini; chat, builder, think, deep_search for Grok). */
+  mode?: string
+  count: number
+  model?: string
+  effort?: string
+  tools?: string[]
+  namePrefix?: string
 }
 
 export type ChatBoardTargetResult = {
@@ -430,6 +456,7 @@ export type ChatBoardTurn = {
   boardId: string
   prompt: string
   appliedPrefix?: string
+  skills?: ChatSkillRef[]
   targetKeys: string[]
   results: Record<string, ChatBoardTargetResult>
   request?: { principal: PrincipalRef; clientRequestId: string }
@@ -575,9 +602,26 @@ const colorHexSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }
 export const EMPLOYEE_CHATS_COMMANDS = [
   'chats.list', 'chats.get', 'chats.history', 'chats.round', 'chats.search', 'chats.attachment-read',
   'chats.request', 'chats.request-status', 'chats.request-cancel',
+  'chats.provider-modes', 'chats.skill-list', 'chats.skill-get',
   'chats.board-list', 'chats.board-get', 'chats.board-history', 'chats.board-turn',
   'chats.board-request', 'chats.board-request-status', 'chats.board-request-cancel',
 ] as const
+
+const skillIconSchema = { enum: [...CHAT_SKILL_ICONS] }
+const skillAccentSchema = { enum: [...CHAT_SKILL_ACCENTS] }
+const skillIdsSchema = { type: 'array', items: nonemptySchema, maxItems: 10, uniqueItems: true }
+const quickSlotSchema = objectSchema(
+  {
+    providerId: providerIdSchema,
+    mode: textSchema,
+    count: { type: 'integer', minimum: 1, maximum: 12 },
+    model: textSchema,
+    effort: textSchema,
+    tools: { type: 'array', items: nonemptySchema, maxItems: 20 },
+    namePrefix: { type: 'string', maxLength: 40 },
+  },
+  ['providerId', 'count'],
+)
 
 const boardIconSchema = { enum: ['broadcast', 'lightbulb', 'sparkle', 'layers', 'graph', 'code', 'book', 'zap', 'target', 'globe', 'robot'] }
 const boardAccentSchema = { enum: ['indigo', 'blue', 'emerald', 'amber', 'rose', 'violet', 'teal', 'slate'] }
@@ -826,8 +870,8 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.send',
-    args: '--characters JSON [--prompt TEXT] [--attachments JSON] [--composer-selections JSON] [--new-chat] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--async]',
-    summary: 'User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters and stream outputs',
+    args: '--characters JSON [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--composer-selections JSON] [--new-chat] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--async]',
+    summary: 'User or Secretary: send a prompt or attachments concurrently to one or more 1:1 Web AI characters (with optional @skills packed onto the wire) and stream outputs',
     gui: '多角色并发发送',
     cli: { aliases: { characterIds: 'characters', providerMode: 'mode' }, required: ['characterIds'] },
     inputSchema: {
@@ -836,6 +880,7 @@ export const CHATS_COMMANDS: {
           characterIds: { type: 'array', items: nonemptySchema, minItems: 1, maxItems: 50, uniqueItems: true },
           prompt: { type: 'string', maxLength: 100000 },
           attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
+          skillIds: skillIdsSchema,
           newChat: booleanSchema,
           model: textSchema,
           effort: textSchema,
@@ -938,13 +983,14 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.request',
-    args: 'ID --prompt TEXT --client-request-id KEY',
-    summary: 'Submit one text prompt in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.',
+    args: 'ID --prompt TEXT --client-request-id KEY [--skill-ids JSON]',
+    summary: 'Submit one text prompt (with optional reusable @skills) in a Web AI conversation with a send grant. Poll request-status; reuse the same key on retries.',
     gui: 'Delegated Chats request',
     cli: { positionals: ['id'], required: ['id', 'prompt', 'clientRequestId'] },
     inputSchema: objectSchema({
       id: nonemptySchema, prompt: { type: 'string', minLength: 1, maxLength: 100000, pattern: '\\S' },
       clientRequestId: requestIdSchema,
+      skillIds: skillIdsSchema,
     }, ['id', 'prompt', 'clientRequestId']),
   },
   {
@@ -1419,8 +1465,8 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.board-send',
-    args: 'ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true|false] [--async]',
-    summary: 'User or Secretary: broadcast a prompt or attachments to all enabled (or specified) targets of a Multi-AI Board',
+    args: 'ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--targets JSON] [--use-prefix true|false] [--async]',
+    summary: 'User or Secretary: broadcast a prompt or attachments (with optional @skills) to all enabled (or specified) targets of a Multi-AI Board; same-vendor submissions strictly obey the >=500ms (±10ms) safety lock',
     gui: 'Board 广播发送',
     cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id'], booleanValues: ['usePrefix'] },
     inputSchema: {
@@ -1429,11 +1475,39 @@ export const CHATS_COMMANDS: {
           id: nonemptySchema,
           prompt: { type: 'string', maxLength: 100000 },
           attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
+          skillIds: skillIdsSchema,
           targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
           usePrefix: booleanSchema,
           async: booleanSchema,
         },
         ['id'],
+      ),
+      anyOf: [
+        { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
+        { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+      ],
+    },
+  },
+  {
+    name: 'chats.board-quick-send',
+    args: '--slots JSON|@file [--board-id ID] [--board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--include-existing true|false] [--use-prefix true|false] [--async]',
+    summary: 'User or Secretary: auto-spawn Web AI sessions across any providers, cloud-native modes (e.g. Gemini Chat/Work, Grok Chat/Builder), and counts, attach them to a Multi-AI Board, and broadcast in one step with a strict >=500ms (±10ms) same-vendor pacing guarantee',
+    gui: 'Board 一键自动建会话并群发',
+    cli: { required: ['slots'], booleanValues: ['includeExisting', 'usePrefix'] },
+    inputSchema: {
+      ...objectSchema(
+        {
+          boardId: nonemptySchema,
+          boardName: { ...nonemptySchema, maxLength: 80 },
+          slots: { type: 'array', items: quickSlotSchema, minItems: 1, maxItems: 16 },
+          prompt: { type: 'string', maxLength: 100000 },
+          attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
+          skillIds: skillIdsSchema,
+          includeExisting: booleanSchema,
+          usePrefix: booleanSchema,
+          async: booleanSchema,
+        },
+        ['slots'],
       ),
       anyOf: [
         { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
@@ -1500,8 +1574,8 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.board-request',
-    args: 'ID --prompt TEXT --client-request-id KEY [--targets JSON]',
-    summary: 'Submit one text broadcast to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).',
+    args: 'ID --prompt TEXT --client-request-id KEY [--targets JSON] [--skill-ids JSON]',
+    summary: 'Submit one text broadcast (with optional reusable @skills) to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).',
     gui: '员工委派 Board 发送',
     cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id', 'prompt', 'clientRequestId'] },
     inputSchema: objectSchema(
@@ -1510,6 +1584,7 @@ export const CHATS_COMMANDS: {
         prompt: { type: 'string', minLength: 1, maxLength: 100000, pattern: '\\S' },
         clientRequestId: requestIdSchema,
         targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+        skillIds: skillIdsSchema,
       },
       ['id', 'prompt', 'clientRequestId'],
     ),
@@ -1568,5 +1643,59 @@ export const CHATS_COMMANDS: {
     gui: '置顶 Chats 会话',
     cli: { positionals: ['id'], required: ['id'], booleanValues: ['pinned'] },
     inputSchema: objectSchema({ id: nonemptySchema, pinned: booleanSchema }, ['id']),
+  },
+  {
+    name: 'chats.provider-modes',
+    args: '[--provider-id ID]',
+    summary: 'List cloud-native modes supported by each Web AI provider (e.g. Gemini Chat vs Work/Task, Grok Chat vs Builder/Think/DeepSearch, ChatGPT Chat/Deep Research/Canvas) and same-vendor pacing policy',
+    gui: '查询平台云原生模式',
+    cli: {},
+    inputSchema: objectSchema({ providerId: providerIdSchema }, []),
+  },
+  {
+    name: 'chats.skill-list',
+    args: '[--query TEXT] [--category TEXT]',
+    summary: 'List local reusable Aexus @Skills available for Web AI chats, Multi-AI Boards, and Cloud Bots',
+    gui: '本地技能列表',
+    cli: {},
+    inputSchema: objectSchema({ query: textSchema, category: textSchema }, []),
+  },
+  {
+    name: 'chats.skill-get',
+    args: 'ID_OR_SLUG',
+    summary: 'Read one local reusable Aexus @Skill by ID or @slug handle',
+    gui: '读取本地技能详情',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.skill-save',
+    args: '--slug SLUG --name NAME --instructions TEXT [--id ID --expected-revision N] [--description TEXT] [--icon ICON] [--accent ACCENT] [--category TEXT] [--pinned true|false]',
+    summary: 'User or Secretary: create or update a local reusable Aexus @Skill that packages into wire text on send while displaying as a native skill pill in UI',
+    gui: '新建或编辑本地技能',
+    cli: { required: ['slug', 'name', 'instructions'], booleanValues: ['pinned'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        slug: { ...nonemptySchema, maxLength: 60 },
+        name: { ...nonemptySchema, maxLength: 80 },
+        description: { type: 'string', maxLength: 240 },
+        instructions: { type: 'string', minLength: 1, maxLength: 40000, pattern: '\\S' },
+        icon: skillIconSchema,
+        accent: skillAccentSchema,
+        category: { type: 'string', maxLength: 48 },
+        pinned: booleanSchema,
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['slug', 'name', 'instructions'],
+    ),
+  },
+  {
+    name: 'chats.skill-delete',
+    args: 'ID_OR_SLUG',
+    summary: 'User or Secretary: delete a local reusable Aexus @Skill (historical rounds retain their skill snapshots)',
+    gui: '删除本地技能',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
   },
 ]
