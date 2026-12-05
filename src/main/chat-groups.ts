@@ -597,7 +597,7 @@ export async function retryChatMessage(args:Record<string,any>){
  const selected=message.deliveries.filter(delivery=>(!args.employeeIds||args.employeeIds.includes(delivery.employeeId))&&retryableChatDelivery(delivery))
  const retried:string[]=[],skipped:string[]=[],delegations=new Map<string,Delegation>(),caller=requestContext(),context={groupId:group.id,messageId:message.id}
  for(const delivery of selected){
-  const id=delivery.employeeId,seen=transcriptItemsReadOnly(id).some(item=>item.role==='user'&&item.context?.origin?.kind==='group'&&item.context.origin.id===group.id&&item.context.origin.messageId===message.id)
+  const id=delivery.employeeId,seen=delivery.status!=='interrupted'&&transcriptItemsReadOnly(id).some(item=>item.role==='user'&&item.context?.origin?.kind==='group'&&item.context.origin.id===group.id&&item.context.origin.messageId===message.id)
   if(!group.memberIds.includes(id)||seen){skipped.push(id);continue}
   const delegation:Delegation={...(delivery.mode==='awareness'?{requestedBy:caller.principal,requestId:caller.requestId,credentialHash:caller.credentialHash,groupNotice:{...context,employeeId:id}}:delegationFor(id)),groupRetry:context}
   validateDelegation(delegation,id);chatTaskPrompt(context,id,delegation,message.text)
@@ -672,7 +672,7 @@ export function recoverChatDeliveries(){
   const nextAll=ro.map(message=>{
    if(!message.deliveries.some(d=>['pending','routing','queued','running'].includes(d.status)))return message
    changed=true
-   return {...message,deliveries:message.deliveries.map(d=>['pending','routing','queued','running'].includes(d.status)?{...d,status:'interrupted' as const,error:'Core restarted. Check the private conversation before resending.'}:d)}
+   return {...message,deliveries:message.deliveries.map(d=>['pending','routing','queued','running'].includes(d.status)?{...d,status:'interrupted' as const,error:'Core restarted while running. Click Retry to resume.'}:d)}
   })
   if(changed)saveChatMessages(group.id,nextAll,'coalesced')
   const last=nextAll.at(-1)
