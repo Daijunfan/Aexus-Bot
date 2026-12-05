@@ -602,6 +602,9 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const [history,setHistory]=useState<ChatMessage[]>(()=>initialCached?.messages??[]),[before,setBefore]=useState<number|null>(()=>initialCached?.nextBefore??null),[loading,setLoading]=useState(()=>!initialHasAnchor),[loadError,setLoadError]=useState(''),[editing,setEditing]=useState(false),[older,setOlder]=useState(false)
  const [optimisticMessages,setOptimisticMessages]=useState<ChatMessage[]>([])
  const [liveBotStream,setLiveBotStream]=useState<{thinking?:boolean;text:string;status?:string;liveState?:'thinking'|'searching'|'working'|'streaming';messageId?:string;activeAgentId?:string;authorName?:string;activity?:string}|null>(null)
+ const [settledBotOutgoingId,setSettledBotOutgoingId]=useState<string|null>(null)
+ const [botGraceTick,setBotGraceTick]=useState(0)
+ const latestBotOutgoingIdRef=useRef<string|null>(null)
  const beforeRef=useRef(before);beforeRef.current=before
  const unreadAfterRef=useRef(unreadAfter);unreadAfterRef.current=unreadAfter
  const loadedHistory=useRef(history),readOrder=useRef(0),messageReadOrder=useRef(new Map<string,number>());loadedHistory.current=history
@@ -650,7 +653,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
   loadedHistory.current=nextMsgs
   beforeRef.current=nextBefore;unreadAfterRef.current=nextUnreadAfter
   setHistory(nextMsgs);setBefore(nextBefore);setLoading(!hasAnchor);setUnreadAfter(nextUnreadAfter)
-  setOptimisticMessages([]);setLiveBotStream(null)
+  setOptimisticMessages([]);setLiveBotStream(null);setSettledBotOutgoingId(null)
   setAwayFromLatest(false);setUnseenBelow(0);setSearch(false);setFilterOpen(false);setThreadId(null);setGroupInfoOpen(null);setCardComposer(null);setMessageToEdit(null);setWithdrawTarget(null);setReturnToMessage(undefined);setLoadError('');setOlder(false);setSendingBusy(false)
  }
  const namesRef=useRef<Record<string,string>>({})
@@ -881,6 +884,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
     setLiveBotStream({thinking:false,text:payload.text??'',status:payload.status,liveState:'streaming',messageId:payload.messageId,activeAgentId:payload.activeAgentId,authorName:payload.authorName})
    }else if(payload.kind==='done'||payload.kind==='error'){
     setLiveBotStream(null)
+    if(latestBotOutgoingIdRef.current)setSettledBotOutgoingId(latestBotOutgoingIdRef.current)
    }
   })
  },[botMode,group.id])
@@ -923,7 +927,36 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const newest=history.at(-1)
  const hasGeneratingBotReply=Boolean(botMode&&combinedHistory.some(message=>isBotReply(message)&&message.bot?.generating))
  const botActiveFromBinding=Boolean(botMode&&bot?.liveState&&bot.liveState!=='idle'&&bot?.issue?.code!=='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')
- const botWaiting=Boolean(liveBotStream?.thinking||liveBotStream?.text||hasGeneratingBotReply||botActiveFromBinding)||(()=>{if(!botMode||bot?.issue?.code==='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')return false;const outgoing=[...combinedHistory].reverse().find(message=>!isBotReply(message)&&(message.author.kind==='operator'||message.author.kind==='agent'));if(!outgoing||outgoing.bot?.failure||(outgoing.bot?.delivery!=='accepted'&&outgoing.bot?.delivery!=='sending'))return false;return !combinedHistory.some(message=>isBotReply(message)&&(outgoing.bot?.turnId&&message.bot?.turnId?message.bot.turnId===outgoing.bot.turnId:message.sequence>outgoing.sequence))})()
+ const latestBotOutgoing=useMemo(()=>{
+  if(!botMode)return undefined
+  return [...combinedHistory].reverse().find(message=>!isBotReply(message)&&(message.author.kind==='operator'||message.author.kind==='agent'))
+ },[botMode,combinedHistory,isBotReply])
+ latestBotOutgoingIdRef.current=latestBotOutgoing?.id??null
+ const botGraceWindowMs=bot?.provider==='grok'&&bot?.transport!=='chrome_extension'?12_000:60_000
+ const pendingLocalBotOutgoing=useMemo(()=>{
+  void botGraceTick
+  if(!botMode||bot?.issue?.code==='GROK_BOT_TURN_FAILURE_CODE_USAGE_LIMIT')return null
+  const outgoing=latestBotOutgoing
+  if(!outgoing||outgoing.bot?.failure||outgoing.bot?.stoppedAt||settledBotOutgoingId===outgoing.id)return null
+  const delivery=outgoing.bot?.delivery
+  if(delivery!=='sending'&&delivery!=='accepted')return null
+  const answered=combinedHistory.some(message=>isBotReply(message)&&(outgoing.bot?.turnId&&message.bot?.turnId?message.bot.turnId===outgoing.bot.turnId:message.sequence>outgoing.sequence))
+  if(answered)return null
+  if(delivery==='sending')return {outgoing,expiresAt:null as number|null}
+  // Never infer active thinking from remotely-imported historical prompts or stale accepted messages when live status is idle.
+  if(outgoing.clientMessageId?.startsWith('remote:'))return null
+  const expiresAt=outgoing.createdAt+botGraceWindowMs
+  if(Date.now()>=expiresAt)return null
+  return {outgoing,expiresAt}
+ },[botMode,bot?.issue?.code,latestBotOutgoing,settledBotOutgoingId,combinedHistory,isBotReply,botGraceWindowMs,botGraceTick])
+ useEffect(()=>{
+  const expiresAt=pendingLocalBotOutgoing?.expiresAt
+  if(!expiresAt)return
+  const remaining=Math.max(50,expiresAt-Date.now()+20)
+  const timer=setTimeout(()=>setBotGraceTick(v=>v+1),remaining)
+  return()=>clearTimeout(timer)
+ },[pendingLocalBotOutgoing?.outgoing.id,pendingLocalBotOutgoing?.expiresAt])
+ const botWaiting=Boolean(liveBotStream?.thinking||liveBotStream?.text||hasGeneratingBotReply||botActiveFromBinding||pendingLocalBotOutgoing)
  useVisibleReceipt(transcript,newest&&scopeUnread?{key:group.id+':'+topicId+':'+newest.id,selector:`[data-group-read="${newest.id}"]`,command:'chat.acknowledge',args:{id:group.id,...topicQuery,messageId:newest.id}}:undefined,meta.ready&&!reading.restoring&&!threadId&&!groupInfoOpen&&!editing&&!ui.library,group.id+':'+topicId)
  // Prefixes can move out of the old first row; retain its visible message after measurements settle.
  useLayoutEffect(()=>{
@@ -1024,7 +1057,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      type="button"
      className="message-jump-latest bot-stop-btn"
      data-bot-stop-generating="true"
-     onClick={()=>{void api.call('bot.stop',{id:group.id}).catch(()=>{})}}
+     onClick={()=>{setLiveBotStream(null);if(latestBotOutgoingIdRef.current)setSettledBotOutgoingId(latestBotOutgoingIdRef.current);void api.call('bot.stop',{id:group.id}).catch(()=>{})}}
     >
      <Icon name="debug-stop"/>
      <span>{interfaceLanguage()==='zh-CN'?'停止生成':'Stop'}</span>

@@ -1463,6 +1463,8 @@ export class DotNativeTransport implements BotTransport {
       retryTimer.unref?.()
     }
 
+    let wsThinking = false
+
     const handleRawFrame = (raw: string, roomId: string, userId?: string) => {
       if (stopped) return
       let parsed: unknown
@@ -1479,8 +1481,12 @@ export class DotNativeTransport implements BotTransport {
 
         if (event.type === 'calpico-is-responding-heartbeat') {
           if (payload.room_id === roomId && payload.typing) {
+            wsThinking = true
             rapidUntil = Date.now() + 60_000
             emitStream({ kind: 'thinking', status: 'thinking' })
+          } else if (payload.room_id === roomId && payload.typing === false && wsThinking) {
+            wsThinking = false
+            emitStream({ kind: 'done' })
           }
           continue
         }
@@ -1489,8 +1495,12 @@ export class DotNativeTransport implements BotTransport {
           const threads = Array.isArray(payload.threads) ? payload.threads : []
           const active = threads.find((t) => t.is_active) || threads[0]
           if (payload.room_id === roomId && active?.turn_status === 'in_progress') {
+            wsThinking = true
             rapidUntil = Date.now() + 60_000
             emitStream({ kind: 'thinking', status: 'thinking' })
+          } else if (payload.room_id === roomId && wsThinking && active?.turn_status && active.turn_status !== 'in_progress') {
+            wsThinking = false
+            emitStream({ kind: 'done' })
           }
           continue
         }
@@ -1499,6 +1509,7 @@ export class DotNativeTransport implements BotTransport {
           if (payload.room_id !== roomId || !payload.message) continue
           const normalized = normalizeDotMessage(payload.message, userId)
           if (!normalized) continue
+          if (normalized.role === 'assistant') wsThinking = false
           deliverMessages([normalized])
         }
       }

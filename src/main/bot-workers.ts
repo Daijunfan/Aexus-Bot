@@ -43,10 +43,11 @@ function rememberOutgoingBotRequest(requestId:string,groupId:string){
   if(oldest)recentOutgoingByRequestId.delete(oldest)
  }
 }
-const GROK_DIR_SYNC_INTERVAL_MS=12_000,GROK_STATUS_SYNC_INTERVAL_MS=4_000
+const GROK_DIR_SYNC_INTERVAL_MS=12_000,GROK_STATUS_SYNC_INTERVAL_MS=4_000,BOT_STOP_GRACE_MS=8_000
 let dirSyncTimer:ReturnType<typeof setTimeout>|null=null,statusSyncTimer:ReturnType<typeof setTimeout>|null=null,dotRepairTimer:ReturnType<typeof setTimeout>|null=null
 const missingRemoteStrikes=new Map<string,number>()
 const lastBotActivity=new Map<string,string|undefined>()
+const recentlyStoppedBots=new Map<string,number>()
 const streamListeners=new Set<(event:BotStreamEvent)=>void>()
 let botStreamEmitter:(event:BotStreamEvent)=>void=(event)=>{emitCoreEvent({channel:'bot:stream',payload:event})}
 export function setBotStreamEmitter(handler:(event:BotStreamEvent)=>void){botStreamEmitter=handler}
@@ -454,9 +455,13 @@ async function pollNativeGrokStatuses(){
   for(const g of grokGroups){
    const key=g.bot!.nativeId||g.bot!.remoteId
    const st=byId.get(key)
-   const nextLive:NonNullable<ChatGroup['bot']>['liveState']=st?.isRunning?(st.liveState??(st.isComposingMessage?'streaming':'thinking')):'idle'
-   const nextMember=st?.isRunning?st.activeGroupMemberId:undefined
-   const nextActivity=st?.isRunning?(st.activity||undefined):undefined
+   const stoppedAt=recentlyStoppedBots.get(g.id)
+   const suppressAfterStop=Boolean(stoppedAt&&Date.now()-stoppedAt<BOT_STOP_GRACE_MS&&(!st?.updatedAtMs||st.updatedAtMs<=stoppedAt))
+   const effectiveRunning=Boolean(st?.isRunning&&!suppressAfterStop)
+   if(!st?.isRunning&&stoppedAt)recentlyStoppedBots.delete(g.id)
+   const nextLive:NonNullable<ChatGroup['bot']>['liveState']=effectiveRunning?(st!.liveState??(st!.isComposingMessage?'streaming':'thinking')):'idle'
+   const nextMember=effectiveRunning?st!.activeGroupMemberId:undefined
+   const nextActivity=effectiveRunning?(st!.activity||undefined):undefined
    const prevActivity=lastBotActivity.get(g.id)
    const stateChanged=g.bot!.liveState!==nextLive||g.bot!.activeGroupMemberId!==nextMember||g.bot!.liveActivity!==nextActivity
    if(stateChanged||prevActivity!==nextActivity){
@@ -540,12 +545,19 @@ export function startBotWorkers(){
     if(saved.bot!.browserUrl)saved.bot!.browserUrl=botBrowserUrl('dots',saved.bot!.browserUrl!)
    })
   }
+  if((group.bot.liveState&&group.bot.liveState!=='idle')||group.bot.liveActivity||group.bot.activeGroupMemberId){
+   mutate(group.id,saved=>{saved.bot!.liveState='idle';delete saved.bot!.activeGroupMemberId;delete saved.bot!.liveActivity},false)
+  }
   const all=messages(group.id)
   let changed=false
   for(const message of all){
    if(message.bot?.delivery==='sending'){
     message.bot.delivery='uncertain'
     message.bot.error='Core stopped before delivery confirmation; inspect the Chrome conversation before sending again'
+    changed=true
+   }
+   if(message.bot?.generating){
+    delete message.bot.generating
     changed=true
    }
    if(dot && message.author.kind==='agent' && message.author.employeeId===group.id &&
@@ -589,6 +601,7 @@ export async function stopBotWorkers(){
  if(dotRepairTimer){clearTimeout(dotRepairTimer);dotRepairTimer=null}
  missingRemoteStrikes.clear()
  lastBotActivity.clear()
+ recentlyStoppedBots.clear()
  for(const timer of watchRetryTimers.values())clearTimeout(timer);watchRetryTimers.clear();watchRetryAttempts.clear()
  for(const watch of watches.values())watch.close();watches.clear()
 }
@@ -597,12 +610,25 @@ export async function botRequest(command:string,args:Record<string,any>):Promise
  requireAppAdministrator()
  if(command==='bot.stop'){
   const group=requireBot(args.id)
+  const stopNow=Date.now()
+  recentlyStoppedBots.set(group.id,stopNow)
   const res=await remoteStop(group.bot!)
   if((group.bot!.liveState&&group.bot!.liveState!=='idle')||group.bot!.liveActivity||group.bot!.activeGroupMemberId){
    mutate(group.id,saved=>{saved.bot!.liveState='idle';delete saved.bot!.activeGroupMemberId;delete saved.bot!.liveActivity})
   }
+  const all=messages(group.id)
+  let msgsChanged=false
+  for(const m of all){
+   if(m.bot?.generating){delete m.bot.generating;msgsChanged=true}
+  }
+  const trailing=[...all].reverse().find(m=>(m.author.kind==='operator'||(m.author.kind==='agent'&&m.author.employeeId!==group.id))&&(m.bot?.delivery==='accepted'||m.bot?.delivery==='sending'))
+  if(trailing?.bot&&!trailing.bot.stoppedAt){
+   trailing.bot={...trailing.bot,stoppedAt:stopNow}
+   msgsChanged=true
+  }
+  if(msgsChanged&&all.length)saveMessages(group.id,all,all.at(-1)!)
   lastBotActivity.delete(group.id)
-  emitBotStream({botId:group.id,kind:'done',timestamp:Date.now()})
+  emitBotStream({botId:group.id,kind:'done',timestamp:stopNow})
   return {id:group.id,stopped:res.stopped}
  }
  if(command==='bot.follow'){
@@ -815,6 +841,7 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
  if(flights.has(flightKey)){await flights.get(flightKey);return sendBotMessage(args)}
  return flights.run(flightKey,async()=>{
   requireBot(id)
+  recentlyStoppedBots.delete(id)
   const nativeReady=await isNativeBotTransportReady(g.bot!.provider,g.bot!)
   if(nativeReady){
    // Native protocol path: kick off the live watch without stalling message dispatch for 2.5s on cold WebSocket handshakes.
