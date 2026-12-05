@@ -1667,16 +1667,40 @@ html[data-window-hidden="true"] .message-stage>:is(.message-conversation,.group-
 .message-view [data-floating-messages]::before,
 .chats-view .dot-grok-stage [data-floating-messages]::before{
  top:0;
- height:68px;
+ height:calc(var(--message-read-inset,72px) + 34px);
  mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%);
  -webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%);
 }
 .message-view [data-floating-messages]::after,
 .chats-view .dot-grok-stage [data-floating-messages]::after{
  bottom:0;
- height:84px;
+ height:calc(var(--message-read-bottom-inset,96px) + 34px);
  mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%);
  -webkit-mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%);
+}
+@media(min-width:761px){
+ .message-view [data-floating-messages]::before,
+ .chats-view .dot-grok-stage [data-floating-messages]::before{
+  mask-image:
+   linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%),
+   linear-gradient(to right,transparent 0%,rgba(0,0,0,.35) 10px,rgba(0,0,0,.85) 20px,rgba(0,0,0,1) 30px,rgba(0,0,0,1) 100%);
+  -webkit-mask-image:
+   linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%),
+   linear-gradient(to right,transparent 0%,rgba(0,0,0,.35) 10px,rgba(0,0,0,.85) 20px,rgba(0,0,0,1) 30px,rgba(0,0,0,1) 100%);
+  mask-composite:intersect;
+  -webkit-mask-composite:source-in;
+ }
+ .message-view [data-floating-messages]::after,
+ .chats-view .dot-grok-stage [data-floating-messages]::after{
+  mask-image:
+   linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%),
+   linear-gradient(to right,transparent 0%,rgba(0,0,0,.35) 10px,rgba(0,0,0,.85) 20px,rgba(0,0,0,1) 30px,rgba(0,0,0,1) 100%);
+  -webkit-mask-image:
+   linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,.92) 14%,rgba(0,0,0,.72) 30%,rgba(0,0,0,.44) 48%,rgba(0,0,0,.20) 65%,rgba(0,0,0,.06) 80%,rgba(0,0,0,.01) 92%,transparent 100%),
+   linear-gradient(to right,transparent 0%,rgba(0,0,0,.35) 10px,rgba(0,0,0,.85) 20px,rgba(0,0,0,1) 30px,rgba(0,0,0,1) 100%);
+  mask-composite:intersect;
+  -webkit-mask-composite:source-in;
+ }
 }
 .message-view .floating-scroll-date,
 .chats-view .dot-grok-stage .floating-scroll-date{
