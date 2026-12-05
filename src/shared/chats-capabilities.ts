@@ -981,3 +981,37 @@ export function buildProviderSlashCommands(
 
   return [...items, ...sessionCommands]
 }
+
+export function normalizeConversationImportUrl(url?: string | null): string {
+  return String(url || '').trim().split('#')[0].replace(/\/+$/, '')
+}
+
+export function detectProviderFromConversationUrl(rawUrl: string): ChatProviderId | null {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'chatgpt.com' || host.endsWith('.chatgpt.com') || host === 'chat.openai.com') return 'chatgpt'
+    if (host === 'gemini.google.com') return 'gemini'
+    if (
+      host === 'grok.com' ||
+      host.endsWith('.grok.com') ||
+      ((host === 'x.com' || host === 'www.x.com') && parsed.pathname.startsWith('/i/grok'))
+    ) {
+      return 'grok'
+    }
+    if (host === 'chat.deepseek.com' || host.endsWith('.deepseek.com')) return 'deepseek'
+    if (host === 'doubao.com' || host.endsWith('.doubao.com')) return 'doubao'
+    if (host === 'qianwen.com' || host.endsWith('.qianwen.com') || host === 'tongyi.aliyun.com' || host === 'chat.qwen.ai') return 'qwen'
+    if (host === 'kimi.com' || host.endsWith('.kimi.com') || host === 'kimi.moonshot.cn') return 'kimi'
+    if (host === 'claude.ai' || host.endsWith('.claude.ai')) return 'claude'
+    if (host === 'aistudio.google.com') return 'aistudio'
+    if (host === 'perplexity.ai' || host.endsWith('.perplexity.ai')) return 'perplexity'
+    if (host === 'fixture.local') return 'fixture'
+    if ((host === '127.0.0.1' || host === 'localhost') && parsed.port === '8766') return 'claude_code'
+  } catch {
+    // Ignore incomplete or invalid URL.
+  }
+  return null
+}

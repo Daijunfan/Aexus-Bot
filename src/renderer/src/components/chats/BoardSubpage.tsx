@@ -24,6 +24,7 @@ import { useComposerHeight } from '../../chat/useComposerHeight'
 import { useSelectionMotion } from '../../chat/useSelectionMotion'
 import { useDialogFocus } from '../../office/useDialogFocus'
 import { BoardEditorModal } from './BoardEditorModal'
+import { ChatsAccessModal } from './ChatsAccessModal'
 import {
   BoardFocusModal,
   BoardPhotoLightbox,
@@ -953,6 +954,8 @@ export const BoardSubpage = memo(function BoardSubpage({
     triggeringActionKey,
     confirmingResearchKey,
     loadCharacters,
+    refreshBoards,
+    ensureBoardPersisted,
     createBoard,
     updateBoard,
     duplicateBoard,
@@ -1075,6 +1078,7 @@ export const BoardSubpage = memo(function BoardSubpage({
   const [focusTargetKey, setFocusTargetKey] = useState<string | null>(null)
   const [toast, setToast] = useState<string>('')
   const [editorState, setEditorState] = useState<{ mode: 'create' } | { mode: 'edit'; boardId: string } | null>(null)
+  const [accessModalBoard, setAccessModalBoard] = useState<{ id: string; name: string } | null>(null)
   const [boardMenuOpen, setBoardMenuOpen] = useState(false)
   const [confirmToolbarAction, setConfirmToolbarAction] = useState<'clear' | 'new-chat' | null>(null)
   const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null)
@@ -1905,6 +1909,24 @@ export const BoardSubpage = memo(function BoardSubpage({
 
             <button
               type="button"
+              className={`chats-board-toolbar-btn is-access${(activeBoard.accessCount ?? 0) > 0 ? ' has-grants' : ''}`}
+              onClick={() => {
+                void ensureBoardPersisted(activeBoard).finally(() => {
+                  setAccessModalBoard({ id: activeBoard.id, name: activeBoardDisplayName })
+                })
+              }}
+              title={isZh ? '设置可访问此 Board 的员工权限（独立于单聊与私有员工）' : 'Manage employee access for this Board (independent of 1:1 sessions)'}
+              data-board-access-trigger="true"
+            >
+              <Icon name="shield" />
+              <span>{isZh ? '授权' : 'Access'}</span>
+              {(activeBoard.accessCount ?? 0) > 0 && (
+                <em className="chats-access-trigger-badge">{activeBoard.accessCount}</em>
+              )}
+            </button>
+
+            <button
+              type="button"
               className="chats-board-toolbar-btn is-customize"
               onClick={() => openEditModal(activeBoard.id)}
               title={isZh ? '自定义讨论板名称、AI 成员与预设指令' : 'Customize board name, AI members & prefix'}
@@ -2535,6 +2557,20 @@ export const BoardSubpage = memo(function BoardSubpage({
                   className="chats-board-dropdown-item"
                   onClick={() => {
                     setDirContextMenu(null)
+                    void ensureBoardPersisted(ctxBoard).finally(() => {
+                      setAccessModalBoard({ id: ctxBoard.id, name: displayBoardName(ctxBoard, isZh) })
+                    })
+                  }}
+                >
+                  <Icon name="shield" />
+                  <span>{isZh ? '员工授权' : 'Employee Access'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chats-board-dropdown-item"
+                  onClick={() => {
+                    setDirContextMenu(null)
                     togglePinBoard(ctxBoard.id)
                   }}
                 >
@@ -2584,6 +2620,15 @@ export const BoardSubpage = memo(function BoardSubpage({
           )
           return typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode
         })()}
+      {accessModalBoard && (
+        <ChatsAccessModal
+          mode="board"
+          targetId={accessModalBoard.id}
+          targetName={accessModalBoard.name}
+          onClose={() => setAccessModalBoard(null)}
+          onSaved={() => void refreshBoards()}
+        />
+      )}
     </div>
   )
 })

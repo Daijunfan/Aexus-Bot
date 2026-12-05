@@ -1623,7 +1623,14 @@
         "id",
         0,
         "text",
-        true,
+        false,
+        false
+      ],
+      [
+        "ids",
+        "ids",
+        "json",
+        false,
         false
       ]
     ]
@@ -2906,6 +2913,458 @@
         "avatar-style",
         "text",
         false,
+        false
+      ]
+    ]
+  },
+  "chats.remote-open-batch": {
+    "fields": [
+      [
+        "items",
+        "items",
+        "json",
+        false,
+        false
+      ],
+      [
+        "urls",
+        "urls",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-list": {
+    "fields": []
+  },
+  "chats.board-get": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.board-save": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        true,
+        false
+      ],
+      [
+        "description",
+        "description",
+        "text",
+        false,
+        false
+      ],
+      [
+        "icon",
+        "icon",
+        "text",
+        false,
+        false
+      ],
+      [
+        "accent",
+        "accent",
+        "text",
+        false,
+        false
+      ],
+      [
+        "targetKeys",
+        "targets",
+        "json",
+        false,
+        false
+      ],
+      [
+        "mutedKeys",
+        "muted",
+        "json",
+        false,
+        false
+      ],
+      [
+        "columns",
+        "columns",
+        "text",
+        false,
+        false
+      ],
+      [
+        "systemPrefix",
+        "system-prefix",
+        "text",
+        false,
+        false
+      ],
+      [
+        "pinned",
+        "pinned",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-delete": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.board-member-add": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "targetKeys",
+        "targets",
+        "json",
+        true,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-member-remove": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "targetKeys",
+        "targets",
+        "json",
+        true,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-access": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "grants",
+        "grants",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-send": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "attachments",
+        "attachments",
+        "json",
+        false,
+        false
+      ],
+      [
+        "targetKeys",
+        "targets",
+        "json",
+        false,
+        false
+      ],
+      [
+        "usePrefix",
+        "use-prefix",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-stop": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "turnId",
+        "turn-id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "targetKey",
+        "target-key",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-history": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "limit",
+        "limit",
+        "number",
+        false,
+        false
+      ],
+      [
+        "beforeTurnId",
+        "before-turn-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-turn": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "turnId",
+        "turn-id",
+        "text",
+        true,
+        false
+      ]
+    ]
+  },
+  "chats.board-clear-history": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "turnId",
+        "turn-id",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-synthesize": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "turnId",
+        "turn-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "synthesizerId",
+        "synthesizer-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "mode",
+        "mode",
+        "text",
+        false,
+        false
+      ],
+      [
+        "customPrompt",
+        "custom-prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "async",
+        "async",
+        "boolean",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-request": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "targetKeys",
+        "targets",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-request-status": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "waitSeconds",
+        "wait-seconds",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.board-request-cancel": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "clientRequestId",
+        "client-request-id",
+        "text",
+        true,
         false
       ]
     ]

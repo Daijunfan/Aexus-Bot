@@ -4,6 +4,8 @@ import { isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatGroupView, ChatHistory, ChatMessage } from '../../../../shared/chat-groups'
 import type {
+  ChatBoardTurn,
+  ChatBoardView,
   ChatCharacterSummary,
   ChatCitation,
   ChatImageGenState,
@@ -94,6 +96,8 @@ export type BoardDefinition = {
   columns: BoardGridCols
   systemPrefix?: string
   pinned?: boolean
+  revision?: number
+  accessCount?: number
   createdAt: number
   updatedAt: number
 }
@@ -463,6 +467,10 @@ export function useChatsBoard(
   } = useBoardHistory()
 
   const catalogReqRef = useRef(0)
+  const boardReqRef = useRef(0)
+  const boardMigratedRef = useRef(false)
+  const storedRef = useRef(stored)
+  storedRef.current = stored
   const activeRunsRef = useRef(new Map<string, WebRun>())
   const synthRunsRef = useRef(new Map<string, SynthRun>())
   const macAxWaitersRef = useRef(new Map<string, () => void>())
@@ -490,9 +498,140 @@ export function useChatsBoard(
     }
   }, [])
 
+  const loadCoreBoardHistory = useCallback(async (boardId: string) => {
+    try {
+      const res = await api.call<{ turns?: ChatBoardTurn[] }>('chats.board-history', { id: boardId, limit: 100 })
+      const coreTurns = res?.turns ?? []
+      if (!coreTurns.length) return
+      setTurnsByBoard((prev) => {
+        const localTurns = prev[boardId] ?? []
+        const byId = new Map<string, BoardTurn>(localTurns.map((t) => [t.id, t]))
+        let changed = false
+        for (const ct of coreTurns) {
+          const existing = byId.get(ct.id)
+          const mergedResults: Record<string, BoardTargetResult> = { ...(existing?.results ?? {}) }
+          for (const [key, cr] of Object.entries(ct.results ?? {})) {
+            const prevRes = mergedResults[key]
+            if (!prevRes || cr.updatedAt >= prevRes.updatedAt || (prevRes.status !== 'done' && cr.status === 'done')) {
+              mergedResults[key] = {
+                ...(prevRes ?? {}),
+                ...cr,
+              }
+            }
+          }
+          const nextTurn: BoardTurn = {
+            id: ct.id,
+            prompt: ct.prompt,
+            ...(existing?.images ? { images: existing.images } : {}),
+            ...(ct.appliedPrefix ? { appliedPrefix: ct.appliedPrefix } : {}),
+            createdAt: ct.createdAt,
+            targetKeys: ct.targetKeys,
+            results: mergedResults,
+          }
+          if (!existing || JSON.stringify(existing.results) !== JSON.stringify(mergedResults)) {
+            byId.set(ct.id, nextTurn)
+            changed = true
+          }
+        }
+        if (!changed) return prev
+        const merged = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+        return { ...prev, [boardId]: merged }
+      })
+    } catch {
+      // Board may not be persisted in Core yet
+    }
+  }, [setTurnsByBoard])
+
+  const persistBoardToCore = useCallback(async (board: BoardDefinition) => {
+    try {
+      const saved = await api.call<ChatBoardView>('chats.board-save', {
+        id: board.id,
+        name: board.name,
+        description: board.description ?? '',
+        icon: board.icon,
+        accent: board.accent,
+        targetKeys: board.targetKeys,
+        mutedKeys: board.mutedKeys ?? [],
+        columns: board.columns,
+        systemPrefix: board.systemPrefix ?? '',
+        pinned: Boolean(board.pinned),
+      })
+      setStored((prev) => ({
+        ...prev,
+        boards: prev.boards.map((b) =>
+          b.id === saved.id
+            ? { ...b, revision: saved.revision, accessCount: saved.access?.grants?.length ?? b.accessCount ?? 0 }
+            : b,
+        ),
+      }))
+    } catch {
+      // Keep local state resilient if targets are transient or unlinked
+    }
+  }, [])
+
+  const loadCoreBoards = useCallback(async () => {
+    const req = ++boardReqRef.current
+    try {
+      const res = await api.call<{ boards?: ChatBoardView[] }>('chats.board-list')
+      if (req !== boardReqRef.current) return
+      const coreBoards = res?.boards ?? []
+      if (coreBoards.length > 0) {
+        const mapped: BoardDefinition[] = coreBoards.map((b) => ({
+          id: b.id,
+          name: b.name,
+          description: b.description ?? '',
+          icon: VALID_ICONS.has(b.icon) ? b.icon : 'broadcast',
+          accent: VALID_ACCENTS.has(b.accent) ? b.accent : 'indigo',
+          targetKeys: b.targetKeys ?? [],
+          mutedKeys: b.mutedKeys ?? [],
+          columns: VALID_COLS.has(b.columns) ? b.columns : 'auto',
+          systemPrefix: b.systemPrefix ?? '',
+          pinned: Boolean(b.pinned),
+          revision: b.revision,
+          accessCount: b.access?.grants?.length ?? 0,
+          createdAt: b.createdAt,
+          updatedAt: b.updatedAt,
+        }))
+        setStored((prev) => {
+          const activeId = mapped.some((b) => b.id === prev.activeBoardId) ? prev.activeBoardId : mapped[0].id
+          return { boards: mapped, activeBoardId: activeId }
+        })
+        const activeId = mapped.some((b) => b.id === storedRef.current.activeBoardId)
+          ? storedRef.current.activeBoardId
+          : mapped[0].id
+        void loadCoreBoardHistory(activeId)
+      } else if (!boardMigratedRef.current) {
+        boardMigratedRef.current = true
+        const current = storedRef.current.boards
+        const [charRes] = await Promise.all([
+          api.call<{ characters?: ChatCharacterSummary[] }>('chats.list').catch(() => ({ characters: [] })),
+        ])
+        const validWebIds = new Set((charRes.characters ?? []).map((c) => c.id))
+        const validBotIds = new Set(groups.filter((g) => g.bot).map((g) => g.id))
+        for (const localBoard of current) {
+          const cleanTargets = localBoard.targetKeys.filter((k) =>
+            k.startsWith('web:') ? validWebIds.has(k.slice(4)) : k.startsWith('bot:') ? validBotIds.has(k.slice(4)) : false,
+          )
+          await persistBoardToCore({ ...localBoard, targetKeys: cleanTargets })
+        }
+      }
+    } catch {
+      // Ignore if Core does not expose board-list yet
+    }
+  }, [groups, loadCoreBoardHistory, persistBoardToCore])
+
   useEffect(() => {
-    if (active) void loadCharacters()
-  }, [active, loadCharacters])
+    if (active) {
+      void loadCharacters()
+      void loadCoreBoards()
+    }
+  }, [active, loadCharacters, loadCoreBoards])
+
+  useEffect(() => {
+    if (active && stored.activeBoardId) {
+      void loadCoreBoardHistory(stored.activeBoardId)
+    }
+  }, [active, loadCoreBoardHistory, stored.activeBoardId])
 
   const providerLookup = useMemo(() => {
     const map = new Map<ChatProviderId, { name: string; accentHex: string; models?: ChatProviderModelOption[] }>()
@@ -1001,16 +1140,30 @@ export function useChatsBoard(
           }
         } else if (event.channel === 'chats:changed') {
           if (active) void loadCharacters()
-          const change = event.payload as { recovered?: boolean; characterId?: string; roundId?: string }
+          const change = event.payload as {
+            kind?: string
+            boardId?: string
+            recovered?: boolean
+            characterId?: string
+            roundId?: string
+          }
+          if (change?.kind === 'boards' || change?.kind === 'board-access') {
+            void loadCoreBoards()
+          } else if (change?.kind === 'board-turn' && change.boardId) {
+            void loadCoreBoardHistory(change.boardId)
+          }
           if (change?.recovered && change.characterId && change.roundId) {
             void restoreSavedReply(change.characterId, change.roundId).catch(() => {})
           }
         } else if (event.channel === 'client:connected') {
-          if (active) void loadCharacters()
+          if (active) {
+            void loadCharacters()
+            void loadCoreBoards()
+          }
           resumeTurns()
         }
       }),
-    [active, applyStream, applySynthStream, finishRun, loadCharacters, refreshBotReplies, resumeTurns, restoreSavedReply, updateTurnResult],
+    [active, applyStream, applySynthStream, finishRun, loadCharacters, loadCoreBoardHistory, loadCoreBoards, refreshBotReplies, resumeTurns, restoreSavedReply, updateTurnResult],
   )
 
   // Safety reconciler while any Board card is streaming/sending so dropped WS events never leave a card stuck.
@@ -1628,6 +1781,7 @@ export function useChatsBoard(
     const id = makeId('board')
     const patch: BoardPatch = typeof input === 'string' ? { name: input } : (input ?? {})
     const now = Date.now()
+    let createdBoard: BoardDefinition | null = null
     setStored((prev) => {
       const boardName = patch.name?.trim() || (isZh ? `讨论板 ${prev.boards.length + 1}` : `Board ${prev.boards.length + 1}`)
       const nextBoard: BoardDefinition = {
@@ -1646,16 +1800,19 @@ export function useChatsBoard(
         createdAt: now,
         updatedAt: now,
       }
+      createdBoard = nextBoard
       return {
         boards: [...prev.boards, nextBoard],
         activeBoardId: id,
       }
     })
+    if (createdBoard) void persistBoardToCore(createdBoard)
     return id
-  }, [isZh])
+  }, [isZh, persistBoardToCore])
 
   const updateBoard = useCallback((id: string, patch: BoardPatch) => {
     const now = Date.now()
+    let updatedBoard: BoardDefinition | null = null
     setStored((prev) => ({
       ...prev,
       boards: prev.boards.map((b) => {
@@ -1669,7 +1826,7 @@ export function useChatsBoard(
           patch.mutedKeys !== undefined
             ? Array.from(new Set(patch.mutedKeys.filter((k): k is string => typeof k === 'string' && targetSet.has(k))))
             : (b.mutedKeys ?? []).filter((k) => targetSet.has(k))
-        return {
+        const next: BoardDefinition = {
           ...b,
           ...(patch.name !== undefined ? { name: patch.name.trim() || b.name } : {}),
           ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
@@ -1682,29 +1839,37 @@ export function useChatsBoard(
           ...(patch.pinned !== undefined ? { pinned: Boolean(patch.pinned) } : {}),
           updatedAt: now,
         }
+        updatedBoard = next
+        return next
       }),
     }))
-  }, [])
+    if (updatedBoard) void persistBoardToCore(updatedBoard)
+  }, [persistBoardToCore])
 
   const toggleMuteTarget = useCallback((targetKey: string) => {
+    let updatedBoard: BoardDefinition | null = null
     setStored((prev) => ({
       ...prev,
       boards: prev.boards.map((b) => {
         if (b.id !== prev.activeBoardId) return b
         const current = b.mutedKeys ?? []
         const isMuted = current.includes(targetKey)
-        return {
+        const next: BoardDefinition = {
           ...b,
           mutedKeys: isMuted ? current.filter((k) => k !== targetKey) : [...current, targetKey],
           updatedAt: Date.now(),
         }
+        updatedBoard = next
+        return next
       }),
     }))
-  }, [])
+    if (updatedBoard) void persistBoardToCore(updatedBoard)
+  }, [persistBoardToCore])
 
   const duplicateBoard = useCallback((id: string, copySuffix = 'Copy') => {
     const nextId = makeId('board')
     const now = Date.now()
+    let clonedBoard: BoardDefinition | null = null
     setStored((prev) => {
       const source = prev.boards.find((b) => b.id === id)
       if (!source) return prev
@@ -1715,9 +1880,12 @@ export function useChatsBoard(
         targetKeys: source.targetKeys.slice(),
         mutedKeys: (source.mutedKeys ?? []).slice(),
         pinned: false,
+        revision: undefined,
+        accessCount: 0,
         createdAt: now,
         updatedAt: now,
       }
+      clonedBoard = clone
       const idx = prev.boards.findIndex((b) => b.id === id)
       const nextBoards = prev.boards.slice()
       nextBoards.splice(idx + 1, 0, clone)
@@ -1726,36 +1894,48 @@ export function useChatsBoard(
         activeBoardId: nextId,
       }
     })
+    if (clonedBoard) void persistBoardToCore(clonedBoard)
     return nextId
-  }, [])
+  }, [persistBoardToCore])
 
   const togglePinBoard = useCallback((id: string) => {
+    let updatedBoard: BoardDefinition | null = null
     setStored((prev) => ({
       ...prev,
-      boards: prev.boards.map((b) => (b.id === id ? { ...b, pinned: !b.pinned, updatedAt: Date.now() } : b)),
+      boards: prev.boards.map((b) => {
+        if (b.id !== id) return b
+        const next: BoardDefinition = { ...b, pinned: !b.pinned, updatedAt: Date.now() }
+        updatedBoard = next
+        return next
+      }),
     }))
-  }, [])
+    if (updatedBoard) void persistBoardToCore(updatedBoard)
+  }, [persistBoardToCore])
 
   const deleteBoard = useCallback(
     (id: string) => {
       cleanupDeletedBoardStorage(id)
       void clearBoardHistory(id)
+      void api.call('chats.board-delete', { id }).catch(() => {})
+      let createdFallback: BoardDefinition | null = null
       setStored((prev) => {
         const remaining = prev.boards.filter((b) => b.id !== id)
         if (remaining.length === 0) {
           const fresh = defaultBoard()
+          createdFallback = fresh
           return { boards: [fresh], activeBoardId: fresh.id }
         }
         const activeBoardId = prev.activeBoardId === id ? remaining[0].id : prev.activeBoardId
         return { boards: remaining, activeBoardId }
       })
+      if (createdFallback) void persistBoardToCore(createdFallback)
       setSynthesisByBoard((prev) => {
         if (!(id in prev)) return prev
         const { [id]: _removed, ...rest } = prev
         return rest
       })
     },
-    [clearBoardHistory],
+    [clearBoardHistory, persistBoardToCore],
   )
 
   const selectBoard = useCallback((id: string) => {
@@ -1765,25 +1945,31 @@ export function useChatsBoard(
   const selectAllTargets = useCallback(
     (kind?: BoardTargetKind) => {
       const keysToAdd = (kind ? allTargets.filter((t) => t.kind === kind) : allTargets).map((t) => t.key)
+      let updatedBoard: BoardDefinition | null = null
       setStored((prev) => ({
         ...prev,
         boards: prev.boards.map((b) => {
           if (b.id !== prev.activeBoardId) return b
-          return { ...b, targetKeys: Array.from(new Set([...b.targetKeys, ...keysToAdd])) }
+          const next: BoardDefinition = { ...b, targetKeys: Array.from(new Set([...b.targetKeys, ...keysToAdd])) }
+          updatedBoard = next
+          return next
         }),
       }))
+      if (updatedBoard) void persistBoardToCore(updatedBoard)
     },
-    [allTargets],
+    [allTargets, persistBoardToCore],
   )
 
   const clearTurns = useCallback(() => {
     clearSynthesis()
     void clearBoardHistory(activeBoard.id)
+    void api.call('chats.board-clear-history', { id: activeBoard.id }).catch(() => {})
   }, [activeBoard.id, clearBoardHistory, clearSynthesis])
 
   const deleteTurn = useCallback(
     (turnId: string) => {
       void deleteBoardTurn(activeBoard.id, turnId)
+      void api.call('chats.board-clear-history', { id: activeBoard.id, turnId }).catch(() => {})
       setSynthesisByBoard((prev) =>
         prev[activeBoard.id]?.turnId === turnId ? { ...prev, [activeBoard.id]: null } : prev,
       )
@@ -1833,6 +2019,8 @@ export function useChatsBoard(
     triggeringActionKey,
     confirmingResearchKey,
     loadCharacters,
+    refreshBoards: loadCoreBoards,
+    ensureBoardPersisted: persistBoardToCore,
     createBoard,
     updateBoard,
     duplicateBoard,

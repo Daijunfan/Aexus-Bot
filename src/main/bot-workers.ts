@@ -824,8 +824,10 @@ function sourceFor(group:ChatGroup,value:string):FileEndpoint{
  return {root,path:value}
 }
 async function endpointRead(source:FileEndpoint,operation:string,args:Record<string,unknown>){await source.validate?.(operation,args);return source.read?source.read(operation,args):source.remote?remoteFiles('bot-upload',source.remote,operation,args):workspaceFiles(source.root,operation,args)}
-export async function sendBotMessage(args:Record<string,any>):Promise<any>{
- const id=String(args.id??args.employee),g=requireBot(id),principal=requestContext().principal,text=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId??requestContext().requestId
+export async function sendBotMessage(args:Record<string,any>,internalOpts?:{assertAccess?:()=>void}):Promise<any>{
+ const id=String(args.id??args.employee)
+ const checkBot=()=>{const g=botGroup(id);if(!g)throw Error('Unknown external Worker');if(internalOpts?.assertAccess)internalOpts.assertAccess();else requireBot(id);return g}
+ const g=checkBot(),principal=requestContext().principal,text=args.text??'',images=attachmentPaths(args.images),files=attachmentPaths(args.files),key=args.clientMessageId??requestContext().requestId
  const selections:ChatComposerChoice[]|undefined=args.composerSelections?.length?args.composerSelections:undefined
  if(selections)requireAppAdministrator()
  if(typeof text!=='string'||text.length>64000||!text.trim()&&!images.length&&!files.length||images.length+files.length>16)throw Error('Provide text, images or files (at most 16)')
@@ -838,9 +840,9 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
  const fingerprint=hash([text,images,files,args.replyTo??null,quote??null,args.crossReply??null,...(selections?[selections]:[])]),same=(m:ChatMessage)=>m.clientMessageId===key&&JSON.stringify(m.author)===JSON.stringify(principal),previous=messages(id).find(same)
  if(previous){if(previous.fingerprint!==fingerprint)throw Error('Client message ID already used with different content');return {message:previous,sent:previous.bot?.delivery==='accepted',status:previous.bot?.delivery,directMessageId:previous.id,clientMessageId:key}}
  const flightKey='send:'+id+':'+hash([principal,key])
- if(flights.has(flightKey)){await flights.get(flightKey);return sendBotMessage(args)}
+ if(flights.has(flightKey)){await flights.get(flightKey);return sendBotMessage(args,internalOpts)}
  return flights.run(flightKey,async()=>{
-  requireBot(id)
+  checkBot()
   recentlyStoppedBots.delete(id)
   const nativeReady=await isNativeBotTransportReady(g.bot!.provider,g.bot!)
   if(nativeReady){
@@ -864,8 +866,8 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
   all.push(entry);saveMessages(id,all,entry)
   try{
    const uploads:Array<{path:string;name:string}>=[]
-   for(const {descriptor,source,stat}of prepared){requireBot(id);const remotePath=await remoteUpload(g.bot!,{...descriptor,read:async(offset,length)=>{requireBot(id);const result=await endpointRead(source,'copy-read',{path:source.path,offset,length});return Buffer.from(result.data,'base64')}});const after=await endpointRead(source,'copy-info',{path:source.path});if(after.bytes!==stat.bytes||after.modifiedAt!==stat.modifiedAt)throw Error('Attachment changed while uploading; the bot message was not sent');uploads.push({path:remotePath,name:descriptor.name})}
-   requireBot(id)
+   for(const {descriptor,source,stat}of prepared){checkBot();const remotePath=await remoteUpload(g.bot!,{...descriptor,read:async(offset,length)=>{checkBot();const result=await endpointRead(source,'copy-read',{path:source.path,offset,length});return Buffer.from(result.data,'base64')}});const after=await endpointRead(source,'copy-info',{path:source.path});if(after.bytes!==stat.bytes||after.modifiedAt!==stat.modifiedAt)throw Error('Attachment changed while uploading; the bot message was not sent');uploads.push({path:remotePath,name:descriptor.name})}
+   checkBot()
    const receipt=await remoteSend(g.bot!,remoteText,requestId,uploads,original?.bot?.remoteId,selections)
    // Re-read: an instant remote reply may have appended while the request was in flight.
    const current=messages(id),saved=current.find(m=>m.id===entry.id)!
@@ -890,6 +892,22 @@ export async function sendBotMessage(args:Record<string,any>):Promise<any>{
    throw error
   }
  })
+}
+export function readBotReplyAfter(groupId:string,sentMessageId:string):{status:'streaming'|'done'|'error'|'stopped';text:string;replyMessageId?:string;error?:string}|null{
+ const g=botGroup(groupId);if(!g)return null
+ const all=messages(groupId),idx=all.findIndex(m=>m.id===sentMessageId);if(idx<0)return null
+ const sent=all[idx]
+ if(sent.bot?.stoppedAt)return {status:'stopped',text:''}
+ if(sent.bot?.error)return {status:'error',text:'',error:sent.bot.error}
+ const isReply=(m:ChatMessage)=>!m.bot?.delivery&&(Boolean(m.bot?.remoteId)||m.author.kind==='agent'&&m.author.employeeId===groupId)
+ const after=all.slice(idx+1)
+ const nextUserIdx=after.findIndex(m=>!isReply(m))
+ const windowMsgs=nextUserIdx>=0?after.slice(0,nextUserIdx):after
+ const replies=windowMsgs.filter(isReply)
+ if(!replies.length)return {status:'streaming',text:''}
+ const combinedText=replies.map(m=>m.text).filter(Boolean).join('\n\n')
+ const streaming=replies.some(m=>Boolean(m.bot?.generating))||g.bot?.liveState==='streaming'||g.bot?.liveState==='thinking'
+ return {status:streaming?'streaming':'done',text:combinedText,replyMessageId:replies[replies.length-1].id}
 }
 export function botFileEndpoint(id:string,value:string):FileEndpoint{
  const g=requireBot(id),entry=messages(id).find(m=>m.attachments?.some(a=>a.path===value)),index=entry?.attachments?.findIndex(a=>a.path===value)??-1,file=entry?.bot?.files?.[index]

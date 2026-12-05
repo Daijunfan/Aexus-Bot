@@ -42,6 +42,7 @@ import '../../styles/chats-web.css'
 import { Icon } from '../Icon'
 import { MessageMenu, messageContextAnchor } from '../MessageMenu'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
+import { ChatsAccessModal } from './ChatsAccessModal'
 import { ChatsTransport } from './ChatsTransport'
 import { NativeComposerChips, NativeComposerOptions, useNativeComposerPicker } from './NativeComposerPicker'
 import { useWebAiSessions } from './useWebAiSessions'
@@ -314,6 +315,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const [findFor, setFindFor] = useState<string>()
   const searchRef = useRef<HTMLInputElement>(null)
   const [deleteTarget, setDeleteTarget] = useState<ChatCharacterSummary | null>(null)
+  const [accessModalChat, setAccessModalChat] = useState<{ id: string; name: string } | null>(null)
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<WebAiChatGroupView | null>(null)
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchDrafts, setBatchDrafts] = useState<Record<string, BatchDraft>>({})
@@ -3573,6 +3575,19 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 )}
                 <button
                   type="button"
+                  className={`chats-icon-btn chats-access-icon-btn${(focusSummary.access?.grants.length ?? 0) > 0 ? ' has-grants' : ''}`}
+                  data-chats-access-trigger="true"
+                  title={isZh ? '管理此会话的员工授权（独立于 Board）' : 'Manage employee access for this conversation (independent of Boards)'}
+                  aria-label={isZh ? '员工授权' : 'Employee Access'}
+                  onClick={() => setAccessModalChat({ id: focusSummary.id, name: focusSummary.name })}
+                >
+                  <Icon name="shield" />
+                  {(focusSummary.access?.grants.length ?? 0) > 0 && (
+                    <em className="chats-access-trigger-badge">{focusSummary.access?.grants.length}</em>
+                  )}
+                </button>
+                <button
+                  type="button"
                   className="chats-icon-btn"
                   title={isZh ? '搜索对话 (⌘F)' : 'Find in conversation (⌘F)'}
                   aria-label={isZh ? '搜索对话' : 'Find in conversation'}
@@ -5737,6 +5752,15 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             </div>
           </div>
         </div>
+      )}
+      {accessModalChat && (
+        <ChatsAccessModal
+          mode="chat"
+          targetId={accessModalChat.id}
+          targetName={accessModalChat.name}
+          onClose={() => setAccessModalChat(null)}
+          onSaved={() => void loadCharacters()}
+        />
       )}
     </div>
   )

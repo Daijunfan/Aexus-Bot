@@ -309,7 +309,7 @@ macOS 的 ChatGPT 单聊可在「网页交互方式」位置切换 Chrome 扩展
 
 - **原生登录与诊断**：`chats.auth-status [--provider-id ID] [--refresh]` 查询各平台内嵌登录状态，`chats.auth-open PROVIDER_ID [--url URL]` 在独立分区打开登录窗口，`chats.sync-chrome-auth [--provider-id ID]` 从已连接的 Chrome 扩展导入对应平台会话 Cookie 至独立 Electron 分区并刷新登录态，`chats.protocol-status [--provider-id ID] [--character-id ID]` 返回协议传输状态与脱敏指标。
 - **内嵌官方网页切换**：`chats.webview-attach --target web|bot --id ID [--provider-id PROVIDER] [--url URL] [--bounds JSON]` 将同一实时会话视图嵌入主窗口，`chats.webview-bounds` 同步布局矩形，`chats.webview-navigate` 跳转官方地址，`chats.webview-detach` 切回原生界面并保持会话热态。
-- **模式、连接器与远端历史**：`chats.mode-set CHARACTER_ID MODE` 持久化对话模式（如 Gemini `task` 任务模式、Grok `think` / `deep_research`）；`chats.connectors` 与 `chats.connector-toggle CHARACTER_ID CONNECTOR [--enabled true|false]` 管理 MCP 连接器与插件（内置 `djf-mac` 与 `djf-GPU` 别名规范化）；`chats.remote-sessions`、`chats.remote-history`、`chats.remote-open` 读取并导入远端会话；`chats.regenerate`、`chats.round-edit`、`chats.pin` 分别支持重新生成、编辑重发与侧栏置顶。
+- **模式、连接器与远端历史（含跨厂商批量导入与删除）**：`chats.mode-set CHARACTER_ID MODE` 持久化对话模式（如 Gemini `task` 任务模式、Grok `think` / `deep_research`）；`chats.connectors` 与 `chats.connector-toggle CHARACTER_ID CONNECTOR [--enabled true|false]` 管理 MCP 连接器与插件（内置 `djf-mac` 与 `djf-GPU` 别名规范化）；`chats.remote-sessions`、`chats.remote-history`、`chats.remote-open` 读取并导入单条远端会话，`chats.remote-open-batch [--items JSON | --urls JSON]` 支持一次跨多个 LLM 厂商批量导入多条远端会话；`chats.delete [ID] [--ids JSON]` 支持单条或批量删除 Web AI 会话（同步清理 Board 中的失效引用）；`chats.regenerate`、`chats.round-edit`、`chats.pin` 分别支持重新生成、编辑重发与侧栏置顶。完整 Web AI 与 Board 手册见 [docs/CHATS_API.md](../../docs/CHATS_API.md)（原生文档 `api.docs core/chats`）。
 - **Bot 流式跟踪**：`bot.follow ID` 订阅 `bot:stream` 事件流，实时输出 Dot/Grok Bot 的思考、增量与完成状态。
 
 A Worker is a separate native runtime (`worker.*`) and never passes through employee onboarding, role instructions or Aexus message wrappers. Only explicit Worker input enters its own native conversation; native user configuration and its own history remain. Existing Worker IDs, workspaces and native sessions are not migrated or replaced.
@@ -324,6 +324,22 @@ agents worker create --engine codex --cwd /path/to/existing/project --title Work
 ```
 
 Selecting an already active primary view is idempotent and uses the ordinary exit guard. Presentation writes remain ordered per client in both UI transport and Core. Rapid navigation and a following Settings/file-detail action cannot overtake one another; reads, draft saves and other clients remain available during an exit guard.
+
+### Multi-AI Board 管理、广播发送与独立授权
+
+Multi-AI Board 定义、历史轮次与员工授权统一持久化在 Core（`APP_HOME/chats-web/boards.json` 与 `boards/<id>.json`），界面操作与 CLI 完全对齐。用户与 Secretary 可通过完整 `chats.board-*` 接口全权管理与发送：
+
+- **管理与成员**：`chats.board-list`、`chats.board-get ID`、`chats.board-save --name NAME [--id ID --expected-revision N --targets JSON --muted JSON --columns auto|1|2|3 --system-prefix TEXT --pinned true|false]`、`chats.board-member-add ID --targets JSON`、`chats.board-member-remove ID --targets JSON`（仅移出 Board，不删除原 1:1 会话或 Bot）、`chats.board-delete ID`（仅删 Board 定义/历史/授权，不删底层会话）。
+- **广播发送与综合裁决**：`chats.board-send ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true|false] [--async]`、`chats.board-stop ID [--turn-id T --target-key KEY]`、`chats.board-history ID [--limit N --before-turn-id T]`、`chats.board-turn ID --turn-id T`、`chats.board-clear-history ID [--turn-id T]`、`chats.board-synthesize ID --turn-id T --synthesizer-id CHAR_ID [--mode compare|best|code_review|custom]`。
+- **Board 独立员工授权（与 1:1 单聊与私有员工严格隔离）**：`chats.board-access ID [--grants JSON|@file --expected-revision N]` 单独授予或撤销员工对指定 Board 的 `read` / `send` 权限。即使员工拥有该 Board 内全部网页会话的个人 `chats.access` 授权，未获 `chats.board-access` 仍无法发现、读取或操作该 Board；反之，获 `chats.board-access` 的员工可通过 `chats.board-list`、`chats.board-get`、`chats.board-history`、`chats.board-turn` 及（具备 `send` 时）`chats.board-request` / `chats.board-request-status` / `chats.board-request-cancel` 操作该 Board，但绝不会获得其中任何单个 1:1 网页会话、私有员工或未单独授权 Cloud Bot 的访问权。详阅 [docs/CHATS_API.md](../../docs/CHATS_API.md)（`api.docs core/chats`）。
+
+```sh
+agents chats board-save --name "架构对比板" --targets '["web:CHAR_A","web:CHAR_B"]' --columns 2 --json
+agents chats board-send "$BOARD_ID" --prompt "对比两者一致性保证" --json
+agents chats board-access "$BOARD_ID" --grants "[{\"employeeId\":\"$EMPLOYEE_ID\",\"level\":\"send\"}]" --expected-revision 0 --json
+agents chats board-request "$BOARD_ID" --prompt "评估延迟" --client-request-id "brd-001" --json
+agents chats board-request-status "$BOARD_ID" --client-request-id "brd-001" --wait-seconds 30 --json
+```
 
 ### Chats 群组
 
@@ -3285,7 +3301,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 523 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 540 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3332,7 +3348,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chats claude-accounts</code> | <code>—</code> | User or Secretary: list account IDs and labels offered by the local Claude portal | Claude 账号选择 | operator |
 | <code>agents chats create</code> | <code>--name NAME --provider-id PROVIDER [--account-id ID] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--pinned true&#124;false] [--transport native_webview&#124;chrome_extension&#124;mac_ax] [--session-url URL]</code> | User or Secretary: create a 1:1 Web AI character bound to one provider session | 创建 Chats 角色 | operator |
 | <code>agents chats update</code> | <code>ID [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB] [--model M] [--effort E] [--mode MODE] [--tools JSON] [--connectors JSON] [--pinned true&#124;false] [--transport native_webview&#124;chrome_extension&#124;mac_ax]</code> | User or Secretary: update a Web AI character profile, preferred transport, model, effort, mode, tools or connectors | 编辑 Chats 角色 | operator |
-| <code>agents chats delete</code> | <code>ID</code> | User or Secretary: delete a Web AI character and close its isolated relay tab | 删除 Chats 角色 | operator |
+| <code>agents chats delete</code> | <code>[ID] [--ids JSON&#124;@file]</code> | User or Secretary: delete one or multiple 1:1 Web AI characters and close their isolated relay tabs | 删除 Chats 角色 | operator |
 | <code>agents chats new-chat</code> | <code>ID [--keep-history]</code> | User or Secretary: start a fresh remote Web AI thread for this character | 新建 Chats 对话 | operator |
 | <code>agents chats fork</code> | <code>ID [--round-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE] [--color #RRGGBB]</code> | User or Secretary: fork a Web AI character up to a round into a brand-new independent cloned character | Fork 克隆角色 | operator |
 | <code>agents chats browser-inspect</code> | <code>ID [--match TEXT]</code> | User or Secretary: inspect a managed Web AI tab’s composer and reply state without returning message bodies | Web AI relay diagnostics | operator |
@@ -3379,6 +3395,23 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chats remote-sessions</code> | <code>PROVIDER_ID [--refresh] [--query TEXT] [--limit N --offset N]</code> | User or Secretary: list remote conversation entries via the native protocol engine or active relay | 远端历史会话列表 | operator |
 | <code>agents chats remote-history</code> | <code>PROVIDER_ID [--url URL &#124; --title TEXT &#124; --remote-id ID &#124; --character-id ID] [--limit N --before N]</code> | User or Secretary: read messages from a remote provider conversation via the native protocol engine or active relay | 读取远端会话历史 | operator |
 | <code>agents chats remote-open</code> | <code>PROVIDER_ID [--url URL] [--title TITLE] [--remote-id ID] [--character-id ID] [--name NAME] [--avatar ID &#124; --character NAME --avatar-style STYLE]</code> | User or Secretary: open and import a remote provider conversation into a 1:1 Web AI character | 导入远端会话 | operator |
+| <code>agents chats remote-open-batch</code> | <code>[--items JSON&#124;@file] [--urls JSON&#124;@file]</code> | User or Secretary: batch-import multiple remote conversations across one or multiple LLM providers in one call | 批量跨平台导入远端会话 | operator |
+| <code>agents chats board-list</code> | <code>—</code> | List Multi-AI Boards visible to the caller. Employees see only Boards with an explicit board-access grant (separate from 1:1 session grants). | Board 列表 | chat |
+| <code>agents chats board-get</code> | <code>ID</code> | Read one Multi-AI Board. Employees require an explicit read or send board-access grant on this Board. | Board 详情 | chat |
+| <code>agents chats board-save</code> | <code>--name NAME [--id ID --expected-revision N] [--targets JSON] [--muted JSON] [--description TEXT] [--icon ICON] [--accent ACCENT] [--columns auto&#124;1&#124;2&#124;3] [--system-prefix TEXT] [--pinned true&#124;false]</code> | User or Secretary: create or update a Multi-AI Board definition and its member targets | 新建或编辑 Board | operator |
+| <code>agents chats board-delete</code> | <code>ID</code> | User or Secretary: delete a Multi-AI Board and its Board history/grants without deleting underlying 1:1 sessions | 删除 Board | operator |
+| <code>agents chats board-member-add</code> | <code>ID --targets JSON [--expected-revision N]</code> | User or Secretary: add one or more web:<id> or bot:<id> sessions to an existing Multi-AI Board | 添加 Board 成员 | operator |
+| <code>agents chats board-member-remove</code> | <code>ID --targets JSON [--expected-revision N]</code> | User or Secretary: remove one or more web:<id> or bot:<id> sessions from a Multi-AI Board without deleting the sessions themselves | 移除 Board 成员 | operator |
+| <code>agents chats board-access</code> | <code>ID [--grants JSON&#124;@file --expected-revision N]</code> | User or Secretary: list or replace independent read/send employee grants for one Multi-AI Board (strictly isolated from 1:1 session and private employee grants) | Board 员工授权 | operator |
+| <code>agents chats board-send</code> | <code>ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true&#124;false] [--async]</code> | User or Secretary: broadcast a prompt or attachments to all enabled (or specified) targets of a Multi-AI Board | Board 广播发送 | operator |
+| <code>agents chats board-stop</code> | <code>ID [--turn-id TURN_ID] [--target-key KEY]</code> | User or Secretary: stop active generations across a Multi-AI Board (or one specific turn/target) | 停止 Board 生成 | operator |
+| <code>agents chats board-history</code> | <code>ID [--limit N] [--before-turn-id TURN_ID]</code> | Read saved Multi-AI Board turns with cursor pagination. Employees require an explicit board-access grant on this Board. | 读取 Board 历史 | chat |
+| <code>agents chats board-turn</code> | <code>ID --turn-id TURN_ID</code> | Read one saved Multi-AI Board turn and its per-target replies. Employees require an explicit board-access grant. | 读取 Board 单轮记录 | chat |
+| <code>agents chats board-clear-history</code> | <code>ID [--turn-id TURN_ID]</code> | User or Secretary: clear all turns or remove one turn from a Multi-AI Board history | 清空 Board 历史 | operator |
+| <code>agents chats board-synthesize</code> | <code>ID --turn-id TURN_ID --synthesizer-id CHARACTER_ID [--mode compare&#124;best&#124;code_review&#124;custom] [--custom-prompt TEXT] [--async]</code> | User or Secretary: synthesize all completed replies of a Multi-AI Board turn using a chosen Web AI character | Board 综合对比裁决 | operator |
+| <code>agents chats board-request</code> | <code>ID --prompt TEXT --client-request-id KEY [--targets JSON]</code> | Submit one text broadcast to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees). | 员工委派 Board 发送 | chat |
+| <code>agents chats board-request-status</code> | <code>ID --client-request-id KEY [--wait-seconds N]</code> | Read the current state and per-target replies of the caller’s own delegated Multi-AI Board request | 员工委派 Board 回执 | chat |
+| <code>agents chats board-request-cancel</code> | <code>ID --client-request-id KEY</code> | Cancel the caller’s own active delegated Multi-AI Board request with a send grant | 取消委派 Board 请求 | chat |
 | <code>agents chats regenerate</code> | <code>ID [--round-id ROUND_ID] [--async]</code> | User or Secretary: regenerate the latest or specified round on a Web AI character | 重新生成回复 | operator |
 | <code>agents chats round-edit</code> | <code>ID --round-id ROUND_ID --prompt TEXT [--async]</code> | User or Secretary: edit a previous user prompt on a Web AI character and re-run from that point | 编辑并重发消息 | operator |
 | <code>agents chats pin</code> | <code>ID [--pinned true&#124;false]</code> | User or Secretary: pin or unpin a Web AI character in the Chats sidebar | 置顶 Chats 会话 | operator |

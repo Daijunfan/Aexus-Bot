@@ -6748,5 +6748,241 @@
   }
 }
 
+/* Independent Employee Access Authorization Modal (Web AI 1:1 & Multi-AI Board) */
+.chats-access-icon-btn {
+  position: relative;
+}
+
+.chats-access-icon-btn.has-grants,
+.chats-board-toolbar-btn.is-access.has-grants {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-soft));
+  color: var(--accent);
+}
+
+.chats-access-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.chats-access-icon-btn .chats-access-trigger-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  font-size: 9px;
+}
+
+.chats-access-modal-card {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.chats-access-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chats-access-modal-title > .codicon {
+  font-size: 18px;
+  color: var(--accent);
+  flex: none;
+}
+
+.chats-access-modal-title > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chats-access-modal-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 640;
+  color: var(--fg);
+}
+
+.chats-access-modal-title small {
+  font-size: 12px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chats-access-isolation-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-soft));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+}
+
+.chats-access-isolation-note > .codicon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.chats-access-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--fg) 2%, var(--bg));
+}
+
+.chats-access-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-soft);
+}
+
+.chats-access-row.is-automatic {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--border-soft));
+}
+
+.chats-access-emp {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chats-access-emp strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chats-access-emp small {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.chats-access-auto-pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 620;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.chats-access-level-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  flex: none;
+}
+
+.chats-access-level-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.chats-access-level-btn:hover:not(:disabled):not(.is-active) {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.chats-access-level-btn.is-active {
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg-elev));
+  color: var(--fg);
+  font-weight: 640;
+}
+
+.chats-access-level-btn.is-active[data-access-level='read'] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--accent);
+}
+
+.chats-access-level-btn.is-active.is-send {
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='space'], [data-theme='black'], [data-theme='midnight'], [data-theme='sage']) .chats-access-level-btn.is-active.is-send,
+:root:is([data-shell-theme='dark'], [data-theme='dark'], [data-theme='default'], [data-theme='space'], [data-theme='black'], [data-theme='midnight'], [data-theme='sage']) .chats-access-trigger-badge {
+  color: #0b1120;
+}
+
+.chats-access-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.chats-access-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.chats-access-foot-meta {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.chats-access-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+
 
 

@@ -365,6 +365,101 @@ export type WebAiChatGroup = {
 
 export type WebAiChatGroupView = WebAiChatGroup & { conversations: ChatCharacterSummary[] }
 
+export type ChatBoardGridCols = 'auto' | '1' | '2' | '3'
+export type ChatBoardIconId =
+  | 'broadcast'
+  | 'lightbulb'
+  | 'sparkle'
+  | 'layers'
+  | 'graph'
+  | 'code'
+  | 'book'
+  | 'zap'
+  | 'target'
+  | 'globe'
+  | 'robot'
+export type ChatBoardAccentId =
+  | 'indigo'
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'violet'
+  | 'teal'
+  | 'slate'
+export type ChatBoardTargetStatus = 'idle' | 'sending' | 'streaming' | 'done' | 'error' | 'stopped'
+export type ChatBoardSynthesisMode = 'compare' | 'best' | 'code_review' | 'custom'
+
+export type ChatBoardTargetSummary = {
+  key: string
+  kind: 'web' | 'bot'
+  id: string
+  name: string
+  vendorId: string
+  vendorLabel?: string
+  model?: string
+  muted?: boolean
+}
+
+export type ChatBoardTargetResult = {
+  status: ChatBoardTargetStatus
+  text: string
+  thinkingText?: string
+  toolCalls?: ChatToolCall[]
+  citations?: ChatCitation[]
+  interactiveActions?: ChatInteractiveAction[]
+  nativeSelections?: string[]
+  statusText?: string
+  error?: string
+  roundId?: string
+  runId?: string
+  latencyMs?: number
+  sentAfterSequence?: number
+  sentMessageId?: string
+  replyMessageId?: string
+  replyDocuments?: ChatReplyDocument[]
+  researchState?: ChatsResearchState
+  imageGen?: ChatImageGenState
+  targetName?: string
+  vendorId?: string
+  updatedAt: number
+}
+
+export type ChatBoardTurn = {
+  id: string
+  boardId: string
+  prompt: string
+  appliedPrefix?: string
+  targetKeys: string[]
+  results: Record<string, ChatBoardTargetResult>
+  request?: { principal: PrincipalRef; clientRequestId: string }
+  createdAt: number
+  updatedAt: number
+}
+
+export type ChatBoardDefinition = {
+  id: string
+  name: string
+  description?: string
+  icon: ChatBoardIconId
+  accent: ChatBoardAccentId
+  targetKeys: string[]
+  mutedKeys?: string[]
+  columns: ChatBoardGridCols
+  systemPrefix?: string
+  pinned?: boolean
+  revision: number
+  access?: ChatAccess
+  createdAt: number
+  updatedAt: number
+}
+
+export type ChatBoardView = ChatBoardDefinition & {
+  turnCount: number
+  latestTurnId: string | null
+  targets: ChatBoardTargetSummary[]
+}
+
 export type ChatsStreamEvent =
   | {
       runId: string
@@ -480,7 +575,20 @@ const colorHexSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }
 export const EMPLOYEE_CHATS_COMMANDS = [
   'chats.list', 'chats.get', 'chats.history', 'chats.round', 'chats.search', 'chats.attachment-read',
   'chats.request', 'chats.request-status', 'chats.request-cancel',
+  'chats.board-list', 'chats.board-get', 'chats.board-history', 'chats.board-turn',
+  'chats.board-request', 'chats.board-request-status', 'chats.board-request-cancel',
 ] as const
+
+const boardIconSchema = { enum: ['broadcast', 'lightbulb', 'sparkle', 'layers', 'graph', 'code', 'book', 'zap', 'target', 'globe', 'robot'] }
+const boardAccentSchema = { enum: ['indigo', 'blue', 'emerald', 'amber', 'rose', 'violet', 'teal', 'slate'] }
+const boardColsSchema = { enum: ['auto', '1', '2', '3'] }
+const boardTargetKeySchema = { type: 'string', minLength: 5, maxLength: 160, pattern: '^(web|bot):\\S+$' }
+const boardTargetKeysSchema = { type: 'array', items: boardTargetKeySchema, maxItems: 50, uniqueItems: true }
+const boardGrantSchema = {
+  type: 'array',
+  maxItems: 200,
+  items: objectSchema({ employeeId: nonemptySchema, level: { enum: ['read', 'send'] } }, ['employeeId', 'level']),
+}
 
 const requestIdSchema = { type: 'string', minLength: 1, maxLength: 160, pattern: '\\S' }
 const pageSize = { type: 'integer', minimum: 1, maximum: 100 }
@@ -620,11 +728,20 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.delete',
-    args: 'ID',
-    summary: 'User or Secretary: delete a Web AI character and close its isolated relay tab',
+    args: '[ID] [--ids JSON|@file]',
+    summary: 'User or Secretary: delete one or multiple 1:1 Web AI characters and close their isolated relay tabs',
     gui: '删除 Chats 角色',
-    cli: { positionals: ['id'], required: ['id'] },
-    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+    cli: { positionals: ['id'] },
+    inputSchema: {
+      ...objectSchema(
+        {
+          id: nonemptySchema,
+          ids: { type: 'array', items: nonemptySchema, minItems: 1, maxItems: 50, uniqueItems: true },
+        },
+        [],
+      ),
+      anyOf: [{ required: ['id'] }, { required: ['ids'] }],
+    },
   },
   {
     name: 'chats.new-chat',
@@ -1172,6 +1289,253 @@ export const CHATS_COMMANDS: {
       },
       ['providerId'],
     ),
+  },
+  {
+    name: 'chats.remote-open-batch',
+    args: '[--items JSON|@file] [--urls JSON|@file]',
+    summary: 'User or Secretary: batch-import multiple remote conversations across one or multiple LLM providers in one call',
+    gui: '批量跨平台导入远端会话',
+    cli: {},
+    inputSchema: {
+      ...objectSchema(
+        {
+          items: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 50,
+            items: objectSchema(
+              {
+                providerId: providerIdSchema,
+                url: nonemptySchema,
+                remoteId: nonemptySchema,
+                title: textSchema,
+                name: textSchema,
+                characterId: nonemptySchema,
+                avatar: textSchema,
+                character: textSchema,
+                avatarStyle: textSchema,
+              },
+              [],
+            ),
+          },
+          urls: { type: 'array', items: nonemptySchema, minItems: 1, maxItems: 50 },
+        },
+        [],
+      ),
+      anyOf: [{ required: ['items'] }, { required: ['urls'] }],
+    },
+  },
+  {
+    name: 'chats.board-list',
+    args: '',
+    summary: 'List Multi-AI Boards visible to the caller. Employees see only Boards with an explicit board-access grant (separate from 1:1 session grants).',
+    gui: 'Board 列表',
+    cli: {},
+    inputSchema: objectSchema({}, []),
+  },
+  {
+    name: 'chats.board-get',
+    args: 'ID',
+    summary: 'Read one Multi-AI Board. Employees require an explicit read or send board-access grant on this Board.',
+    gui: 'Board 详情',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.board-save',
+    args: '--name NAME [--id ID --expected-revision N] [--targets JSON] [--muted JSON] [--description TEXT] [--icon ICON] [--accent ACCENT] [--columns auto|1|2|3] [--system-prefix TEXT] [--pinned true|false]',
+    summary: 'User or Secretary: create or update a Multi-AI Board definition and its member targets',
+    gui: '新建或编辑 Board',
+    cli: { aliases: { targetKeys: 'targets', mutedKeys: 'muted' }, required: ['name'], booleanValues: ['pinned'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        name: { ...nonemptySchema, maxLength: 80 },
+        description: { type: 'string', maxLength: 400 },
+        icon: boardIconSchema,
+        accent: boardAccentSchema,
+        targetKeys: boardTargetKeysSchema,
+        mutedKeys: boardTargetKeysSchema,
+        columns: boardColsSchema,
+        systemPrefix: { type: 'string', maxLength: 4000 },
+        pinned: booleanSchema,
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['name'],
+    ),
+  },
+  {
+    name: 'chats.board-delete',
+    args: 'ID',
+    summary: 'User or Secretary: delete a Multi-AI Board and its Board history/grants without deleting underlying 1:1 sessions',
+    gui: '删除 Board',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.board-member-add',
+    args: 'ID --targets JSON [--expected-revision N]',
+    summary: 'User or Secretary: add one or more web:<id> or bot:<id> sessions to an existing Multi-AI Board',
+    gui: '添加 Board 成员',
+    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id', 'targetKeys'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['id', 'targetKeys'],
+    ),
+  },
+  {
+    name: 'chats.board-member-remove',
+    args: 'ID --targets JSON [--expected-revision N]',
+    summary: 'User or Secretary: remove one or more web:<id> or bot:<id> sessions from a Multi-AI Board without deleting the sessions themselves',
+    gui: '移除 Board 成员',
+    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id', 'targetKeys'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['id', 'targetKeys'],
+    ),
+  },
+  {
+    name: 'chats.board-access',
+    args: 'ID [--grants JSON|@file --expected-revision N]',
+    summary: 'User or Secretary: list or replace independent read/send employee grants for one Multi-AI Board (strictly isolated from 1:1 session and private employee grants)',
+    gui: 'Board 员工授权',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        grants: boardGrantSchema,
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['id'],
+    ),
+  },
+  {
+    name: 'chats.board-send',
+    args: 'ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true|false] [--async]',
+    summary: 'User or Secretary: broadcast a prompt or attachments to all enabled (or specified) targets of a Multi-AI Board',
+    gui: 'Board 广播发送',
+    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id'], booleanValues: ['usePrefix'] },
+    inputSchema: {
+      ...objectSchema(
+        {
+          id: nonemptySchema,
+          prompt: { type: 'string', maxLength: 100000 },
+          attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
+          targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+          usePrefix: booleanSchema,
+          async: booleanSchema,
+        },
+        ['id'],
+      ),
+      anyOf: [
+        { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
+        { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+      ],
+    },
+  },
+  {
+    name: 'chats.board-stop',
+    args: 'ID [--turn-id TURN_ID] [--target-key KEY]',
+    summary: 'User or Secretary: stop active generations across a Multi-AI Board (or one specific turn/target)',
+    gui: '停止 Board 生成',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema, turnId: nonemptySchema, targetKey: boardTargetKeySchema }, ['id']),
+  },
+  {
+    name: 'chats.board-history',
+    args: 'ID [--limit N] [--before-turn-id TURN_ID]',
+    summary: 'Read saved Multi-AI Board turns with cursor pagination. Employees require an explicit board-access grant on this Board.',
+    gui: '读取 Board 历史',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+        beforeTurnId: nonemptySchema,
+      },
+      ['id'],
+    ),
+  },
+  {
+    name: 'chats.board-turn',
+    args: 'ID --turn-id TURN_ID',
+    summary: 'Read one saved Multi-AI Board turn and its per-target replies. Employees require an explicit board-access grant.',
+    gui: '读取 Board 单轮记录',
+    cli: { positionals: ['id'], required: ['id', 'turnId'] },
+    inputSchema: objectSchema({ id: nonemptySchema, turnId: nonemptySchema }, ['id', 'turnId']),
+  },
+  {
+    name: 'chats.board-clear-history',
+    args: 'ID [--turn-id TURN_ID]',
+    summary: 'User or Secretary: clear all turns or remove one turn from a Multi-AI Board history',
+    gui: '清空 Board 历史',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema, turnId: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.board-synthesize',
+    args: 'ID --turn-id TURN_ID --synthesizer-id CHARACTER_ID [--mode compare|best|code_review|custom] [--custom-prompt TEXT] [--async]',
+    summary: 'User or Secretary: synthesize all completed replies of a Multi-AI Board turn using a chosen Web AI character',
+    gui: 'Board 综合对比裁决',
+    cli: { positionals: ['id'], required: ['id', 'turnId', 'synthesizerId'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        turnId: nonemptySchema,
+        synthesizerId: nonemptySchema,
+        mode: { enum: ['compare', 'best', 'code_review', 'custom'] },
+        customPrompt: { type: 'string', maxLength: 10000 },
+        async: booleanSchema,
+      },
+      ['id', 'turnId', 'synthesizerId'],
+    ),
+  },
+  {
+    name: 'chats.board-request',
+    args: 'ID --prompt TEXT --client-request-id KEY [--targets JSON]',
+    summary: 'Submit one text broadcast to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).',
+    gui: '员工委派 Board 发送',
+    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id', 'prompt', 'clientRequestId'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        prompt: { type: 'string', minLength: 1, maxLength: 100000, pattern: '\\S' },
+        clientRequestId: requestIdSchema,
+        targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+      },
+      ['id', 'prompt', 'clientRequestId'],
+    ),
+  },
+  {
+    name: 'chats.board-request-status',
+    args: 'ID --client-request-id KEY [--wait-seconds N]',
+    summary: 'Read the current state and per-target replies of the caller’s own delegated Multi-AI Board request',
+    gui: '员工委派 Board 回执',
+    cli: { positionals: ['id'], required: ['id', 'clientRequestId'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        clientRequestId: requestIdSchema,
+        waitSeconds: { type: 'integer', minimum: 0, maximum: 45 },
+      },
+      ['id', 'clientRequestId'],
+    ),
+  },
+  {
+    name: 'chats.board-request-cancel',
+    args: 'ID --client-request-id KEY',
+    summary: 'Cancel the caller’s own active delegated Multi-AI Board request with a send grant',
+    gui: '取消委派 Board 请求',
+    cli: { positionals: ['id'], required: ['id', 'clientRequestId'] },
+    inputSchema: objectSchema({ id: nonemptySchema, clientRequestId: requestIdSchema }, ['id', 'clientRequestId']),
   },
   {
     name: 'chats.regenerate',

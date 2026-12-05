@@ -1,5 +1,9 @@
 import { isRetiredChatProvider, type ClaudeAccount, type ChatProviderId } from '../../shared/chats'
-import { normalizeConnectorKey } from '../../shared/chats-capabilities'
+import {
+  detectProviderFromConversationUrl,
+  normalizeConnectorKey,
+  normalizeConversationImportUrl,
+} from '../../shared/chats-capabilities'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +14,23 @@ import {
   assertGrantedChat, canUseChat, chatAccess, findChatRound, getChatRequest, projectChatRound, projectChatSummary,
   readChatAttachment, readGrantedChat, searchChat, submitChatRequest, waitForChatRequest,
 } from '../chats/delegation'
+import {
+  assertGrantedBoard,
+  boardAccess,
+  buildBoardView,
+  canUseBoard,
+  getBoardRequest,
+  projectBoardForEmployee,
+  projectBoardTurnForEmployee,
+  readGrantedBoard,
+  sendBoardTurn,
+  stopBoardRuns,
+  submitBoardRequest,
+  syncBoardTurnLive,
+  synthesizeBoardTurn,
+  validateBoardTargetKeys,
+  waitForBoardRequest,
+} from '../chats/boards'
 import { getNativeWebHost, validateNativeUrl } from '../chats/native-host'
 import {
   connectChatsChrome,
@@ -230,7 +251,11 @@ export const chatsDomain: DomainModule = {
         latestRoundId: chat.rounds.at(-1)?.id ?? null,
       }
     },
-    'chats.access': async ({ args: a }) => chatAccess(await ensureChatsRuntime(), a.id, a.grants, a.expectedRevision),
+    'chats.access': async ({ args: a, publishEvent }) => {
+      const res = await chatAccess(await ensureChatsRuntime(), a.id, a.grants, a.expectedRevision)
+      if (a.grants !== undefined) publishEvent('chats:changed', { kind: 'character-access', characterId: a.id })
+      return res
+    },
     'chats.claude-accounts': async () => {
       const response = await fetch('http://127.0.0.1:8766/api/status', { redirect: 'error', signal: AbortSignal.timeout(3000) })
       if (!response.ok) throw Error('Claude portal accounts are unavailable.')
@@ -291,9 +316,29 @@ export const chatsDomain: DomainModule = {
       publishEvent('chats:changed', { kind: 'character', characterId: updated.id })
       return updated
     },
-    'chats.delete': async ({ args: a }) => {
+    'chats.delete': async ({ args: a, publishEvent }) => {
       const rt = await ensureChatsRuntime()
-      return await rt.engine.deleteCharacter(String(a.id))
+      if (Array.isArray(a.ids) && a.ids.length > 0) {
+        const deletedIds: string[] = []
+        const failed: Array<{ id: string; error: string }> = []
+        const touchedBoards = new Set<string>()
+        for (const rawId of a.ids) {
+          const id = String(rawId)
+          try {
+            await rt.engine.deleteCharacter(id)
+            deletedIds.push(id)
+            for (const bid of rt.boards.pruneTargetKey('web:' + id)) touchedBoards.add(bid)
+          } catch (cause) {
+            failed.push({ id, error: (cause as Error).message || String(cause) })
+          }
+        }
+        if (touchedBoards.size > 0) publishEvent('chats:changed', { kind: 'boards' })
+        return { ok: true as const, deletedIds, failed }
+      }
+      const id = String(a.id)
+      const res = await rt.engine.deleteCharacter(id)
+      if (rt.boards.pruneTargetKey('web:' + id).length > 0) publishEvent('chats:changed', { kind: 'boards' })
+      return res
     },
     'chats.new-chat': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()
@@ -768,6 +813,262 @@ export const chatsDomain: DomainModule = {
         character: a.character,
         avatarStyle: a.avatarStyle,
       })
+    },
+    'chats.remote-open-batch': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      type BatchEntry = {
+        providerId?: ChatProviderId
+        url?: string
+        remoteId?: string
+        title?: string
+        name?: string
+        characterId?: string
+        avatar?: string
+        character?: string
+        avatarStyle?: string
+      }
+      const rawItems: BatchEntry[] = [
+        ...(Array.isArray(a.items) ? (a.items as BatchEntry[]) : []),
+        ...(Array.isArray(a.urls) ? (a.urls as string[]).map((url) => ({ url })) : []),
+      ]
+      const seen = new Set<string>()
+      const imported: Array<{ providerId: ChatProviderId; character: unknown; importedMessages: number; url: string }> = []
+      const alreadyLinked: Array<{ providerId: ChatProviderId; characterId: string; name: string; url: string }> = []
+      const failed: Array<{ providerId?: ChatProviderId; url?: string; remoteId?: string; title?: string; error: string }> = []
+      let totalMessages = 0
+
+      for (const entry of rawItems) {
+        const cleanUrl = entry.url ? normalizeConversationImportUrl(entry.url) : undefined
+        const detected = cleanUrl ? detectProviderFromConversationUrl(cleanUrl) : null
+        const providerId = (detected ?? entry.providerId) as ChatProviderId | undefined
+        if (!providerId) {
+          failed.push({
+            url: cleanUrl,
+            remoteId: entry.remoteId,
+            title: entry.title,
+            error: 'Could not determine providerId; pass providerId explicitly or use a recognized provider URL.',
+          })
+          continue
+        }
+        if (isRetiredChatProvider(providerId)) {
+          failed.push({
+            providerId,
+            url: cleanUrl,
+            remoteId: entry.remoteId,
+            title: entry.title,
+            error: `Provider "${providerId}" has been retired from Chats.`,
+          })
+          continue
+        }
+        const dedupeKey = `${providerId}::${cleanUrl || entry.remoteId || entry.title || ''}`
+        if (seen.has(dedupeKey)) continue
+        seen.add(dedupeKey)
+
+        if (!entry.characterId && cleanUrl) {
+          const existing = rt.store.list(providerId).find(
+            (ch) => !ch.groupId && ch.providerId === providerId && normalizeConversationImportUrl(ch.sessionUrl) === cleanUrl,
+          )
+          if (existing) {
+            alreadyLinked.push({ providerId, characterId: existing.id, name: existing.name, url: cleanUrl })
+            continue
+          }
+        }
+        try {
+          const res = await rt.engine.openRemoteConversation({
+            providerId,
+            ...(cleanUrl ? { url: cleanUrl } : {}),
+            ...(entry.remoteId ? { remoteId: entry.remoteId } : {}),
+            ...(entry.title ? { title: entry.title } : {}),
+            ...(entry.characterId ? { characterId: entry.characterId } : {}),
+            ...(entry.name ? { name: entry.name } : {}),
+            ...(entry.avatar ? { avatar: entry.avatar } : {}),
+            ...(entry.character ? { character: entry.character } : {}),
+            ...(entry.avatarStyle ? { avatarStyle: entry.avatarStyle } : {}),
+          })
+          imported.push({
+            providerId,
+            character: res.character,
+            importedMessages: res.importedMessages,
+            url: res.url,
+          })
+          totalMessages += res.importedMessages
+        } catch (cause) {
+          failed.push({
+            providerId,
+            url: cleanUrl,
+            remoteId: entry.remoteId,
+            title: entry.title,
+            error: (cause as Error).message || String(cause),
+          })
+        }
+      }
+      if (imported.length > 0) {
+        publishEvent('chats:changed', { kind: 'characters' })
+      }
+      return { ok: true as const, imported, alreadyLinked, failed, totalMessages }
+    },
+    'chats.board-list': async () => {
+      const rt = await ensureChatsRuntime()
+      const { principal } = requestContext()
+      const all = rt.boards.list()
+      if (isAppAdministrator(principal)) {
+        return { boards: all.map((board) => buildBoardView(rt, board)) }
+      }
+      return {
+        boards: all
+          .filter((board) => canUseBoard(board.access, principal, 'read'))
+          .map((board) => projectBoardForEmployee(rt, board, principal)),
+      }
+    },
+    'chats.board-get': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      const { principal } = requestContext()
+      const board = readGrantedBoard(rt, String(a.id), 'read')
+      if (isAppAdministrator(principal)) return buildBoardView(rt, board)
+      return projectBoardForEmployee(rt, board, principal)
+    },
+    'chats.board-save': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      if (Array.isArray(a.targetKeys) && a.targetKeys.length > 0) {
+        validateBoardTargetKeys(rt, a.targetKeys as string[])
+      }
+      const saved = rt.boards.save({
+        id: a.id,
+        name: String(a.name),
+        description: a.description,
+        icon: a.icon,
+        accent: a.accent,
+        targetKeys: Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
+        mutedKeys: Array.isArray(a.mutedKeys) ? (a.mutedKeys as string[]) : undefined,
+        columns: a.columns,
+        systemPrefix: a.systemPrefix,
+        pinned: typeof a.pinned === 'boolean' ? a.pinned : undefined,
+        expectedRevision: a.expectedRevision,
+      })
+      publishEvent('chats:changed', { kind: 'boards', boardId: saved.id })
+      return buildBoardView(rt, saved)
+    },
+    'chats.board-delete': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const id = String(a.id)
+      try {
+        stopBoardRuns(rt, id)
+      } catch { /* ignore if board missing so delete raises NOT_FOUND */ }
+      const res = rt.boards.delete(id)
+      publishEvent('chats:changed', { kind: 'boards', boardId: id })
+      return res
+    },
+    'chats.board-member-add': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const targetKeys = Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : []
+      validateBoardTargetKeys(rt, targetKeys)
+      const updated = rt.boards.addMembers(String(a.id), targetKeys, a.expectedRevision)
+      publishEvent('chats:changed', { kind: 'boards', boardId: updated.id })
+      return buildBoardView(rt, updated)
+    },
+    'chats.board-member-remove': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const targetKeys = Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : []
+      const updated = rt.boards.removeMembers(String(a.id), targetKeys, a.expectedRevision)
+      publishEvent('chats:changed', { kind: 'boards', boardId: updated.id })
+      return buildBoardView(rt, updated)
+    },
+    'chats.board-access': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const result = boardAccess(rt, String(a.id), a.grants, a.expectedRevision)
+      if (a.grants !== undefined) {
+        publishEvent('chats:changed', { kind: 'board-access', boardId: String(a.id) })
+      }
+      return result
+    },
+    'chats.board-send': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      return await sendBoardTurn(rt, {
+        boardId: String(a.id),
+        prompt: typeof a.prompt === 'string' ? a.prompt : '',
+        attachments: Array.isArray(a.attachments) ? (a.attachments as string[]) : undefined,
+        targetKeys: Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
+        usePrefix: a.usePrefix !== false,
+        async: Boolean(a.async),
+        publishEvent,
+      })
+    },
+    'chats.board-stop': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      return stopBoardRuns(rt, String(a.id), {
+        turnId: a.turnId,
+        targetKey: a.targetKey,
+        publishEvent,
+      })
+    },
+    'chats.board-history': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      const admin = isAppAdministrator()
+      const boardId = String(a.id)
+      assertGrantedBoard(rt, boardId, 'read')
+      const page = rt.boards.getHistory(boardId, admin ? (a.limit ?? 50) : Math.min(a.limit ?? 30, 100), a.beforeTurnId)
+      const turns = page.turns.map((turn) => syncBoardTurnLive(rt, boardId, turn))
+      return {
+        id: boardId,
+        turns: admin ? turns : turns.map(projectBoardTurnForEmployee),
+        nextBeforeTurnId: page.nextBeforeTurnId,
+        totalTurns: page.totalTurns,
+      }
+    },
+    'chats.board-turn': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      const admin = isAppAdministrator()
+      const boardId = String(a.id)
+      assertGrantedBoard(rt, boardId, 'read')
+      const turn = syncBoardTurnLive(rt, boardId, rt.boards.getTurn(boardId, String(a.turnId)))
+      return admin ? turn : projectBoardTurnForEmployee(turn)
+    },
+    'chats.board-clear-history': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const boardId = String(a.id)
+      const res = rt.boards.clearHistory(boardId, a.turnId)
+      publishEvent('chats:changed', { kind: 'board-turn', boardId })
+      return res
+    },
+    'chats.board-synthesize': async ({ args: a }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      return await synthesizeBoardTurn(rt, {
+        boardId: String(a.id),
+        turnId: String(a.turnId),
+        synthesizerId: String(a.synthesizerId),
+        mode: a.mode,
+        customPrompt: a.customPrompt,
+        async: Boolean(a.async),
+      })
+    },
+    'chats.board-request': async ({ args: a, publishEvent }) => {
+      const rt = await ensureChatsRuntime()
+      return await submitBoardRequest(
+        rt,
+        String(a.id),
+        String(a.prompt),
+        String(a.clientRequestId),
+        Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
+        publishEvent,
+      )
+    },
+    'chats.board-request-status': async ({ args: a }) => {
+      const rt = await ensureChatsRuntime()
+      return await waitForBoardRequest(rt, String(a.id), String(a.clientRequestId), a.waitSeconds)
+    },
+    'chats.board-request-cancel': async ({ args: a, publishEvent }) => {
+      const rt = await ensureChatsRuntime()
+      return getBoardRequest(rt, String(a.id), String(a.clientRequestId), true, publishEvent)
     },
     'chats.regenerate': async ({ args: a }) => {
       const rt = await ensureChatsRuntime()

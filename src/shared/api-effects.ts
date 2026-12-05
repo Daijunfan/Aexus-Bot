@@ -1,6 +1,6 @@
 /** Shared read-only classification. Unknown commands require write approval and replay protection; Core authorization is independent. */
 export const READ_ONLY_APIS=new Set(`
-chats.claude-accounts chats.auth-status chats.protocol-status chats.connectors chats.remote-sessions chats.remote-history
+chats.status chats.providers chats.list chats.get chats.history chats.round chats.search chats.attachment-read chats.request-status chats.claude-accounts chats.auth-status chats.protocol-status chats.connectors chats.remote-sessions chats.remote-history chats.board-list chats.board-get chats.board-history chats.board-turn chats.board-request-status
 question.get question.list question.wait
 schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 workspace.catalog conversation.files conversation.entry conversation.download-status channel.post-trigger-list channel.post-trigger-history channel.post-trigger-batch
@@ -46,6 +46,7 @@ export function apiReadOnly(command:string,args:Record<string,unknown>={}){
  if(command==='channel.source-order')return args.sourceIds===undefined
  if(command==='channel.access')return args.employeeIds===undefined&&args.grants===undefined
  if(command==='chats.access')return args.grants===undefined
+ if(command==='chats.board-access')return args.grants===undefined
  if(command==='notion.config')return args.token===undefined&&args.workspaceName===undefined&&args.apiBase===undefined&&!args.clear
  if(command==='governance.matrix')return (args.operation??'read')==='read'
  if(command==='card.migrate'||command==='chat.migrate'||command==='channel.migrate')return args.dryRun===true

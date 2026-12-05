@@ -360,7 +360,12 @@ Messages 私聊是独立已发布账本，只显示显式 `direct.send`/`direct.
 
 ## 外部 Worker 与监控程序
 
-Web AI 会话通过 `chats.access` 逐会话授权，由用户或 Secretary 设置。普通员工、Manager 和 Governor 默认无权访问。`read` 包含列表可见性、历史、搜索、轮次及该轮次的附件读取。`send` 还允许通过 `chats.request` 提交文本，并允许取消本人提交的请求。常规员工的返回数据省略浏览器会话地址、服务器文件路径、其他人的请求标识与授权清单。新开、分叉或从 Chrome 重新关联会话需要重新授权。
+Web AI 会话通过 `chats.access` 逐会话授权，由用户或 Secretary 设置。普通员工、Manager 和 Governor 默认无权访问。`read` 包含列表可见性、历史、搜索、轮次及该轮次的附件读取。`send` 还允许通过 `chats.request` 提交文本，并允许取消本人提交的请求。常规员工的返回数据省略浏览器会话地址、服务器文件路径、其他人的请求标识与授权清单。新开、分叉或从 Chrome 重新关联会话需要重新授权。用户与 Secretary 可通过 `chats.remote-open-batch` 跨多个 LLM 厂商一次批量导入远端会话，并通过 `chats.delete --ids` 批量删除会话。
+
+Multi-AI Board 通过独立的 `chats.board-access` 逐 Board 授权，由用户或 Secretary 设置，与 1:1 Web AI 会话授权（`chats.access`）、Cloud Bot 授权（`bot.access`）及私有员工会话（`direct.*` / `session.*`）**完全隔离、互不继承**：
+- 即使某员工对 Board 内的每一个网页端会话（或 Cloud Bot）都分别拥有单聊 `read`/`send` 授权，也绝不因此获得该 Board 的可见性、读取或发送权限；必须经 `chats.board-access` 对该 Board 单独授权。
+- 反之，获得某 Board `read`/`send` 授权的员工只能通过 `chats.board-list`、`chats.board-get`、`chats.board-history`、`chats.board-turn` 及 `chats.board-request` / `chats.board-request-status` / `chats.board-request-cancel` 操作该 Board（返回脱敏投影），**绝不获得**该 Board 内任何单个 1:1 网页会话、任何私有员工或未单独授权的 Cloud Bot 的直接访问权。
+- Board 管理操作（`chats.board-save`、`chats.board-delete`、`chats.board-member-add`、`chats.board-member-remove`、`chats.board-access`、`chats.board-send`、`chats.board-stop`、`chats.board-clear-history`、`chats.board-synthesize`）均向用户与 Secretary 开放；移除 Board 成员或删除 Board 不删除底层 1:1 会话或 Cloud Bot，撤销 `chats.board-access` 立即生效并阻断排队请求。完整契约见 [docs/CHATS_API.md](docs/CHATS_API.md)（`api.docs core/chats`）。
 
 Chats 群组的列表、成员管理和发送限用户与 Secretary。Core 给每个成员建立专属网页会话，每次只向当前成员发送用户的消息及附件，成员之间没有回复转发。群组会话不出现在普通角色目录中。
 

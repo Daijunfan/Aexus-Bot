@@ -21,6 +21,7 @@ const coreDocuments=[
  ['core/channels','docs/CHANNELS.md'],['core/channel-filters','docs/CHANNEL_FILTERS.md'],
  ['core/knowledge-channels','docs/KNOWLEDGE_CHANNELS.md'],
  ['core/secretary-api','docs/SECRETARY_API_PARITY.md'],
+ ['core/chats','docs/CHATS_API.md'],
  ['core/scheduler','docs/SCHEDULER.md'],
  ['core/visual-and-storage','docs/VISUAL_AND_STORAGE_API.md']
 ] as const
@@ -58,6 +59,7 @@ function materialize(){
   '# Aexus Bot API 文档索引','',
   '初始化只读 identity 和本索引。后续按当前任务选择一个文档或方法，不重复加载整册。身份和权限以 Core 实时校验为准。','',
   '| 视图 | 内容 | Core API |','| --- | --- | --- |',
+  '| Chats | Web AI 1:1 会话、跨厂商批量导入/删除、Multi-AI Board 广播与独立员工授权 | `chats.*`（详阅 `core/chats`） |',
   '| Library | 统一资料存储管理、超级搜索、云主机管理、全栈空间治理 | `library.*`、`storage.*`、`host.*`、`assets.*` |',
   '| Bots | 员工创建与私聊、群组、外部 Worker、原样截屏与富视觉卡片 | `card.*`、`session.*`、`workspace.*`、`direct.*`、`chat.*`、`bot.*`、`capture.*`、`visual.*`、`team.radar`、`governance.*` |',
   '| News | 资讯频道、来源筛选、外刊与媒体归档 | `channel.*` |',

@@ -1806,7 +1806,7 @@
       },
       "required": []
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "operator",
     "target": "request"
   },
@@ -1893,7 +1893,7 @@
       },
       "required": []
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "operator",
     "target": "request"
   },
@@ -1925,7 +1925,7 @@
       },
       "required": []
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -1947,7 +1947,7 @@
         "id"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -2161,8 +2161,8 @@
   },
   {
     "name": "chats.delete",
-    "args": "ID",
-    "summary": "User or Secretary: delete a Web AI character and close its isolated relay tab",
+    "args": "[ID] [--ids JSON|@file]",
+    "summary": "User or Secretary: delete one or multiple 1:1 Web AI characters and close their isolated relay tabs",
     "gui": "删除 Chats 角色",
     "inputSchema": {
       "type": "object",
@@ -2171,10 +2171,30 @@
         "id": {
           "type": "string",
           "minLength": 1
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
         }
       },
-      "required": [
-        "id"
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "required": [
+            "ids"
+          ]
+        }
       ]
     },
     "readOnly": false,
@@ -2724,7 +2744,7 @@
         "id"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -2751,7 +2771,7 @@
         "roundId"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -2789,7 +2809,7 @@
         "query"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -2830,7 +2850,7 @@
         "attachmentId"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -2933,7 +2953,7 @@
         "clientRequestId"
       ]
     },
-    "readOnly": false,
+    "readOnly": true,
     "permission": "chat",
     "target": "request"
   },
@@ -4017,6 +4037,734 @@
     },
     "readOnly": false,
     "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.remote-open-batch",
+    "args": "[--items JSON|@file] [--urls JSON|@file]",
+    "summary": "User or Secretary: batch-import multiple remote conversations across one or multiple LLM providers in one call",
+    "gui": "批量跨平台导入远端会话",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "providerId": {
+                "enum": [
+                  "gemini",
+                  "chatgpt",
+                  "claude_code",
+                  "grok",
+                  "deepseek",
+                  "doubao",
+                  "qwen",
+                  "claude",
+                  "kimi",
+                  "perplexity",
+                  "aistudio",
+                  "fixture"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1
+              },
+              "remoteId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "characterId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "avatar": {
+                "type": "string"
+              },
+              "character": {
+                "type": "string"
+              },
+              "avatarStyle": {
+                "type": "string"
+              }
+            },
+            "required": []
+          }
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": [],
+      "anyOf": [
+        {
+          "required": [
+            "items"
+          ]
+        },
+        {
+          "required": [
+            "urls"
+          ]
+        }
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-list",
+    "args": "",
+    "summary": "List Multi-AI Boards visible to the caller. Employees see only Boards with an explicit board-access grant (separate from 1:1 session grants).",
+    "gui": "Board 列表",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-get",
+    "args": "ID",
+    "summary": "Read one Multi-AI Board. Employees require an explicit read or send board-access grant on this Board.",
+    "gui": "Board 详情",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-save",
+    "args": "--name NAME [--id ID --expected-revision N] [--targets JSON] [--muted JSON] [--description TEXT] [--icon ICON] [--accent ACCENT] [--columns auto|1|2|3] [--system-prefix TEXT] [--pinned true|false]",
+    "summary": "User or Secretary: create or update a Multi-AI Board definition and its member targets",
+    "gui": "新建或编辑 Board",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "icon": {
+          "enum": [
+            "broadcast",
+            "lightbulb",
+            "sparkle",
+            "layers",
+            "graph",
+            "code",
+            "book",
+            "zap",
+            "target",
+            "globe",
+            "robot"
+          ]
+        },
+        "accent": {
+          "enum": [
+            "indigo",
+            "blue",
+            "emerald",
+            "amber",
+            "rose",
+            "violet",
+            "teal",
+            "slate"
+          ]
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "mutedKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "columns": {
+          "enum": [
+            "auto",
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "systemPrefix": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-delete",
+    "args": "ID",
+    "summary": "User or Secretary: delete a Multi-AI Board and its Board history/grants without deleting underlying 1:1 sessions",
+    "gui": "删除 Board",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-member-add",
+    "args": "ID --targets JSON [--expected-revision N]",
+    "summary": "User or Secretary: add one or more web:<id> or bot:<id> sessions to an existing Multi-AI Board",
+    "gui": "添加 Board 成员",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "targetKeys"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-member-remove",
+    "args": "ID --targets JSON [--expected-revision N]",
+    "summary": "User or Secretary: remove one or more web:<id> or bot:<id> sessions from a Multi-AI Board without deleting the sessions themselves",
+    "gui": "移除 Board 成员",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "targetKeys"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-access",
+    "args": "ID [--grants JSON|@file --expected-revision N]",
+    "summary": "User or Secretary: list or replace independent read/send employee grants for one Multi-AI Board (strictly isolated from 1:1 session and private employee grants)",
+    "gui": "Board 员工授权",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grants": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "employeeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "enum": [
+                  "read",
+                  "send"
+                ]
+              }
+            },
+            "required": [
+              "employeeId",
+              "level"
+            ]
+          }
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-send",
+    "args": "ID [--prompt TEXT] [--attachments JSON] [--targets JSON] [--use-prefix true|false] [--async]",
+    "summary": "User or Secretary: broadcast a prompt or attachments to all enabled (or specified) targets of a Multi-AI Board",
+    "gui": "Board 广播发送",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 20
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "usePrefix": {
+          "type": "boolean"
+        },
+        "async": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "prompt"
+          ],
+          "properties": {
+            "prompt": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "required": [
+            "attachments"
+          ],
+          "properties": {
+            "attachments": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-stop",
+    "args": "ID [--turn-id TURN_ID] [--target-key KEY]",
+    "summary": "User or Secretary: stop active generations across a Multi-AI Board (or one specific turn/target)",
+    "gui": "停止 Board 生成",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetKey": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^(web|bot):\\S+$"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-history",
+    "args": "ID [--limit N] [--before-turn-id TURN_ID]",
+    "summary": "Read saved Multi-AI Board turns with cursor pagination. Employees require an explicit board-access grant on this Board.",
+    "gui": "读取 Board 历史",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "beforeTurnId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-turn",
+    "args": "ID --turn-id TURN_ID",
+    "summary": "Read one saved Multi-AI Board turn and its per-target replies. Employees require an explicit board-access grant.",
+    "gui": "读取 Board 单轮记录",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "turnId"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-clear-history",
+    "args": "ID [--turn-id TURN_ID]",
+    "summary": "User or Secretary: clear all turns or remove one turn from a Multi-AI Board history",
+    "gui": "清空 Board 历史",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-synthesize",
+    "args": "ID --turn-id TURN_ID --synthesizer-id CHARACTER_ID [--mode compare|best|code_review|custom] [--custom-prompt TEXT] [--async]",
+    "summary": "User or Secretary: synthesize all completed replies of a Multi-AI Board turn using a chosen Web AI character",
+    "gui": "Board 综合对比裁决",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "synthesizerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "enum": [
+            "compare",
+            "best",
+            "code_review",
+            "custom"
+          ]
+        },
+        "customPrompt": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "async": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "turnId",
+        "synthesizerId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-request",
+    "args": "ID --prompt TEXT --client-request-id KEY [--targets JSON]",
+    "summary": "Submit one text broadcast to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees).",
+    "gui": "员工委派 Board 发送",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000,
+          "pattern": "\\S"
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "prompt",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-request-status",
+    "args": "ID --client-request-id KEY [--wait-seconds N]",
+    "summary": "Read the current state and per-target replies of the caller’s own delegated Multi-AI Board request",
+    "gui": "员工委派 Board 回执",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        },
+        "waitSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 45
+        }
+      },
+      "required": [
+        "id",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": true,
+    "permission": "chat",
+    "target": "request"
+  },
+  {
+    "name": "chats.board-request-cancel",
+    "args": "ID --client-request-id KEY",
+    "summary": "Cancel the caller’s own active delegated Multi-AI Board request with a send grant",
+    "gui": "取消委派 Board 请求",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "id",
+        "clientRequestId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "chat",
     "target": "request"
   },
   {
