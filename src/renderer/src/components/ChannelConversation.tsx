@@ -43,7 +43,6 @@ import '../styles/channel-discussion.css'
 import '../styles/group-message-layout.css'
 import '../styles/channels.css'
 import '../styles/channel-posts.css'
-import '../styles/channel-reader-toolbar.css'
 
 const compactCount=(count:number)=>count>=1000?`${(count/1000).toFixed(count>=10000?0:1).replace(/\.0$/,'')}K`:String(count)
 const CHANNEL_VIRTUALIZE_THRESHOLD=24
@@ -589,7 +588,7 @@ export const ChannelConversation=memo(function ChannelConversation({channel,stor
  const subscriberLabel=current.subscriberCount?uiText('{0} subscribers',[compactCount(current.subscriberCount)]):uiText(current.kind==='reddit'?'{0} sources':current.sourceCount===1?'{0} author':'{0} authors',[current.sourceCount])
  return <section ref={sectionRef} className={'message-conversation channel-conversation'+(current.engine?.kind==='external'&&current.engine.fileStorage?' telegram-document-channel':'')} data-channel-triage-root="true" data-channel-id={channel.id} data-channel-kind={channel.kind} data-feed-view={view} aria-label={uiText('Channel {0}',[title])}>
   <FloatingScrollDate scrollRef={feed} active={view==='conversation'} className="is-channel"/>
-  <div ref={header} className="channel-reader-header channel-feed-toolbar" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-view-switch > button, .message-thread-actions button')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-view-switch > button, .message-thread-actions button')}>
+  <div ref={header} className="channel-reader-header" onPointerDownCapture={event=>handleTelegramRipplePointerDown(event,'.channel-view-switch > button, .message-thread-actions button')} onClickCapture={event=>handleTelegramRippleClick(event,'.channel-view-switch > button, .message-thread-actions button')}>
   <header className="message-thread-header">
    <div className="channel-header-left">
     <button className="message-back" aria-label={uiText('Back to conversations')} title={uiText('Back to conversations')} onClick={onBack}><Icon name="arrow-left"/></button>

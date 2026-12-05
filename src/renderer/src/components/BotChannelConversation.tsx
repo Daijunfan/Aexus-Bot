@@ -51,7 +51,6 @@ import '../styles/channel-discussion.css'
 import '../styles/group-message-layout.css'
 import '../styles/channels.css'
 import '../styles/channel-posts.css'
-import '../styles/channel-reader-toolbar.css'
 
 const StorageMigrationModal = lazy(() =>
   import('./StorageMigrationModal').then((m) => ({ default: m.StorageMigrationModal })),
@@ -2186,7 +2185,7 @@ export const BotChannelConversation = memo(function BotChannelConversation({
 
       <div
         ref={headerRef}
-        className="channel-reader-header channel-feed-toolbar"
+        className="channel-reader-header"
         onPointerDownCapture={(event) =>
           handleTelegramRipplePointerDown(event, '.channel-view-switch > button, .message-thread-actions button')
         }
