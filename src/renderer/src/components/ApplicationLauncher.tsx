@@ -49,9 +49,8 @@ export const HistoryNavButtons=memo(function HistoryNavButtons({
       title={backTitle}
       onClick={onBack}
     >
-      <Icon name="arrow-left"/>
+      <Icon name="chevron-left"/>
     </button>
-    <span className="header-history-divider" aria-hidden="true"/>
     <button
       type="button"
       className="header-history-btn header-history-forward"
@@ -60,7 +59,7 @@ export const HistoryNavButtons=memo(function HistoryNavButtons({
       title={forwardTitle}
       onClick={onForward}
     >
-      <Icon name="arrow-right"/>
+      <Icon name="chevron-right"/>
     </button>
   </div>
 })
