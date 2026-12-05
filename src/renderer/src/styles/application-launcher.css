@@ -36,7 +36,9 @@
   background:color-mix(in srgb,var(--bg-elev) 74%,transparent);
   box-shadow:0 1px 3px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08);
 }
-.application-settings-trigger>.codicon{font-size:16.5px}
+.application-settings-trigger>.codicon{font-size:16px;transition:transform 260ms cubic-bezier(.22,1,.36,1)}
+.company-launcher .application-settings-trigger:hover>.codicon{transform:rotate(28deg)}
+.company-launcher .application-settings-trigger:is([aria-expanded=true],[data-active=true])>.codicon{transform:rotate(45deg)}
 .application-plugins{display:flex;align-items:center;gap:5px;min-width:0;padding-left:9px;border-left:1px solid var(--border-soft)}
 .application-plugins button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--bg-elev));border-color:color-mix(in srgb,var(--accent) 25%,var(--border-soft))}
 .application-plugins .plugin-image,.application-menu .plugin-image{width:22px;height:22px;object-fit:contain;flex:none}

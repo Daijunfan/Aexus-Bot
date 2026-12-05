@@ -1,6 +1,5 @@
 import type { ComponentType, SVGProps } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import { AppControlCenterIcon } from './AppControlCenterIcon'
 import {
   Archive,
   ArrowDown,
@@ -191,8 +190,8 @@ export const iconSpecs: Record<string, IconSpec> = {
   library: s(LibraryBig),
   'comment-discussion': s(MessagesSquare),
   calendar: s(CalendarDays),
-  gear: s(AppControlCenterIcon, { strokeWidth: 1.7 }),
-  'settings-gear': s(Settings),
+  gear: s(Settings, { strokeWidth: 1.75 }),
+  'settings-gear': s(Settings, { strokeWidth: 1.75 }),
   sliders: s(SlidersHorizontal),
   home: s(Home),
   extensions: s(Blocks),
