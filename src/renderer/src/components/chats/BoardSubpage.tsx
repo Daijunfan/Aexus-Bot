@@ -409,19 +409,32 @@ const BoardCard = memo(function BoardCard({
       data-muted={muted ? 'true' : undefined}
       style={{ '--board-vendor-color': target.accentColor } as React.CSSProperties}
     >
-      <header className={`chats-board-card-header${hasSubRow ? '' : ' is-single-row'}`}>
+      <header className="chats-board-card-header is-compact-stack">
         <div className="chats-board-card-header-top">
           <div className="chats-board-card-identity">
             <BoardTargetAvatar target={target} />
-            <strong className="chats-board-card-name" title={target.name}>
-              {target.name}
-            </strong>
-            {!hasSubRow && (
-              <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
-                {isBusy && <span className="chats-board-status-dot" aria-hidden="true" />}
-                <span>{statusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
-              </span>
-            )}
+            <div className="chats-board-card-copy">
+              <strong className="chats-board-card-name" title={target.name}>
+                {target.name}
+              </strong>
+              <div className="chats-board-card-meta-line">
+                {showVendorPill && <span className="chats-board-vendor-text">{target.vendorLabel}</span>}
+                {target.modeLabel && (
+                  <span className="chats-board-mode-badge" data-board-card-mode={target.providerMode}>
+                    {target.modeLabel}
+                  </span>
+                )}
+                {target.model && (
+                  <span className="chats-board-card-model" title={target.model}>
+                    {target.model}
+                  </span>
+                )}
+                <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
+                  <span className="chats-board-status-dot" aria-hidden="true" />
+                  <span>{statusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
+                </span>
+              </div>
+            </div>
           </div>
           <div className="chats-board-card-actions" ref={menuRef}>
             {isBusy && (
@@ -545,27 +558,6 @@ const BoardCard = memo(function BoardCard({
             </div>
           </div>
         </div>
-        {hasSubRow && (
-          <div className="chats-board-card-header-sub">
-            <div className="chats-board-card-subrow">
-              {showVendorPill && <span className="chats-board-vendor-pill is-compact">{target.vendorLabel}</span>}
-              {target.modeLabel && (
-                <span className="chats-board-mode-badge" data-board-card-mode={target.providerMode}>
-                  {target.modeLabel}
-                </span>
-              )}
-              {target.model && (
-                <span className="chats-board-card-model" title={target.model}>
-                  {target.model}
-                </span>
-              )}
-            </div>
-            <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
-              {isBusy && <span className="chats-board-status-dot" aria-hidden="true" />}
-              <span>{statusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
-            </span>
-          </div>
-        )}
       </header>
 
       <div
@@ -2001,10 +1993,11 @@ export const BoardSubpage = memo(function BoardSubpage({
                 className="chats-board-toolbar-btn is-synth"
                 data-board-synthesize="true"
                 onClick={() => setSynthModalOpen(true)}
+                aria-label={isZh ? 'AI 汇总' : 'Synthesize'}
                 title={isZh ? '汇总对比本轮全部 AI 回答并提炼结论' : 'Synthesize & compare all AI answers from latest turn'}
               >
                 <Icon name="git-merge" />
-                <span>{isZh ? 'AI 汇总' : 'Synthesize'}</span>
+                <span className="chats-board-btn-label">{isZh ? 'AI 汇总' : 'Synthesize'}</span>
               </button>
             )}
 
@@ -2048,6 +2041,7 @@ export const BoardSubpage = memo(function BoardSubpage({
               type="button"
               className={`chats-board-toolbar-btn is-quick${quickLaunchTotal > 0 ? ' is-armed' : ''}`}
               onClick={() => setQuickLaunchOpen(true)}
+              aria-label={isZh ? '一键群发' : 'Quick Spawn'}
               title={
                 isZh
                   ? '无需提前建会话：一键选择厂商、模式（如 Gemini Chat/Work、Grok Chat/Builder）与数量自动新建并群发'
@@ -2056,7 +2050,7 @@ export const BoardSubpage = memo(function BoardSubpage({
               data-board-quick-launch-btn="true"
             >
               <Icon name="zap" />
-              <span>{quickLaunchTotal > 0 ? (isZh ? `自动新建 (${quickLaunchTotal})` : `Auto-Spawn (${quickLaunchTotal})`) : (isZh ? '一键群发' : 'Quick Spawn')}</span>
+              <span className="chats-board-btn-label">{quickLaunchTotal > 0 ? (isZh ? `自动新建 (${quickLaunchTotal})` : `Auto-Spawn (${quickLaunchTotal})`) : (isZh ? '一键群发' : 'Quick Spawn')}</span>
             </button>
 
             <button
@@ -2067,11 +2061,12 @@ export const BoardSubpage = memo(function BoardSubpage({
                   setAccessModalBoard({ id: activeBoard.id, name: activeBoardDisplayName })
                 })
               }}
+              aria-label={isZh ? '员工授权' : 'Access'}
               title={isZh ? '设置可访问此 Board 的员工权限（独立于单聊与私有员工）' : 'Manage employee access for this Board (independent of 1:1 sessions)'}
               data-board-access-trigger="true"
             >
               <Icon name="shield" />
-              <span>{isZh ? '授权' : 'Access'}</span>
+              <span className="chats-board-btn-label">{isZh ? '授权' : 'Access'}</span>
               {(activeBoard.accessCount ?? 0) > 0 && (
                 <em className="chats-access-trigger-badge">{activeBoard.accessCount}</em>
               )}
@@ -2081,11 +2076,12 @@ export const BoardSubpage = memo(function BoardSubpage({
               type="button"
               className="chats-board-toolbar-btn is-customize"
               onClick={() => openEditModal(activeBoard.id)}
+              aria-label={isZh ? '自定义讨论板' : 'Customize'}
               title={isZh ? '自定义讨论板名称、AI 成员与预设指令' : 'Customize board name, AI members & prefix'}
               data-board-toolbar-customize="true"
             >
               <Icon name="sliders" />
-              <span>{isZh ? '自定义' : 'Customize'}</span>
+              <span className="chats-board-btn-label">{isZh ? '自定义' : 'Customize'}</span>
             </button>
 
             {(activeTurns.length > 0 || enabledTargets.some((t) => t.kind === 'web')) && (
@@ -2630,72 +2626,6 @@ export const BoardSubpage = memo(function BoardSubpage({
                 void addFiles(files)
               }}
             />
-            <button
-              type="button"
-              className="chats-icon-btn"
-              aria-label={isZh ? '添加文件或图片' : 'Attach files or images'}
-              title={isZh ? '添加文件或图片（支持拖拽）' : 'Attach files or images (drag & drop supported)'}
-              disabled={!composerEnabled}
-              onClick={() => fileInput.current?.click()}
-            >
-              <Icon name="attach" />
-            </button>
-            <button
-              type="button"
-              className={`chats-icon-btn ${mentionPickerOpen ? 'is-active' : ''}`}
-              data-board-mention-btn="true"
-              aria-label={isZh ? '@ 调用本地技能或点名部分 AI' : '@ Attach local skills or target specific AIs'}
-              title={isZh ? '@ 调用本地技能或点名部分 AI' : '@ Attach local skills or target specific AIs'}
-              onClick={() => {
-                setPresetsOpen(false)
-                setMentionQuery('')
-                setMentionPickerOpen((v) => !v)
-              }}
-            >
-              <span className="chats-board-at-glyph">@</span>
-            </button>
-            <button
-              type="button"
-              className="chats-icon-btn"
-              data-board-skills-btn="true"
-              aria-label={isZh ? '管理本地技能库 (@Skill)' : 'Manage local @Skills'}
-              title={isZh ? '管理本地技能库 (@Skill)' : 'Manage local @Skills'}
-              onClick={() => {
-                setMentionPickerOpen(false)
-                setPresetsOpen(false)
-                setSkillModalState({ mode: localSkills.length ? 'browse' : 'create' })
-              }}
-            >
-              <Icon name="sparkle" />
-            </button>
-            <button
-              type="button"
-              className={`chats-icon-btn ${quickLaunchTotal > 0 ? 'is-active' : ''}`}
-              data-board-composer-quick-btn="true"
-              aria-label={isZh ? '一键选择厂商、模式与并发数' : 'Quick auto-spawn by provider, mode & count'}
-              title={isZh ? '无需提前建会话：配置厂商、模式与数量，发送时自动建会话并群发' : 'Configure providers, modes & counts to auto-spawn on send'}
-              onClick={() => {
-                setMentionPickerOpen(false)
-                setPresetsOpen(false)
-                setQuickLaunchOpen(true)
-              }}
-            >
-              <Icon name="zap" />
-            </button>
-            <button
-              type="button"
-              className={`chats-icon-btn ${presetsOpen ? 'is-active' : ''}`}
-              data-board-presets-btn="true"
-              aria-label={isZh ? '快捷群发模板' : 'Prompt templates'}
-              title={isZh ? '快捷群发模板' : 'Prompt templates'}
-              disabled={!composerEnabled}
-              onClick={() => {
-                setMentionPickerOpen(false)
-                setPresetsOpen((v) => !v)
-              }}
-            >
-              <Icon name="notebook" />
-            </button>
             <textarea
               ref={composerRef}
               className="chats-board-composer-input"
@@ -2740,28 +2670,112 @@ export const BoardSubpage = memo(function BoardSubpage({
                           : `Broadcast to ${effectiveSendTargets.length} ${effectiveSendTargets.length === 1 ? 'AI' : 'AIs'} in "${activeBoardDisplayName}"… (type @ for skills or mentions)`
               }
             />
-            {isStreaming && !prompt.trim() && !attachments.length ? (
-              <button
-                type="button"
-                className="chats-board-send-btn is-stop"
-                onClick={() => void stopAll()}
-                title={isZh ? '停止全部' : 'Stop all'}
-                aria-label={isZh ? '停止全部' : 'Stop all'}
-              >
-                <Icon name="debug-stop" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="chats-board-send-btn"
-                disabled={!canSend}
-                onClick={handleSend}
-                title={isZh ? '广播发送 (Enter)' : 'Broadcast (Enter)'}
-                aria-label={isZh ? '广播发送' : 'Broadcast'}
-              >
-                <Icon name="arrow-up" />
-              </button>
-            )}
+            <div className="chats-board-composer-bar">
+              <div className="chats-board-composer-tools">
+                <button
+                  type="button"
+                  className="chats-icon-btn"
+                  aria-label={isZh ? '添加文件或图片' : 'Attach files or images'}
+                  title={isZh ? '添加文件或图片（支持拖拽）' : 'Attach files or images (drag & drop supported)'}
+                  disabled={!composerEnabled}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Icon name="attach" />
+                </button>
+                <button
+                  type="button"
+                  className={`chats-icon-btn ${mentionPickerOpen ? 'is-active' : ''}`}
+                  data-board-mention-btn="true"
+                  aria-label={isZh ? '@ 调用本地技能或点名部分 AI' : '@ Attach local skills or target specific AIs'}
+                  title={isZh ? '@ 调用本地技能或点名部分 AI' : '@ Attach local skills or target specific AIs'}
+                  onClick={() => {
+                    setPresetsOpen(false)
+                    setMentionQuery('')
+                    setMentionPickerOpen((v) => !v)
+                  }}
+                >
+                  <span className="chats-board-at-glyph">@</span>
+                </button>
+                <button
+                  type="button"
+                  className="chats-icon-btn"
+                  data-board-skills-btn="true"
+                  aria-label={isZh ? '管理本地技能库 (@Skill)' : 'Manage local @Skills'}
+                  title={isZh ? '管理本地技能库 (@Skill)' : 'Manage local @Skills'}
+                  onClick={() => {
+                    setMentionPickerOpen(false)
+                    setPresetsOpen(false)
+                    setSkillModalState({ mode: localSkills.length ? 'browse' : 'create' })
+                  }}
+                >
+                  <Icon name="sparkle" />
+                </button>
+                <button
+                  type="button"
+                  className={`chats-icon-btn ${quickLaunchTotal > 0 ? 'is-active' : ''}`}
+                  data-board-composer-quick-btn="true"
+                  aria-label={isZh ? '一键选择厂商、模式与并发数' : 'Quick auto-spawn by provider, mode & count'}
+                  title={isZh ? '无需提前建会话：配置厂商、模式与数量，发送时自动建会话并群发' : 'Configure providers, modes & counts to auto-spawn on send'}
+                  onClick={() => {
+                    setMentionPickerOpen(false)
+                    setPresetsOpen(false)
+                    setQuickLaunchOpen(true)
+                  }}
+                >
+                  <Icon name="zap" />
+                </button>
+                <button
+                  type="button"
+                  className={`chats-icon-btn ${presetsOpen ? 'is-active' : ''}`}
+                  data-board-presets-btn="true"
+                  aria-label={isZh ? '快捷群发模板' : 'Prompt templates'}
+                  title={isZh ? '快捷群发模板' : 'Prompt templates'}
+                  disabled={!composerEnabled}
+                  onClick={() => {
+                    setMentionPickerOpen(false)
+                    setPresetsOpen((v) => !v)
+                  }}
+                >
+                  <Icon name="notebook" />
+                </button>
+              </div>
+              <div className="chats-board-composer-right">
+                {quickLaunchTotal > 0 ? (
+                  <span className="chats-board-composer-target-hint is-quick">
+                    <Icon name="zap" />
+                    <span>{isZh ? `+${quickLaunchTotal} 自动新建` : `+${quickLaunchTotal} auto-spawn`}</span>
+                  </span>
+                ) : effectiveSendTargets.length > 0 ? (
+                  <span className="chats-board-composer-target-hint">
+                    {mentionedKeys.length > 0
+                      ? `@ ${effectiveSendTargets.length} AI`
+                      : `${effectiveSendTargets.length} ${isZh ? '个 AI' : effectiveSendTargets.length === 1 ? 'AI' : 'AIs'}`}
+                  </span>
+                ) : null}
+                {isStreaming && !prompt.trim() && !attachments.length ? (
+                  <button
+                    type="button"
+                    className="chats-board-send-btn is-stop"
+                    onClick={() => void stopAll()}
+                    title={isZh ? '停止全部' : 'Stop all'}
+                    aria-label={isZh ? '停止全部' : 'Stop all'}
+                  >
+                    <Icon name="debug-stop" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="chats-board-send-btn"
+                    disabled={!canSend}
+                    onClick={handleSend}
+                    title={isZh ? '广播发送 (Enter)' : 'Broadcast (Enter)'}
+                    aria-label={isZh ? '广播发送' : 'Broadcast'}
+                  >
+                    <Icon name="arrow-up" />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </main>
