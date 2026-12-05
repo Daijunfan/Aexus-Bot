@@ -46,7 +46,7 @@ import { MessageMenu, messageContextAnchor } from '../MessageMenu'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
 import { ChatsAccessModal } from './ChatsAccessModal'
 import { ChatSkillChips, skillToRef } from './ChatSkillBadges'
-import { ChatsSkillModal } from './ChatsSkillModal'
+import { ChatsSkillModal, type ChatSkillModalDraft } from './ChatsSkillModal'
 import { ChatsTransport } from './ChatsTransport'
 import { useChatSkills } from './useChatSkills'
 import { NativeComposerChips, NativeComposerOptions, useNativeComposerPicker } from './NativeComposerPicker'
@@ -273,7 +273,14 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   const { language, t: uiText } = useI18n()
   const isZh = language === 'zh-CN'
   const { skills: localSkills, saveSkill, deleteSkill } = useChatSkills(active)
-  const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null } | null>(null)
+  const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null; initialDraft?: ChatSkillModalDraft | null } | null>(null)
+  const openSaveTextAsSkill = useCallback((rawText: string) => {
+    const cleaned = String(rawText || '').replace(/(?:^|\s)@[^\s]*$/, '').trim()
+    setSkillModalState({
+      mode: 'create',
+      initialDraft: cleaned ? { instructions: cleaned } : null,
+    })
+  }, [])
   const resolvedUiTheme: 'light' | 'dark' =
     typeof document !== 'undefined' &&
     document.querySelector('.chats-view')?.getAttribute('data-theme') === 'dark'
@@ -2663,6 +2670,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
       onRetry,
       onRegenerate: (id: string, roundId: string) => void handleRegenerate(id, roundId),
       onEditRound: (id: string, roundId: string, nextPrompt: string) => void handleEditRound(id, roundId, nextPrompt),
+      onSaveAsSkill: openSaveTextAsSkill,
       onQuoteText: handleQuoteText,
       onCopy: copyReply,
       connected,
@@ -2690,6 +2698,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
       onRetry,
       handleRegenerate,
       handleEditRound,
+      openSaveTextAsSkill,
       handleQuoteText,
       copyReply,
       connected,
@@ -4199,16 +4208,28 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 picker={nativePicker}
                 isZh={isZh}
                 nativeEngine={nativeEngine}
+                providerLabel={focusShortLabel}
+                hasDraftToSave={Boolean(prompt.replace(/(?:^|\s)@[^\s]*$/, '').trim())}
+                onSaveDraftAsSkill={() => openSaveTextAsSkill(prompt)}
                 onOpenSkillModal={(mode) => setSkillModalState({ mode })}
               />
             )}
-            <ChatSkillChips
-              skills={draftSkills}
-              isZh={isZh}
-              onRemove={removeLocalSkillFromDraft}
-              onInspect={(skill) => setSkillModalState({ mode: 'browse', skillId: skill.id })}
-            />
-            <NativeComposerChips selections={composerSelections} onRemove={nativePicker.remove} isZh={isZh} />
+            {(draftSkills.length > 0 || composerSelections.length > 0) && (
+              <div className="chats-composer-chips-row">
+                <ChatSkillChips
+                  skills={draftSkills}
+                  isZh={isZh}
+                  onRemove={removeLocalSkillFromDraft}
+                  onInspect={(skill) => setSkillModalState({ mode: 'browse', skillId: skill.id })}
+                />
+                <NativeComposerChips
+                  selections={composerSelections}
+                  providerLabel={focusShortLabel}
+                  onRemove={nativePicker.remove}
+                  isZh={isZh}
+                />
+              </div>
+            )}
 
             {viewMode === 'grid' && targetCharacterIds.length > 0 && (
               <div className="chats-target-strip" aria-label={isZh ? '收件会话' : 'Recipients'}>
@@ -4390,9 +4411,11 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                 aria-activedescendant={
                   showSlashPalette && activeSlashId
                     ? activeSlashId
-                    : showNativePicker && nativePicker.selected
-                      ? `${nativePicker.listId}-${nativePicker.choices.indexOf(nativePicker.selected)}`
-                      : undefined
+                    : showNativePicker && nativePicker.selectedSkill
+                      ? `${nativePicker.listId}-${nativePicker.skillChoices.indexOf(nativePicker.selectedSkill)}`
+                      : showNativePicker && nativePicker.selected
+                        ? `${nativePicker.listId}-${nativePicker.skillChoices.length + nativePicker.choices.indexOf(nativePicker.selected)}`
+                        : undefined
                 }
                 value={prompt}
                 disabled={gridNoTargets}
@@ -4507,8 +4530,8 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                       className={`chats-icon-btn native-composer-trigger${showNativePicker ? ' is-active' : ''}`}
                       data-chats-mention-trigger="true"
                       disabled={gridNoTargets}
-                      aria-label={isZh ? '调用本地技能与网页应用 (@)' : 'Invoke local skills & native apps (@)'}
-                      title={isZh ? '调用本地 @Skill 与网页原生应用 (@)' : 'Invoke local @Skills & native apps (@)'}
+                      aria-label={isZh ? '调用本软件通用 Skill 与云端原生 @' : 'Invoke Aexus Universal @Skills & cloud-native @'}
+                      title={isZh ? '调用本软件通用 @Skill 与云端原生 @（清晰区分）' : 'Invoke Aexus Universal @Skills & cloud-native @'}
                       onClick={() => nativePicker.openWith('@')}
                     >
                       @
@@ -4517,8 +4540,8 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                       type="button"
                       className="chats-icon-btn"
                       data-chats-skills-library-btn="true"
-                      aria-label={isZh ? '管理本地技能库' : 'Manage local skills'}
-                      title={isZh ? '本地技能库（新建 / 编辑 @Skill）' : 'Local Skills Library (Create / Edit @Skills)'}
+                      aria-label={isZh ? '通用 Skill 库（全厂商复用）' : 'Universal Skills Library (All LLMs)'}
+                      title={isZh ? '通用 Skill 库（一次保存，所有 LLM 厂商 @ 复用）' : 'Universal @Skills Library (Reuse across all LLMs)'}
                       onClick={() => setSkillModalState({ mode: localSkills.length ? 'browse' : 'create' })}
                     >
                       <Icon name="sparkle" />
@@ -5846,6 +5869,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
           skills={localSkills}
           initialMode={skillModalState.mode}
           initialSkillId={skillModalState.skillId}
+          initialDraft={skillModalState.initialDraft}
           onSave={saveSkill}
           onDelete={deleteSkill}
           onPickSkill={attachLocalSkillToDraft}

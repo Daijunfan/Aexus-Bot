@@ -712,9 +712,15 @@ export class GrokNativeDriver implements NativeProviderDriver {
     const wireConnectorIds = requestedConnectors.map(
       (c) => this.remoteConnectorIds.get(c.toLowerCase()) || c,
     )
+    const nativeGrokSkills = Array.isArray(req.composerSelections)
+      ? req.composerSelections
+          .filter((sel) => sel?.trigger === '@' && sel.kind === 'skill' && typeof sel.label === 'string' && sel.label.trim())
+          .map((sel) => sel.label.trim())
+      : []
     const tools = applySlashSelectionsToTools(req.tools, req.composerSelections)
     const providerModeLower = String(req.providerMode || '').trim().toLowerCase()
     const isBuilderMode = providerModeLower === 'builder' || providerModeLower === 'build' || providerModeLower === 'grok_builder'
+    const requiresOfficialView = isBuilderMode || nativeGrokSkills.length > 0
     const effortLower = (req.effort || '').toLowerCase()
     const isThinking = tools.includes('think') || effortLower === 'think' || effortLower === 'high'
     const isDeepSearch =
@@ -1104,8 +1110,18 @@ export class GrokNativeDriver implements NativeProviderDriver {
       let rawErrorBody = ''
       callbacks.onStatus('waiting_reply')
 
-      const meta = uploadHitFallback || isBuilderMode
-        ? { ok: false, status: 403, statusText: isBuilderMode ? 'Builder View Route' : 'Forbidden', url: endpoint, headers: {} }
+      const meta = uploadHitFallback || requiresOfficialView
+        ? {
+            ok: false,
+            status: 403,
+            statusText: isBuilderMode
+              ? 'Builder View Route'
+              : nativeGrokSkills.length > 0
+                ? 'Native Skill View Route'
+                : 'Forbidden',
+            url: endpoint,
+            headers: {},
+          }
         : await (async () => {
             const slot = await beginVendorSendSlot('grok', req.signal)
             try {
@@ -1152,9 +1168,9 @@ export class GrokNativeDriver implements NativeProviderDriver {
 
       let viewTapStatus: number | undefined
       let interactiveActions: ChatInteractiveAction[] = []
-      let nativeSelections: string[] = [...requestedConnectors]
+      let nativeSelections: string[] = [...requestedConnectors, ...nativeGrokSkills]
       let viewDomImageUrls: string[] = []
-      if (isBuilderMode || (!meta.ok && !fullText && !hasGeneratedImage() && (meta.status === 403 || meta.status === 400 || meta.status === 429))) {
+      if (requiresOfficialView || (!meta.ok && !fullText && !hasGeneratedImage() && (meta.status === 403 || meta.status === 400 || meta.status === 429))) {
         // Fallback to genuine in-app WebContentsView official submission when Grok requires page runtime headers.
         usingViewFallback = true
         tracker.markFallback()
@@ -1369,6 +1385,13 @@ export class GrokNativeDriver implements NativeProviderDriver {
           const wantBuilder = ${JSON.stringify(/^(?:builder|build|grok_builder)$/i.test(String(req.providerMode || '').trim()))};
           const wantTools = ${JSON.stringify(req.tools ?? [])};
           const connectors = ${JSON.stringify(connectors)};
+          const nativeSkills = ${JSON.stringify(
+            Array.isArray(req.composerSelections)
+              ? req.composerSelections
+                  .filter((sel) => sel?.trigger === '@' && sel.kind === 'skill' && typeof sel.label === 'string' && sel.label.trim())
+                  .map((sel) => sel.label.trim())
+              : [],
+          )};
           const files = ${JSON.stringify(stagedFiles)};
           const sleep = ms => new Promise(r => setTimeout(r, ms));
           const isVisible = node => {
@@ -1587,6 +1610,42 @@ export class GrokNativeDriver implements NativeProviderDriver {
             }
           }
 
+          // Attempt to attach Grok's cloud-native Skills via Attach -> Skills menu
+          if (nativeSkills.length > 0) {
+            for (const targetSkill of nativeSkills) {
+              const attachBtn = document.querySelector('button[data-testid="attach-button"], button[aria-label*="Attach" i], button[aria-label*="Add files" i]');
+              if (!attachBtn) break;
+              attachBtn.click();
+              await sleep(220);
+              const menuNodes = [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"], button')].filter(isVisible);
+              const skillsEntry = menuNodes.find((node) => {
+                const txt = (node.innerText || node.getAttribute('aria-label') || '').trim();
+                return /^(?:skills?|技能)$/i.test(txt) || /\\bskills?\\b/i.test(txt);
+              });
+              if (skillsEntry) {
+                skillsEntry.click();
+                await sleep(240);
+              }
+              const skillNodes = [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"], button')].filter(isVisible);
+              const wantKey = targetSkill.toLowerCase().replace(/\\s+/g, ' ').trim();
+              const exactSkill = skillNodes.find((node) => {
+                const txt = (node.innerText || node.getAttribute('aria-label') || '').trim().toLowerCase().replace(/\\s+/g, ' ');
+                const firstLine = txt.split('\\n')[0]?.trim() || txt;
+                return firstLine === wantKey || txt === wantKey;
+              }) || skillNodes.find((node) => {
+                const txt = (node.innerText || node.getAttribute('aria-label') || '').trim().toLowerCase().replace(/\\s+/g, ' ');
+                return txt.includes(wantKey);
+              });
+              if (exactSkill) {
+                exactSkill.click();
+                await sleep(160);
+              } else {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await sleep(80);
+              }
+            }
+          }
+
           const remainingMentions = connectors
             .filter(c => !activatedViaMenu.has(c) && !prompt.includes('@' + c))
             .map(c => '@' + c)
@@ -1669,7 +1728,18 @@ export class GrokNativeDriver implements NativeProviderDriver {
           };
 
           const expected = norm(finalPrompt);
-          if (expected && norm(getText()) !== expected) {
+          const matchesTarget = (actual) => {
+            const a = norm(actual);
+            if (!expected) return true;
+            if (a === expected || a.includes(expected)) return true;
+            if (expected.length > 140) {
+              const head = expected.slice(0, 48);
+              const tail = expected.slice(-48);
+              if (head && tail && a.includes(head) && a.includes(tail)) return true;
+            }
+            return false;
+          };
+          if (expected && !matchesTarget(getText())) {
             if (!el.isContentEditable) {
               const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
               const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -1695,14 +1765,14 @@ export class GrokNativeDriver implements NativeProviderDriver {
                 el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
                 await sleep(90);
               } catch {}
-              if (norm(getText()) !== expected) {
+              if (!matchesTarget(getText())) {
                 selectAllInEl();
                 document.execCommand('selectAll', false);
                 document.execCommand('delete', false);
                 document.execCommand('insertText', false, finalPrompt);
                 await sleep(70);
               }
-              if (norm(getText()) !== expected) {
+              if (!matchesTarget(getText())) {
                 const nodes = finalPrompt.split(/\\r?\\n/).map(line => {
                   const p = document.createElement('p');
                   if (line) p.textContent = line;
@@ -1715,7 +1785,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
               }
             }
           }
-          if (expected && norm(getText()) !== expected) {
+          if (expected && !matchesTarget(getText())) {
             return { ok: false, error: 'Grok input verification failed; send aborted.' };
           }
 

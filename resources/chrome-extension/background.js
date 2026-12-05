@@ -904,10 +904,20 @@ async function mainWorldInjectAndSubmit(params) {
       let nativeSelections;
       const normalize = value => String(value || '').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
       const targetText = normalize(prompt);
+      const matchesTargetPrompt = (rowText) => {
+        if (!targetText) return true;
+        if (rowText.includes(targetText)) return true;
+        if (targetText.length > 140) {
+          const head = targetText.slice(0, 48);
+          const tail = targetText.slice(-48);
+          if (head && tail && rowText.includes(head) && rowText.includes(tail)) return true;
+        }
+        return false;
+      };
       const postedMatches = () => {
         for (const selector of adapter.userMessageSelectors || []) {
           const rows = [...document.querySelectorAll(selector)];
-          if (rows.length) return rows.filter(row => normalize(row.innerText || row.textContent).includes(targetText)).length;
+          if (rows.length) return rows.filter(row => matchesTargetPrompt(normalize(row.innerText || row.textContent))).length;
         }
         return 0;
       };

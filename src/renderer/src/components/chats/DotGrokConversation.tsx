@@ -132,10 +132,25 @@ export function DotGrokConversation({
 
   const memberCount = nativeTarget?.members?.length ?? bot.participantIds?.length ?? 0
 
+  const groupMembers = useMemo(() => {
+    if (bot.kind !== 'group' || !nativeTarget?.members?.length) return undefined
+    return nativeTarget.members.map((member) => {
+      const resolved = resolveMemberBinding(bot, member, member)
+      return {
+        id: resolved.binding.nativeId || resolved.binding.remoteId || member,
+        name: resolved.name || member,
+        grokShape: resolved.binding.grokShape,
+        grokColor: resolved.binding.grokColor,
+        avatarUrl: resolved.binding.avatarUrl,
+      }
+    })
+  }, [bot, nativeTarget?.members, resolveMemberBinding])
+
   const botAdapter = useMemo<BotConversationAdapter>(
     () => ({
       bot,
       providerLabel: botProviderLabel(bot.provider),
+      groupMembers,
       resolveAuthorName: (b, opts) =>
         b.kind === 'private'
           ? props.group.name
@@ -280,6 +295,7 @@ export function DotGrokConversation({
     [
       active,
       bot,
+      groupMembers,
       manageNative,
       memberCount,
       nativeWebViewAvailable,

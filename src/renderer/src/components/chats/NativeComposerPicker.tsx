@@ -321,16 +321,23 @@ export function NativeComposerOptions({
   picker,
   isZh,
   nativeEngine = false,
+  providerLabel,
   groupMembers,
+  hasDraftToSave = false,
+  onSaveDraftAsSkill,
   onOpenSkillModal,
 }: {
   picker: ReturnType<typeof useNativeComposerPicker>
   isZh: boolean
   nativeEngine?: boolean
+  providerLabel?: string
   groupMembers?: NativeComposerGroupMember[]
+  hasDraftToSave?: boolean
+  onSaveDraftAsSkill?: () => void
   onOpenSkillModal?: (mode: 'browse' | 'create') => void
 }) {
   const memberLookup = useGrokMemberLookup(groupMembers)
+  const cloudPrefix = providerLabel?.trim() || (isZh ? '云端' : 'Cloud')
 
   const grouped = useMemo(() => {
     const members: Array<{ item: ChatComposerChoice; binding: BotBinding }> = []
@@ -354,7 +361,7 @@ export function NativeComposerOptions({
     if (members.length > 0) {
       groups.push({
         kind: 'member',
-        title: isZh ? '群成员 (@)' : 'Group Members (@)',
+        title: isZh ? `${cloudPrefix} 原生群成员 (@)` : `${cloudPrefix} Native Members (@)`,
         items: members.map(({ item, binding }) => ({ item, memberBinding: binding })),
       })
     }
@@ -367,36 +374,49 @@ export function NativeComposerOptions({
           kind,
           title:
             kind === 'app'
-              ? isZh ? '已连接插件与扩展' : 'Connected Plugins'
+              ? isZh ? `${cloudPrefix} 云端原生 @ 应用与插件` : `${cloudPrefix} Cloud-Native @ Apps`
               : kind === 'skill'
-                ? isZh ? '技能 (Skills)' : 'Skills'
-                : isZh ? '原生指令' : 'Native Commands',
+                ? isZh ? `${cloudPrefix} 云端原生技能` : `${cloudPrefix} Cloud-Native Skills`
+                : isZh ? `${cloudPrefix} 云端原生指令` : `${cloudPrefix} Cloud-Native Commands`,
           items: items.map((item) => ({ item })),
         })
       }
     }
 
     return groups
-  }, [picker.choices, memberLookup, isZh])
+  }, [picker.choices, memberLookup, isZh, cloudPrefix])
 
   if (!picker.open) return null
   const isSlash = picker.trigger === '/'
   const isAt = picker.trigger === '@'
-  const hasMembers = grouped.some((g) => g.kind === 'member')
   const hasSkills = isAt && picker.skillChoices.length > 0
   const label = isSlash
-    ? isZh ? '原生指令 (/)' : 'Native commands (/)'
-    : hasMembers
-      ? isZh ? '成员与技能 (@)' : 'Members & Skills (@)'
-      : picker.hasRemoteTarget
-        ? isZh ? '技能与插件 (@)' : 'Skills & Apps (@)'
-        : isZh ? '本地技能 (@Skill)' : 'Local Skills (@Skill)'
-  const refreshLabel = nativeEngine ? (isZh ? '刷新列表' : 'Refresh') : (isZh ? '同步列表' : 'Sync')
+    ? isZh ? `${cloudPrefix} 原生指令 (/)` : `${cloudPrefix} Commands (/)`
+    : picker.hasRemoteTarget
+      ? isZh ? '通用 Skill · 云端 @' : 'Skills & Cloud @'
+      : isZh ? '本软件 · 通用 Skill' : 'Universal @Skills'
+  const refreshLabel = nativeEngine ? (isZh ? '同步云端' : 'Sync Cloud') : (isZh ? '同步云端' : 'Sync Cloud')
 
   return <div className="native-composer-options" data-chats-at-popover="true">
     <header className="native-composer-options-header">
       <strong>{label}</strong>
       <div className="native-composer-header-actions">
+        {isAt && hasDraftToSave && onSaveDraftAsSkill && (
+          <button
+            type="button"
+            className="native-composer-skill-action is-save-draft"
+            data-at-save-draft-skill="true"
+            title={isZh ? '将当前草稿保存为跨厂商通用 Skill' : 'Save current draft as a Universal @Skill'}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              picker.close()
+              onSaveDraftAsSkill()
+            }}
+          >
+            <Icon name="sparkle" />
+            <span>{isZh ? '存草稿' : 'Save Draft'}</span>
+          </button>
+        )}
         {isAt && onOpenSkillModal && (
           <>
             <button
@@ -410,7 +430,7 @@ export function NativeComposerOptions({
               }}
             >
               <Icon name="add" />
-              <span>{isZh ? '新建技能' : 'New Skill'}</span>
+              <span>{isZh ? '新建' : 'New'}</span>
             </button>
             <button
               type="button"
@@ -430,27 +450,37 @@ export function NativeComposerOptions({
         {picker.hasRemoteTarget && (
           <button type="button" disabled={picker.refreshing} onMouseDown={event => event.preventDefault()} onClick={() => void picker.refresh()}>
             <Icon name="refresh" />
-            {picker.refreshing ? (isZh ? '正在读取…' : 'Reading…') : refreshLabel}
+            {picker.refreshing ? (isZh ? '读取中…' : 'Syncing…') : refreshLabel}
           </button>
         )}
       </div>
     </header>
     {picker.error && !hasSkills && <p role="status">{nativeEngine
-      ? (isZh ? '读取失败，请确认已在应用内登录该平台后重试。' : 'Sync failed. Make sure you are signed in to this provider and retry.')
-      : (isZh ? '读取失败，请确认已连接并登录该网页后重试。' : 'Sync failed. Make sure you are connected and signed in.')}</p>}
+      ? (isZh ? '云端原生列表读取失败，请确认已在应用内登录该平台后重试。' : 'Cloud sync failed. Make sure you are signed in to this provider and retry.')
+      : (isZh ? '云端原生列表读取失败，请确认已连接并登录该网页后重试。' : 'Cloud sync failed. Make sure you are connected and signed in.')}</p>}
     <div className="native-composer-options-list" id={picker.listId} role="listbox" aria-label={label}>
     {hasSkills && (
-      <div className="native-composer-group is-local-skills">
-        <div className="native-composer-group-title">{isZh ? '我的本地技能 (@Skill)' : 'My Local Skills (@Skill)'}</div>
+      <div className="native-composer-group is-local-skills" data-at-source="local">
+        <div className="native-composer-group-title is-local">
+          <span>{isZh ? '本软件 · 通用 Skill（全厂商复用）' : 'Aexus Universal Skills (All LLMs)'}</span>
+          <span className="native-composer-source-pill is-local">{isZh ? '本软件负责' : 'Aexus Local'}</span>
+        </div>
         {picker.skillChoices.map((skill, idx) => (
           <button
             key={`local-skill:${skill.id}`}
             id={`${picker.listId}-${idx}`}
             type="button"
             role="option"
+            className="is-local-skill-option"
             data-chats-skill-option={skill.slug}
+            data-at-source="local"
             aria-selected={picker.selectedSkill === skill}
             style={{ '--skill-accent': skillAccentHex(skill.accent) } as CSSProperties}
+            title={
+              isZh
+                ? `由本软件打包指令，所有 LLM 厂商通用：@${skill.slug}${skill.description ? ` — ${skill.description}` : ''}`
+                : `Managed by Aexus Bot across all LLMs: @${skill.slug}${skill.description ? ` — ${skill.description}` : ''}`
+            }
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => picker.pickSkill(skill)}
           >
@@ -464,44 +494,66 @@ export function NativeComposerOptions({
               </strong>
               {skill.description && <span className="native-composer-option-desc">{skill.description}</span>}
             </span>
-            <small>{isZh ? '技能' : 'Skill'}</small>
+            <small className="native-composer-item-badge is-local">{isZh ? '本软件通用' : 'Aexus'}</small>
           </button>
         ))}
       </div>
     )}
     {grouped.map((group) => (
-      <div key={group.kind} className={`native-composer-group${group.kind === 'member' ? ' is-members' : ''}`}>
-        {(grouped.length > 1 || hasSkills || group.kind === 'member') && <div className="native-composer-group-title">{group.title}</div>}
+      <div
+        key={group.kind}
+        className={`native-composer-group is-cloud-native${group.kind === 'member' ? ' is-members' : ''}`}
+        data-at-source="cloud"
+      >
+        <div className="native-composer-group-title is-cloud">
+          <span>{group.title}</span>
+          <span className="native-composer-source-pill is-cloud">{isZh ? '云端原生' : 'Cloud Native'}</span>
+        </div>
         {group.items.map(({ item, memberBinding }) => {
           const flatIndex = picker.skillChoices.length + picker.choices.indexOf(item)
           const description =
             memberBinding && (item.description === 'Grok Bot member' || item.description === 'Grok Bot 群成员')
               ? (isZh ? 'Grok Bot 群成员' : 'Grok Bot member')
               : item.description
+          const cloudBadge = memberBinding
+            ? (isZh ? '云端成员' : 'Cloud Bot')
+            : item.kind === 'app'
+              ? (isZh ? '云端插件' : 'Cloud App')
+              : item.kind === 'skill'
+                ? (isZh ? '云端技能' : 'Cloud Skill')
+                : (isZh ? '云端指令' : 'Cloud Cmd')
           return (
-            <button key={choiceKey(item)} id={`${picker.listId}-${flatIndex}`} type="button" role="option" aria-selected={picker.selected === item}
-              className={memberBinding ? 'is-group-member' : undefined}
-              onMouseDown={event => event.preventDefault()} onClick={() => picker.pick(item)}>
+            <button
+              key={choiceKey(item)}
+              id={`${picker.listId}-${flatIndex}`}
+              type="button"
+              role="option"
+              data-at-source="cloud"
+              data-cloud-option={item.label}
+              aria-selected={picker.selected === item}
+              className={`is-cloud-option${memberBinding ? ' is-group-member' : ''}`}
+              title={
+                isZh
+                  ? `${cloudPrefix} 云端原生功能：直接调用官网 ${item.trigger}${item.label}`
+                  : `${cloudPrefix} cloud-native feature: invokes official ${item.trigger}${item.label} directly`
+              }
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => picker.pick(item)}
+            >
               {memberBinding ? (
                 <span className="native-composer-member-avatar" aria-hidden="true">
                   <BotAvatar provider="grok" bot={memberBinding} state="idle" />
                 </span>
               ) : (
-                <Icon name={choiceIcon(item)} />
+                <span className="native-composer-cloud-orb" aria-hidden="true">
+                  <Icon name={choiceIcon(item)} />
+                </span>
               )}
               <span className="native-composer-option-copy">
                 <strong>{item.label}</strong>
                 {description && <span className="native-composer-option-desc">{description}</span>}
               </span>
-              <small>
-                {memberBinding
-                  ? (isZh ? '成员' : 'Bot')
-                  : item.kind === 'app'
-                    ? (isZh ? '插件' : 'Plugin')
-                    : item.kind === 'skill'
-                      ? (isZh ? '技能' : 'Skill')
-                      : (isZh ? '指令' : 'Cmd')}
-              </small>
+              <small className="native-composer-item-badge is-cloud">{cloudBadge}</small>
             </button>
           )
         })}
@@ -509,39 +561,64 @@ export function NativeComposerOptions({
     ))}
     </div>
     {!picker.skillChoices.length && !picker.choices.length && !picker.error && <p role="status">{picker.refreshing
-      ? (isZh ? '正在读取可用插件与技能列表…' : 'Reading live plugins & skills…')
+      ? (isZh ? '正在读取云端原生插件与技能列表…' : 'Reading live cloud-native apps & skills…')
       : picker.loading ? (isZh ? '正在加载…' : 'Loading…')
       : isAt && onOpenSkillModal
-        ? (isZh ? '还没有匹配的本地技能，点击上方「新建技能」立即创建一个。' : 'No matching skills yet — click "New Skill" above to create one.')
-        : (isZh ? '当前没有匹配项，点击右上角刷新按钮同步。' : 'No matching items. Click Refresh above to sync.')}</p>}
+        ? (isZh ? '还没有匹配的通用 Skill 或云端原生项，点击上方「新建」或「存草稿」即可创建全厂商通用的 @Skill。' : 'No matching universal skills or cloud items — click "New" or "Save Draft" above to create a cross-LLM @Skill.')
+        : (isZh ? '当前没有匹配项，点击右上角同步按钮刷新云端列表。' : 'No matching items. Click Sync Cloud above to refresh.')}</p>}
   </div>
 }
 
 export function NativeComposerChips({
   selections,
   isZh,
+  providerLabel,
   onRemove,
   groupMembers,
 }: {
   selections: ChatComposerChoice[]
   isZh: boolean
+  providerLabel?: string
   onRemove: (choice: ChatComposerChoice) => void
   groupMembers?: NativeComposerGroupMember[]
 }) {
   const memberLookup = useGrokMemberLookup(groupMembers)
   if (!selections.length) return null
-  return <div className="native-composer-chips" aria-label={isZh ? '已选原生技能和应用' : 'Selected native skills and apps'}>
+  const cloudPrefix = providerLabel?.trim()
+  return <div className="native-composer-chips" data-cloud-native-chips="true" aria-label={isZh ? '已选云端原生功能' : 'Selected cloud-native items'}>
     {selections.map(choice => {
       const memberBinding = resolveMemberBinding(choice, memberLookup)
-      return <span className={`native-composer-chip${memberBinding ? ' is-group-member' : ''}`} key={choiceKey(choice)}>
+      const originLabel = memberBinding
+        ? (isZh ? '云端成员' : 'Cloud Bot')
+        : choice.kind === 'skill'
+          ? cloudPrefix
+            ? (isZh ? `${cloudPrefix} 云端技能` : `${cloudPrefix} Cloud Skill`)
+            : (isZh ? '云端技能' : 'Cloud Skill')
+          : cloudPrefix
+            ? (isZh ? `${cloudPrefix} 云端` : `${cloudPrefix} Cloud`)
+            : (isZh ? '云端原生' : 'Cloud Native')
+      return <span
+        className={`native-composer-chip is-cloud-native${memberBinding ? ' is-group-member' : ''}`}
+        data-chip-origin="cloud"
+        data-cloud-chip={choice.label}
+        title={
+          isZh
+            ? `云端原生 @：直接触发 ${cloudPrefix || '远端平台'} 官方 ${choice.trigger}${choice.label}（非本软件本地技能）`
+            : `Cloud-native @: triggers official ${cloudPrefix || 'remote provider'} ${choice.trigger}${choice.label} directly`
+        }
+        key={choiceKey(choice)}
+      >
         {memberBinding ? (
           <span className="native-composer-chip-avatar" aria-hidden="true">
             <BotAvatar provider="grok" bot={memberBinding} state="idle" />
           </span>
         ) : (
-          <Icon name={choiceIcon(choice)} />
+          <span className="native-composer-chip-cloud-orb" aria-hidden="true">
+            <Icon name={choiceIcon(choice)} />
+          </span>
         )}
-        <span>{choice.trigger}{choice.label}</span>
+        <span className="native-composer-chip-label">{choice.trigger}{choice.label}</span>
+        <small className="native-composer-chip-origin">{originLabel}</small>
         <button type="button" aria-label={`${isZh ? '移除' : 'Remove'} ${choice.label}`} onClick={() => onRemove(choice)}><Icon name="close" /></button>
       </span>
     })}

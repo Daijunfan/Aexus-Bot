@@ -17,12 +17,19 @@ import { Icon } from '../Icon'
 import type { SaveChatSkillInput } from './useChatSkills'
 import '../../styles/chats-skills.css'
 
+export type ChatSkillModalDraft = {
+  name?: string
+  description?: string
+  instructions?: string
+}
+
 type ChatsSkillModalProps = {
   theme?: 'light' | 'dark'
   isZh: boolean
   skills: ChatSkill[]
   initialMode?: 'browse' | 'create'
   initialSkillId?: string | null
+  initialDraft?: ChatSkillModalDraft | null
   onSave: (input: SaveChatSkillInput) => Promise<ChatSkill>
   onDelete: (id: string) => Promise<void>
   onPickSkill?: (skill: ChatSkill) => void
@@ -35,6 +42,7 @@ export const ChatsSkillModal = memo(function ChatsSkillModal({
   skills,
   initialMode = 'browse',
   initialSkillId = null,
+  initialDraft = null,
   onSave,
   onDelete,
   onPickSkill,
@@ -42,7 +50,7 @@ export const ChatsSkillModal = memo(function ChatsSkillModal({
 }: ChatsSkillModalProps) {
   const [search, setSearch] = useState('')
   const [editingId, setEditingId] = useState<string | 'new'>(() => {
-    if (initialMode === 'create') return 'new'
+    if (initialMode === 'create' || initialDraft) return 'new'
     if (initialSkillId && skills.some((s) => s.id === initialSkillId)) return initialSkillId
     return skills[0]?.id ?? 'new'
   })
@@ -66,16 +74,20 @@ export const ChatsSkillModal = memo(function ChatsSkillModal({
     [editingId, skills],
   )
 
-  const populateForm = useCallback((skill: ChatSkill | null) => {
+  const draftAppliedRef = useRef(false)
+  const populateForm = useCallback((skill: ChatSkill | null, draft?: ChatSkillModalDraft | null) => {
     setError(null)
     setConfirmDelete(false)
     if (!skill) {
-      setName('')
-      setSlug('')
+      const prefillName = draft?.name?.trim() || ''
+      const prefillDesc = draft?.description?.trim() || ''
+      const prefillInstructions = draft?.instructions?.trim() || ''
+      setName(prefillName)
+      setSlug(prefillName ? deriveSkillSlug(prefillName) : '')
       setSlugTouched(false)
-      setDescription('')
+      setDescription(prefillDesc)
       setCategory('')
-      setInstructions('')
+      setInstructions(prefillInstructions)
       setIcon('sparkle')
       setAccent('violet')
       setPinned(false)
@@ -93,8 +105,13 @@ export const ChatsSkillModal = memo(function ChatsSkillModal({
   }, [])
 
   useEffect(() => {
+    if (!activeSkill && initialDraft && !draftAppliedRef.current) {
+      draftAppliedRef.current = true
+      populateForm(null, initialDraft)
+      return
+    }
     populateForm(activeSkill)
-  }, [activeSkill, populateForm])
+  }, [activeSkill, initialDraft, populateForm])
 
   useEffect(() => {
     if (editingId === 'new') {
@@ -223,12 +240,12 @@ export const ChatsSkillModal = memo(function ChatsSkillModal({
             </span>
             <div>
               <h2 id="chats-skill-modal-title">
-                {isZh ? '本地技能库 (@Skill)' : 'Local Skills Library (@Skill)'}
+                {isZh ? '通用 Skill 库（全厂商 @ 复用）' : 'Universal @Skills Library (All LLMs)'}
               </h2>
               <p>
                 {isZh
-                  ? '在软件内一次创建，随时通过 @ 调用；发送时自动打包为模型指令，本地界面优雅显示为技能插件。'
-                  : 'Create once and invoke anywhere with @ — auto-packaged into wire instructions on send while rendered cleanly as Skill plugins.'}
+                  ? '由本软件统一托管：一次保存，ChatGPT、Gemini、Grok、Claude、DeepSeek 等所有 LLM 厂商与多 AI Board 均可直接 @ 复用；与云端原生 @ 自动清晰区分。'
+                  : 'Managed by Aexus Bot: save once and reuse across ChatGPT, Gemini, Grok, Claude, DeepSeek & Multi-AI Board via @ — clearly separated from cloud-native @ options.'}
               </p>
             </div>
           </div>

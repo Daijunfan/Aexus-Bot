@@ -24,7 +24,7 @@ export const ChatSkillChips = memo(function ChatSkillChips({
     <div
       className="chats-skill-chips-bar"
       data-chats-skill-chips="true"
-      aria-label={isZh ? '已挂载的本地技能' : 'Attached local skills'}
+      aria-label={isZh ? '已挂载的本软件通用 Skill' : 'Attached Aexus Universal Skills'}
     >
       {skills.map((skill) => {
         const hex = skillAccentHex(skill.accent)
@@ -33,15 +33,16 @@ export const ChatSkillChips = memo(function ChatSkillChips({
             key={skill.id || skill.slug}
             className="chats-skill-composer-chip"
             data-skill-chip={skill.slug}
+            data-skill-origin="local"
             style={{ '--skill-accent': hex } as CSSProperties}
           >
             <button
               type="button"
               className="chats-skill-composer-chip-main"
               title={
-                skill.description
-                  ? `@${skill.slug} · ${skill.name} — ${skill.description}`
-                  : `@${skill.slug} · ${skill.name}`
+                isZh
+                  ? `本软件通用 Skill（全 LLM 厂商通用）· @${skill.slug} · ${skill.name}${skill.description ? ` — ${skill.description}` : ''}`
+                  : `Aexus Universal Skill (works on all LLMs) · @${skill.slug} · ${skill.name}${skill.description ? ` — ${skill.description}` : ''}`
               }
               onClick={() => onInspect?.(skill)}
             >
@@ -52,7 +53,7 @@ export const ChatSkillChips = memo(function ChatSkillChips({
               {skill.name && skill.name.toLowerCase() !== skill.slug.toLowerCase() && (
                 <span className="chats-skill-title">{skill.name}</span>
               )}
-              <small className="chats-skill-tag">Skill</small>
+              <small className="chats-skill-tag">{isZh ? '本软件通用' : 'Aexus'}</small>
             </button>
             <button
               type="button"
@@ -126,11 +127,12 @@ export const ChatSkillBadges = memo(function ChatSkillBadges({
               type="button"
               className="chats-sent-skill-pill"
               data-sent-skill={skill.slug}
+              data-skill-origin="local"
               style={{ '--skill-accent': hex } as CSSProperties}
               title={
                 isZh
-                  ? `点击查看 @${skill.slug}（${skill.name}）打包发送的完整技能指令`
-                  : `Click to inspect packaged instructions for @${skill.slug} (${skill.name})`
+                  ? `本软件通用 Skill · 点击查看 @${skill.slug}（${skill.name}）打包发送的完整技能指令`
+                  : `Aexus Universal Skill · Click to inspect packaged instructions for @${skill.slug} (${skill.name})`
               }
               onClick={(e) => {
                 e.stopPropagation()
@@ -145,7 +147,9 @@ export const ChatSkillBadges = memo(function ChatSkillBadges({
               {!compact && skill.name && skill.name.toLowerCase() !== skill.slug.toLowerCase() && (
                 <span className="chats-skill-title">{skill.name}</span>
               )}
-              <small className="chats-skill-tag">Skill</small>
+              <small className="chats-skill-tag">
+                {compact ? (isZh ? '通用' : 'Local') : (isZh ? '本软件通用' : 'Aexus')}
+              </small>
             </button>
           )
         })}

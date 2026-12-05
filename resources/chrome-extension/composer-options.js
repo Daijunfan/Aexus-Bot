@@ -373,7 +373,7 @@ globalThis.aexusNativeComposer = (() => {
           ? await (isGrok() ? grokSkillsMenu : appMenu)(el, choice.query, expectedPageUrl)
           : await discover(el, choice.trigger, choice.query, expectedPageUrl);
         const exact = matches.filter(({ item }) => itemKey(item) === itemKey(choice));
-        if (exact.length !== 1) throw Error(`The native picker could not find ${choice.label}. Select it again.`);
+        if (exact.length === 0) throw Error(`The native picker could not find ${choice.label}. Select it again.`);
         exact[0].option.click();
         await sleep(150);
         assertPage(expectedPageUrl);

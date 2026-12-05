@@ -2929,8 +2929,8 @@
   left: 14px;
   bottom: calc(100% + 6px);
   z-index: 28;
-  width: min(340px, calc(100% - 28px));
-  max-height: 280px;
+  width: min(452px, calc(100% - 28px));
+  max-height: 340px;
   overflow-y: auto;
   padding: 6px;
   border-radius: 14px;
@@ -2943,13 +2943,21 @@
   gap: 2px;
 }
 .chats-board-popover.is-presets {
-  width: min(400px, calc(100% - 28px));
+  width: min(420px, calc(100% - 28px));
 }
 .chats-board-popover-head {
-  padding: 4px 8px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg-dim);
+  padding: 4px 8px 7px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.chats-board-popover-head > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chats-board-popover-item {
   display: flex;

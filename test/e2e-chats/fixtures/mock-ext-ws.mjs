@@ -114,6 +114,11 @@ export class MockExtWsClient {
     this.reconnectTimer = null
     this.connectWaiters = []
     this.disconnectCount = 0
+    this.composerOptionsByProvider = new Map()
+  }
+
+  setComposerOptions(providerId, options) {
+    this.composerOptionsByProvider.set(providerId, Array.isArray(options) ? structuredClone(options) : [])
   }
 
   get url() {
@@ -492,6 +497,19 @@ export class MockExtWsClient {
     switch (op) {
       case 'composerStatus':
         return { hasWarmTab: true, hasComposer: auth === 'ready', hasDraft: false }
+      case 'composerOptions': {
+        const all = this.composerOptionsByProvider.get(tab.providerId) || []
+        const trigger = params.trigger || '@'
+        const query = String(params.query || '').trim().toLowerCase()
+        return all.filter((item) => {
+          if (item.trigger !== trigger) return false
+          if (!query) return true
+          return (
+            String(item.label || '').toLowerCase().includes(query) ||
+            String(item.description || '').toLowerCase().includes(query)
+          )
+        })
+      }
       case 'inspectPage': {
         if (auth === 'error') {
           throw new Error(`Simulated page inspection error for ${tab.providerId}`)
@@ -634,6 +652,7 @@ export class MockExtWsClient {
         return structuredClone(tab.history)
       }
 
+      case 'injectAndSubmitNative':
       case 'injectAndSubmit': {
         if (auth !== 'ready') {
           throw new Error(`Provider ${tab.providerId} is ${auth}`)
@@ -659,6 +678,7 @@ export class MockExtWsClient {
         }
         tab.history.push({ role: 'user', text: prompt })
 
+        const selections = Array.isArray(params.selections) ? params.selections : []
         const customReply = this.replyFactory
           ? await this.replyFactory({
               tabId: tab.tabId,
@@ -666,6 +686,7 @@ export class MockExtWsClient {
               url: tab.url,
               prompt,
               files,
+              selections,
               model: tab.currentModel,
               tools: [...tab.activeTools],
               turnSeq: tab.turnSeq,
@@ -696,7 +717,12 @@ export class MockExtWsClient {
           error: customReply?.error || null,
           polls: 0,
         }
-        return { ok: true, remainingTextLen: 0 }
+        return {
+          ok: true,
+          accepted: true,
+          remainingTextLen: 0,
+          ...(selections.length ? { nativeSelections: selections.map((s) => s.label).filter(Boolean) } : {}),
+        }
       }
 
       case 'responseSnapshot': {

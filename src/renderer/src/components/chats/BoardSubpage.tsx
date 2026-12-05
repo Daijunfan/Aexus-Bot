@@ -28,7 +28,7 @@ import { BoardEditorModal } from './BoardEditorModal'
 import { BoardQuickLaunchModal, formatQuickSlotChip, quickSlotTotalCount } from './BoardQuickLaunchModal'
 import { ChatsAccessModal } from './ChatsAccessModal'
 import { ChatSkillBadges, ChatSkillChips, skillToRef } from './ChatSkillBadges'
-import { ChatsSkillModal } from './ChatsSkillModal'
+import { ChatsSkillModal, type ChatSkillModalDraft } from './ChatsSkillModal'
 import { useChatSkills } from './useChatSkills'
 import {
   BoardFocusModal,
@@ -1089,7 +1089,7 @@ export const BoardSubpage = memo(function BoardSubpage({
   const [accessModalBoard, setAccessModalBoard] = useState<{ id: string; name: string } | null>(null)
   const { skills: localSkills, saveSkill, deleteSkill } = useChatSkills(active)
   const [selectedSkills, setSelectedSkills] = useState<ChatSkillRef[]>([])
-  const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null } | null>(null)
+  const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null; initialDraft?: ChatSkillModalDraft | null } | null>(null)
   const [quickLaunchSlots, setQuickLaunchSlots] = useState<ChatBoardQuickSlot[]>([])
   const [quickLaunchOpen, setQuickLaunchOpen] = useState(false)
   const [quickIncludeExisting, setQuickIncludeExisting] = useState(false)
@@ -2376,6 +2376,22 @@ export const BoardSubpage = memo(function BoardSubpage({
                       <span>{latestSharedTurn.images.length}</span>
                     </span>
                   )}
+                  <button
+                    type="button"
+                    className="chats-icon-btn chats-board-shared-save-skill"
+                    data-board-save-prompt-skill="true"
+                    title={isZh ? '保存此提问为通用 Skill（全厂商 @ 复用）' : 'Save prompt as Universal @Skill (All LLMs)'}
+                    aria-label={isZh ? '保存此提问为通用 Skill' : 'Save prompt as Universal Skill'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSkillModalState({
+                        mode: 'create',
+                        initialDraft: { instructions: latestSharedTurn.prompt.trim() },
+                      })
+                    }}
+                  >
+                    <Icon name="sparkle" />
+                  </button>
                 </div>
               )}
               <div ref={gridRef} className="chats-board-grid" data-cols={cols} data-count={selectedTargets.length}>
@@ -2517,8 +2533,25 @@ export const BoardSubpage = memo(function BoardSubpage({
           {mentionPickerOpen && (
             <div className="chats-board-popover" data-board-mention-picker="true" role="listbox">
               <div className="chats-board-popover-head">
-                <span>{isZh ? '本地技能 (@Skill) 与点名 AI' : 'Local @Skills & Target AIs'}</span>
+                <span>{isZh ? '通用 @Skill · Board 点名' : 'Universal @Skills & Board Mentions'}</span>
                 <div className="native-composer-header-actions">
+                  {prompt.replace(/(?:^|\s)@[^\s]*$/, '').trim().length > 0 && (
+                    <button
+                      type="button"
+                      className="native-composer-skill-action is-save-draft"
+                      data-board-at-save-draft-skill="true"
+                      title={isZh ? '将当前草稿保存为全厂商通用 Skill' : 'Save current draft as a Universal @Skill'}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const cleanDraft = prompt.replace(/(?:^|\s)@[^\s]*$/, '').trim()
+                        setMentionPickerOpen(false)
+                        setSkillModalState({ mode: 'create', initialDraft: { instructions: cleanDraft } })
+                      }}
+                    >
+                      <Icon name="sparkle" />
+                      <span>{isZh ? '存草稿' : 'Save Draft'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="native-composer-skill-action is-primary"
@@ -2530,7 +2563,7 @@ export const BoardSubpage = memo(function BoardSubpage({
                     }}
                   >
                     <Icon name="add" />
-                    <span>{isZh ? '新建技能' : 'New Skill'}</span>
+                    <span>{isZh ? '新建' : 'New'}</span>
                   </button>
                   <button
                     type="button"
@@ -2548,15 +2581,19 @@ export const BoardSubpage = memo(function BoardSubpage({
                 </div>
               </div>
               {skillMentionCandidates.length > 0 && (
-                <>
-                  <div className="native-composer-group-title">{isZh ? '我的本地技能 (@Skill)' : 'My Local Skills (@Skill)'}</div>
+                <div className="native-composer-group is-local-skills" data-at-source="local">
+                  <div className="native-composer-group-title is-local">
+                    <span>{isZh ? '本软件 · 通用 Skill（全厂商同步复用）' : 'Aexus Universal Skills (All LLMs)'}</span>
+                    <span className="native-composer-source-pill is-local">{isZh ? '本软件负责' : 'Aexus Local'}</span>
+                  </div>
                   {skillMentionCandidates.map((skill) => (
                     <button
                       key={`skill:${skill.id}`}
                       type="button"
                       role="option"
                       data-board-skill-option={skill.slug}
-                      className="chats-board-popover-item"
+                      data-at-source="local"
+                      className="chats-board-popover-item is-local-skill-option"
                       style={{ '--skill-accent': skillAccentHex(skill.accent) } as React.CSSProperties}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => pickMentionSkill(skill)}
@@ -2568,20 +2605,24 @@ export const BoardSubpage = memo(function BoardSubpage({
                         {skill.name}
                         <span className="native-composer-option-slug">@{skill.slug}</span>
                       </span>
-                      <span className="chats-board-vendor-pill is-compact">{isZh ? '技能' : 'Skill'}</span>
+                      <span className="native-composer-item-badge is-local">{isZh ? '本软件通用' : 'Aexus'}</span>
                     </button>
                   ))}
-                </>
+                </div>
               )}
               {mentionCandidates.length > 0 && (
-                <>
-                  <div className="native-composer-group-title">{isZh ? '点名部分 AI 追问' : 'Target Specific AIs'}</div>
+                <div className="native-composer-group is-cloud-native" data-at-source="board-member">
+                  <div className="native-composer-group-title is-cloud">
+                    <span>{isZh ? 'Board 定向 @ 点名成员' : 'Target Specific Board AIs'}</span>
+                    <span className="native-composer-source-pill is-cloud">{isZh ? '仅点名成员' : 'Target Only'}</span>
+                  </div>
                   {mentionCandidates.map((t) => (
                     <button
                       key={t.key}
                       type="button"
                       role="option"
-                      className="chats-board-popover-item"
+                      data-at-source="board-member"
+                      className="chats-board-popover-item is-cloud-option"
                       style={{ '--board-vendor-color': t.accentColor } as React.CSSProperties}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => pickMentionTarget(t)}
@@ -2593,11 +2634,11 @@ export const BoardSubpage = memo(function BoardSubpage({
                       )}
                     </button>
                   ))}
-                </>
+                </div>
               )}
               {skillMentionCandidates.length === 0 && mentionCandidates.length === 0 && (
                 <div className="chats-at-empty">
-                  {isZh ? '没有匹配的技能或成员，点击上方「新建技能」立即创建一个。' : 'No matching skills or AIs — click "New Skill" above to create one.'}
+                  {isZh ? '没有匹配的通用 Skill 或成员，点击上方「新建」或「存草稿」立即创建一个。' : 'No matching universal skills or AIs — click "New" or "Save Draft" above to create one.'}
                 </div>
               )}
             </div>
@@ -3009,6 +3050,7 @@ export const BoardSubpage = memo(function BoardSubpage({
           skills={localSkills}
           initialMode={skillModalState.mode}
           initialSkillId={skillModalState.skillId}
+          initialDraft={skillModalState.initialDraft}
           onSave={saveSkill}
           onDelete={deleteSkill}
           onPickSkill={(skill) => {

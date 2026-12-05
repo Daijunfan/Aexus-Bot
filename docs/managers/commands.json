@@ -12416,6 +12416,14 @@
             }
           ]
         },
+        "composerSelections": {
+          "type": "array",
+          "maxItems": 10
+        },
+        "selectedSkills": {
+          "type": "array",
+          "maxItems": 10
+        },
         "replyTo": {
           "type": "string"
         },

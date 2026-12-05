@@ -33,9 +33,9 @@ import '../styles/message-collaboration.css'
 import {useMentionPicker,mentionLabels,mentionTargets} from '../chat/useMentionPicker'
 import {reuseDraft} from '../../../shared/message-drafts'
 import type {ChatComposerChoice} from '../../../shared/chats'
-import {NativeComposerChips,NativeComposerOptions,useNativeComposerPicker} from './chats/NativeComposerPicker'
+import {NativeComposerChips,NativeComposerOptions,useNativeComposerPicker,type NativeComposerGroupMember} from './chats/NativeComposerPicker'
 import {ChatSkillBadges,ChatSkillChips,skillToRef} from './chats/ChatSkillBadges'
-import {ChatsSkillModal} from './chats/ChatsSkillModal'
+import {ChatsSkillModal,type ChatSkillModalDraft} from './chats/ChatsSkillModal'
 import {useChatSkills} from './chats/useChatSkills'
 import type {ChatSkill,ChatSkillRef} from '../../../shared/chats'
 import {MessageViewport,type MessageViewportHandle} from '../chat/MessageViewport'
@@ -78,12 +78,13 @@ import {FloatingScrollDate} from '../chat/FloatingScrollDate'
 import {ChatDropOverlay,useChatFileDrop} from '../chat/ChatDropOverlay'
 import {handleTelegramRippleClick,handleTelegramRipplePointerDown} from '../chat/telegramRipple'
 
-export type GroupDraft={text:string;images?:string[];files?:string[];mentions:string[]|'all';composerSelections?:ChatComposerChoice[];clientMessageId:string;replyTo?:string;replyQuote?:MessageQuote;replyConversation?:string;replyTextOnly?:boolean}
+export type GroupDraft={text:string;images?:string[];files?:string[];mentions:string[]|'all';composerSelections?:ChatComposerChoice[];selectedSkills?:ChatSkillRef[];clientMessageId:string;replyTo?:string;replyQuote?:MessageQuote;replyConversation?:string;replyTextOnly?:boolean}
 type GroupSend={draft:GroupDraft;accepted:boolean}
 export type GroupConversationProps={group:ChatGroupView;store:Store;sessions:Session[];drafts:Record<string,GroupDraft>;onBack:()=>void;onPrivate:(id:string)=>void}
 export type BotConversationAdapter={
  bot:NonNullable<ChatGroupView['bot']>
  providerLabel:string
+ groupMembers?:NativeComposerGroupMember[]
  webviewOpen?:boolean
  onToggleWebview?:()=>void
  renderWebview?:(overlayBlocked:boolean)=>ReactNode
@@ -261,6 +262,8 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  topicId:string
  topicUnavailable:boolean
  botMode:boolean
+ botProviderLabel?:string
+ botGroupMembers?:NativeComposerGroupMember[]
  drafts:Record<string,GroupDraft>
  names:Record<string,string>
  messageToEdit:ChatMessage|null
@@ -286,7 +289,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  onOptimisticResult?:(clientMessageId:string,message?:ChatMessage)=>void
  floatingRail:ReactNode
 }>(function GroupComposer({
- group,store,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,onOptimisticSend,onOptimisticResult,floatingRail,
+ group,store,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,botProviderLabel,botGroupMembers,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,onOptimisticSend,onOptimisticResult,floatingRail,
 },ref){
  useI18n()
  const actions=useMessengerActions()!,meta=useMessengerMeta()!,ui=useMessengerUI()!
@@ -309,6 +312,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  const setComposerRef=useCallback((node:HTMLTextAreaElement|null)=>{composer.current=node;composerElRef.current=node},[composerElRef])
  const [text,setText]=useState(initialAttachments?.text??'')
  const [composerSelections,setComposerSelections]=useState<ChatComposerChoice[]>(initialAttachments?.composerSelections??[])
+ const [selectedSkills,setSelectedSkills]=useState<ChatSkillRef[]>(initialAttachments?.selectedSkills??[])
  const [mentions,setMentions]=useState<string[]|'all'>(initialAttachments?.mentions??[])
  const [replyTo,setReplyTo]=useState<string|undefined>(initialAttachments?.replyTo)
  const [replyQuote,setReplyQuote]=useState<MessageQuote|undefined>(initialAttachments?.replyQuote)
@@ -325,6 +329,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   setImages(nextImages);setFiles(nextFiles)
   setText(saved?.text??'');setMentions(saved?.mentions??[])
   setComposerSelections(saved?.composerSelections??[])
+  setSelectedSkills(saved?.selectedSkills??[])
   setReplyTo(saved?.replyTo);setReplyQuote(saved?.replyQuote)
   setReplyOrigin({conversation:saved?.replyConversation,textOnly:saved?.replyTextOnly})
   setSending(false);setPreparing(false);setError('');setPlaybooksOpen(false)
@@ -342,20 +347,25 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   if(saved){
    setImages(saved.images??[]);setFiles(saved.files??[]);setText(saved.text);setMentions(saved.mentions??[]);setReplyTo(saved.replyTo);setReplyQuote(saved.replyQuote);setReplyOrigin({conversation:saved.replyConversation,textOnly:saved.replyTextOnly})
    setComposerSelections(saved.composerSelections??[])
+   setSelectedSkills(saved.selectedSkills??[])
    drafts[draftSlot]={...saved,mentions:saved.mentions??[],clientMessageId:saved.clientMessageId??crypto.randomUUID()}
   }
  },[meta.ready,group.id,draftKey,draftSlot,liveGroupDraft,text,images.length,files.length,replyTo])
- const draftFor=(value:Omit<GroupDraft,'clientMessageId'>):GroupDraft=>reuseDraft({...(botMode&&composerSelections.length?{composerSelections}:{}),...value},actions.getDraft(draftKey)??drafts[draftSlot],'group')
+ const draftFor=(value:Omit<GroupDraft,'clientMessageId'>):GroupDraft=>reuseDraft({...(botMode&&composerSelections.length?{composerSelections}:{}),...(botMode&&selectedSkills.length?{selectedSkills}:{}),...value},actions.getDraft(draftKey)??drafts[draftSlot],'group')
  const persistDraft=(value:Omit<GroupDraft,'clientMessageId'>)=>{const draft=draftFor(value);drafts[draftSlot]=draft;actions.scheduleDraft(draftKey,draft)}
  const saveDraft=(value:string,targets:string[]|'all',reply=replyTo,quote:MessageQuote|null=replyQuote??null,origin=replyOrigin)=>persistDraft({text:value,...attachments.current,mentions:targets,replyTo:reply,replyQuote:quote??undefined,replyConversation:origin.conversation,replyTextOnly:origin.textOnly})
  const nativeTarget=botMode&&surfaceVisible&&(group.bot?.browserUrl||group.bot?.transport!=='chrome_extension')?{id:group.id,binding:group.bot?.browserUrl||`native:${group.bot?.provider||'bot'}:${group.id}`,command:'bot.composer-options' as const}:undefined
  const {skills:localSkills,saveSkill,deleteSkill}=useChatSkills(botMode&&surfaceVisible)
- const [selectedSkills,setSelectedSkills]=useState<ChatSkillRef[]>([])
- const [skillModal,setSkillModal]=useState<null|{mode:'browse'|'create';skillId?:string}>(null)
+ const [skillModal,setSkillModal]=useState<null|{mode:'browse'|'create';skillId?:string;initialDraft?:ChatSkillModalDraft|null}>(null)
  const attachLocalSkill=useCallback((skill:ChatSkill)=>{
   const ref=skillToRef(skill)
-  setSelectedSkills(prev=>prev.some(s=>s.slug.toLowerCase()===ref.slug.toLowerCase())?prev:[...prev,ref].slice(0,10))
- },[])
+  setSelectedSkills(prev=>{
+   if(prev.some(s=>s.slug.toLowerCase()===ref.slug.toLowerCase()))return prev
+   const next=[...prev,ref].slice(0,10)
+   persistDraft({text,...attachments.current,mentions,selectedSkills:next,replyTo,replyQuote,replyConversation:replyOrigin.conversation,replyTextOnly:replyOrigin.textOnly})
+   return next
+  })
+ },[text,mentions,replyTo,replyQuote,replyOrigin.conversation,replyOrigin.textOnly])
  const nativePicker=useNativeComposerPicker({target:nativeTarget,input:composer,text,selections:composerSelections,update:(value,selections)=>{
   setText(value);setComposerSelections(selections)
   persistDraft({text:value,...attachments.current,mentions,composerSelections:selections,replyTo,replyQuote,replyConversation:replyOrigin.conversation,replyTextOnly:replyOrigin.textOnly})
@@ -560,11 +570,10 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   {(error||loadError||bottomReadErrorText)&&<p className="group-error" role="alert">{uiText(error||loadError||bottomReadErrorText)}{bottomReadErrorText&&<button type="button" onClick={()=>void onAcknowledgeBottom()}>{uiText('Retry')}</button>}</p>}
   {replyTo&&replyOrigin.conversation?<ReplyPreview reply={crossReference.reply} author={crossReference.reply?replyAuthor(crossReference.reply,'',names):uiText('Original message')} unavailable={crossReference.loading?uiText('Loading quoted message…'):crossReference.error?uiText(crossReference.error):undefined} onNavigate={crossReference.reply?()=>void actions.navigate({conversation:replyOrigin.conversation!,id:replyTo,quote:replyQuote},undefined,conversation):undefined} onElsewhere={crossReference.reply?()=>actions.setReplyTarget({conversation:replyOrigin.conversation!,id:replyTo,quote:replyQuote,text:crossReference.reply!.text,images:(crossReference.reply!.omittedImages??0)+(crossReference.reply!.omittedFiles??0)}):undefined} onCancel={cancelGroupReply}/>:replyTo&&<MotionStrip className="group-replying"><button className="group-reply-source" aria-label={uiText('Go to original message')} onClick={()=>actions.setJump({conversation,id:replyTo,quote:replyQuote})}><strong>{replyQuote?uiText("Quoting"):uiText("Replying to")} {messageAuthor(replyTo)??uiText("a message")}</strong><small role={localQuoteChanged?'alert':undefined}>{localQuoteChanged?uiText('Selected text changed. Choose a new quote.'):replyQuote?.text??localReplySource?.text}</small></button><button className="message-reply-elsewhere" aria-label={uiText('Reply in another conversation')} title={uiText('Reply in another conversation')} onClick={()=>actions.setReplyTarget({conversation,id:replyTo,quote:replyQuote,text:replyQuote?.text??historyByIdRef.current.get(replyTo)?.text??'',images:historyByIdRef.current.get(replyTo)?.attachments?.length??0})}><Icon name="arrow-swap"/></button><button aria-label={uiText("Cancel group reply")} onClick={cancelGroupReply}>×</button></MotionStrip>}
   <DraftFiles conversation={conversation} images={images} files={files} onRemove={removeAttachment}/><AttachmentTransfers uploads={uploads}/>
-  {botMode&&<ChatSkillChips skills={selectedSkills} isZh={nativePickerZh} onRemove={skill=>setSelectedSkills(prev=>prev.filter(s=>s.slug.toLowerCase()!==skill.slug.toLowerCase()))} onInspect={skill=>setSkillModal({mode:'browse',skillId:skill.id})}/>}
-  {botMode&&<NativeComposerChips selections={composerSelections} isZh={nativePickerZh} onRemove={nativePicker.remove}/>}
+  {botMode&&(selectedSkills.length>0||composerSelections.length>0)&&<div className="chats-composer-chips-row"><ChatSkillChips skills={selectedSkills} isZh={nativePickerZh} onRemove={skill=>setSelectedSkills(prev=>{const next=prev.filter(s=>s.slug.toLowerCase()!==skill.slug.toLowerCase());persistDraft({text,...attachments.current,mentions,selectedSkills:next,replyTo,replyQuote,replyConversation:replyOrigin.conversation,replyTextOnly:replyOrigin.textOnly});return next})} onInspect={skill=>setSkillModal({mode:'browse',skillId:skill.id})}/><NativeComposerChips selections={composerSelections} isZh={nativePickerZh} providerLabel={botProviderLabel} groupMembers={botGroupMembers} onRemove={nativePicker.remove}/></div>}
   {!botMode&&groupMessagePolicy(group.details?.messagePolicy).userMessages==='mentioned'&&<div className="group-audience-note" role="status"><Icon name="lock"/>{uiText(mentions==='all'?'Visible to everyone':mentions.length?'{0} mentioned employees can read this':'Visible to you · @mention to share',[mentions.length])}</div>}
   <div ref={composeBoxRef} className="group-compose-box" aria-busy={sending}>
-   <NativeComposerOptions picker={nativePicker} isZh={nativePickerZh} onOpenSkillModal={botMode?(mode=>setSkillModal({mode})):undefined}/>
+   <NativeComposerOptions picker={nativePicker} isZh={nativePickerZh} providerLabel={botProviderLabel} groupMembers={botGroupMembers} hasDraftToSave={botMode&&Boolean(text.replace(/(?:^|\s)@[^\s]*$/,'').trim())} onSaveDraftAsSkill={botMode?()=>{const clean=text.replace(/(?:^|\s)@[^\s]*$/,'').trim();setSkillModal({mode:'create',initialDraft:clean?{instructions:clean}:null})}:undefined} onOpenSkillModal={botMode?(mode=>setSkillModal({mode})):undefined}/>
    <input ref={attachmentInput} type="file" multiple hidden aria-label={uiText('Choose attachments')} onChange={event=>{const selected=[...event.target.files??[]];event.target.value='';attachFiles(selected)}}/><button className="message-attach" aria-label={uiText('Attach files')} title={uiText('Attach files')} disabled={sending||topicUnavailable} onClick={()=>attachmentInput.current?.click()}><Icon name="attach"/></button><VoiceRecorder conversation={conversation} disabled={sending||topicUnavailable} onRecorded={file=>uploads.add([file])}/>{(nativeTarget||botMode)&&<><button type="button" className="native-composer-trigger" data-open={nativePicker.open?'true':undefined} aria-label={nativePickerZh?'选择本地技能与应用':'Choose local skills and apps'} title={nativePickerZh?'选择本地 @Skill 与应用 (@)':'Choose local @Skills & apps (@)'} onClick={()=>nativePicker.openWith('@')}>@</button><span className="native-composer-divider" aria-hidden="true"/></>}
    {!botMode&&mentionMenu&&<div className="group-mention-menu" role="listbox" aria-label={uiText("Mention group members")}><div className="group-mention-options">{choices.map((member,index)=>{const card=member.id==='all'?undefined:store.sessions.find(item=>item.id===member.id);return <button role="option" aria-selected={index===mentionIndex} key={member.id} onMouseEnter={()=>setMentionIndex(index)} onMouseDown={event=>event.preventDefault()} onClick={()=>selectMention(member.id)}><span className={`group-mention-avatar${member.id==='all'?' is-all':''}`} aria-hidden="true">{card?<MessageListAvatar avatar={card.avatar??(card.engine==='codex'?'robot':'cat')} color={card.color} state="idle"/>:<Icon name={member.id==='all'?'organization':'person'}/>}</span><span className="group-mention-copy"><strong>{member.id==='all'?uiText('All members'):member.title}</strong><small>{member.id==='all'?uiText("{0} employees",[group.members.length]):card?(card.role||engineDefinition(card.engine).label):''}</small></span></button>})}{!choices.length&&<p>{uiText("No matching members.")}</p>}</div>{choices.length>0&&<div className="group-mention-footer" aria-hidden="true"><kbd>↑↓</kbd><kbd>↵</kbd><kbd>Esc</kbd></div>}</div>}
    <textarea ref={setComposerRef} {...picker.inputProps} onPaste={event=>{const selected=[...event.clipboardData.items].filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(selected.length){event.preventDefault();attachFiles(selected)}}} aria-label={uiText(isBotChannel(group)?"Channel message":"Group message")} placeholder={botMode?uiText("Message {0}…",[group.name]):isBotChannel(group)?uiText('Message the channel…'):uiText('Message the group…')} value={text} rows={1} disabled={preparing} readOnly={topicUnavailable} onChange={event=>{changeText(event.currentTarget.value);if(botMode)nativePicker.sync(event.currentTarget);else picker.sync(event.currentTarget)}} onSelect={botMode?event=>nativePicker.sync(event.currentTarget):picker.inputProps.onSelect} onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(nativePicker.onKeyDown(event))return;if(!botMode&&mentionMenu&&['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();event.stopPropagation();if(event.key==='Escape')picker.close();else if((event.key==='Enter'||event.key==='Tab')&&choices[mentionIndex])selectMention(choices[mentionIndex].id);else setMentionIndex(index=>(index+(event.key==='ArrowUp'?-1:1)+choices.length)%Math.max(1,choices.length));return}if(event.key==='Escape'&&replyTo){event.preventDefault();event.stopPropagation();cancelGroupReply();return}if(!botMode&&event.key==='ArrowUp'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&editReady.current){event.preventDefault();void editLatest();return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
@@ -572,7 +581,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
    <button className="group-send" aria-busy={sending} aria-label={uiText("Send group message")} disabled={sending||topicUnavailable||uploads.pending||crossReference.loading||localQuoteChanged||!!(replyOrigin.conversation&&!crossReference.reply)||!text.trim()&&!images.length&&!files.length} onClick={()=>void send()}>{sending?<span className="spinner"/>:<Icon name="arrow-up"/>}</button>
   </div>
   <footer><ComposerTools input={composer} value={text} onChange={changeText} disabled={sending||topicUnavailable}/>{!botMode&&<span className="group-collaboration-tools"><span ref={playbookWrapRef} className="group-playbook-wrap"><button type="button" data-group-playbooks-trigger="true" aria-expanded={playbooksOpen} aria-label={uiText('Multi-Agent playbooks')} title={uiText('Multi-Agent playbooks')} disabled={sending||topicUnavailable} onClick={()=>setPlaybooksOpen(v=>!v)}><Icon name="book"/><span>{uiText('Templates')}</span></button>{playbooksOpen&&playbookPos&&createPortal(<div ref={playbookMenuRef} className="group-playbook-menu" data-group-playbooks-menu="true" role="menu" style={{position:'fixed',left:playbookPos.left,bottom:playbookPos.bottom,zIndex:220}}><div className="group-playbook-head">{uiText('Multi-Agent playbooks')}</div>{playbooks.map(pb=><button key={pb.id} type="button" role="menuitem" className="group-playbook-item" data-group-playbook={pb.id} onClick={()=>applyPlaybook(pb.prompt,pb.mentionAll)}><strong>{pb.title}</strong><small>{pb.desc}</small></button>)}</div>,document.body)}</span><button aria-label={uiText('Stickers')} title={uiText('Local stickers')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenStickers()}}><Icon name="sticker"/><span>{uiText('Stickers')}</span></button><button aria-label={uiText('New poll')} title={uiText('New poll')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('poll')}}><Icon name="graph"/><span>{uiText('Poll')}</span></button><button aria-label={uiText('New checklist')} title={uiText('New checklist')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('checklist')}}><Icon name="checklist"/><span>{uiText('Checklist')}</span></button></span>}{!botMode&&<><button ref={mentionTriggerRef} className="group-mention-action" aria-label={uiText("Mention a member")} title={uiText("Mention a member")} onClick={()=>{setPlaybooksOpen(false);picker.toggle()}}><span className="group-mention-glyph" aria-hidden="true">@</span><span className="group-mention-label">{uiText("@ Mention")}</span></button><button className="group-mention-action" aria-label={uiText("@ All")} title={uiText("@ All")} onClick={()=>{setPlaybooksOpen(false);selectMention('all')}}><Icon name="organization"/><span className="group-mention-label">{uiText("@ All")}</span></button></>}</footer>
-  {botMode&&skillModal&&<ChatsSkillModal theme={typeof document!=='undefined'&&(document.querySelector('.chats-view')?.getAttribute('data-theme')==='dark'||document.documentElement.getAttribute('data-theme')==='midnight'||document.documentElement.getAttribute('data-theme')==='dark')?'dark':'light'} isZh={nativePickerZh} skills={localSkills} initialMode={skillModal.mode} initialSkillId={skillModal.skillId} onSave={saveSkill} onDelete={deleteSkill} onPickSkill={skill=>{attachLocalSkill(skill);requestAnimationFrame(()=>composer.current?.focus({preventScroll:true}))}} onClose={()=>setSkillModal(null)}/>}
+  {botMode&&skillModal&&<ChatsSkillModal theme={typeof document!=='undefined'&&(document.querySelector('.chats-view')?.getAttribute('data-theme')==='dark'||document.documentElement.getAttribute('data-theme')==='midnight'||document.documentElement.getAttribute('data-theme')==='dark')?'dark':'light'} isZh={nativePickerZh} skills={localSkills} initialMode={skillModal.mode} initialSkillId={skillModal.skillId} initialDraft={skillModal.initialDraft} onSave={saveSkill} onDelete={deleteSkill} onPickSkill={skill=>{attachLocalSkill(skill);requestAnimationFrame(()=>composer.current?.focus({preventScroll:true}))}} onClose={()=>setSkillModal(null)}/>}
   </>}
  </div>
 }))
@@ -1188,6 +1197,8 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    topicId={topicId}
    topicUnavailable={topicUnavailable}
    botMode={botMode}
+   botProviderLabel={botAdapter?.providerLabel}
+   botGroupMembers={botAdapter?.groupMembers}
    drafts={drafts}
    names={names}
    messageToEdit={messageToEdit}

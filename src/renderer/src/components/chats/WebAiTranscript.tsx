@@ -67,6 +67,7 @@ type Actions = {
   onRetry: (id: string, round: ChatRound) => void
   onRegenerate?: (id: string, roundId: string) => void
   onEditRound?: (id: string, roundId: string, prompt: string) => void
+  onSaveAsSkill?: (promptText: string) => void
   onQuoteText?: (text: string) => void
   onCopy: (text: string) => void
   onImageClick: (src: string, alt: string) => void
@@ -829,7 +830,7 @@ export const InteractiveActionsBar = memo(function InteractiveActionsBar({
 })
 
 const Reply = memo(function Reply({
-  id, name, provider, providerId, avatar, index, replies, round, pending, loading, isZh, connected, providerReady, chromeConnected, syncingChromeAuthFor, confirmingResearchFor, triggeringActionKey, highlighted, findQuery, inGroup, inGrid, hidePrompt, hasLaterDone, dismissedError, onDismissError, onExpand, onFork, onRetry, onRegenerate, onEditRound, onImageClick, onCopy, onOpenOriginal, onConfirmResearch, onTriggerRoundAction, onFocusComposer, onSyncChromeAuth, onOpenAuth, onOpenWebView,
+  id, name, provider, providerId, avatar, index, replies, round, pending, loading, isZh, connected, providerReady, chromeConnected, syncingChromeAuthFor, confirmingResearchFor, triggeringActionKey, highlighted, findQuery, inGroup, inGrid, hidePrompt, hasLaterDone, dismissedError, onDismissError, onExpand, onFork, onRetry, onRegenerate, onEditRound, onSaveAsSkill, onImageClick, onCopy, onOpenOriginal, onConfirmResearch, onTriggerRoundAction, onFocusComposer, onSyncChromeAuth, onOpenAuth, onOpenWebView,
 }: Actions & {
   id: string; name: string; provider?: string; providerId?: ChatProviderId; avatar?: AvatarKind; index: number; round?: ChatRound
   pending?: WebAiOutgoingMessage; loading?: boolean; highlighted?: boolean; findQuery?: string; inGroup?: boolean; inGrid?: boolean; hidePrompt?: boolean
@@ -930,6 +931,11 @@ const Reply = memo(function Reply({
             {round.prompt && <button type="button" className="chats-icon-btn"
               title={isZh ? '复制消息' : 'Copy message'} aria-label={isZh ? '复制消息' : 'Copy message'}
               onClick={() => onCopy(round.prompt)}><Icon name="copy" /></button>}
+            {onSaveAsSkill && round.prompt && <button type="button" className="chats-icon-btn"
+              data-save-prompt-as-skill="true"
+              title={isZh ? '保存为通用 Skill（全厂商 @ 复用）' : 'Save as Universal @Skill (All LLMs)'}
+              aria-label={isZh ? '保存为通用 Skill' : 'Save as Universal Skill'}
+              onClick={() => onSaveAsSkill(round.prompt)}><Icon name="sparkle" /></button>}
             {!inGroup && onEditRound && round.prompt && <button type="button" className="chats-icon-btn"
               data-chats-edit-round="true"
               title={isZh ? '编辑并重发' : 'Edit & resend'} aria-label={isZh ? '编辑并重发' : 'Edit & resend'}
@@ -987,17 +993,27 @@ const Reply = memo(function Reply({
                     theme={typeof document !== 'undefined' && document.querySelector('.chats-view')?.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'}
                   />
                 )}
-                {Boolean(outgoing?.composerSelections?.length) && <div className="chats-sent-mentions">
+                {Boolean(outgoing?.composerSelections?.length) && <div className="chats-sent-mentions" data-sent-cloud-mentions="true">
                   {outgoing?.composerSelections?.map(selection => {
                     const confirmed = round?.nativeSelections?.includes(selection.label) === true
-                    const label = confirmed ? (isZh ? '已确认' : 'Confirmed') :
+                    const stateLabel = confirmed ? (isZh ? '已确认' : 'Confirmed') :
                       pending || streaming ? (isZh ? '等待确认' : 'Pending') :
                         (isZh ? '已携带' : 'Attached')
-                    return <span className="native-composer-chip" key={`${selection.kind}:${selection.label}`}
-                      data-native-confirmed={confirmed || undefined}>
-                      <Icon name={confirmed ? 'check' : 'plug'} />
-                      <span>{selection.trigger}{selection.label}</span>
-                      <small>{label}</small>
+                    const originPrefix = providerDisplayLabel
+                      ? (isZh ? `${providerDisplayLabel} 云端` : `${providerDisplayLabel} Cloud`)
+                      : (isZh ? '云端原生' : 'Cloud')
+                    return <span
+                      className="native-composer-chip is-cloud-native"
+                      key={`${selection.kind}:${selection.label}`}
+                      data-chip-origin="cloud"
+                      data-native-confirmed={confirmed || undefined}
+                      title={isZh ? `${originPrefix}原生 @ · ${stateLabel}` : `${originPrefix} native @ · ${stateLabel}`}
+                    >
+                      <span className="native-composer-chip-cloud-orb" aria-hidden="true">
+                        <Icon name={confirmed ? 'check' : 'plug'} />
+                      </span>
+                      <span className="native-composer-chip-label">{selection.trigger}{selection.label}</span>
+                      <small className="native-composer-chip-origin">{originPrefix} · {stateLabel}</small>
                     </span>
                   })}
                 </div>}

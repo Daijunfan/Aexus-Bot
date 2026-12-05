@@ -1327,6 +1327,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         // so Gemini binds the genuine MCP extension chip before appending the prompt text!
         const handlesToPick = connectorHandles.filter((h) => !rawPrompt.includes(`@${h}`))
         let pickedHandles: string[] = []
+        let nativeTextResolved: string | undefined
         if (handlesToPick.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
           const tryPickOption = async (handle: string, attempts = 8): Promise<boolean> => {
             return Boolean(
@@ -1360,6 +1361,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             )
           }
 
+          const alreadyTypedFallbackHandles = new Set<string>()
           for (const handle of handlesToPick) {
             const append = pickedHandles.length > 0
             // Type '@' first so Gemini opens the @ mention overlay, then append the handle query
@@ -1373,17 +1375,59 @@ export class GeminiNativeDriver implements NativeProviderDriver {
               await host.replaceFocusedTextInView(viewKey, `@${prefix}`, geminiInputSelector)
               picked = await tryPickOption(handle, 6)
             }
-            if (picked) pickedHandles.push(handle)
+            if (picked) {
+              pickedHandles.push(handle)
+            } else if (append) {
+              // Dismiss open overlay and avoid duplicating the unpicked `@handle` that remains in Quill.
+              const removed = await host
+                .executeInView<boolean>(
+                  viewKey,
+                  `(() => {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    const el = document.querySelector(${JSON.stringify(geminiInputSelector)});
+                    if (!el) return false;
+                    const suffix = ${JSON.stringify(`@${handle}`)};
+                    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                    let lastText = null;
+                    let n;
+                    while ((n = walker.nextNode())) lastText = n;
+                    if (lastText && typeof lastText.nodeValue === 'string') {
+                      const trimmedEnd = lastText.nodeValue.trimEnd();
+                      if (trimmedEnd.endsWith(suffix)) {
+                        lastText.nodeValue = trimmedEnd.slice(0, trimmedEnd.length - suffix.length).trimEnd();
+                        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+                        return true;
+                      }
+                    }
+                    return false;
+                  })()`,
+                )
+                .catch(() => false)
+              if (!removed) alreadyTypedFallbackHandles.add(handle)
+            }
           }
+          const remainingHandles = handlesToPick.filter(
+            (h) => !pickedHandles.includes(h) && !alreadyTypedFallbackHandles.has(h),
+          )
+          const textAfterChips = remainingHandles.length ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${rawPrompt}` : rawPrompt
+
+          if (pickedHandles.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
+            // Append prompt after the bound @chip via native Blink IME without clearing the chip!
+            await host.replaceFocusedTextInView(viewKey, ` ${textAfterChips}`, geminiInputSelector, { append: true })
+          } else if (typeof host.replaceFocusedTextInView === 'function') {
+            await host.replaceFocusedTextInView(viewKey, textAfterChips, geminiInputSelector)
+          }
+          nativeTextResolved = textAfterChips
         }
 
         const remainingHandles = handlesToPick.filter((h) => !pickedHandles.includes(h))
-        const textAfterChips = remainingHandles.length ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${rawPrompt}` : rawPrompt
-
-        if (pickedHandles.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
-          // Append prompt after the bound @chip via native Blink IME without clearing the chip!
-          await host.replaceFocusedTextInView(viewKey, ` ${textAfterChips}`, geminiInputSelector, { append: true })
-        } else if (typeof host.replaceFocusedTextInView === 'function') {
+        const textAfterChips =
+          typeof nativeTextResolved === 'string'
+            ? nativeTextResolved
+            : remainingHandles.length
+              ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${rawPrompt}`
+              : rawPrompt
+        if (handlesToPick.length === 0 && typeof host.replaceFocusedTextInView === 'function') {
           await host.replaceFocusedTextInView(viewKey, textAfterChips, geminiInputSelector)
         }
         const nativeText = textAfterChips
@@ -1402,6 +1446,18 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const norm = s => String(s || '').replace(/\\s+/g, ' ').trim();
+            const matchesTarget = (actual, expected) => {
+              const a = norm(actual);
+              const e = norm(expected);
+              if (!e) return true;
+              if (a.includes(e)) return true;
+              if (e.length > 140) {
+                const head = e.slice(0, 48);
+                const tail = e.slice(-48);
+                if (head && tail && a.includes(head) && a.includes(tail)) return true;
+              }
+              return false;
+            };
             const isVisible = node => {
               if (!node) return false;
               const r = node.getBoundingClientRect();
@@ -1428,7 +1484,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             if (!el) return { ok: false, error: 'Gemini input was unmounted. Please try again.' };
             const composerScope = el.closest('input-area-v2, input-container, .input-area-container, form') || document;
             const getElText = () => (el.innerText || el.textContent || '').trim();
-            if (norm(targetText).length > 0 && !norm(getElText()).includes(norm(targetText))) {
+            if (norm(targetText).length > 0 && !matchesTarget(getElText(), targetText)) {
               el.focus();
               try {
                 const sel = window.getSelection();
@@ -1445,7 +1501,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
                 el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
                 await sleep(120);
               } catch {}
-              if (!norm(getElText()).includes(norm(targetText))) {
+              if (!matchesTarget(getElText(), targetText)) {
                 if (hasChips) {
                   const lastP = el.lastElementChild?.tagName === 'P' ? el.lastElementChild : el;
                   lastP.appendChild(document.createTextNode(' ' + targetText));
@@ -1463,7 +1519,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
                 await sleep(100);
               }
             }
-            if (norm(targetText).length > 0 && !norm(getElText()).includes(norm(targetText))) {
+            if (norm(targetText).length > 0 && !matchesTarget(getElText(), targetText)) {
               return { ok: false, error: 'Gemini input verification failed; send aborted.' };
             }
             const sendSelectors = [

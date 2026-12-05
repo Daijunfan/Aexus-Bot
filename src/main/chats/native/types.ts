@@ -217,6 +217,13 @@ export function normalizeConnectorIds(ids?: readonly string[]): string[] {
   return out
 }
 
+/** Strip Aexus local universal skill blocks before scanning a prompt for cloud-native `@connector` mentions. */
+function stripPackedAexusSkillBlocks(prompt: string): string {
+  return String(prompt || '')
+    .replace(/\[Aexus Skill:[^\]]*\][\s\S]*?\[End Skill\]/gi, ' ')
+    .replace(/\[Aexus Skill:[^\]]*\]/gi, ' ')
+}
+
 /** Extract `@connector` mentions from a prompt and merge with explicitly selected connectors & `@` composer selections. */
 export function resolveRequestedConnectors(
   prompt: string,
@@ -226,14 +233,15 @@ export function resolveRequestedConnectors(
   const collected: string[] = [...(explicit ?? [])]
   if (Array.isArray(composerSelections)) {
     for (const sel of composerSelections) {
-      if (sel?.trigger === '@' && typeof sel.label === 'string' && sel.label.trim()) {
+      if (sel?.trigger === '@' && sel.kind !== 'skill' && typeof sel.label === 'string' && sel.label.trim()) {
         collected.push(sel.label.trim())
       }
     }
   }
+  const scanPrompt = stripPackedAexusSkillBlocks(prompt)
   const mentionRe = /(?:^|[\s(（])@([a-zA-Z0-9][a-zA-Z0-9_-]{1,48})/g
   let match: RegExpExecArray | null
-  while ((match = mentionRe.exec(prompt)) !== null) {
+  while ((match = mentionRe.exec(scanPrompt)) !== null) {
     const norm = normalizeConnectorKey(match[1])
     if (norm === 'djf-mac' || norm === 'djf-GPU') {
       collected.push(norm)
