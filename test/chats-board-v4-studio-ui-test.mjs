@@ -83,8 +83,54 @@ try {
   await page.locator('[data-chats-subpage="board"]').click()
   await page.locator('[data-board-create="true"]').click()
   await expect(page.locator('[data-board-launchpad="true"]')).toBeVisible({ timeout: 6_000 })
-  // Empty board sidebar must show Available AIs quick-add deck (zero dead empty void!)
+  // Empty board sidebar must show two collapsible peer sub-lists: Boards (top, primary) + Available Sessions (bottom)
   await expect(page.locator('[data-board-sidebar-available="true"]')).toBeVisible({ timeout: 4_000 })
+  await expect(page.locator('[data-board-section-toggle="boards"]')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('[data-board-section-toggle="sessions"]')).toHaveAttribute('aria-expanded', 'true')
+  // Zero-clip & single-scroll verification even at compact height where Boards + Sessions overflow sidebar height
+  await page.setViewportSize({ width: 1280, height: 560 })
+  await page.waitForTimeout(120)
+  const sidebarPriorityCheck = await page.evaluate(() => {
+    const body = document.querySelector('[data-board-sidebar-body="true"]')
+    const dir = document.querySelector('.chats-board-directory-scroll')
+    const sessionsSec = document.querySelector('[data-board-sidebar-section="sessions"]')
+    const sessionsList = sessionsSec?.querySelector('.chats-board-roster-list')
+    const dirRect = dir?.getBoundingClientRect()
+    const sessionsRect = sessionsSec?.getBoundingClientRect()
+    const items = Array.from(document.querySelectorAll('.chats-board-dir-item')).map((el) => {
+      const r = el.getBoundingClientRect()
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }
+    })
+    return {
+      bodyScrollable: Boolean(body && body.scrollHeight > body.clientHeight),
+      dirNoInternalClip: Boolean(dir && dir.scrollHeight <= dir.clientHeight + 1),
+      sessionsNoInternalClip: Boolean(sessionsList && sessionsList.scrollHeight <= sessionsList.clientHeight + 1),
+      lastBoardIntact: Boolean(dirRect && sessionsRect && items.length >= 2 && items[items.length - 1].bottom <= dirRect.bottom + 1 && dirRect.bottom <= sessionsRect.top + 1),
+      items,
+    }
+  })
+  assert.equal(sidebarPriorityCheck.bodyScrollable, true, `Unified sidebar body must handle overflow scrolling: ${JSON.stringify(sidebarPriorityCheck)}`)
+  assert.equal(sidebarPriorityCheck.dirNoInternalClip, true, `Top Boards sub-list must never be crushed/clipped by bottom Sessions list: ${JSON.stringify(sidebarPriorityCheck)}`)
+  assert.equal(sidebarPriorityCheck.sessionsNoInternalClip, true, `Sessions sub-list must not create a fighting nested scrollbar: ${JSON.stringify(sidebarPriorityCheck)}`)
+  assert.equal(sidebarPriorityCheck.lastBoardIntact, true, `Every Board card above must remain 100% intact above Sessions divider: ${JSON.stringify(sidebarPriorityCheck)}`)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.waitForTimeout(120)
+  // Verify collapsing & expanding BOTH sidebar sub-lists
+  await page.locator('[data-board-section-toggle="boards"]').click()
+  await expect(page.locator('[data-board-section-toggle="boards"]')).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.chats-board-directory-scroll')).toHaveCount(0)
+  await expect(page.locator('.chats-board-accordion-summary')).toBeVisible()
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-web-00d-sidebar-boards-collapsed.png`) })
+  await page.locator('[data-board-section-toggle="boards"]').click()
+  await expect(page.locator('[data-board-section-toggle="boards"]')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.chats-board-directory-scroll')).toBeVisible()
+  await page.locator('[data-board-section-toggle="sessions"]').click()
+  await expect(page.locator('[data-board-section-toggle="sessions"]')).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('[data-board-sidebar-section="sessions"] .chats-board-roster-list')).toHaveCount(0)
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-web-00e-sidebar-sessions-collapsed.png`) })
+  await page.locator('[data-board-section-toggle="sessions"]').click()
+  await expect(page.locator('[data-board-section-toggle="sessions"]')).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('[data-board-sidebar-section="sessions"] .chats-board-roster-list')).toBeVisible()
   // Launchpad must stay serene & minimal: 4 core pills on 1 clean row, expandable to 8, zero cluttered squad cards
   assert.equal(await page.locator('.chats-board-squad-card').count(), 0, 'Launchpad must not render cluttered squad cards')
   const initialPillMetrics = await page.evaluate(() => {

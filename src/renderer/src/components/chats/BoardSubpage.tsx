@@ -1553,6 +1553,42 @@ export const BoardSubpage = memo(function BoardSubpage({
   }, [photo])
 
   const [boardSearch, setBoardSearch] = useState('')
+  const [boardsSectionOpen, setBoardsSectionOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aexus.board.sidebar.boardsOpen') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const [sessionsSectionOpen, setSessionsSectionOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aexus.board.sidebar.sessionsOpen') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const toggleBoardsSection = useCallback(() => {
+    setBoardsSectionOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('aexus.board.sidebar.boardsOpen', next ? '1' : '0')
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
+  const toggleSessionsSection = useCallback(() => {
+    setSessionsSectionOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('aexus.board.sidebar.sessionsOpen', next ? '1' : '0')
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
   const [turnSearchOpen, setTurnSearchOpen] = useState(false)
   const [turnSearch, setTurnSearch] = useState('')
   const turnSearchInputRef = useRef<HTMLInputElement>(null)
@@ -1800,6 +1836,31 @@ export const BoardSubpage = memo(function BoardSubpage({
       })
     })
   }, [boardSearch, sortedBoards, targetsByKey])
+
+  const matchSidebarTarget = useCallback((t: BoardTarget, q: string) => {
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.vendorLabel.toLowerCase().includes(q) ||
+      (t.model || '').toLowerCase().includes(q) ||
+      (t.rawModel || '').toLowerCase().includes(q) ||
+      (t.modeLabel || '').toLowerCase().includes(q) ||
+      (t.character?.accountId || '').toLowerCase().includes(q)
+    )
+  }, [])
+
+  const sidebarSelectedTargets = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase()
+    if (!q) return selectedTargets
+    const matched = selectedTargets.filter((t) => matchSidebarTarget(t, q))
+    return matched.length > 0 ? matched : selectedTargets
+  }, [boardSearch, matchSidebarTarget, selectedTargets])
+
+  const sidebarAvailableTargets = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase()
+    if (!q) return allTargets
+    const matched = allTargets.filter((t) => matchSidebarTarget(t, q))
+    return matched.length > 0 ? matched : allTargets
+  }, [allTargets, boardSearch, matchSidebarTarget])
 
   const filteredTurns = useMemo(() => {
     const q = turnSearch.trim().toLowerCase()
@@ -2534,7 +2595,6 @@ export const BoardSubpage = memo(function BoardSubpage({
               <Icon name="layout" />
             </span>
             <h2>{isZh ? '讨论板' : 'Boards'}</h2>
-            <span className="chats-board-dir-count">{boards.length}</span>
           </div>
           <div className="chats-board-dir-tools">
             {themeToggle}
@@ -2579,7 +2639,7 @@ export const BoardSubpage = memo(function BoardSubpage({
               type="search"
               value={boardSearch}
               onChange={(e) => setBoardSearch(e.target.value)}
-              placeholder={isZh ? '搜索讨论板或成员 AI…' : 'Search boards or AI members…'}
+              placeholder={isZh ? '搜索讨论板或 AI 会话…' : 'Search boards or AI sessions…'}
             />
           </label>
         </div>
@@ -2590,7 +2650,34 @@ export const BoardSubpage = memo(function BoardSubpage({
           </div>
         )}
 
-        <div className="chats-board-directory-scroll" role="listbox" aria-label={isZh ? '我的自定义讨论板' : 'User boards'}>
+        <div className="chats-board-sidebar-body" data-board-sidebar-body="true">
+          <section
+            className={`chats-board-sidebar-group is-boards ${boardsSectionOpen ? 'is-open' : 'is-collapsed'}`}
+            data-board-sidebar-section="boards"
+            aria-label={isZh ? '讨论板列表' : 'Boards'}
+          >
+            <div className="chats-board-accordion-head">
+              <button
+                type="button"
+                className="chats-board-accordion-toggle"
+                data-board-section-toggle="boards"
+                aria-expanded={boardsSectionOpen}
+                onClick={toggleBoardsSection}
+              >
+                <span className="chats-board-accordion-chevron" aria-hidden="true">
+                  <Icon name={boardsSectionOpen ? 'chevron-down' : 'chevron-right'} />
+                </span>
+                <span className="chats-board-accordion-label">{isZh ? '讨论板' : 'Boards'}</span>
+                <span className="chats-board-dir-count">{filteredBoards.length}</span>
+                {!boardsSectionOpen && (
+                  <span className="chats-board-accordion-summary" title={activeBoardDisplayName}>
+                    {activeBoardDisplayName}
+                  </span>
+                )}
+              </button>
+            </div>
+            {boardsSectionOpen && (
+              <div className="chats-board-directory-scroll" role="listbox" aria-label={isZh ? '我的自定义讨论板' : 'User boards'}>
           {filteredBoards.length === 0 ? (
             <div className="chats-board-dir-empty">
               <p>{isZh ? '没有匹配的讨论板' : 'No matching boards'}</p>
@@ -2759,133 +2846,160 @@ export const BoardSubpage = memo(function BoardSubpage({
               )
             })
           )}
-        </div>
-
-        {selectedTargets.length > 0 ? (
-          <section
-            className="chats-board-roster-panel"
-            data-board-sidebar-roster="true"
-            aria-label={isZh ? '本板 AI 阵容' : 'Active Board Squad'}
-          >
-            <div className="chats-board-roster-head">
-              <div className="chats-board-roster-title">
-                <span>{isZh ? '本板 AI 阵容' : 'Active Squad'}</span>
-                <span className="chats-board-dir-count">
-                  {mutedCount > 0 ? `${enabledTargets.length}/${selectedTargets.length}` : selectedTargets.length}
-                </span>
               </div>
-              <button
-                type="button"
-                className="chats-board-row-btn"
-                title={isZh ? '管理 AI 成员' : 'Manage AI members'}
-                aria-label={isZh ? '管理 AI 成员' : 'Manage AI members'}
-                onClick={() => openEditModal(activeBoard.id)}
-              >
-                <Icon name="add" />
-              </button>
-            </div>
-            <div className="chats-board-roster-list">
-              {selectedTargets.map((t) => {
-                const isMuted = mutedKeySet.has(t.key)
-                const latestRes = latestTurn?.results[t.key]
-                const st: BoardTargetStatus = latestRes?.status ?? 'idle'
-                const isWin = Boolean(latestTurn && latestTurn.winnerKey === t.key)
-                const explicitModel = t.vendorId === 'claude' ? t.rawModel || t.model : t.model || t.rawModel
-                return (
-                  <div
-                    key={t.key}
-                    className={`chats-board-roster-row ${isMuted ? 'is-muted' : ''} ${isWin ? 'is-winner' : ''}`}
-                    data-board-roster-item={t.key}
-                    onClick={() => jumpToCard(t.key)}
-                    onDoubleClick={() => setFocusState({ targetKey: t.key, split: false })}
-                    title={isZh ? `点击定位「${t.name}」· 双击全屏精读` : `Click to focus ${t.name} · Double-click for reader`}
-                  >
-                    <span className="chats-board-roster-av">
-                      <BoardTargetAvatar target={t} status={st} />
-                      <i className={`chats-board-roster-dot is-${isMuted && st === 'idle' ? 'muted' : st}`} aria-hidden="true" />
-                    </span>
-                    <div className="chats-board-roster-copy">
-                      <div className="chats-board-roster-name-line">
-                        <span className="chats-board-roster-name">{t.name}</span>
-                        {isWin && (
-                          <span className="chats-board-roster-star" aria-hidden="true">
-                            <Icon name="star-full" />
-                          </span>
-                        )}
-                      </div>
-                      {(explicitModel || t.modeLabel) && (
-                        <span className="chats-board-roster-meta">
-                          {[t.modeLabel, explicitModel].filter(Boolean).join(' · ')}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className={`chats-board-row-btn chats-board-roster-mute-btn ${isMuted ? 'is-muted-active' : ''}`}
-                      title={isMuted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
-                      aria-label={isMuted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        toggleMuteTarget(t.key)
-                      }}
-                    >
-                      <Icon name={isMuted ? 'bell-slash' : 'bell'} />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
+            )}
           </section>
-        ) : allTargets.length > 0 ? (
-          <section
-            className="chats-board-roster-panel is-available-deck"
-            data-board-sidebar-available="true"
-            aria-label={isZh ? '可用 AI 会话' : 'Available AI Sessions'}
-          >
-            <div className="chats-board-roster-head">
-              <div className="chats-board-roster-title">
-                <span>{isZh ? '可用 AI 会话' : 'Available AIs'}</span>
-                <span className="chats-board-dir-count">{allTargets.length}</span>
-              </div>
-              <button
-                type="button"
-                className="chats-board-link-btn"
-                onClick={() => updateBoard(activeBoard.id, { targetKeys: allTargets.map((t) => t.key) })}
-              >
-                {isZh ? '全部加入' : 'Add all'}
-              </button>
-            </div>
-            <div className="chats-board-roster-list">
-              {allTargets.map((t) => (
+
+          {selectedTargets.length > 0 ? (
+            <section
+              className={`chats-board-sidebar-group chats-board-roster-panel ${sessionsSectionOpen ? 'is-open' : 'is-collapsed'}`}
+              data-board-sidebar-roster="true"
+              data-board-sidebar-section="sessions"
+              aria-label={isZh ? '本板会话' : 'Board Sessions'}
+            >
+              <div className="chats-board-accordion-head">
                 <button
-                  key={t.key}
                   type="button"
-                  className="chats-board-roster-row is-quick-add"
-                  data-board-sidebar-quick-add={t.key}
-                  onClick={() => {
-                    updateBoard(activeBoard.id, {
-                      targetKeys: Array.from(new Set([...activeBoard.targetKeys, t.key])),
-                    })
-                    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
-                  }}
+                  className="chats-board-accordion-toggle"
+                  data-board-section-toggle="sessions"
+                  aria-expanded={sessionsSectionOpen}
+                  onClick={toggleSessionsSection}
                 >
-                  <span className="chats-board-roster-av">
-                    <BoardTargetAvatar target={t} />
+                  <span className="chats-board-accordion-chevron" aria-hidden="true">
+                    <Icon name={sessionsSectionOpen ? 'chevron-down' : 'chevron-right'} />
                   </span>
-                  <div className="chats-board-roster-copy">
-                    <span className="chats-board-roster-name">{t.name}</span>
-                    {t.vendorLabel && t.vendorLabel.toLowerCase() !== t.name.toLowerCase() && (
-                      <span className="chats-board-roster-meta">{t.vendorLabel}</span>
-                    )}
-                  </div>
-                  <span className="chats-board-roster-add-icon" aria-hidden="true">
-                    <Icon name="add" />
+                  <span className="chats-board-accordion-label">{isZh ? '本板会话' : 'Board Sessions'}</span>
+                  <span className="chats-board-dir-count">
+                    {mutedCount > 0 ? `${enabledTargets.length}/${selectedTargets.length}` : selectedTargets.length}
                   </span>
                 </button>
-              ))}
-            </div>
-          </section>
-        ) : null}
+                <button
+                  type="button"
+                  className="chats-board-row-btn"
+                  title={isZh ? '管理 AI 会话' : 'Manage AI sessions'}
+                  aria-label={isZh ? '管理 AI 会话' : 'Manage AI sessions'}
+                  onClick={() => openEditModal(activeBoard.id)}
+                >
+                  <Icon name="add" />
+                </button>
+              </div>
+              {sessionsSectionOpen && (
+                <div className="chats-board-roster-list">
+                  {sidebarSelectedTargets.map((t) => {
+                    const isMuted = mutedKeySet.has(t.key)
+                    const latestRes = latestTurn?.results[t.key]
+                    const st: BoardTargetStatus = latestRes?.status ?? 'idle'
+                    const isWin = Boolean(latestTurn && latestTurn.winnerKey === t.key)
+                    const explicitModel = t.vendorId === 'claude' ? t.rawModel || t.model : t.model || t.rawModel
+                    return (
+                      <div
+                        key={t.key}
+                        className={`chats-board-roster-row ${isMuted ? 'is-muted' : ''} ${isWin ? 'is-winner' : ''}`}
+                        data-board-roster-item={t.key}
+                        onClick={() => jumpToCard(t.key)}
+                        onDoubleClick={() => setFocusState({ targetKey: t.key, split: false })}
+                        title={isZh ? `点击定位「${t.name}」· 双击全屏精读` : `Click to focus ${t.name} · Double-click for reader`}
+                      >
+                        <span className="chats-board-roster-av">
+                          <BoardTargetAvatar target={t} status={st} />
+                          <i className={`chats-board-roster-dot is-${isMuted && st === 'idle' ? 'muted' : st}`} aria-hidden="true" />
+                        </span>
+                        <div className="chats-board-roster-copy">
+                          <div className="chats-board-roster-name-line">
+                            <span className="chats-board-roster-name">{t.name}</span>
+                            {isWin && (
+                              <span className="chats-board-roster-star" aria-hidden="true">
+                                <Icon name="star-full" />
+                              </span>
+                            )}
+                          </div>
+                          {(explicitModel || t.modeLabel) && (
+                            <span className="chats-board-roster-meta">
+                              {[t.modeLabel, explicitModel].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={`chats-board-row-btn chats-board-roster-mute-btn ${isMuted ? 'is-muted-active' : ''}`}
+                          title={isMuted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
+                          aria-label={isMuted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            toggleMuteTarget(t.key)
+                          }}
+                        >
+                          <Icon name={isMuted ? 'bell-slash' : 'bell'} />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          ) : allTargets.length > 0 ? (
+            <section
+              className={`chats-board-sidebar-group chats-board-roster-panel is-available-deck ${sessionsSectionOpen ? 'is-open' : 'is-collapsed'}`}
+              data-board-sidebar-available="true"
+              data-board-sidebar-section="sessions"
+              aria-label={isZh ? '可用会话' : 'Available Sessions'}
+            >
+              <div className="chats-board-accordion-head">
+                <button
+                  type="button"
+                  className="chats-board-accordion-toggle"
+                  data-board-section-toggle="sessions"
+                  aria-expanded={sessionsSectionOpen}
+                  onClick={toggleSessionsSection}
+                >
+                  <span className="chats-board-accordion-chevron" aria-hidden="true">
+                    <Icon name={sessionsSectionOpen ? 'chevron-down' : 'chevron-right'} />
+                  </span>
+                  <span className="chats-board-accordion-label">{isZh ? '可用会话' : 'Available Sessions'}</span>
+                  <span className="chats-board-dir-count">{sidebarAvailableTargets.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className="chats-board-link-btn"
+                  onClick={() => updateBoard(activeBoard.id, { targetKeys: allTargets.map((t) => t.key) })}
+                >
+                  {isZh ? '全部加入' : 'Add all'}
+                </button>
+              </div>
+              {sessionsSectionOpen && (
+                <div className="chats-board-roster-list">
+                  {sidebarAvailableTargets.map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      className="chats-board-roster-row is-quick-add"
+                      data-board-sidebar-quick-add={t.key}
+                      onClick={() => {
+                        updateBoard(activeBoard.id, {
+                          targetKeys: Array.from(new Set([...activeBoard.targetKeys, t.key])),
+                        })
+                        requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+                      }}
+                    >
+                      <span className="chats-board-roster-av">
+                        <BoardTargetAvatar target={t} />
+                      </span>
+                      <div className="chats-board-roster-copy">
+                        <span className="chats-board-roster-name">{t.name}</span>
+                        {t.vendorLabel && t.vendorLabel.toLowerCase() !== t.name.toLowerCase() && (
+                          <span className="chats-board-roster-meta">{t.vendorLabel}</span>
+                        )}
+                      </div>
+                      <span className="chats-board-roster-add-icon" aria-hidden="true">
+                        <Icon name="add" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
+        </div>
       </aside>
 
       {/* Right Main Stage */}
