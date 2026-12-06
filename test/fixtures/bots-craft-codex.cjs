@@ -164,6 +164,29 @@ rl.on('line', (line) => {
       }
       steeredPrompts.push((p.input || []).map((x) => x.text || '').join(''))
       note('steer', { thread, turn, expectedTurnId: p.expectedTurnId, input: p.input, at: Date.now() })
+      if (fs.existsSync(file('.race-post-during-steer'))) {
+        const sCtx = groupContextFromPrompt(steeredPrompts[steeredPrompts.length - 1])
+        const steerReqId = request.id
+        const steerTurn = turn
+        ;(async () => {
+          try {
+            const steerRes = sCtx
+              ? await nativeTool('aexus_bot_discussion_post', {
+                  conversationType: 'group',
+                  conversationId: sCtx.conversationId,
+                  messageId: sCtx.messageId,
+                  text: `In-flight steered post for ${sCtx.messageId.slice(-6)}`,
+                })
+              : { error: { message: 'missing steered group context' } }
+            note('steer-post-inflight', steerRes)
+          } catch (err) {
+            note('steer-post-inflight', { error: { message: err instanceof Error ? err.message : String(err) } })
+          } finally {
+            send({ id: steerReqId, result: { turnId: steerTurn } })
+          }
+        })()
+        return
+      }
       if (fs.existsSync(file('.race-complete-before-steer-reply'))) {
         const finishingTurn = turn
         generation++

@@ -50,6 +50,8 @@ const MAX_TURNS_PER_BOARD = 200
 type BoardHistoryFile = {
   turns: ChatBoardTurn[]
   retiredRequestKeys?: string[]
+  deletedTurnIds?: string[]
+  clearedAt?: number
 }
 
 type Context = ReturnType<typeof requestContext>
@@ -133,13 +135,24 @@ export class ChatBoardStore {
     const retiredRequestKeys = Array.isArray(parsed.retiredRequestKeys)
       ? parsed.retiredRequestKeys.filter((k): k is string => typeof k === 'string')
       : undefined
-    return { turns, ...(retiredRequestKeys?.length ? { retiredRequestKeys } : {}) }
+    const deletedTurnIds = Array.isArray(parsed.deletedTurnIds)
+      ? parsed.deletedTurnIds.filter((k): k is string => typeof k === 'string' && k.length > 0)
+      : undefined
+    const clearedAt = typeof parsed.clearedAt === 'number' && Number.isFinite(parsed.clearedAt) ? parsed.clearedAt : undefined
+    return {
+      turns,
+      ...(retiredRequestKeys?.length ? { retiredRequestKeys } : {}),
+      ...(deletedTurnIds?.length ? { deletedTurnIds } : {}),
+      ...(clearedAt !== undefined ? { clearedAt } : {}),
+    }
   }
 
   private writeHistoryFile(boardId: string, data: BoardHistoryFile): void {
     const trimmed: BoardHistoryFile = {
       turns: data.turns.slice(-MAX_TURNS_PER_BOARD),
       ...(data.retiredRequestKeys?.length ? { retiredRequestKeys: data.retiredRequestKeys.slice(-500) } : {}),
+      ...(data.deletedTurnIds?.length ? { deletedTurnIds: data.deletedTurnIds.slice(-500) } : {}),
+      ...(typeof data.clearedAt === 'number' && Number.isFinite(data.clearedAt) ? { clearedAt: data.clearedAt } : {}),
     }
     atomicJson(this.historyPath(boardId), trimmed, true, 'background')
   }
@@ -351,9 +364,12 @@ export class ChatBoardStore {
     turns: ChatBoardTurn[]
     nextBeforeTurnId: string | null
     totalTurns: number
+    clearedAt: number | null
+    deletedTurnIds: string[]
   } {
     this.get(boardId)
-    const { turns } = this.readHistoryFile(boardId)
+    const data = this.readHistoryFile(boardId)
+    const { turns } = data
     const end = beforeTurnId ? turns.findIndex((t) => t.id === beforeTurnId) : turns.length
     if (end < 0) {
       throw Object.assign(Error('Unknown turn cursor'), { code: 'TURN_NOT_FOUND', status: 404 })
@@ -363,6 +379,8 @@ export class ChatBoardStore {
       turns: turns.slice(start, end),
       nextBeforeTurnId: start > 0 ? turns[start].id : null,
       totalTurns: turns.length,
+      clearedAt: data.clearedAt ?? null,
+      deletedTurnIds: data.deletedTurnIds ?? [],
     }
   }
 
@@ -437,6 +455,17 @@ export class ChatBoardStore {
     const data = this.readHistoryFile(boardId)
     const idx = data.turns.findIndex((t) => t.id === turnId)
     const existing = idx >= 0 ? data.turns[idx] : undefined
+    if (idx < 0) {
+      const tombstonedById = data.deletedTurnIds?.includes(turnId) ?? false
+      const tombstonedByClear =
+        data.clearedAt !== undefined &&
+        typeof input.createdAt === 'number' &&
+        Number.isFinite(input.createdAt) &&
+        input.createdAt <= data.clearedAt
+      if (tombstonedById || tombstonedByClear) {
+        throw Object.assign(Error(`Board turn was deleted: ${turnId}`), { code: 'TURN_DELETED', status: 409 })
+      }
+    }
 
     const sanitizeQuotedRef = (raw: unknown): ChatBoardQuotedRef | undefined => {
       if (!raw || typeof raw !== 'object') return undefined
@@ -454,6 +483,29 @@ export class ChatBoardStore {
         fullText: typeof q.fullText === 'string' ? q.fullText.slice(0, 40000) : '',
         ...(q.intent === 'build' || q.intent === 'critique' || q.intent === 'verify' ? { intent: q.intent } : {}),
       }
+    }
+
+    const sanitizeSkills = (raw: unknown): ChatSkillRef[] | undefined => {
+      if (!Array.isArray(raw)) return undefined
+      const clean: ChatSkillRef[] = []
+      for (const item of raw.slice(0, 20)) {
+        if (!item || typeof item !== 'object') continue
+        const s = item as Partial<ChatSkillRef>
+        const slug = typeof s.slug === 'string' ? s.slug.trim().slice(0, 120) : ''
+        const name = typeof s.name === 'string' ? s.name.trim().slice(0, 120) : ''
+        const id = typeof s.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 120) : slug
+        if (!id || !slug || !name) continue
+        clean.push({
+          id,
+          slug,
+          name,
+          ...(typeof s.icon === 'string' && s.icon ? { icon: s.icon as ChatSkillRef['icon'] } : {}),
+          ...(typeof s.accent === 'string' && s.accent ? { accent: s.accent as ChatSkillRef['accent'] } : {}),
+          ...(typeof s.description === 'string' && s.description ? { description: s.description.slice(0, 500) } : {}),
+          ...(typeof s.instructions === 'string' && s.instructions ? { instructions: s.instructions.slice(0, 20000) } : {}),
+        })
+      }
+      return clean.length > 0 ? clean : undefined
     }
 
     const validStatus = (s: unknown): ChatBoardTargetResult['status'] =>
@@ -496,7 +548,21 @@ export class ChatBoardStore {
           incoming.updatedAt > prev.updatedAt ||
           (incoming.updatedAt === prev.updatedAt && incoming.text.length >= prev.text.length)
         if (shouldAdopt) {
-          mergedResults[key] = incoming
+          if (prev && !(incBusy && !prevBusy)) {
+            // Preserve rich metadata fields omitted by partial updates; clear stale error/statusText when settling done.
+            const merged: ChatBoardTargetResult = { ...prev, ...incoming }
+            if (incoming.status === 'done') {
+              if (!incoming.error) delete merged.error
+              if (!incoming.statusText) delete merged.statusText
+            }
+            mergedResults[key] = merged
+          } else {
+            mergedResults[key] = {
+              ...(prev?.targetName && !incoming.targetName ? { targetName: prev.targetName } : {}),
+              ...(prev?.vendorId && !incoming.vendorId ? { vendorId: prev.vendorId } : {}),
+              ...incoming,
+            }
+          }
         }
       }
     }
@@ -535,8 +601,8 @@ export class ChatBoardStore {
         : existing?.appliedPrefix
 
     const nextSkills =
-      Array.isArray(input.skills) && input.skills.length > 0
-        ? input.skills
+      input.skills !== undefined
+        ? (sanitizeSkills(input.skills) ?? existing?.skills)
         : existing?.skills
 
     const saved: ChatBoardTurn = {
@@ -573,18 +639,44 @@ export class ChatBoardStore {
     const data = this.readHistoryFile(boardId)
     const retired = new Set(data.retiredRequestKeys ?? [])
     if (turnId) {
-      const idx = data.turns.findIndex((t) => t.id === turnId)
-      if (idx < 0) return { cleared: 0, boardId }
+      const cleanTurnId = turnId.trim()
+      const deleted = new Set(data.deletedTurnIds ?? [])
+      if (cleanTurnId) deleted.add(cleanTurnId)
+      const idx = data.turns.findIndex((t) => t.id === cleanTurnId)
+      if (idx < 0) {
+        if (cleanTurnId && !(data.deletedTurnIds ?? []).includes(cleanTurnId)) {
+          this.writeHistoryFile(boardId, {
+            turns: data.turns,
+            retiredRequestKeys: Array.from(retired),
+            deletedTurnIds: Array.from(deleted),
+            ...(data.clearedAt !== undefined ? { clearedAt: data.clearedAt } : {}),
+          })
+        }
+        return { cleared: 0, boardId }
+      }
       const [removed] = data.turns.splice(idx, 1)
       if (removed.request) retired.add(boardRequestKey(removed.request))
-      this.writeHistoryFile(boardId, { turns: data.turns, retiredRequestKeys: Array.from(retired) })
+      this.writeHistoryFile(boardId, {
+        turns: data.turns,
+        retiredRequestKeys: Array.from(retired),
+        deletedTurnIds: Array.from(deleted),
+        ...(data.clearedAt !== undefined ? { clearedAt: data.clearedAt } : {}),
+      })
       return { cleared: 1, boardId }
     }
     const count = data.turns.length
+    let clearedAt = Math.max(Date.now(), data.clearedAt ?? 0)
     for (const turn of data.turns) {
       if (turn.request) retired.add(boardRequestKey(turn.request))
+      if (typeof turn.createdAt === 'number' && Number.isFinite(turn.createdAt)) {
+        clearedAt = Math.max(clearedAt, turn.createdAt)
+      }
     }
-    this.writeHistoryFile(boardId, { turns: [], retiredRequestKeys: Array.from(retired) })
+    this.writeHistoryFile(boardId, {
+      turns: [],
+      retiredRequestKeys: Array.from(retired),
+      clearedAt,
+    })
     return { cleared: count, boardId }
   }
 }

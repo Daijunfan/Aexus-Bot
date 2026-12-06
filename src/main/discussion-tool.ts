@@ -28,7 +28,7 @@ export async function invokeDiscussionTool(state:Live,input:unknown,callId:strin
  if(state.acknowledging||state.privateInitialization||!state.running||!scope||!task||task.messageId!==scope.taskId||!task.chat||JSON.stringify(task.chat)!==JSON.stringify(scope.context))throw Error('Publication is unavailable outside the active shared response stage')
  if(!callId||!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['conversationType','conversationId','messageId','text','mentions'].includes(key)))throw Error('Provide conversationType, conversationId, messageId and nonempty public text')
  const value=input as {conversationType?:unknown;conversationId?:unknown;messageId?:unknown;text?:unknown;mentions?:unknown}
- const candidates=[scope.context,...(state.steeredChats??[])]
+ const candidates=[scope.context,...(state.steeredChats??[]),...(state.pendingSteeredChats??[])]
  const matched=candidates.find(candidate=>{
   const target=discussionTarget(candidate)
   return value.conversationType===target.conversationType&&value.conversationId===target.conversationId&&value.messageId===target.messageId

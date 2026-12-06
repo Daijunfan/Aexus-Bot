@@ -6063,3 +6063,1261 @@
     border-top: 1px solid var(--border-soft);
   }
 }
+
+/* ==========================================================================
+   Board Studio v4 — Calm Apple/Linear Hierarchy, Studio Depth on Web,
+   Zero-Slice Feather Reading, Sidebar Active Squad Deck, Composer Target
+   Roster, Synchronized Split Compare & Narrow/Web Ergonomics
+   ========================================================================== */
+
+/* 1. Studio Canvas Depth on Clean/Web Themes (eliminates lifeless white-on-white!) */
+.chats-board-layout {
+  --board-vh: 100vh;
+}
+
+html[data-client-mode='web'] .chats-board-layout {
+  --board-vh: var(--web-vh, 100dvh);
+}
+
+.chats-view[data-chats-subpage-active='board']:has(> .message-wallpaper[data-wallpaper-palette='theme']) .chats-board-layout {
+  background:
+    radial-gradient(110% 70% at 15% 0%, color-mix(in srgb, var(--accent) 5.5%, transparent) 0%, transparent 56%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--fg) 2.5%, var(--bg-alt, #f5f6fa)) 0%,
+      color-mix(in srgb, var(--fg) 4.2%, var(--bg-alt, #eef1f7)) 100%
+    );
+}
+
+.chats-view[data-theme='dark'][data-chats-subpage-active='board']:has(> .message-wallpaper[data-wallpaper-palette='theme']) .chats-board-layout {
+  background:
+    radial-gradient(110% 70% at 15% 0%, color-mix(in srgb, var(--accent) 10%, transparent) 0%, transparent 52%),
+    linear-gradient(180deg, #11131b 0%, #151823 100%);
+}
+
+/* 2. Collapsed-Sidebar Full-Width Arena: dock expand button cleanly beside top toolbar, reclaim 100% card width! */
+.chats-view[data-sidebar-collapsed='true'][data-chats-subpage-active='board'] .chats-sidebar-expand-btn {
+  top: 8px;
+  left: 16px;
+  transform: none;
+  width: 38px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 82%, transparent),
+    color-mix(in srgb, var(--bg-elev) 74%, transparent)
+  );
+  box-shadow:
+    0 6px 20px -6px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.chats-view[data-theme='dark'][data-sidebar-collapsed='true'][data-chats-subpage-active='board'] .chats-sidebar-expand-btn {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 82%, transparent),
+    color-mix(in srgb, var(--bg-elev) 74%, transparent)
+  );
+  box-shadow:
+    0 8px 24px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.chats-view[data-sidebar-collapsed='true'] .chats-board-stage {
+  padding-left: 0;
+}
+
+.chats-view[data-sidebar-collapsed='true'] .chats-board-stage > .chats-board-grid-scroll {
+  left: 0;
+}
+
+.chats-view[data-sidebar-collapsed='true'] .chats-board-stage > .chats-stage-toolbar.chats-board-toolbar {
+  margin-left: 62px;
+  width: calc(100% - 78px);
+  max-width: calc(100% - 78px);
+}
+
+/* 3. Sleek De-Noised Floating Toolbar (42px height, quiet borderless utility icons) */
+.chats-view .chats-board-stage > .chats-stage-toolbar.chats-board-toolbar {
+  margin: 8px 16px 4px;
+  min-height: 42px;
+  padding: 4px 8px 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 86%, transparent),
+    color-mix(in srgb, var(--bg-elev) 78%, transparent)
+  );
+  box-shadow:
+    0 6px 22px -8px rgba(15, 23, 42, 0.11),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.chats-view[data-theme='dark'] .chats-board-stage > .chats-stage-toolbar.chats-board-toolbar {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 84%, transparent),
+    color-mix(in srgb, var(--bg-elev) 76%, transparent)
+  );
+  box-shadow:
+    0 8px 26px -8px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.chats-board-toolbar-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.chats-board-toolbar-title {
+  font-size: 13.5px;
+  letter-spacing: -0.015em;
+}
+
+.chats-board-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  flex: none;
+}
+
+.chats-board-toolbar-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* Quiet borderless ghost utility buttons (Access, Customize) — eliminates "button soup" */
+.chats-board-toolbar-btn.is-quiet-util {
+  height: 28px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-dim);
+  font-weight: 560;
+}
+
+.chats-board-toolbar-btn.is-quiet-util:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  color: var(--fg);
+}
+
+.chats-board-toolbar-btn.is-quiet-util.has-grants {
+  color: var(--accent);
+}
+
+.chats-board-toolbar-btn.is-synth {
+  height: 28px;
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev));
+  color: var(--accent);
+  font-weight: 620;
+}
+
+.chats-board-toolbar-btn.is-synth:hover {
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-elev));
+}
+
+.chats-view[data-theme='dark'] .chats-board-toolbar-btn.is-synth {
+  color: color-mix(in srgb, var(--accent) 55%, #f8fafc);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+}
+
+.chats-board-cols-switch {
+  padding: 2px;
+  background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.chats-board-cols-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 580;
+}
+
+.chats-board-toolbar-btn {
+  height: 28px;
+  font-size: 11.5px;
+}
+
+/* Reclaimed vertical chrome: start scroll content cleanly below 42px toolbar */
+.chats-board-stage::before {
+  height: 76px;
+}
+
+.chats-board-stage::after {
+  height: 110px;
+}
+
+.chats-board-stage > .chats-board-grid-scroll {
+  padding: 58px 10px 108px 16px;
+  scroll-padding-block: 58px 108px;
+}
+
+.chats-board-stage:has(.chats-board-turn-search-bar) > .chats-board-grid-scroll {
+  padding-top: 102px;
+  scroll-padding-top: 102px;
+}
+
+.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+  padding-bottom: 148px;
+  scroll-padding-bottom: 148px;
+}
+
+@container chats-board-stage (max-width: 1120px) {
+  .chats-board-toolbar-btn.is-quiet-util {
+    width: 28px;
+    padding: 0;
+  }
+}
+
+/* 4. Editorial Shared Prompt Bar + Live Progress Hairline */
+.chats-board-shared-prompt-bar {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 8px;
+  padding: 6px 8px 6px 11px;
+  min-height: 36px;
+  box-sizing: border-box;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, rgba(255, 255, 255, 0.72));
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  box-shadow:
+    0 2px 10px -4px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  font-size: 13px;
+  font-weight: 540;
+}
+
+.chats-view[data-theme='dark'] .chats-board-shared-prompt-bar {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  box-shadow:
+    0 4px 14px -6px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.chats-board-prompt-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+
+.chats-board-prompt-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #a855f7));
+  transition: width 260ms ease;
+}
+
+/* Harmonious calm action buttons in Prompt Bar (zero rainbow pill clash) */
+.chats-board-prompt-action-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-color: color-mix(in srgb, var(--fg) 9%, transparent);
+  background: color-mix(in srgb, var(--fg) 3.5%, transparent);
+  color: var(--fg-dim);
+  font-weight: 580;
+}
+
+.chats-board-prompt-action-btn.is-critique {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+}
+
+.chats-board-prompt-action-btn.is-critique:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.chats-view[data-theme='dark'] .chats-board-prompt-action-btn {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--fg);
+}
+
+.chats-view[data-theme='dark'] .chats-board-prompt-action-btn.is-critique {
+  color: color-mix(in srgb, var(--accent) 55%, #f8fafc);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* 5. Spacious Uniform Cards, Subtle Vendor Top Hairline & Zero-Slice Feather Reading */
+.chats-board-stage {
+  --board-extra-y: 0px;
+}
+
+.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip) {
+  --board-extra-y: 48px;
+}
+
+.chats-board-stage:has(.chats-board-turn-search-bar) {
+  --board-extra-y: 44px;
+}
+
+.chats-board-stage:has(.chats-board-turn-search-bar):has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip) {
+  --board-extra-y: 92px;
+}
+
+.chats-board-grid {
+  gap: 12px;
+}
+
+.chats-board-grid:not([data-cols='1']):not([data-cols='auto'][data-count='1']):not([data-cols='auto'][data-count='2']):not([data-cols='auto'][data-count='3']):not([data-cols='2'][data-count='2']):not([data-cols='3'][data-count='3']) .chats-board-card {
+  height: clamp(270px, calc((var(--board-vh, 100vh) - 274px) / 2), 430px);
+  min-height: 270px;
+  max-height: 430px;
+}
+
+.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip, .chats-board-turn-search-bar) .chats-board-grid:not([data-cols='1']):not([data-cols='auto'][data-count='1']):not([data-cols='auto'][data-count='2']):not([data-cols='auto'][data-count='3']):not([data-cols='2'][data-count='2']):not([data-cols='3'][data-count='3']) .chats-board-card {
+  height: clamp(228px, calc((var(--board-vh, 100vh) - 274px - var(--board-extra-y, 0px)) / 2), 410px);
+  min-height: 228px;
+  max-height: 410px;
+}
+
+.chats-board-grid[data-cols='auto'][data-count='2'] .chats-board-card,
+.chats-board-grid[data-cols='auto'][data-count='3'] .chats-board-card,
+.chats-board-grid[data-cols='2'][data-count='2'] .chats-board-card,
+.chats-board-grid[data-cols='3'][data-count='3'] .chats-board-card {
+  height: clamp(340px, calc(var(--board-vh, 100vh) - 246px - var(--board-extra-y, 0px)), 680px);
+  min-height: 340px;
+  max-height: 680px;
+}
+
+/* Multi-AI 1x stacked feed: size compactly to short replies while capping long replies cleanly */
+.chats-board-grid[data-cols='1']:not([data-count='1']) .chats-board-card {
+  height: auto;
+  min-height: 164px;
+  max-height: min(calc(var(--board-vh, 100vh) * 0.58), 520px);
+}
+
+.chats-board-grid[data-cols='auto'][data-count='1'] .chats-board-card,
+.chats-board-grid[data-cols='1'][data-count='1'] .chats-board-card {
+  min-height: min(calc(var(--board-vh, 100vh) * 0.62), 540px);
+  max-height: min(calc(var(--board-vh, 100vh) * 0.74), 760px);
+}
+
+.chats-board-card {
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, rgba(255, 255, 255, 0.78));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 94%, transparent),
+    color-mix(in srgb, var(--bg-elev) 90%, transparent)
+  );
+  box-shadow:
+    0 6px 22px -10px rgba(15, 23, 42, 0.11),
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 160ms ease;
+}
+
+/* Refined 2px vendor identity hairline along top of card */
+.chats-board-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--board-vendor-color, var(--accent)) 45%, transparent) 22%,
+    color-mix(in srgb, var(--board-vendor-color, var(--accent)) 62%, transparent) 50%,
+    color-mix(in srgb, var(--board-vendor-color, var(--accent)) 45%, transparent) 78%,
+    transparent 100%
+  );
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 2;
+  transition: opacity 160ms ease;
+}
+
+.chats-board-card:hover::before,
+.chats-board-card[data-status='streaming']::before,
+.chats-board-card[data-status='sending']::before,
+.chats-board-card.is-winner::before {
+  opacity: 1;
+}
+
+.chats-board-card.is-winner::before {
+  background: linear-gradient(90deg, transparent 0%, #f59e0b 30%, #fbbf24 50%, #f59e0b 70%, transparent 100%);
+}
+
+.chats-board-card:hover {
+  border-color: color-mix(in srgb, var(--board-vendor-color, var(--accent)) 28%, rgba(255, 255, 255, 0.8));
+  box-shadow:
+    0 12px 30px -12px rgba(15, 23, 42, 0.15),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.chats-board-card.is-highlighted {
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 12px 30px -10px color-mix(in srgb, var(--accent) 28%, rgba(15, 23, 42, 0.14));
+}
+
+.chats-view[data-theme='dark'] .chats-board-card {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-elev) 90%, transparent),
+    color-mix(in srgb, var(--bg-elev) 84%, transparent)
+  );
+  box-shadow:
+    0 10px 28px -10px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.chats-view[data-theme='dark'] .chats-board-card:hover {
+  border-color: color-mix(in srgb, var(--board-vendor-color, var(--accent)) 36%, rgba(255, 255, 255, 0.16));
+}
+
+/* Compact 42px calm card header */
+.chats-board-card-header.is-compact-stack {
+  padding: 5px 10px 5px 12px;
+  min-height: 42px;
+  background: color-mix(in srgb, var(--fg) 1.4%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--fg) 6%, transparent);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.chats-view[data-theme='dark'] .chats-board-card-header.is-compact-stack {
+  background: rgba(255, 255, 255, 0.018);
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+/* Whisper-quiet completed status pill — active states still stand out crisply */
+.chats-board-card-meta-line .chats-board-status-pill.is-done {
+  color: color-mix(in srgb, #059669 70%, var(--fg-dim));
+  opacity: 0.78;
+}
+
+.chats-view[data-theme='dark'] .chats-board-card-meta-line .chats-board-status-pill.is-done {
+  color: color-mix(in srgb, #34d399 72%, var(--fg-dim));
+  opacity: 0.8;
+}
+
+.chats-board-card-actions {
+  opacity: 0.4;
+}
+
+/* ZERO-SLICE FEATHER-FADE READING BODY:
+   When content overflows below, gently feather the bottom 26px instead of chopping Chinese/Latin lines in half!
+   When scrolled to bottom (.has-overflow-below removed), text is 100% crisp edge-to-edge. */
+.chats-board-card-body {
+  padding: 12px 15px 13px;
+}
+
+.chats-board-card-body.has-overflow-below {
+  box-shadow: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+}
+
+.chats-view[data-theme='dark'] .chats-board-card-body.has-overflow-below {
+  box-shadow: none;
+}
+
+/* Crisp Editorial Markdown Rhythm inside Cards */
+.chats-board-turn-reply,
+.chats-board-turn-reply .chats-markdown {
+  font-size: 13.5px;
+  line-height: 1.66;
+  color: var(--fg);
+}
+
+.chats-board-turn-reply .chats-markdown li + li {
+  margin-top: 4px;
+}
+
+.chats-board-turn-reply .chats-markdown p {
+  margin: 0 0 9px;
+}
+
+.chats-board-turn-reply .chats-markdown table {
+  font-size: 12px;
+}
+
+.chats-board-turn-reply .chats-markdown th,
+.chats-board-turn-reply .chats-markdown td {
+  padding: 5px 8px;
+}
+
+.chats-board-card.is-turn-unincluded {
+  opacity: 0.84;
+}
+
+.chats-board-card.is-turn-unincluded:hover {
+  opacity: 1;
+}
+
+.chats-board-skipped-turn-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg-dim);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  white-space: nowrap;
+}
+
+/* Clean slim docked More strip on overflowing multi-turn cards (never overlaps prose, matches card dock!) */
+.chats-board-scroll-more-bar {
+  position: static;
+  transform: none;
+  flex: none;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 5.5%, transparent);
+  background: color-mix(in srgb, var(--fg) 1.1%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.chats-board-scroll-more-bar:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.chats-view[data-theme='dark'] .chats-board-scroll-more-bar {
+  border-top-color: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.015);
+  color: color-mix(in srgb, var(--accent) 62%, #f8fafc);
+}
+
+.chats-view[data-theme='dark'] .chats-board-scroll-more-bar:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.chats-board-card-model-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Quiet Slim 30px Card Dock Footer (actions crisp on idle, full pop on hover; winner star always pops) */
+.chats-board-turn-footer.chats-board-card-dock {
+  min-height: 30px;
+  padding: 4px 11px 5px;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 5.5%, transparent);
+  background: color-mix(in srgb, var(--fg) 1.1%, transparent);
+}
+
+.chats-board-turn-mini-actions {
+  opacity: 0.64;
+  transition: opacity 150ms ease;
+}
+
+.chats-board-turn-mini-actions .chats-board-mini-icon-btn.is-winner-btn,
+.chats-board-turn-mini-actions .chats-board-mini-icon-btn.is-copied {
+  opacity: 1;
+}
+
+.chats-board-mini-icon-btn.is-copied {
+  color: #059669;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+}
+
+.chats-view[data-theme='dark'] .chats-board-mini-icon-btn.is-copied {
+  color: #34d399;
+  background: color-mix(in srgb, #34d399 18%, transparent);
+}
+
+/* 6. Non-Occluding Sleek Toast Pill (centered inside open composer bar lane — NEVER covers card docks or telemetry!) */
+.chats-board-stage > .chats-board-toast,
+.chats-board-composer-wrap > .chats-board-toast {
+  left: 50%;
+  right: auto;
+  bottom: 11px;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  max-width: min(380px, calc(100% - 340px));
+  padding: 3px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  border-color: color-mix(in srgb, #10b981 28%, rgba(255, 255, 255, 0.72));
+  background: color-mix(in srgb, var(--bg-elev) 97%, transparent);
+  box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.22);
+}
+
+@container chats-board-stage (max-width: 680px) {
+  .chats-board-composer-wrap > .chats-board-toast {
+    bottom: calc(100% + 6px);
+    max-width: calc(100% - 24px);
+  }
+}
+
+.chats-view[data-theme='dark'] .chats-board-composer-wrap > .chats-board-toast {
+  border-color: color-mix(in srgb, #34d399 30%, rgba(255, 255, 255, 0.14));
+  background: rgba(24, 28, 38, 0.96);
+}
+
+/* 7. Left Sidebar Upgrade: Mini Provider Avatar Stacks + Live Active Squad Command Deck */
+.chats-board-dir-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-right: 2px;
+}
+
+.chats-board-dir-mini-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1.5px var(--bg-elev);
+  overflow: hidden;
+  flex: none;
+}
+
+.chats-board-dir-mini-av + .chats-board-dir-mini-av {
+  margin-left: -3px;
+}
+
+.chats-board-dir-mini-av .chats-board-portrait,
+.chats-board-dir-mini-av .bot-group-avatar {
+  width: 14px;
+  height: 14px;
+  --chats-portrait-size: 14px;
+}
+
+.chats-board-directory-scroll {
+  flex: 1 1 auto;
+}
+
+.chats-board-sidebar:has(.chats-board-roster-panel) > .chats-board-directory-scroll {
+  flex: 0 1 auto;
+  max-height: 46%;
+}
+
+.chats-board-roster-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid color-mix(in srgb, var(--fg) 7%, transparent);
+  padding: 10px 10px 10px;
+  gap: 6px;
+}
+
+.chats-view[data-theme='dark'] .chats-board-roster-panel {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.chats-board-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px;
+  flex: none;
+}
+
+.chats-board-roster-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--fg-dim);
+}
+
+.chats-board-roster-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .chats-board-roster-list {
+    scrollbar-width: thin;
+  }
+}
+
+.chats-board-roster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.chats-board-roster-row:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.chats-board-roster-row.is-muted {
+  opacity: 0.52;
+}
+
+.chats-board-roster-av {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.chats-board-roster-av .chats-board-portrait,
+.chats-board-roster-av .bot-group-avatar {
+  width: 22px;
+  height: 22px;
+  --chats-portrait-size: 22px;
+  border-radius: 7px;
+}
+
+.chats-board-roster-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-elev);
+  background: color-mix(in srgb, var(--fg-dim) 45%, transparent);
+}
+
+.chats-board-roster-row.is-quick-add {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.chats-board-roster-add-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--fg-dim);
+  opacity: 0.55;
+  flex: none;
+  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.chats-board-roster-row.is-quick-add:hover .chats-board-roster-add-icon {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.chats-board-roster-dot.is-done {
+  background: #10b981;
+}
+
+.chats-board-roster-dot.is-streaming,
+.chats-board-roster-dot.is-sending {
+  background: var(--accent);
+  animation: chats-board-pulse-dot 1.2s ease-in-out infinite;
+}
+
+.chats-board-roster-dot.is-error {
+  background: #ef4444;
+}
+
+.chats-board-roster-dot.is-muted {
+  background: #f59e0b;
+}
+
+.chats-board-roster-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.chats-board-roster-name-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chats-board-roster-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chats-board-roster-star {
+  color: #d97706;
+  display: inline-flex;
+  flex: none;
+}
+
+.chats-board-roster-star svg {
+  width: 10px;
+  height: 10px;
+}
+
+.chats-board-roster-meta {
+  font-size: 10px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chats-board-roster-mute-btn {
+  opacity: 0;
+  flex: none;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.chats-board-roster-row:hover .chats-board-roster-mute-btn,
+.chats-board-roster-row.is-muted .chats-board-roster-mute-btn,
+.chats-board-roster-mute-btn:focus-visible {
+  opacity: 1;
+}
+
+.chats-board-roster-mute-btn.is-muted-active {
+  color: #d97706;
+}
+
+/* 8. Interactive Composer Target Roster + Inline Quick Member Popover */
+.chats-board-stage > .chats-board-composer-wrap {
+  margin: auto 16px 10px;
+}
+
+.chats-view .chats-composer.chats-board-composer {
+  padding: 5px 8px 6px;
+  border-radius: 22px;
+}
+
+.chats-board-composer-roster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.chats-board-roster-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.chats-board-roster-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+  background: color-mix(in srgb, var(--bg-elev) 86%, transparent);
+  cursor: pointer;
+  transition: transform 120ms ease, opacity 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.chats-board-roster-chip:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.chats-board-roster-chip.is-paused {
+  opacity: 0.34;
+  filter: grayscale(0.8);
+  border-style: dashed;
+}
+
+.chats-board-roster-chip.is-paused:hover {
+  opacity: 0.72;
+}
+
+.chats-board-roster-chip .chats-board-portrait,
+.chats-board-roster-chip .bot-group-avatar {
+  width: 17px;
+  height: 17px;
+  --chats-portrait-size: 17px;
+  border-radius: 5px;
+}
+
+.chats-board-roster-overflow,
+.chats-board-roster-add-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--fg) 16%, transparent);
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.chats-board-roster-add-btn {
+  padding: 0;
+}
+
+.chats-board-roster-overflow:hover,
+.chats-board-roster-overflow.is-active,
+.chats-board-roster-add-btn:hover,
+.chats-board-roster-add-btn.is-active {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+
+.chats-board-popover.is-quick-members {
+  left: auto;
+  right: 10px;
+  width: min(320px, calc(100% - 24px));
+}
+
+.chats-board-quick-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.chats-board-popover-item.is-member-toggle .chats-board-checkbox.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Subtle Quick Launch Safety Pill */
+.chats-board-quick-safety-pill.is-subtle {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--fg-dim);
+  font-weight: 560;
+}
+
+/* 9. Upgraded Empty Launchpad Squad Brand Avatar Stacks */
+.chats-board-squad-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.chats-board-squad-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.chats-board-squad-av + .chats-board-squad-av {
+  margin-left: -4px;
+}
+
+.chats-board-squad-av .chats-board-portrait,
+.chats-board-squad-av .bot-group-avatar {
+  width: 16px;
+  height: 16px;
+  --chats-portrait-size: 16px;
+}
+
+.chats-view[data-theme='dark'] .chats-board-squad-av {
+  background: #232836;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* 10. 1x Single-Column Sticky Quick-Jump Bar */
+.chats-board-single-jump-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  margin-bottom: 10px;
+  padding: 4px 2px;
+  scrollbar-width: none;
+}
+
+.chats-board-single-jump-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.chats-board-single-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--fg) 9%, rgba(255, 255, 255, 0.66));
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 580;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.chats-board-single-jump-pill .chats-board-portrait,
+.chats-board-single-jump-pill .bot-group-avatar {
+  width: 17px;
+  height: 17px;
+  --chats-portrait-size: 17px;
+}
+
+.chats-board-single-jump-pill:hover,
+.chats-board-single-jump-pill.is-active {
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+  color: var(--accent);
+}
+
+.chats-board-single-jump-pill.is-muted {
+  opacity: 0.55;
+}
+
+/* 11. Upgraded Focus & Split 2-Up Studio: Editorial Prompt Header, Sync Scroll, Aligned Pane Bars & Turn Jump */
+.chats-board-focus-dual-avatars > * {
+  width: 28px;
+  height: 28px;
+  --chats-portrait-size: 20px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+.chats-board-modal-backdrop[data-theme='dark'] .chats-board-focus-dual-avatars > * {
+  background: #232836;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.chats-board-focus-dual-avatars > :last-child {
+  margin-left: -6px;
+  box-shadow: 0 0 0 2px var(--bg-elev), 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.chats-board-focus-pane-bar {
+  flex-wrap: nowrap;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 14px;
+}
+
+.chats-board-focus-pane-id {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chats-board-focus-pane-id strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chats-board-focus-pane-ops {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 56%;
+}
+
+.chats-board-focus-pane-switch {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  min-width: 0;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.chats-board-focus-pane-switch::-webkit-scrollbar {
+  display: none;
+}
+
+.chats-board-focus-mini-pill {
+  flex: none;
+  white-space: nowrap;
+}
+
+.chats-board-focus-body {
+  padding-bottom: 24px;
+}
+
+.chats-board-focus-strip {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chats-board-focus-tabs-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chats-board-focus-tabs-group::-webkit-scrollbar {
+  display: none;
+}
+
+.chats-board-focus-turn-jumps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  flex: none;
+}
+
+.chats-board-focus-turn-pill {
+  height: 22px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.chats-board-focus-turn-pill:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--accent);
+}
+
+.chats-board-sync-btn.is-active {
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
+  color: var(--accent);
+}
+
+/* Clean Left-Aligned Editorial Turn Prompt in Focus / Split Studio */
+.chats-board-turn-prompt.is-editorial {
+  align-self: stretch;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--fg) 7%, transparent);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  font-size: 12.5px;
+  font-weight: 540;
+  line-height: 1.5;
+  flex-wrap: wrap;
+}
+
+.chats-board-modal-backdrop[data-theme='dark'] .chats-board-turn-prompt.is-editorial {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.chats-board-focus-body .chats-board-turn-reply,
+.chats-board-focus-body .chats-board-turn-reply .chats-markdown {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+@container chats-board-stage (max-width: 520px) {
+  .chats-board-roster-chips {
+    display: none;
+  }
+}
+
+/* 12. Narrow / Web Split-Screen Polish (<= 760px) */
+@container chats-board (max-width: 760px) {
+  .chats-board-layout[data-narrow-drawer='closed'] .chats-board-roster-panel {
+    display: none;
+  }
+  .chats-board-layout[data-narrow-drawer='open'] .chats-board-roster-panel {
+    max-height: 150px;
+  }
+  .chats-board-cols-switch,
+  .chats-board-toolbar-sep {
+    display: none;
+  }
+  .chats-board-stage > .chats-board-grid-scroll {
+    padding-top: 56px;
+    padding-bottom: 126px;
+    scroll-padding-bottom: 126px;
+  }
+  .chats-board-stage:has(.chats-board-shared-prompt-bar) > .chats-board-grid-scroll {
+    padding-top: 56px;
+  }
+  .chats-board-stage:not(:has(.chats-board-shared-prompt-bar)) > .chats-board-grid-scroll {
+    padding-top: 56px;
+  }
+  .chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+    padding-bottom: 164px;
+    scroll-padding-bottom: 164px;
+  }
+  .chats-board-grid .chats-board-card {
+    height: auto !important;
+    min-height: 196px !important;
+    max-height: min(360px, calc(var(--board-vh, 100vh) - 340px)) !important;
+  }
+}

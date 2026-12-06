@@ -282,6 +282,57 @@ try {
   await denyChats(secToken, 'board-turn-save', { id: board.id, turnId: '   ' }, /Invalid Board turn id/)
   await denyChats(secToken, 'board-turn-save', { id: 'nonexistent-board-id', turnId: savedTurnId }, /Unknown Multi-AI Board/i)
 
+  // Metadata preservation + skills sanitization on partial upsert:
+  const richTs = Date.now() + 5000
+  const richSaved = await cli(
+    secToken,
+    'board-turn-save',
+    board.id,
+    '--turn-id',
+    savedTurnId,
+    '--skills',
+    JSON.stringify([
+      { id: 'sk-arch', slug: 'arch-review', name: 'Architecture Review', icon: 'layers', accent: 'indigo', description: 'Check consensus' },
+      { bogus: true, id: 123 },
+    ]),
+    '--results',
+    JSON.stringify({
+      [`web:${charA.id}`]: {
+        status: 'done',
+        text: 'Alpha rich reply',
+        thinkingText: 'Deep consensus reasoning',
+        citations: [{ title: 'Raft paper', url: 'https://raft.github.io/' }],
+        runId: 'rich-run-a',
+        roundId: 'rich-round-a',
+        latencyMs: 321,
+        updatedAt: richTs,
+      },
+    }),
+  )
+  assert.equal(richSaved.skills?.length, 1, 'Malformed skills entries must be sanitized out')
+  assert.equal(richSaved.skills?.[0]?.slug, 'arch-review')
+  // Partial update with same timestamp omitting optional metadata MUST preserve thinkingText/citations/runId/roundId/latencyMs!
+  const partialSaved = await cli(
+    secToken,
+    'board-turn-save',
+    board.id,
+    '--turn-id',
+    savedTurnId,
+    '--results',
+    JSON.stringify({
+      [`web:${charA.id}`]: {
+        status: 'done',
+        text: 'Alpha rich reply',
+        updatedAt: richTs,
+      },
+    }),
+  )
+  assert.equal(partialSaved.results[`web:${charA.id}`].thinkingText, 'Deep consensus reasoning')
+  assert.equal(partialSaved.results[`web:${charA.id}`].citations?.[0]?.title, 'Raft paper')
+  assert.equal(partialSaved.results[`web:${charA.id}`].runId, 'rich-run-a')
+  assert.equal(partialSaved.results[`web:${charA.id}`].roundId, 'rich-round-a')
+  assert.equal(partialSaved.results[`web:${charA.id}`].latencyMs, 321)
+
   // Restart Core and verify upserted turn survived on disk!
   await f.stop()
   await f.start()
@@ -292,7 +343,54 @@ try {
   assert.equal(persistedTurn.turnKind, 'critique')
   assert.equal(persistedTurn.winnerKey, undefined)
   assert.equal(persistedTurn.quotedRef, undefined)
+  assert.equal(persistedTurn.skills?.[0]?.slug, 'arch-review')
+  assert.equal(persistedTurn.results[`web:${charA.id}`].thinkingText, 'Deep consensus reasoning')
   assert.equal(persistedTurn.results[`web:${charB.id}`].text, 'Beta added Pre-Vote recommendation.')
+
+  // Tombstone anti-resurrection: deleting a single turn (or pre-arrival delete) blocks stale board-turn-save!
+  await cli(secToken, 'board-clear-history', board.id, '--turn-id', savedTurnId)
+  await denyChats(
+    secToken,
+    'board-turn-save',
+    { id: board.id, turnId: savedTurnId, prompt: 'Zombie resurrection attempt' },
+    /deleted/i,
+  )
+  await cli(secToken, 'board-clear-history', board.id, '--turn-id', 'pre-arrival-deleted-turn')
+  await denyChats(
+    secToken,
+    'board-turn-save',
+    { id: board.id, turnId: 'pre-arrival-deleted-turn', prompt: 'Delayed save after delete' },
+    /deleted/i,
+  )
+  const adminHistWithTombstones = await cli(secToken, 'board-history', board.id, '--limit', '10')
+  assert.ok(adminHistWithTombstones.deletedTurnIds?.includes(savedTurnId), 'Admin board-history exposes deletedTurnIds for client reconciliation')
+  assert.ok(adminHistWithTombstones.deletedTurnIds?.includes('pre-arrival-deleted-turn'))
+  const readerHistAfterDelete = await cli(boardReaderToken, 'board-history', board.id, '--limit', '10')
+  assert.equal(readerHistAfterDelete.deletedTurnIds, undefined, 'Employee board-history must not expose internal tombstone metadata')
+  assert.equal(readerHistAfterDelete.clearedAt, undefined)
+
+  // Full board clear tombstone: stale saves with createdAt <= clearedAt reject, while brand-new turns after clear succeed!
+  const staleCreatedAt = Date.now() - 1000
+  await cli(secToken, 'board-clear-history', board.id)
+  await denyChats(
+    secToken,
+    'board-turn-save',
+    { id: board.id, turnId: 'stale-before-clear', prompt: 'Old turn', createdAt: staleCreatedAt },
+    /deleted/i,
+  )
+  const freshAfterClear = await cli(
+    secToken,
+    'board-turn-save',
+    board.id,
+    '--turn-id',
+    'fresh-after-clear',
+    '--prompt',
+    'New turn after clear',
+    '--created-at',
+    String(Date.now() + 5000),
+  )
+  assert.equal(freshAfterClear.id, 'fresh-after-clear')
+  await cli(secToken, 'board-clear-history', board.id, '--turn-id', 'fresh-after-clear')
 
   // BoardSender: CAN send to Board B via `chats.board-request` and read results!
   const [req1, req1Retry] = await Promise.all([

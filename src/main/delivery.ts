@@ -5,8 +5,21 @@ export const deliveryTerminal=(status:ChatDelivery['status'])=>['completed','fai
 export function nextDelivery(current:ChatDelivery,patch:Partial<ChatDelivery>,onlyPending=false,terminalMetadata=false):ChatDelivery|null{
   let next:ChatDelivery
   if(deliveryTerminal(current.status)){
-    if(current.deliveredAt!==undefined||patch.deliveredAt===undefined)return null
-    next={...current,...(terminalMetadata?patch:{}),status:current.status,deliveredAt:patch.deliveredAt}
+    const addingSteer=patch.steeredAt!==undefined&&current.steeredAt===undefined
+    if(!addingSteer&&(current.deliveredAt!==undefined||patch.deliveredAt===undefined))return null
+    next={
+      ...current,
+      ...(terminalMetadata?patch:{}),
+      ...(addingSteer?{
+        sessionId:current.sessionId??patch.sessionId,
+        taskId:current.taskId??patch.taskId,
+        readAt:current.readAt??patch.readAt,
+        steeredAt:patch.steeredAt,
+        ...(patch.steeredBy?{steeredBy:patch.steeredBy}:{}),
+      }:{}),
+      status:current.status,
+      deliveredAt:current.deliveredAt??patch.deliveredAt,
+    }
   }else{
     if(onlyPending&&!['pending','routing'].includes(current.status))return null
     next={...current,...patch}
@@ -15,6 +28,8 @@ export function nextDelivery(current:ChatDelivery,patch:Partial<ChatDelivery>,on
   next.deliveredAt=current.deliveredAt??next.deliveredAt
   next.readAt=current.readAt??next.readAt
   next.ackMessageId=current.ackMessageId??next.ackMessageId
+  next.steeredAt=current.steeredAt??next.steeredAt
+  next.steeredBy=current.steeredBy??next.steeredBy
   return Object.keys(next).some(key=>next[key as keyof ChatDelivery]!==current[key as keyof ChatDelivery])?next:null
 }
 type Input={text:string;images?:string[];files?:string[]}

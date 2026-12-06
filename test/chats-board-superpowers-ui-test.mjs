@@ -541,6 +541,19 @@ try {
   await expect(webSyncedClaude.locator('[data-board-card-star]').first()).toHaveAttribute('aria-pressed', 'false', { timeout: 10_000 })
   await syncedWebPage.screenshot({ path: path.join(SHOT_DIR, `${TAG}-06b-cross-client-synced-web.png`) })
   await syncedWebPage2.close()
+
+  // Cross-client turn deletion + anti-resurrection check (Core delete -> live Web sync -> stale save blocked -> stays gone after reload!)
+  const turn4Id = coreHistory.turns[3].id
+  const delRes = await h.rpc('chats.board-clear-history', { id: boardId, turnId: turn4Id })
+  assert.ok(delRes.ok, `chats.board-clear-history single turn failed: ${delRes.error}`)
+  await expect(webSyncedClaude.locator('.chats-board-turn')).toHaveCount(3, { timeout: 10_000 })
+  const zombieRes = await h.rpc('chats.board-turn-save', { id: boardId, turnId: turn4Id, prompt: 'Stale client zombie save' })
+  assert.equal(zombieRes.ok, false, 'Stale board-turn-save for deleted turn must be rejected by Core tombstone')
+  await syncedWebPage.reload({ waitUntil: 'domcontentloaded' })
+  await h.openNavView(syncedWebPage, 'chats')
+  await syncedWebPage.locator('[data-chats-subpage="board"]').click()
+  await syncedWebPage.locator(`[data-board-item="${boardId}"]`).click()
+  await expect(syncedWebPage.locator(`[data-board-card="web:${claudeId}"] .chats-board-turn`)).toHaveCount(3, { timeout: 10_000 })
   await syncedWebPage.close()
 
   assert.deepEqual(h.pageErrors, [], `Synced Web pageErrors: ${JSON.stringify(h.pageErrors)}`)

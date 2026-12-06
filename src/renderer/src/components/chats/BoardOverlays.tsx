@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatInteractiveAction } from '../../../../shared/chats'
 import { Icon } from '../Icon'
+import { api } from '../../api'
 import { translate as uiText } from '../../i18n'
 import { isImeComposing } from '../../utils/clientPlatform'
 import { MessageImages } from '../../chat/MessageImage'
@@ -31,6 +32,12 @@ import {
 } from './useChatsBoard'
 
 const INTERNAL_IMAGE_GEN_TOOL_RE = /image_gen|dalle|t2uay3k\.sj1|picture_v2|create_image|image_generation/i
+
+function getWebPageZoom(): number {
+  if (api.mode !== 'web' || typeof document === 'undefined') return 1
+  const raw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-zoom') || '1')
+  return Number.isFinite(raw) && raw > 0 ? raw : 1
+}
 
 const SYNTHESIS_MODES: ReadonlyArray<{
   id: BoardSynthesisMode
@@ -505,11 +512,52 @@ export const BoardFocusModal = memo(function BoardFocusModal({
     return targets.find((t) => t.key !== target.key)?.key ?? ''
   })
   const [followUpDraft, setFollowUpDraft] = useState('')
+  const [syncScroll, setSyncScroll] = useState(false)
   const paneBodyRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const paneUserScrolledRef = useRef<Set<string>>(new Set())
+  const syncingScrollRef = useRef(false)
   const prevTurnCountRef = useRef(turns.length)
   const pendingFocusScrollTurnIdRef = useRef<string | null>(null)
   const currentIdx = targets.findIndex((t) => t.key === target.key)
+
+  const handlePaneScroll = useCallback(
+    (sourceKey: string) => {
+      if (!syncScroll || !splitMode || syncingScrollRef.current) return
+      const source = paneBodyRefs.current.get(sourceKey)
+      if (!source) return
+      const sourceMax = source.scrollHeight - source.clientHeight
+      if (sourceMax <= 0) return
+      const ratio = source.scrollTop / sourceMax
+      syncingScrollRef.current = true
+      try {
+        for (const [key, peer] of paneBodyRefs.current.entries()) {
+          if (key === sourceKey) continue
+          const peerMax = peer.scrollHeight - peer.clientHeight
+          if (peerMax > 0) peer.scrollTop = Math.round(ratio * peerMax)
+        }
+      } finally {
+        requestAnimationFrame(() => {
+          syncingScrollRef.current = false
+        })
+      }
+    },
+    [splitMode, syncScroll],
+  )
+
+  const jumpToTurn = useCallback((turnId: string) => {
+    const zoom = getWebPageZoom()
+    syncingScrollRef.current = true
+    for (const [paneKey, scroller] of paneBodyRefs.current.entries()) {
+      paneUserScrolledRef.current.add(paneKey)
+      const turnEl = scroller.querySelector<HTMLElement>(`[data-board-focus-turn="${turnId}"]`)
+      if (!turnEl) continue
+      const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / zoom
+      scroller.scrollTop = Math.max(0, turnTop - 12)
+    }
+    window.requestAnimationFrame(() => {
+      syncingScrollRef.current = false
+    })
+  }, [])
 
   const compareTarget = useMemo(() => {
     if (!splitMode || targets.length < 2) return undefined
@@ -551,12 +599,13 @@ export const BoardFocusModal = memo(function BoardFocusModal({
     const scrollTurnId = pendingFocusScrollTurnIdRef.current
     if (!scrollTurnId) return
     const rafId = window.requestAnimationFrame(() => {
+      const zoom = getWebPageZoom()
       let allFramed = true
       for (const [paneKey, scroller] of paneBodyRefs.current.entries()) {
         if (paneUserScrolledRef.current.has(paneKey)) continue
         const turnEl = scroller.querySelector<HTMLElement>(`[data-board-focus-turn="${scrollTurnId}"]`)
         if (!turnEl) continue
-        const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+        const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / zoom
         const idealTop = Math.max(0, turnTop - 12)
         scroller.scrollTop = idealTop
         if (scroller.scrollTop < idealTop - 2) {
@@ -711,6 +760,7 @@ export const BoardFocusModal = memo(function BoardFocusModal({
             if (el) paneBodyRefs.current.set(colTarget.key, el)
             else paneBodyRefs.current.delete(colTarget.key)
           }}
+          onScroll={() => handlePaneScroll(colTarget.key)}
           onWheel={() => paneUserScrolledRef.current.add(colTarget.key)}
           onTouchStart={() => paneUserScrolledRef.current.add(colTarget.key)}
         >
@@ -775,7 +825,7 @@ export const BoardFocusModal = memo(function BoardFocusModal({
 
               return (
                 <div key={turn.id} className={`chats-board-turn is-focus ${isWinner ? 'is-winner-turn' : ''}`} data-board-focus-turn={turn.id}>
-                  <div className="chats-board-turn-prompt">
+                  <div className="chats-board-turn-prompt is-editorial">
                     <span className="chats-board-turn-num">#{turnNum}</span>
                     {isWinner && (
                       <span className="chats-board-winner-pill">
@@ -1069,15 +1119,45 @@ export const BoardFocusModal = memo(function BoardFocusModal({
               <p>
                 {splitMode && compareTarget
                   ? isZh
-                    ? '双栏并排精读 · 点击下方 AI 胶囊切换 A 或互换左右，点击右侧小胶囊切换 B'
-                    : 'Head-to-head split reader · Click pills below to pick A or swap A/B; use pane pills for B'
+                    ? `${turns.length} 轮记录 · 双栏并排精读`
+                    : `${turns.length} turns · Side-by-side reader`
                   : isZh
-                    ? `${relevantTurns.length} 轮记录 · 支持左右方向键切换 AI`
-                    : `${relevantTurns.length} turns · Use Left/Right arrows to switch AIs`}
+                    ? `${relevantTurns.length} 轮记录 · ←/→ 切换 AI`
+                    : `${relevantTurns.length} turns · ←/→ switch AI`}
               </p>
             </div>
           </div>
           <div className="chats-board-focus-header-ops">
+            {splitMode && compareTarget && (
+              <>
+                <button
+                  type="button"
+                  className="chats-board-icon-btn"
+                  data-board-focus-swap="true"
+                  title={isZh ? '互换左右对比栏 (A ⇄ B)' : 'Swap left & right panes (A ⇄ B)'}
+                  aria-label={isZh ? '互换左右对比栏' : 'Swap left and right panes'}
+                  onClick={() => {
+                    const prevPrimary = target.key
+                    const prevCompare = compareTarget.key
+                    setCompareKey(prevPrimary)
+                    onSelectTarget(prevCompare)
+                  }}
+                >
+                  <Icon name="arrow-swap" />
+                </button>
+                <button
+                  type="button"
+                  className={`chats-board-toolbar-btn chats-board-sync-btn ${syncScroll ? 'is-active' : ''}`}
+                  data-board-focus-sync-scroll="true"
+                  aria-pressed={syncScroll}
+                  title={isZh ? '开启后左右两栏按比例同步滚动' : 'Synchronize scrolling across both panes'}
+                  onClick={() => setSyncScroll((v) => !v)}
+                >
+                  <Icon name="sync" />
+                  <span>{isZh ? '同步滚动' : 'Sync Scroll'}</span>
+                </button>
+              </>
+            )}
             {targets.length >= 2 && (
               <button
                 type="button"
@@ -1176,38 +1256,59 @@ export const BoardFocusModal = memo(function BoardFocusModal({
 
         {targets.length > 1 && (
           <div className="chats-board-focus-strip" role="tablist" aria-label={isZh ? '快速切换 AI' : 'Switch AI'}>
-            {targets.map((item) => {
-              const itemRes = latestTurnOverall?.results[item.key]
-              const itemStatus: BoardTargetStatus = itemRes?.status ?? 'idle'
-              const isPrimary = item.key === target.key
-              const isCompared = Boolean(splitMode && compareTarget?.key === item.key)
-              const isBest = Boolean(latestTurnOverall?.winnerKey === item.key)
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isPrimary || isCompared}
-                  data-board-focus-tab={item.key}
-                  className={`chats-board-focus-tab ${isPrimary ? 'is-primary' : ''} ${isCompared ? 'is-compared' : ''}`}
-                  style={{ '--board-vendor-color': item.accentColor } as React.CSSProperties}
-                  onClick={() => {
-                    if (splitMode && item.key === compareTarget?.key) {
-                      setCompareKey(target.key)
+            <div className="chats-board-focus-tabs-group">
+              {targets.map((item) => {
+                const itemRes = latestTurnOverall?.results[item.key]
+                const itemStatus: BoardTargetStatus = itemRes?.status ?? 'idle'
+                const isPrimary = item.key === target.key
+                const isCompared = Boolean(splitMode && compareTarget?.key === item.key)
+                const isBest = Boolean(latestTurnOverall?.winnerKey === item.key)
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isPrimary || isCompared}
+                    data-board-focus-tab={item.key}
+                    className={`chats-board-focus-tab ${isPrimary ? 'is-primary' : ''} ${isCompared ? 'is-compared' : ''}`}
+                    style={{ '--board-vendor-color': item.accentColor } as React.CSSProperties}
+                    onClick={() => {
+                      if (splitMode && item.key === compareTarget?.key) {
+                        setCompareKey(target.key)
+                        onSelectTarget(item.key)
+                        return
+                      }
                       onSelectTarget(item.key)
-                      return
-                    }
-                    onSelectTarget(item.key)
-                  }}
-                >
-                  <BoardTargetAvatar target={item} status={itemStatus} />
-                  <span>{item.name}</span>
-                  {isBest && <Icon name="star-full" />}
-                  {isCompared && <em className="chats-board-focus-side-tag">B</em>}
-                  {splitMode && isPrimary && <em className="chats-board-focus-side-tag is-a">A</em>}
-                </button>
-              )
-            })}
+                    }}
+                  >
+                    <BoardTargetAvatar target={item} status={itemStatus} />
+                    <span>{item.name}</span>
+                    {isBest && <Icon name="star-full" />}
+                    {isCompared && <em className="chats-board-focus-side-tag">B</em>}
+                    {splitMode && isPrimary && <em className="chats-board-focus-side-tag is-a">A</em>}
+                  </button>
+                )
+              })}
+            </div>
+            {turns.length >= 2 && (
+              <div className="chats-board-focus-turn-jumps" role="group" aria-label={isZh ? '同步定位轮次' : 'Jump to turn'}>
+                {turns.map((t, idx) => {
+                  const num = turnNumberById?.get(t.id) ?? idx + 1
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="chats-board-focus-turn-pill"
+                      data-board-focus-jump-turn={t.id}
+                      title={t.prompt ? `#${num} ${t.prompt}` : `#${num}`}
+                      onClick={() => jumpToTurn(t.id)}
+                    >
+                      #{num}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 

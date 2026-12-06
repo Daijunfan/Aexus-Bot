@@ -76,6 +76,7 @@ export type Live = {
   cardId: string
   currentTask?:CurrentTask
   steeredChats?:ChatTaskContext[]
+  pendingSteeredChats?:ChatTaskContext[]
   lastTurnOutcome?:{taskId:string;status:'completed'|'failed'|'interrupted';error?:string}
   preparingInput?:boolean
   steeringInFlight?:number
@@ -584,7 +585,7 @@ export async function steerChatMessage(employeeId:string,chat:import('../shared/
   const id=check.sessionId,s=require_(id)
   assertEmployeeControl(s.cardId)
   validateDelegation(delegation,s.cardId)
-  if(sameSharedChat(s.currentTask?.chat,chat)||s.steeredChats?.some(item=>sameSharedChat(item,chat)))throw Error('Message is already running in the active turn')
+  if(sameSharedChat(s.currentTask?.chat,chat)||s.steeredChats?.some(item=>sameSharedChat(item,chat))||s.pendingSteeredChats?.some(item=>sameSharedChat(item,chat)))throw Error('Message is already running in the active turn')
   const expectedTaskId=s.currentTask?.messageId
   const pending=s.pendingMessages??[]
   const queuedIndex=pending.findIndex(item=>(options?.queueId&&item.id===options.queueId)||sameSharedChat(item.chat,chat))
@@ -592,6 +593,8 @@ export async function steerChatMessage(employeeId:string,chat:import('../shared/
   const removedEntry=queuedIndex>=0?pending.splice(queuedIndex,1)[0]:undefined
   const prepared=employeeContextPrompt(s,promptText,expectedTaskId,{includeClonedContext:false})
   s.steeringInFlight=(s.steeringInFlight??0)+1
+  const pendingSteered=(s.pendingSteeredChats??=[])
+  pendingSteered.push(chat)
   try{
     await s.driver.steer(prepared.text)
   }catch(error){
@@ -602,6 +605,9 @@ export async function steerChatMessage(employeeId:string,chat:import('../shared/
     }
     throw error
   }finally{
+    const pIdx=s.pendingSteeredChats?.indexOf(chat)??-1
+    if(pIdx>=0)s.pendingSteeredChats!.splice(pIdx,1)
+    if(s.pendingSteeredChats&&s.pendingSteeredChats.length===0)s.pendingSteeredChats=undefined
     s.steeringInFlight=Math.max(0,(s.steeringInFlight??1)-1)
     if(!s.running&&!s.steeringInFlight)queueMicrotask(()=>dispatchQueued(s,id))
   }
@@ -781,7 +787,7 @@ export async function sendMessage(sessionId: string, text: string, owner?: strin
   const acceptedDelegation=delegation
   // Validate before acknowledging, and rebuild this projection again at actual work dispatch.
   const acknowledgmentText=chatTaskPrompt(chat,s.cardId,acceptedDelegation,attachmentText,true)
-  if(!privateTurns.has(sessionId)){s.steeredChats=undefined;s.lastTurnOutcome=undefined;s.currentTask={messageId:newSessionId(),delegation,startedAt:Date.now(),runId:owner,...(sourceView?{sourceView}:{}),...(privateSend?.directMessageId?{directMessageId:privateSend.directMessageId}:{}),chat};rememberMeta(sessionId,{currentTask:s.currentTask})}
+  if(!privateTurns.has(sessionId)){s.steeredChats=undefined;s.pendingSteeredChats=undefined;s.lastTurnOutcome=undefined;s.currentTask={messageId:newSessionId(),delegation,startedAt:Date.now(),runId:owner,...(sourceView?{sourceView}:{}),...(privateSend?.directMessageId?{directMessageId:privateSend.directMessageId}:{}),chat};rememberMeta(sessionId,{currentTask:s.currentTask})}
   const taskId=privateTurns.has(sessionId)?undefined:s.currentTask?.messageId
   nativeInputs.set(sessionId,{text,images:imagePaths,files,author:delegation.requestedBy,reply,taskId,sourceView})
   privateSend?.dispatching(taskId!)
@@ -923,6 +929,7 @@ export async function closeSession(sessionId: string): Promise<boolean> {
   updateChatDelivery(s.cardId,s.currentTask?.chat,{status:'interrupted',error:'Employee session closed'})
   for(const steeredChat of s.steeredChats??[])updateChatDelivery(s.cardId,steeredChat,{status:'interrupted',error:'Employee session closed'})
   s.steeredChats=undefined
+  s.pendingSteeredChats=undefined
   for(const message of s.pendingMessages??[]){const error=interruptQueuedPrivateSend(message.id,'The employee session closed with a queued private message. It was not replayed.');receiptError??=error;updateChatDelivery(s.cardId,message.chat,{status:'interrupted',error:'Employee session closed'})}
   forget(sessionId)
   live.delete(sessionId);nativeInputs.delete(sessionId)

@@ -636,13 +636,29 @@ export function useChatsBoard(
 
   const loadCoreBoardHistory = useCallback(async (boardId: string) => {
     try {
-      const res = await api.call<{ turns?: ChatBoardTurn[] }>('chats.board-history', { id: boardId, limit: 100 })
+      const res = await api.call<{
+        turns?: ChatBoardTurn[]
+        clearedAt?: number | null
+        deletedTurnIds?: string[]
+      }>('chats.board-history', { id: boardId, limit: 100 })
       const coreTurns = res?.turns ?? []
-      if (!coreTurns.length) return
+      const clearedAt = typeof res?.clearedAt === 'number' && Number.isFinite(res.clearedAt) ? res.clearedAt : null
+      const deletedSet = new Set(Array.isArray(res?.deletedTurnIds) ? res.deletedTurnIds : [])
+      if (!coreTurns.length && clearedAt === null && deletedSet.size === 0) return
       setTurnsByBoard((prev) => {
         const localTurns = prev[boardId] ?? []
-        const byId = new Map<string, BoardTurn>(localTurns.map((t) => [t.id, t]))
+        const byId = new Map<string, BoardTurn>()
         let changed = false
+        for (const lt of localTurns) {
+          if (deletedSet.has(lt.id) || (clearedAt !== null && lt.createdAt <= clearedAt)) {
+            const syncKey = `${boardId}\0${lt.id}`
+            dirtyCoreTurnsRef.current.delete(syncKey)
+            lastCoreSyncSigRef.current.delete(syncKey)
+            changed = true
+            continue
+          }
+          byId.set(lt.id, lt)
+        }
         for (const ct of coreTurns) {
           const syncKey = `${boardId}\0${ct.id}`
           const localWritePending = (turnSaveInFlightRef.current.get(syncKey) ?? 0) > 0 || dirtyCoreTurnsRef.current.has(syncKey)
@@ -1419,8 +1435,14 @@ export function useChatsBoard(
           } else if (change?.kind === 'board-turn' && change.boardId) {
             if (change.cleared) {
               if (change.turnId) {
+                const syncKey = `${change.boardId}\0${change.turnId}`
+                dirtyCoreTurnsRef.current.delete(syncKey)
+                lastCoreSyncSigRef.current.delete(syncKey)
                 void deleteBoardTurn(change.boardId, change.turnId)
               } else {
+                const prefix = `${change.boardId}\0`
+                for (const k of Array.from(dirtyCoreTurnsRef.current.keys())) if (k.startsWith(prefix)) dirtyCoreTurnsRef.current.delete(k)
+                for (const k of Array.from(lastCoreSyncSigRef.current.keys())) if (k.startsWith(prefix)) lastCoreSyncSigRef.current.delete(k)
                 void clearBoardHistory(change.boardId)
               }
             } else {
@@ -2533,17 +2555,25 @@ export function useChatsBoard(
   )
 
   const clearTurns = useCallback(() => {
+    const boardId = activeBoard.id
+    const prefix = `${boardId}\0`
+    for (const k of Array.from(dirtyCoreTurnsRef.current.keys())) if (k.startsWith(prefix)) dirtyCoreTurnsRef.current.delete(k)
+    for (const k of Array.from(lastCoreSyncSigRef.current.keys())) if (k.startsWith(prefix)) lastCoreSyncSigRef.current.delete(k)
     clearSynthesis()
-    void clearBoardHistory(activeBoard.id)
-    void api.call('chats.board-clear-history', { id: activeBoard.id }).catch(() => {})
+    void clearBoardHistory(boardId)
+    void api.call('chats.board-clear-history', { id: boardId }).catch(() => {})
   }, [activeBoard.id, clearBoardHistory, clearSynthesis])
 
   const deleteTurn = useCallback(
     (turnId: string) => {
-      void deleteBoardTurn(activeBoard.id, turnId)
-      void api.call('chats.board-clear-history', { id: activeBoard.id, turnId }).catch(() => {})
+      const boardId = activeBoard.id
+      const syncKey = `${boardId}\0${turnId}`
+      dirtyCoreTurnsRef.current.delete(syncKey)
+      lastCoreSyncSigRef.current.delete(syncKey)
+      void deleteBoardTurn(boardId, turnId)
+      void api.call('chats.board-clear-history', { id: boardId, turnId }).catch(() => {})
       setSynthesisByBoard((prev) =>
-        prev[activeBoard.id]?.turnId === turnId ? { ...prev, [activeBoard.id]: null } : prev,
+        prev[boardId]?.turnId === turnId ? { ...prev, [boardId]: null } : prev,
       )
     },
     [activeBoard.id, deleteBoardTurn],

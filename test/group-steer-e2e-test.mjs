@@ -412,6 +412,20 @@ try {
   fs.writeFileSync(controlFile(mobai.id, '.hold-user'), '1')
   const rPrimary = await rpc('chat.send', { id: soloGroup.id, text: 'In-flight race primary' })
   await f.until(async () => (await getMsg(soloGroup.id, rPrimary.id))?.deliveries[0]?.status === 'running' ? true : null, 'rPrimary running')
+  // A5.4a: MCP `aexus_bot_discussion_post` invoked BEFORE `turn/steer` RPC even returns MUST succeed via pendingSteeredChats!
+  fs.writeFileSync(controlFile(mobai.id, '.race-post-during-steer'), '1')
+  const rInflightPost = await rpc('chat.send', { id: soloGroup.id, text: 'In-flight MCP post steer', mode: 'steer' })
+  fs.rmSync(controlFile(mobai.id, '.race-post-during-steer'), { force: true })
+  const inflightPostRec = JSON.parse(fs.readFileSync(controlFile(mobai.id, '-steer-post-inflight.json'), 'utf8'))
+  assert.equal(inflightPostRec.error, undefined, `In-flight steered MCP post failed: ${JSON.stringify(inflightPostRec)}`)
+  assert.ok(!inflightPostRec.result?.isError, `In-flight steered MCP post returned error: ${JSON.stringify(inflightPostRec)}`)
+  const soloHistInflight = await rpc('chat.history', { id: soloGroup.id, limit: 50 })
+  assert.ok(
+    soloHistInflight.messages.some(
+      (m) => m.author?.employeeId === mobai.id && m.replyTo === rInflightPost.id && m.text.includes(`In-flight steered post for ${rInflightPost.id.slice(-6)}`),
+    ),
+    'Expected public reply published while turn/steer RPC was still in flight',
+  )
   const rQueued = await rpc('chat.send', { id: soloGroup.id, text: 'In-flight race steered' })
   await f.until(async () => (await getMsg(soloGroup.id, rQueued.id))?.deliveries[0]?.status === 'queued' ? true : null, 'rQueued queued')
   fs.writeFileSync(controlFile(mobai.id, '.race-complete-before-steer-reply'), '1')
@@ -421,7 +435,10 @@ try {
     const m = await getMsg(soloGroup.id, rQueued.id)
     return m?.deliveries[0]?.status === 'completed' ? m : null
   }, 'rQueued settles cleanly to completed')
-  assert.ok((await getMsg(soloGroup.id, rQueued.id))?.deliveries[0]?.steeredAt > 0, 'rQueued preserves steeredAt')
+  const rQueuedFinalDel = (await getMsg(soloGroup.id, rQueued.id))?.deliveries[0]
+  assert.ok(rQueuedFinalDel?.steeredAt > 0, 'rQueued preserves steeredAt')
+  assert.ok(rQueuedFinalDel?.readAt > 0, 'rQueued preserves readAt')
+  assert.ok(rQueuedFinalDel?.steeredBy, 'rQueued preserves steeredBy')
   fs.rmSync(controlFile(mobai.id, '.race-complete-before-steer-reply'), { force: true })
   fs.rmSync(controlFile(mobai.id, '.hold-user'), { force: true })
 

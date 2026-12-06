@@ -3,24 +3,37 @@
    Tuned for Violet Light & Midnight Dark themes.
    ========================================================================== */
 
-/* Header & Composer Quick-Launch Buttons */
+/* Header & Composer Quick-Launch Buttons — calm neutral when idle, vibrant accent when armed */
 .chats-board-toolbar-btn.is-quick {
-  border-color: color-mix(in srgb, var(--accent, #7852ce) 36%, var(--border, #d8dce6));
-  background: color-mix(in srgb, var(--accent, #7852ce) 10%, var(--bg-elev, #ffffff));
+  border-color: color-mix(in srgb, var(--fg) 10%, transparent);
+  background: color-mix(in srgb, var(--bg-elev, #ffffff) 78%, transparent);
+  color: var(--fg);
+}
+
+.chats-board-toolbar-btn.is-quick > .codicon,
+.chats-board-toolbar-btn.is-quick > svg {
   color: var(--accent, #7852ce);
 }
 
-.chats-board-toolbar-btn.is-quick.is-armed,
 .chats-board-toolbar-btn.is-quick:hover {
+  border-color: color-mix(in srgb, var(--accent, #7852ce) 42%, transparent);
+  background: color-mix(in srgb, var(--accent, #7852ce) 11%, var(--bg-elev, #ffffff));
+  color: var(--accent, #7852ce);
+}
+
+.chats-board-toolbar-btn.is-quick.is-armed {
   background: var(--accent, #7852ce);
   border-color: var(--accent, #7852ce);
   color: #ffffff;
 }
 
+.chats-board-toolbar-btn.is-quick.is-armed > .codicon,
+.chats-board-toolbar-btn.is-quick.is-armed > svg {
+  color: currentColor;
+}
+
 .chats-view[data-theme='dark'] .chats-board-toolbar-btn.is-quick.is-armed,
-.chats-view[data-theme='dark'] .chats-board-toolbar-btn.is-quick:hover,
-:root[data-theme='midnight'] .chats-board-toolbar-btn.is-quick.is-armed,
-:root[data-theme='midnight'] .chats-board-toolbar-btn.is-quick:hover {
+:root[data-theme='midnight'] .chats-board-toolbar-btn.is-quick.is-armed {
   color: #0b1120;
 }
 

@@ -66,10 +66,10 @@ export function useBoardHistory() {
                 byId.set(turn.id, {
                   ...existing,
                   ...turn,
-                  winnerKey: turn.winnerKey ?? existing.winnerKey,
+                  winnerKey: 'winnerKey' in turn ? turn.winnerKey : existing.winnerKey,
                   wirePrompt: turn.wirePrompt ?? existing.wirePrompt,
                   turnKind: turn.turnKind ?? existing.turnKind,
-                  quotedRef: turn.quotedRef ?? existing.quotedRef,
+                  quotedRef: 'quotedRef' in turn ? turn.quotedRef : existing.quotedRef,
                 })
               }
             }

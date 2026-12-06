@@ -4750,7 +4750,7 @@
   },
   {
     "name": "chats.board-turn-save",
-    "args": "ID --turn-id TURN_ID [--prompt TEXT] [--wire-prompt TEXT] [--turn-kind broadcast|critique|peer-review] [--quoted-ref JSON] [--winner-key KEY|null] [--applied-prefix TEXT] [--target-keys JSON] [--results JSON] [--created-at MS]",
+    "args": "ID --turn-id TURN_ID [--prompt TEXT] [--wire-prompt TEXT] [--turn-kind broadcast|critique|peer-review] [--quoted-ref JSON] [--winner-key KEY|null] [--applied-prefix TEXT] [--skills JSON] [--target-keys JSON] [--results JSON] [--created-at MS]",
     "summary": "User or Secretary: upsert a Multi-AI Board turn snapshot or winner pick into Core history and broadcast live sync to all connected clients",
     "gui": "保存并同步 Board 单轮状态",
     "inputSchema": {

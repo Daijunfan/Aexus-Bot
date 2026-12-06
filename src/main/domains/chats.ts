@@ -1057,6 +1057,7 @@ export const chatsDomain: DomainModule = {
         turns: admin ? turns : turns.map(projectBoardTurnForEmployee),
         nextBeforeTurnId: page.nextBeforeTurnId,
         totalTurns: page.totalTurns,
+        ...(admin ? { clearedAt: page.clearedAt, deletedTurnIds: page.deletedTurnIds } : {}),
       }
     },
     'chats.board-turn': async ({ args: a }) => {
