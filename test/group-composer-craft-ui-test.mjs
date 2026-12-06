@@ -3,9 +3,10 @@
  * Bots Group Chat Bottom Composer & Tools Bar Redesign
  *
  * Verifies against the user's explicit feedback:
- *  - ZERO muddy gradient blur backdrop behind bottom composer/toolbar (::after disabled, no blur haze)
+ *  - Silky progressive gradient blur backdrop behind bottom composer/toolbar (::after blur + linear-gradient mask)
+ *  - Translucent Liquid Glass frosted blur on BOTH .group-compose-box and slim .group-composer > footer
  *  - Geometrically cohesive full-pill shapes (both .group-compose-box & .group-composer > footer are crisp full pills)
- *  - Slim refined vertical thickness (.group-compose-box <= 46px, footer <= 30px, total <= 84px)
+ *  - Slim refined vertical thickness (.group-compose-box <= 46px, footer <= 30px, total <= 80px)
  *  - Crisp rendering in BOTH Violet Light and Midnight Dark themes, plus 840px & 680px narrow viewports
  *  - Interactive flows: @ Mention popover, Templates playbook menu, Poll modal, and real group message send
  */
@@ -105,6 +106,8 @@ try {
         afterContent: after.content,
         afterDisplay: after.display,
         afterBackdrop: after.backdropFilter || after.webkitBackdropFilter,
+        afterMask: after.maskImage || after.webkitMaskImage,
+        afterHeight: Math.round(parseFloat(after.height) || 0),
         boxBackdrop: boxStyle.backdropFilter || boxStyle.webkitBackdropFilter,
         footBackdrop: footStyle.backdropFilter || footStyle.webkitBackdropFilter,
         boxHeight: Math.round(boxRect.height),
@@ -118,9 +121,11 @@ try {
         overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
       }
     })
-    assert.ok(m.afterDisplay === 'none' || m.afterContent === 'none', `${label}: bottom gradient blur ::after must be disabled: ${JSON.stringify(m)}`)
-    assert.equal(m.boxBackdrop, 'none', `${label}: .group-compose-box must be razor-crisp (no backdrop blur): ${JSON.stringify(m)}`)
-    assert.equal(m.footBackdrop, 'none', `${label}: footer toolbar must be razor-crisp (no backdrop blur): ${JSON.stringify(m)}`)
+    assert.match(m.afterBackdrop, /blur/, `${label}: bottom progressive gradient blur ::after must be active: ${JSON.stringify(m)}`)
+    assert.match(m.afterMask, /linear-gradient/, `${label}: bottom ::after must use smooth linear-gradient mask: ${JSON.stringify(m)}`)
+    assert.ok(m.afterHeight >= m.composerTotalHeight, `${label}: ::after progressive blur (${m.afterHeight}px) must cover composer stack (${m.composerTotalHeight}px)`)
+    assert.match(m.boxBackdrop, /blur/, `${label}: .group-compose-box must have Liquid Glass backdrop blur: ${JSON.stringify(m)}`)
+    assert.match(m.footBackdrop, /blur/, `${label}: footer pill must have Liquid Glass backdrop blur: ${JSON.stringify(m)}`)
     assert.ok(m.boxHeight <= 46, `${label}: .group-compose-box must be slim (<=46px), got ${m.boxHeight}px`)
     assert.ok(m.footHeight <= 30, `${label}: footer tools bar must be slim (<=30px), got ${m.footHeight}px`)
     assert.ok(m.stackHeight <= 80, `${label}: combined composer+footer stack must be slim (<=80px), got ${m.stackHeight}px`)

@@ -283,7 +283,7 @@ try {
     return m
   }
 
-  const mGrpLight = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-light', { expectBottomBlur: false })
+  const mGrpLight = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-light')
   await page.mouse.move(10, 10)
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-03-bots-group-light.png`) })
   await page.screenshot({
@@ -329,7 +329,7 @@ try {
     el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.48)
   })
   await page.waitForTimeout(240)
-  const mGrpDark = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-dark', { expectBottomBlur: false })
+  const mGrpDark = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-dark')
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-07-bots-group-dark.png`) })
 
   await h.openNavView(page, 'news')
