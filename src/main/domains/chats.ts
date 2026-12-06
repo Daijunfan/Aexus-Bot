@@ -1251,9 +1251,11 @@ export const chatsDomain: DomainModule = {
       const rt = await ensureChatsRuntime()
       const saved = rt.categories.save({
         id: a.id ? String(a.id) : undefined,
-        scope: a.scope as ChatsCategoryScope,
+        scope: (a.scope as ChatsCategoryScope | undefined) ?? 'all',
         name: String(a.name),
         members: Array.isArray(a.members) ? (a.members as string[]) : undefined,
+        include: a.include !== undefined ? a.include : undefined,
+        excluded: Array.isArray(a.excluded) ? (a.excluded as string[]) : undefined,
         expectedRevision: typeof a.expectedRevision === 'number' ? a.expectedRevision : undefined,
       })
       publishEvent('chats:changed', {
@@ -1283,8 +1285,9 @@ export const chatsDomain: DomainModule = {
       requireAppAdministrator()
       const rt = await ensureChatsRuntime()
       const assigned = rt.categories.assign({
-        scope: a.scope as ChatsCategoryScope,
+        scope: (a.scope as ChatsCategoryScope | undefined) ?? 'all',
         memberId: String(a.memberId),
+        memberKind: a.memberKind,
         categoryIds: Array.isArray(a.categoryIds) ? (a.categoryIds as string[]) : [],
       })
       publishEvent('chats:changed', {

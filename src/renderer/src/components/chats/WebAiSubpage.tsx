@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent, type MutableRefObject, type ReactNode } from 'react'
 import {
   isRetiredChatProvider,
   type ClaudeAccount,
@@ -47,6 +47,7 @@ import { UserMessageAvatar } from '../MessageIdentity'
 import { MessageMenu, messageContextAnchor } from '../MessageMenu'
 import { useMessengerProfile } from '../useMessenger'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
+import type { WebAiSidebarBridge, WebAiSidebarSnapshot } from './chatsUnifiedBridge'
 import { ChatsAccessModal } from './ChatsAccessModal'
 import { ChatSkillChips, skillToRef } from './ChatSkillBadges'
 import { ChatsSkillModal, type ChatSkillModalDraft } from './ChatsSkillModal'
@@ -141,6 +142,11 @@ function detectProviderFromConversationUrl(rawUrl: string): ChatProviderId | nul
 
 type Props = {
   active: boolean
+  viewActive?: boolean
+  hideSidebar?: boolean
+  bridgeRef?: MutableRefObject<WebAiSidebarBridge | null>
+  onSidebarSnapshot?: (snapshot: WebAiSidebarSnapshot) => void
+  onEnsureVisible?: () => void
   status: ChatStatusSnapshot | null
   loading: boolean
   error: string
@@ -260,6 +266,11 @@ function mergeDrafts(first: Draft, second: Draft): Draft {
 
 export const WebAiSubpage = memo(function WebAiSubpage({
   active,
+  viewActive,
+  hideSidebar = false,
+  bridgeRef,
+  onSidebarSnapshot,
+  onEnsureVisible,
   status,
   loading,
   error,
@@ -273,6 +284,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   parentOverlayOpen = false,
   themeToggle,
 }: Props) {
+  const catalogActive = viewActive ?? active
   const { language, t: uiText } = useI18n()
   const isZh = language === 'zh-CN'
   const userProfile = useMessengerProfile()
@@ -450,7 +462,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   )
 
   const { characters, groups, catalogReady, detailsById, replies, loadError, loadCharacters, loadCharacterDetail, watch } =
-    useWebAiSessions(active, finishRun)
+    useWebAiSessions(catalogActive, finishRun)
 
   const currentGroup = viewMode === 'group' ? groups.find((group) => group.id === groupId) : undefined
   const summaries = useMemo(
@@ -1294,12 +1306,14 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         .filter((character) => !character.boardId)
         .map((character) => ({
           id: character.id,
+          kind: 'web' as const,
           title: character.name,
           description: getProviderProfile(character.providerId).shortLabel,
           avatar: <WebAiProviderAvatar providerId={character.providerId} className="chats-character-avatar" />,
         })),
       ...groups.map((group) => ({
         id: group.id,
+        kind: 'web' as const,
         title: group.name,
         description: isZh ? `AI 群组 · ${group.memberIds.length} 位成员` : `AI group · ${group.memberIds.length}`,
         avatar: (
@@ -2749,7 +2763,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   )
   const handleContextCharacterMenu = useCallback((id: string, event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
-    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.chats-character-actions')
+    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.chats-character-actions, .chats-unified-row-menu')
     if (!trigger) return
     setActionsMenu({ kind: 'character', id, trigger, anchor: messageContextAnchor(event) })
   }, [])
@@ -2763,7 +2777,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
   }, [])
   const handleContextGroupMenu = useCallback((id: string, event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
-    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.chats-character-actions')
+    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.chats-character-actions, .chats-unified-row-menu')
     if (!trigger) return
     setActionsMenu({ kind: 'group', id, trigger, anchor: messageContextAnchor(event) })
   }, [])
@@ -3352,8 +3366,133 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     ],
   )
 
+  useEffect(() => {
+    if (!onSidebarSnapshot) return
+    onSidebarSnapshot({
+      characters,
+      groups,
+      catalogReady,
+      runningCharacterIds,
+      drafts: sidebarDrafts,
+      outboxes,
+      viewMode,
+      focusId,
+      currentGroupId: currentGroup?.id,
+      connected: chromeConnected,
+      nativeEngine,
+      axSelected,
+      axReady,
+      syncing,
+      syncingChromeAuthFor,
+      chromeAuthFeedback,
+      actionsMenuKind: actionsMenu?.kind ?? null,
+      actionsMenuId: actionsMenu?.id ?? null,
+      renamingId,
+      renameDraft,
+    })
+  }, [
+    onSidebarSnapshot,
+    characters,
+    groups,
+    catalogReady,
+    runningCharacterIds,
+    sidebarDrafts,
+    outboxes,
+    viewMode,
+    focusId,
+    currentGroup?.id,
+    chromeConnected,
+    nativeEngine,
+    axSelected,
+    axReady,
+    syncing,
+    syncingChromeAuthFor,
+    chromeAuthFeedback,
+    actionsMenu?.kind,
+    actionsMenu?.id,
+    renamingId,
+    renameDraft,
+  ])
+
+  useEffect(() => {
+    if (!bridgeRef) return
+    bridgeRef.current = {
+      openCharacter,
+      openGroup,
+      openCreate: () => {
+        onEnsureVisible?.()
+        startCreate()
+      },
+      openNewGroup: () => {
+        onEnsureVisible?.()
+        openNewGroup()
+      },
+      openImport: () => {
+        onEnsureVisible?.()
+        startImportModal()
+      },
+      startRename,
+      setRenameDraft,
+      submitRename,
+      cancelRename,
+      openCharacterMenu: showActionsMenu,
+      contextCharacterMenu: handleContextCharacterMenu,
+      openGroupMenu: showGroupActionsMenu,
+      contextGroupMenu: handleContextGroupMenu,
+      syncChrome: triggerSyncChrome,
+      syncChromeAuth: handleSyncChromeAuth,
+      openSetup: () => {
+        onEnsureVisible?.()
+        openSetupPanel()
+      },
+      openAuth: (pid, url) => {
+        onEnsureVisible?.()
+        handleOpenAuth(pid, url)
+      },
+      openTransport: () => {
+        onEnsureVisible?.()
+        openTransportPanel()
+      },
+      refresh: () => {
+        void loadCharacters()
+        void onRefreshStatus()
+      },
+    }
+    return () => {
+      bridgeRef.current = null
+    }
+  }, [
+    bridgeRef,
+    openCharacter,
+    openGroup,
+    onEnsureVisible,
+    startCreate,
+    openNewGroup,
+    startImportModal,
+    startRename,
+    setRenameDraft,
+    submitRename,
+    cancelRename,
+    showActionsMenu,
+    handleContextCharacterMenu,
+    showGroupActionsMenu,
+    handleContextGroupMenu,
+    triggerSyncChrome,
+    handleSyncChromeAuth,
+    openSetupPanel,
+    handleOpenAuth,
+    openTransportPanel,
+    loadCharacters,
+    onRefreshStatus,
+  ])
+
   return (
-    <div className="chats-web-layout" data-chats-web-layout="true" data-show-directory={mobileDirectoryOpen}>
+    <div
+      className={`chats-web-layout${hideSidebar ? ' is-unified-stage' : ''}`}
+      data-chats-web-layout="true"
+      data-show-directory={hideSidebar ? false : mobileDirectoryOpen}
+    >
+      {!hideSidebar && (
       <WebAiSidebar
         isZh={isZh}
         sidebarTab={sidebarTab}
@@ -3419,6 +3558,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         onOpenChromeSession={openChromeSession}
         themeToggle={themeToggle}
       />
+      )}
 
       {/* Main Stage (supports whole-stage drag & drop for files/images) */}
       <div
@@ -4797,7 +4937,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         </MessageMenu>
       )}
 
-      {active && menuGroup && actionsMenu && (
+      {catalogActive && menuGroup && actionsMenu && (
         <MessageMenu
           label={isZh ? '群组操作' : 'Group actions'}
           anchor={actionsMenu.anchor}
@@ -4811,6 +4951,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             onClick={() => {
               const target = menuGroup
               setActionsMenu(null)
+              onEnsureVisible?.()
               setGroupEditor(target)
             }}
           >
@@ -4836,6 +4977,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             onClick={() => {
               const target = menuGroup
               setActionsMenu(null)
+              onEnsureVisible?.()
               setDeleteGroupTarget(target)
             }}
           >
@@ -4845,7 +4987,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         </MessageMenu>
       )}
 
-      {active && menuCharacter && actionsMenu && (
+      {catalogActive && menuCharacter && actionsMenu && (
         <MessageMenu
           label={conversationActionsLabel}
           anchor={actionsMenu.anchor}
@@ -4898,6 +5040,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             role="menuitem"
             onClick={() => {
               setActionsMenu(null)
+              onEnsureVisible?.()
               void handleFork(menuCharacter.id)
             }}
           >
@@ -4909,6 +5052,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
             role="menuitem"
             onClick={() => {
               setActionsMenu(null)
+              onEnsureVisible?.()
               setDeleteTarget(menuCharacter)
             }}
           >

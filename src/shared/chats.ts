@@ -510,14 +510,48 @@ export type ChatBoardView = ChatBoardDefinition & {
   targets: ChatBoardTargetSummary[]
 }
 
-export const CHATS_CATEGORY_SCOPES = ['web', 'dot-grok', 'board'] as const
+export const CHATS_CATEGORY_SCOPES = ['all', 'web', 'dot-grok', 'board'] as const
 export type ChatsCategoryScope = typeof CHATS_CATEGORY_SCOPES[number]
+export const CHATS_CATEGORY_INCLUDES = ['web', 'dot-grok', 'board'] as const
+export type ChatsCategoryInclude = typeof CHATS_CATEGORY_INCLUDES[number]
+
+export const CHATS_CATEGORY_PRESETS = [
+  { id: 'type:web', name: 'Web AI', include: 'web' as const },
+  { id: 'type:dot-grok', name: 'Cloud Bots', include: 'dot-grok' as const },
+  { id: 'type:board', name: 'Board', include: 'board' as const },
+] as const
+
+export function isBuiltinChatsCategory(id: string): boolean {
+  return CHATS_CATEGORY_PRESETS.some((preset) => preset.id === id)
+}
+
+export function builtinChatsCategoryPreset(id: string) {
+  return CHATS_CATEGORY_PRESETS.find((preset) => preset.id === id)
+}
+
+export function inferChatsEntryKind(id: string): ChatsCategoryInclude {
+  if (id.startsWith('cc_') || id.startsWith('wcg_')) return 'web'
+  if (id.startsWith('cg_')) return 'dot-grok'
+  return 'board'
+}
+
+export function inChatsCategory(
+  category: { members: readonly string[]; include?: ChatsCategoryInclude; excluded?: readonly string[] },
+  entry: { id: string; kind: ChatsCategoryInclude },
+): boolean {
+  if (category.members.includes(entry.id)) return true
+  if (!category.include || category.include !== entry.kind) return false
+  return !(category.excluded ?? []).includes(entry.id)
+}
 
 export type ChatCategoryDefinition = {
   id: string
   scope: ChatsCategoryScope
   name: string
   members: string[]
+  include?: ChatsCategoryInclude
+  excluded?: string[]
+  builtin?: boolean
   revision: number
   createdAt: number
   updatedAt: number
@@ -526,6 +560,7 @@ export type ChatCategoryDefinition = {
 export type ChatsCategoryListResult = {
   revision: number
   categories: ChatCategoryDefinition[]
+  unified: ChatCategoryDefinition[]
   scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>
 }
 
@@ -680,6 +715,8 @@ const requestIdSchema = { type: 'string', minLength: 1, maxLength: 160, pattern:
 const pageSize = { type: 'integer', minimum: 1, maximum: 100 }
 const stringListSchema = { type: 'array', items: nonemptySchema, maxItems: 30 }
 const categoryScopeSchema = { enum: [...CHATS_CATEGORY_SCOPES] }
+const categoryIncludeSchema = { type: ['string', 'null'], enum: [...CHATS_CATEGORY_INCLUDES, 'null', null] }
+const categoryMemberKindSchema = { enum: [...CHATS_CATEGORY_INCLUDES] }
 const categoryMembersSchema = { type: 'array', items: nonemptySchema, maxItems: 2000 }
 
 export const CHATS_COMMANDS: {
@@ -1781,50 +1818,53 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.category-list',
-    args: '[--scope web|dot-grok|board]',
-    summary: 'User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews',
+    args: '[--scope all|web|dot-grok|board]',
+    summary: 'User or Secretary: list unified Chats categories (editable built-in Web AI, Cloud Bots, Board presets plus manual custom categories)',
     gui: 'Chats 分类列表',
     cli: {},
     inputSchema: objectSchema({ scope: categoryScopeSchema }, []),
   },
   {
     name: 'chats.category-save',
-    args: '--scope web|dot-grok|board --name NAME [--members JSON] [--id ID] [--expected-revision N]',
-    summary: 'User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated)',
+    args: '--name NAME [--scope all|web|dot-grok|board] [--members JSON] [--include web|dot-grok|board|null] [--excluded JSON] [--id ID] [--expected-revision N]',
+    summary: 'User or Secretary: create or update a unified Chats category (including editable built-in type:web, type:dot-grok, type:board categories)',
     gui: '新建或编辑 Chats 分类',
-    cli: { required: ['scope', 'name'] },
+    cli: { required: ['name'] },
     inputSchema: objectSchema(
       {
         id: nonemptySchema,
         scope: categoryScopeSchema,
         name: { ...nonemptySchema, maxLength: 48 },
         members: categoryMembersSchema,
+        include: categoryIncludeSchema,
+        excluded: categoryMembersSchema,
         expectedRevision: { type: 'integer', minimum: 0 },
       },
-      ['scope', 'name'],
+      ['name'],
     ),
   },
   {
     name: 'chats.category-delete',
-    args: 'ID [--scope web|dot-grok|board]',
-    summary: 'User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards',
+    args: 'ID [--scope all|web|dot-grok|board]',
+    summary: 'User or Secretary: delete a custom Chats category without deleting any underlying conversations, bots, or boards',
     gui: '删除 Chats 分类',
     cli: { positionals: ['id'], required: ['id'] },
     inputSchema: objectSchema({ id: nonemptySchema, scope: categoryScopeSchema }, ['id']),
   },
   {
     name: 'chats.category-assign',
-    args: '--scope web|dot-grok|board --member-id ID --category-ids JSON',
-    summary: 'User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board',
+    args: '--member-id ID --category-ids JSON [--scope all|web|dot-grok|board] [--member-kind web|dot-grok|board]',
+    summary: 'User or Secretary: set category membership for one Web AI conversation/group, Cloud Bot, or Board across unified categories',
     gui: '调整 Chats 条目分类',
-    cli: { required: ['scope', 'memberId', 'categoryIds'] },
+    cli: { required: ['memberId', 'categoryIds'] },
     inputSchema: objectSchema(
       {
         scope: categoryScopeSchema,
         memberId: nonemptySchema,
+        memberKind: categoryMemberKindSchema,
         categoryIds: categoryMembersSchema,
       },
-      ['scope', 'memberId', 'categoryIds'],
+      ['memberId', 'categoryIds'],
     ),
   },
 ]

@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  CHATS_CATEGORY_SCOPES,
+  builtinChatsCategoryPreset,
+  CHATS_CATEGORY_PRESETS,
+  inChatsCategory,
+  isBuiltinChatsCategory,
   type ChatCategoryDefinition,
+  type ChatsCategoryInclude,
   type ChatsCategoryListResult,
-  type ChatsCategoryScope,
 } from '../../../../shared/chats'
-import type { ChatsSubpage } from '../../../../shared/view'
 import { api } from '../../api'
 import { useSelectionMotion } from '../../chat/useSelectionMotion'
+import { handleTelegramRippleClick, handleTelegramRipplePointerDown } from '../../chat/telegramRipple'
+import { translate as uiText } from '../../i18n'
 import { isImeComposing } from '../../utils/clientPlatform'
 import { Icon } from '../Icon'
 import { MessageMenu } from '../MessageMenu'
@@ -17,108 +21,84 @@ export type ChatsCategory = {
   id: string
   name: string
   members: string[]
-  scope?: ChatsCategoryScope
+  include?: ChatsCategoryInclude
+  excluded?: string[]
+  builtin?: boolean
   revision?: number
 }
 
 export type CategoryCandidate = {
   id: string
+  kind: ChatsCategoryInclude
   title: string
   description: string
   avatar?: ReactNode
 }
 
-type ScopesMap = Record<ChatsCategoryScope, ChatsCategory[]>
-type LegacyCategoryList = { categories?: ChatsCategory[]; selected?: string }
+const SELECTION_STORAGE = 'aexus.chats-categories.unified-selected'
 
-const LEGACY_CATEGORY_STORAGE = 'aexus.chats-categories'
-const SELECTION_STORAGE = 'aexus.chats-categories.selection'
-const EMPTY_SCOPES: ScopesMap = { web: [], 'dot-grok': [], board: [] }
+const DEFAULT_UNIFIED_CATEGORIES: ChatsCategory[] = CHATS_CATEGORY_PRESETS.map((preset) => ({
+  id: preset.id,
+  name: preset.name,
+  members: [],
+  include: preset.include,
+  builtin: true,
+  revision: 0,
+}))
 
-function readSelectionStorage(): Partial<Record<ChatsSubpage, string>> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(SELECTION_STORAGE) ?? '{}')
-    if (raw && typeof raw === 'object') return raw as Partial<Record<ChatsSubpage, string>>
-  } catch {
-    // Ignore storage read errors.
+export function displayChatsCategoryName(category: Pick<ChatsCategory, 'id' | 'name'>, isZh: boolean): string {
+  const preset = builtinChatsCategoryPreset(category.id)
+  if (preset && category.name === preset.name) {
+    if (preset.id === 'type:web') return uiText('Web AI', [], isZh ? 'zh-CN' : 'en')
+    if (preset.id === 'type:dot-grok') return uiText('Cloud Bots', [], isZh ? 'zh-CN' : 'en')
+    if (preset.id === 'type:board') return uiText('Board', [], isZh ? 'zh-CN' : 'en')
   }
+  return category.name
+}
+
+function readSelectedCategory(): string | undefined {
   try {
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_CATEGORY_STORAGE) ?? '{}') as Partial<
-      Record<ChatsSubpage, LegacyCategoryList>
-    >
-    const out: Partial<Record<ChatsSubpage, string>> = {}
-    for (const sc of CHATS_CATEGORY_SCOPES) {
-      if (typeof legacy?.[sc]?.selected === 'string' && legacy[sc]?.selected) {
-        out[sc] = legacy[sc]!.selected
-      }
-    }
-    return out
+    const raw = localStorage.getItem(SELECTION_STORAGE)
+    return raw && raw.trim() ? raw.trim() : undefined
   } catch {
-    return {}
+    return undefined
   }
 }
 
-function readLegacyCategories(): Partial<Record<ChatsCategoryScope, ChatsCategory[]>> {
-  try {
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_CATEGORY_STORAGE) ?? '{}') as Partial<
-      Record<ChatsCategoryScope, LegacyCategoryList>
-    >
-    const out: Partial<Record<ChatsCategoryScope, ChatsCategory[]>> = {}
-    for (const sc of CHATS_CATEGORY_SCOPES) {
-      const items = legacy?.[sc]?.categories
-      if (Array.isArray(items) && items.length > 0) {
-        out[sc] = items.filter(
-          (item): item is ChatsCategory =>
-            Boolean(item && typeof item.id === 'string' && typeof item.name === 'string' && item.name.trim()),
-        )
-      }
-    }
-    return out
-  } catch {
-    return {}
-  }
+function normalizeUnified(list?: ChatCategoryDefinition[]): ChatsCategory[] {
+  if (!Array.isArray(list) || list.length === 0) return DEFAULT_UNIFIED_CATEGORIES
+  return list.map((item) => ({
+    id: item.id,
+    name: item.name,
+    members: Array.isArray(item.members) ? item.members : [],
+    ...(item.include ? { include: item.include } : {}),
+    ...(item.excluded?.length ? { excluded: item.excluded } : {}),
+    ...(item.builtin || isBuiltinChatsCategory(item.id) ? { builtin: true } : {}),
+    revision: item.revision,
+  }))
 }
 
-function toScopesMap(scopes?: Record<ChatsCategoryScope, ChatCategoryDefinition[]>): ScopesMap {
-  return {
-    web: scopes?.web ?? [],
-    'dot-grok': scopes?.['dot-grok'] ?? [],
-    board: scopes?.board ?? [],
-  }
-}
-
-export function useChatsCategories(scope: ChatsSubpage) {
-  const [scopes, setScopes] = useState<ScopesMap>(EMPTY_SCOPES)
-  const [selectedByScope, setSelectedByScope] = useState<Partial<Record<ChatsSubpage, string>>>(readSelectionStorage)
+export function useChatsCategories() {
+  const [categories, setCategories] = useState<ChatsCategory[]>(DEFAULT_UNIFIED_CATEGORIES)
+  const [selectedId, setSelectedId] = useState<string | undefined>(readSelectedCategory)
   const [loaded, setLoaded] = useState(false)
-  const migratedRef = useRef(false)
   const refreshInFlight = useRef<Promise<void> | null>(null)
   const refreshDirty = useRef(false)
 
   useEffect(() => {
     try {
-      localStorage.setItem(SELECTION_STORAGE, JSON.stringify(selectedByScope))
+      if (selectedId) localStorage.setItem(SELECTION_STORAGE, selectedId)
+      else localStorage.removeItem(SELECTION_STORAGE)
     } catch {
       // Ignore storage write errors in restricted contexts.
     }
-  }, [selectedByScope])
+  }, [selectedId])
 
-  const applyScopes = useCallback((nextScopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>) => {
-    const normalized = toScopesMap(nextScopes)
-    setScopes(normalized)
+  const applyUnified = useCallback((rawList?: ChatCategoryDefinition[]) => {
+    const next = normalizeUnified(rawList)
+    setCategories(next)
     setLoaded(true)
-    setSelectedByScope((prev) => {
-      let changed = false
-      const next = { ...prev }
-      for (const sc of CHATS_CATEGORY_SCOPES) {
-        const currentId = prev[sc]
-        if (currentId && !normalized[sc].some((item) => item.id === currentId)) {
-          delete next[sc]
-          changed = true
-        }
-      }
-      return changed ? next : prev
-    })
+    setSelectedId((prev) => (prev && !next.some((item) => item.id === prev) ? undefined : prev))
   }, [])
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -127,47 +107,11 @@ export function useChatsCategories(scope: ChatsSubpage) {
       return refreshInFlight.current
     }
     const req = api
-      .call<ChatsCategoryListResult>('chats.category-list')
-      .then(async (res) => {
-        const nextScopes = toScopesMap(res.scopes)
-        if (!migratedRef.current) {
-          migratedRef.current = true
-          const legacy = readLegacyCategories()
-          let migratedAny = false
-          for (const sc of CHATS_CATEGORY_SCOPES) {
-            const legacyItems = legacy[sc]
-            if (legacyItems?.length && nextScopes[sc].length === 0) {
-              for (const item of legacyItems) {
-                try {
-                  const saved = await api.call<{ scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]> }>(
-                    'chats.category-save',
-                    {
-                      id: item.id,
-                      scope: sc,
-                      name: item.name,
-                      members: Array.isArray(item.members) ? item.members : [],
-                    },
-                  )
-                  nextScopes[sc] = saved.scopes[sc] ?? nextScopes[sc]
-                  migratedAny = true
-                } catch {
-                  // Ignore invalid legacy records during one-time migration.
-                }
-              }
-            }
-          }
-          if (migratedAny) {
-            try {
-              localStorage.removeItem(LEGACY_CATEGORY_STORAGE)
-            } catch {
-              // Ignore storage cleanup errors.
-            }
-          }
-        }
-        applyScopes(nextScopes as Record<ChatsCategoryScope, ChatCategoryDefinition[]>)
+      .call<ChatsCategoryListResult>('chats.category-list', { scope: 'all' })
+      .then((res) => {
+        applyUnified(res.unified ?? res.categories)
       })
       .catch(() => {
-        // Fallback: keep current state if Core is temporarily unavailable.
         setLoaded(true)
       })
       .finally(() => {
@@ -179,7 +123,7 @@ export function useChatsCategories(scope: ChatsSubpage) {
       })
     refreshInFlight.current = req
     return req
-  }, [applyScopes])
+  }, [applyUnified])
 
   useEffect(() => {
     void refresh()
@@ -194,32 +138,23 @@ export function useChatsCategories(scope: ChatsSubpage) {
     return off
   }, [refresh])
 
-  const categories = scopes[scope] ?? []
-  const selectedId = selectedByScope[scope]
   const selected = useMemo(
-    () => categories.find((item) => item.id === selectedId),
+    () => (selectedId ? categories.find((item) => item.id === selectedId) : undefined),
     [categories, selectedId],
   )
 
-  const select = useCallback(
-    (id?: string) => {
-      setSelectedByScope((prev) => {
-        if (prev[scope] === id) return prev
-        const next = { ...prev }
-        if (id) next[scope] = id
-        else delete next[scope]
-        return next
-      })
-    },
-    [scope],
-  )
+  const select = useCallback((id?: string) => {
+    setSelectedId((prev) => (prev === id ? prev : id))
+  }, [])
 
   const save = useCallback(
     async (category: ChatsCategory, isEdit = false) => {
       const payload: Record<string, unknown> = {
-        scope,
+        scope: 'all',
         name: category.name.trim(),
         members: category.members,
+        include: category.include ?? null,
+        excluded: category.excluded ?? [],
       }
       if (isEdit && category.id) {
         payload.id = category.id
@@ -227,42 +162,47 @@ export function useChatsCategories(scope: ChatsSubpage) {
       }
       const res = await api.call<{
         category: ChatCategoryDefinition
-        scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>
+        unified?: ChatCategoryDefinition[]
+        categories?: ChatCategoryDefinition[]
       }>('chats.category-save', payload)
-      applyScopes(res.scopes)
-      setSelectedByScope((prev) => ({ ...prev, [scope]: res.category.id }))
+      applyUnified(res.unified ?? res.categories)
+      setSelectedId(res.category.id)
     },
-    [applyScopes, scope],
+    [applyUnified],
   )
 
   const remove = useCallback(
     async (id: string) => {
       const res = await api.call<{
-        scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>
-      }>('chats.category-delete', { id, scope })
-      applyScopes(res.scopes)
+        unified?: ChatCategoryDefinition[]
+        categories?: ChatCategoryDefinition[]
+      }>('chats.category-delete', { id, scope: 'all' })
+      applyUnified(res.unified ?? res.categories)
     },
-    [applyScopes, scope],
+    [applyUnified],
   )
 
   const assign = useCallback(
-    async (memberId: string, selectedIds: Set<string>) => {
+    async (memberId: string, memberKind: ChatsCategoryInclude, selectedIds: Set<string>) => {
       const res = await api.call<{
-        scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>
+        unified?: ChatCategoryDefinition[]
+        categories?: ChatCategoryDefinition[]
       }>('chats.category-assign', {
-        scope,
+        scope: 'all',
         memberId,
+        memberKind,
         categoryIds: [...selectedIds],
       })
-      applyScopes(res.scopes)
+      applyUnified(res.unified ?? res.categories)
     },
-    [applyScopes, scope],
+    [applyUnified],
   )
 
   return {
     loaded,
     categories,
     selected,
+    selectedId,
     select,
     save,
     remove,
@@ -271,60 +211,23 @@ export function useChatsCategories(scope: ChatsSubpage) {
   }
 }
 
-function scopeCopy(scope: ChatsSubpage, isZh: boolean) {
-  if (scope === 'board') {
-    return {
-      railLabel: isZh ? '讨论板分类' : 'Board categories',
-      searchLabel: isZh ? '搜索可归类讨论板' : 'Find boards',
-      searchPlaceholder: isZh ? '搜索讨论板…' : 'Find boards…',
-      emptySearch: isZh ? '未找到匹配讨论板' : 'No matching boards',
-      emptyCatalog: isZh ? '你可以先建分类，之后再把讨论板手动加入。' : 'Create the category now and add boards manually later.',
-      keepNote: isZh ? '讨论板会保留。' : 'Boards are kept.',
-      organizeTitle: isZh ? '加入分类' : 'Add to category',
-      manualHint: isZh ? '手动勾选要加入此分类的讨论板' : 'Manually choose boards for this category',
-    }
-  }
-  if (scope === 'dot-grok') {
-    return {
-      railLabel: isZh ? '云端机器人分类' : 'Cloud Bot categories',
-      searchLabel: isZh ? '搜索可归类云端机器人或群组' : 'Find Cloud Bots or groups',
-      searchPlaceholder: isZh ? '搜索机器人或群组…' : 'Find bots or groups…',
-      emptySearch: isZh ? '未找到匹配机器人' : 'No matching Cloud Bots',
-      emptyCatalog: isZh ? '你可以先建分类，之后再手动添加机器人或群组。' : 'Create the category now and add bots or groups manually later.',
-      keepNote: isZh ? '聊天记录会保留。' : 'Conversations are kept.',
-      organizeTitle: isZh ? '加入分类' : 'Add to category',
-      manualHint: isZh ? '手动勾选要加入此分类的机器人或群组' : 'Manually choose bots or groups for this category',
-    }
-  }
-  return {
-    railLabel: isZh ? '会话分类' : 'Conversation categories',
-    searchLabel: isZh ? '搜索可归类会话或群组' : 'Find conversations or groups',
-    searchPlaceholder: isZh ? '搜索会话或群组…' : 'Find conversations or groups…',
-    emptySearch: isZh ? '未找到匹配会话' : 'No matching conversations',
-    emptyCatalog: isZh ? '你可以先建分类，之后再手动加入会话或群组。' : 'Create the category now and add conversations or groups manually later.',
-    keepNote: isZh ? '聊天记录会保留。' : 'Conversations are kept.',
-    organizeTitle: isZh ? '加入分类' : 'Add to category',
-    manualHint: isZh ? '手动勾选要加入此分类的会话或群组' : 'Manually choose conversations or groups for this category',
-  }
-}
-
 export function ChatsCategoryRail({
-  scope,
   categories,
   selected,
   candidates,
   candidatesReady = true,
+  dotGrokUnread = 0,
   isZh,
   onSelect,
   onCreate,
   onEdit,
   onRemove,
 }: {
-  scope: ChatsSubpage
   categories: ChatsCategory[]
   selected?: string
   candidates: CategoryCandidate[]
   candidatesReady?: boolean
+  dotGrokUnread?: number
   isZh: boolean
   onSelect: (id?: string) => void
   onCreate: () => void
@@ -334,11 +237,21 @@ export function ChatsCategoryRail({
   const rail = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ category: ChatsCategory; trigger: HTMLButtonElement; x: number; y: number }>()
   const selectedChip = '.chats-category-chip[data-selected="true"]'
-  const copy = scopeCopy(scope, isZh)
-  useSelectionMotion(rail, selectedChip, `${scope}:${selected}:${categories.map((item) => item.name).join(',')}`)
+
+  useSelectionMotion(
+    rail,
+    selectedChip,
+    `unified:${selected ?? ''}:${isZh ? 'zh' : 'en'}:${categories.map((item) => item.id + '=' + item.name).join(',')}`,
+  )
+
   useEffect(() => {
+    if (!selected) {
+      rail.current?.scrollTo({ left: 0, behavior: 'smooth' })
+      return
+    }
     rail.current?.querySelector(selectedChip)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [selected])
+
   useEffect(() => {
     const el = rail.current
     if (!el) return
@@ -365,15 +278,18 @@ export function ChatsCategoryRail({
     }
   }, [categories.length, isZh, selected])
 
-  const visibleIds = useMemo(() => new Set(candidates.map((item) => item.id)), [candidates])
   const enterMenu = (category: ChatsCategory, trigger: HTMLButtonElement) => {
     const box = trigger.getBoundingClientRect()
     setMenu({ category, trigger, x: box.left, y: box.bottom + 5 })
   }
-  const hasCategories = categories.length > 0
 
   return (
-    <div className="chats-category-row" data-chats-category-scope={scope}>
+    <div
+      className="chats-category-row"
+      data-chats-category-scope="all"
+      onPointerDownCapture={(event) => handleTelegramRipplePointerDown(event, '.chats-category-pill')}
+      onClickCapture={(event) => handleTelegramRippleClick(event, '.chats-category-pill')}
+    >
       <button
         type="button"
         className="chats-category-pill chats-category-all"
@@ -387,7 +303,7 @@ export function ChatsCategoryRail({
         ref={rail}
         className="chats-category-rail"
         role="group"
-        aria-label={copy.railLabel}
+        aria-label={isZh ? 'Chats 分类' : 'Chats categories'}
         onWheel={(event) => {
           const target = event.currentTarget
           if (target.scrollWidth > target.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
@@ -408,15 +324,27 @@ export function ChatsCategoryRail({
         }}
       >
         {categories.map((item) => {
+          const builtin = Boolean(item.builtin || isBuiltinChatsCategory(item.id))
+          const label = displayChatsCategoryName(item, isZh)
+          const subpageAttr =
+            item.id === 'type:web'
+              ? 'web'
+              : item.id === 'type:dot-grok'
+                ? 'dot-grok'
+                : item.id === 'type:board'
+                  ? 'board'
+                  : undefined
           const count = candidatesReady
-            ? item.members.filter((id) => visibleIds.has(id)).length
+            ? candidates.filter((candidate) => inChatsCategory(item, candidate)).length
             : item.members.length
           const isSelected = selected === item.id
+          const showUnreadBadge = item.id === 'type:dot-grok' && dotGrokUnread > 0
           return (
             <div
               key={item.id}
               className="chats-category-chip"
               data-category-id={item.id}
+              data-builtin={builtin || undefined}
               data-selected={isSelected}
               onContextMenu={(event) => {
                 event.preventDefault()
@@ -426,22 +354,36 @@ export function ChatsCategoryRail({
             >
               <button
                 type="button"
+                id={subpageAttr ? `chats-tab-${subpageAttr}` : undefined}
                 className="chats-category-pill chats-category-select"
                 data-category-id={item.id}
+                data-chats-subpage={subpageAttr}
                 data-selected={isSelected}
                 aria-pressed={isSelected}
-                title={item.name}
+                title={label}
                 onClick={() => onSelect(item.id)}
+                onKeyDown={(event) => {
+                  if (!isImeComposing(event.nativeEvent) && event.key === 'ArrowDown' && !event.altKey) {
+                    event.preventDefault()
+                    enterMenu(item, event.currentTarget)
+                  }
+                }}
               >
-                <span>{item.name}</span>
-                <small>{count}</small>
+                <span>{label}</span>
+                {showUnreadBadge ? (
+                  <small className="chats-subpage-badge" aria-label={isZh ? `${dotGrokUnread} 条未读` : `${dotGrokUnread} unread`}>
+                    {dotGrokUnread > 99 ? '99+' : dotGrokUnread}
+                  </small>
+                ) : !builtin ? (
+                  <small>{count}</small>
+                ) : null}
               </button>
               {isSelected && (
                 <button
                   type="button"
                   className="chats-category-chip-more"
-                  aria-label={isZh ? `${item.name} 分类操作` : `Category options for ${item.name}`}
-                  title={isZh ? '编辑或删除分类' : 'Edit or delete category'}
+                  aria-label={isZh ? `${label} 分类操作` : `Category options for ${label}`}
+                  title={builtin ? (isZh ? '编辑分类' : 'Edit category') : (isZh ? '编辑或删除分类' : 'Edit or delete category')}
                   aria-haspopup="menu"
                   onClick={(event) => {
                     event.stopPropagation()
@@ -457,7 +399,7 @@ export function ChatsCategoryRail({
       </div>
       <button
         type="button"
-        className={hasCategories ? 'chats-icon-btn chats-category-create' : 'chats-category-create is-empty-cta'}
+        className="chats-icon-btn chats-category-create"
         data-chats-category-add="true"
         aria-label={isZh ? '新建分类' : 'New category'}
         title={isZh ? '新建分类' : 'New category'}
@@ -465,10 +407,15 @@ export function ChatsCategoryRail({
         onClick={onCreate}
       >
         <Icon name="add" />
-        {!hasCategories && <span>{isZh ? '分类' : 'Category'}</span>}
       </button>
       {menu && (
-        <MessageMenu anchor={menu} trigger={menu.trigger} label={menu.category.name} onClose={() => setMenu(undefined)}>
+        <MessageMenu
+          anchor={menu}
+          trigger={menu.trigger}
+          label={displayChatsCategoryName(menu.category, isZh)}
+          onClose={() => setMenu(undefined)}
+        >
+          <span className="messenger-menu-label">{displayChatsCategoryName(menu.category, isZh)}</span>
           <button
             type="button"
             role="menuitem"
@@ -480,18 +427,24 @@ export function ChatsCategoryRail({
             <Icon name="edit" />
             {isZh ? '编辑分类' : 'Edit category'}
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              void onRemove(menu.category.id)
-              setMenu(undefined)
-            }}
-          >
-            <Icon name="trash" />
-            {isZh ? '删除分类' : 'Delete category'}
-          </button>
-          <small className="messenger-menu-note">{copy.keepNote}</small>
+          {!(menu.category.builtin || isBuiltinChatsCategory(menu.category.id)) && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void onRemove(menu.category.id)
+                  setMenu(undefined)
+                }}
+              >
+                <Icon name="trash" />
+                {isZh ? '删除分类' : 'Delete category'}
+              </button>
+              <small className="messenger-menu-note">
+                {isZh ? '对话、机器人和讨论板都会保留。' : 'Conversations, bots, and boards are kept.'}
+              </small>
+            </>
+          )}
         </MessageMenu>
       )}
     </div>
@@ -499,7 +452,6 @@ export function ChatsCategoryRail({
 }
 
 export function ChatsCategoryEditor({
-  scope,
   initial,
   member,
   categories,
@@ -509,7 +461,6 @@ export function ChatsCategoryEditor({
   onSave,
   onClose,
 }: {
-  scope: ChatsSubpage
   initial?: ChatsCategory
   member?: CategoryCandidate
   categories: ChatsCategory[]
@@ -519,29 +470,88 @@ export function ChatsCategoryEditor({
   onSave: (category: ChatsCategory, isEdit: boolean) => Promise<void> | void
   onClose: () => void
 }) {
-  const copy = scopeCopy(scope, isZh)
-  const [name, setName] = useState(initial?.name ?? '')
+  const builtinPreset = initial ? builtinChatsCategoryPreset(initial.id) : undefined
+  const defaultDisplayName = initial ? displayChatsCategoryName(initial, isZh) : ''
+  const [name, setName] = useState(defaultDisplayName)
+  const [nameEdited, setNameEdited] = useState(false)
   const [query, setQuery] = useState('')
-  const [members, setMembers] = useState(() => new Set(initial?.members ?? (member ? [member.id] : [])))
+  const [kindFilter, setKindFilter] = useState<'all' | ChatsCategoryInclude>('all')
+  const [include, setInclude] = useState<ChatsCategoryInclude | undefined>(initial?.include)
+  const [members, setMembers] = useState<string[]>(() => initial?.members ?? (member ? [member.id] : []))
+  const [excluded, setExcluded] = useState<string[]>(() => initial?.excluded ?? [])
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+
   const term = query.trim().toLocaleLowerCase()
-  const visible = candidates.filter((item) => `${item.title} ${item.description}`.toLocaleLowerCase().includes(term))
-  const duplicate = categories.some(
-    (item) => item.id !== initial?.id && item.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase(),
+  const selection = useMemo(() => ({ members, include, excluded }), [members, include, excluded])
+  const isChecked = useCallback(
+    (item: CategoryCandidate) => inChatsCategory(selection, item),
+    [selection],
   )
-  const selectedCount = candidates.filter((item) => members.has(item.id)).length
+
+  const visible = useMemo(
+    () =>
+      candidates.filter((item) => {
+        if (kindFilter !== 'all' && item.kind !== kindFilter) return false
+        if (!term) return true
+        return `${item.title} ${item.description}`.toLocaleLowerCase().includes(term)
+      }),
+    [candidates, kindFilter, term],
+  )
+
+  const duplicate = categories.some(
+    (item) =>
+      item.id !== initial?.id &&
+      displayChatsCategoryName(item, isZh).toLocaleLowerCase() === name.trim().toLocaleLowerCase(),
+  )
+  const selectedCount = candidates.filter((item) => isChecked(item)).length
+
+  const toggleItem = (item: CategoryCandidate) => {
+    const ruleMatches = Boolean(include && include === item.kind)
+    const currentlyChecked = isChecked(item)
+    if (ruleMatches) {
+      setMembers((prev) => prev.filter((id) => id !== item.id))
+      setExcluded((prev) =>
+        currentlyChecked ? [...new Set([...prev, item.id])] : prev.filter((id) => id !== item.id),
+      )
+    } else {
+      setExcluded((prev) => prev.filter((id) => id !== item.id))
+      setMembers((prev) =>
+        currentlyChecked ? prev.filter((id) => id !== item.id) : [...new Set([...prev, item.id])],
+      )
+    }
+  }
+
+  const selectAllVisible = () => {
+    const extras = visible.filter((item) => !(include && include === item.kind)).map((item) => item.id)
+    const visibleIds = new Set(visible.map((item) => item.id))
+    setMembers((prev) => [...new Set([...prev, ...extras])])
+    setExcluded((prev) => prev.filter((id) => !visibleIds.has(id)))
+  }
+
+  const clearAll = () => {
+    setInclude(undefined)
+    setMembers([])
+    setExcluded([])
+  }
 
   const save = async () => {
     if (saving || !name.trim() || duplicate) return
     setSaving(true)
     setSaveError('')
     try {
+      const persistedName =
+        builtinPreset && !nameEdited && initial?.name === builtinPreset.name
+          ? builtinPreset.name
+          : name.trim()
       await onSave(
         {
           id: initial?.id ?? '',
-          name: name.trim(),
-          members: [...members],
+          name: persistedName,
+          members,
+          include,
+          excluded,
+          builtin: initial?.builtin,
           revision: initial?.revision,
         },
         Boolean(initial),
@@ -552,6 +562,13 @@ export function ChatsCategoryEditor({
       setSaving(false)
     }
   }
+
+  const filterTabs: ReadonlyArray<{ id: 'all' | ChatsCategoryInclude; label: string }> = [
+    { id: 'all', label: isZh ? '全部' : 'All' },
+    { id: 'web', label: uiText('Web AI', [], isZh ? 'zh-CN' : 'en') },
+    { id: 'dot-grok', label: uiText('Cloud Bots', [], isZh ? 'zh-CN' : 'en') },
+    { id: 'board', label: uiText('Board', [], isZh ? 'zh-CN' : 'en') },
+  ]
 
   return (
     <MessageWorkspace
@@ -593,6 +610,7 @@ export function ChatsCategoryEditor({
           placeholder={isZh ? '例如：gpt、gemini、grok' : 'e.g. gpt, gemini, grok'}
           onChange={(event) => {
             setName(event.target.value)
+            setNameEdited(true)
             if (saveError) setSaveError('')
           }}
           aria-invalid={duplicate || undefined}
@@ -616,13 +634,35 @@ export function ChatsCategoryEditor({
       )}
       {candidates.length > 0 ? (
         <>
-          <p className="chats-category-hint">{copy.manualHint}</p>
+          <p className="chats-category-hint">
+            {include
+              ? isZh
+                ? '可自由手动混排任意 Web AI、云端机器人或讨论板；新增同类条目也会自动归入。'
+                : 'Freely mix any Web AI chat, Cloud Bot, or Board; new matching items are also included.'
+              : isZh
+                ? '手动勾选要加入此分类的 Web AI 对话、云端机器人或讨论板。'
+                : 'Manually pick any Web AI chats, Cloud Bots, or Boards for this category.'}
+          </p>
+          <div className="chats-category-kind-tabs" role="tablist" aria-label={isZh ? '按类型筛选' : 'Filter by type'}>
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={kindFilter === tab.id}
+                className={`chats-category-kind-tab${kindFilter === tab.id ? ' is-active' : ''}`}
+                onClick={() => setKindFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           <label className="chats-category-search">
             <Icon name="search" />
             <input
               type="search"
-              aria-label={copy.searchLabel}
-              placeholder={copy.searchPlaceholder}
+              aria-label={isZh ? '搜索可归类会话、机器人或讨论板' : 'Find chats, bots, or boards'}
+              placeholder={isZh ? '搜索对话、机器人或讨论板…' : 'Find chats, bots, or boards…'}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -633,20 +673,14 @@ export function ChatsCategoryEditor({
               <button
                 type="button"
                 disabled={saving || !visible.length}
-                onClick={() =>
-                  setMembers((previous) => {
-                    const next = new Set(previous)
-                    for (const item of visible) next.add(item.id)
-                    return next
-                  })
-                }
+                onClick={selectAllVisible}
               >
-                {term ? (isZh ? '全选当前' : 'Select shown') : (isZh ? '全选' : 'Select all')}
+                {term || kindFilter !== 'all' ? (isZh ? '全选当前' : 'Select shown') : (isZh ? '全选' : 'Select all')}
               </button>
               <button
                 type="button"
-                disabled={saving || members.size === 0}
-                onClick={() => setMembers(new Set())}
+                disabled={saving || selectedCount === 0}
+                onClick={clearAll}
               >
                 {isZh ? '清空' : 'Clear'}
               </button>
@@ -663,51 +697,45 @@ export function ChatsCategoryEditor({
                 <input
                   type="checkbox"
                   disabled={saving}
-                  checked={members.has(item.id)}
+                  checked={isChecked(item)}
                   aria-label={isZh ? `加入 ${item.title}` : `Include ${item.title}`}
-                  onChange={() =>
-                    setMembers((previous) => {
-                      const next = new Set(previous)
-                      if (next.has(item.id)) next.delete(item.id)
-                      else next.add(item.id)
-                      return next
-                    })
-                  }
+                  onChange={() => toggleItem(item)}
                 />
               </label>
             ))}
-            {!visible.length && <p role="status">{copy.emptySearch}</p>}
+            {!visible.length && <p role="status">{isZh ? '未找到匹配条目' : 'No matching items'}</p>}
           </div>
         </>
       ) : (
-        <p className="chats-category-note">{copy.emptyCatalog}</p>
+        <p className="chats-category-note">
+          {isZh ? '你可以先建分类，之后再手动添加对话、机器人或讨论板。' : 'Create the category now and add chats, bots, or boards manually later.'}
+        </p>
       )}
     </MessageWorkspace>
   )
 }
 
 export function ChatsCategoryMembership({
-  scope,
   item,
   categories,
+  candidates,
   isZh,
   theme,
   onSave,
   onClose,
   onCreate,
 }: {
-  scope: ChatsSubpage
   item: CategoryCandidate
   categories: ChatsCategory[]
+  candidates: CategoryCandidate[]
   isZh: boolean
   theme: 'light' | 'dark'
   onSave: (ids: Set<string>) => Promise<void> | void
   onClose: () => void
   onCreate: () => void
 }) {
-  const copy = scopeCopy(scope, isZh)
   const [selected, setSelected] = useState(
-    () => new Set(categories.filter((category) => category.members.includes(item.id)).map((category) => category.id)),
+    () => new Set(categories.filter((category) => inChatsCategory(category, item)).map((category) => category.id)),
   )
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -731,7 +759,7 @@ export function ChatsCategoryMembership({
       className="chats-category-workspace"
       data-theme={theme}
       icon="tag"
-      title={copy.organizeTitle}
+      title={isZh ? '加入分类' : 'Add to category'}
       subtitle={item.title}
       onClose={onClose}
       busy={saving}
@@ -753,28 +781,34 @@ export function ChatsCategoryMembership({
         </p>
       )}
       <div className="chats-category-choices">
-        {categories.map((category) => (
-          <label key={category.id}>
-            <span>
-              <strong>{category.name}</strong>
-              <small>{isZh ? `${category.members.length} 项` : `${category.members.length} ${category.members.length === 1 ? 'item' : 'items'}`}</small>
-            </span>
-            <input
-              type="checkbox"
-              disabled={saving}
-              aria-label={category.name}
-              checked={selected.has(category.id)}
-              onChange={() =>
-                setSelected((previous) => {
-                  const next = new Set(previous)
-                  if (next.has(category.id)) next.delete(category.id)
-                  else next.add(category.id)
-                  return next
-                })
-              }
-            />
-          </label>
-        ))}
+        {categories.map((category) => {
+          const label = displayChatsCategoryName(category, isZh)
+          const count = candidates.filter((candidate) => inChatsCategory(category, candidate)).length
+          return (
+            <label key={category.id}>
+              <span>
+                <strong>{label}</strong>
+                <small>
+                  {isZh ? `${count} 项` : `${count} ${count === 1 ? 'item' : 'items'}`}
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={saving}
+                aria-label={label}
+                checked={selected.has(category.id)}
+                onChange={() =>
+                  setSelected((previous) => {
+                    const next = new Set(previous)
+                    if (next.has(category.id)) next.delete(category.id)
+                    else next.add(category.id)
+                    return next
+                  })
+                }
+              />
+            </label>
+          )
+        })}
       </div>
     </MessageWorkspace>
   )

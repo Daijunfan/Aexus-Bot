@@ -5504,8 +5504,8 @@
   },
   {
     "name": "chats.category-list",
-    "args": "[--scope web|dot-grok|board]",
-    "summary": "User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews",
+    "args": "[--scope all|web|dot-grok|board]",
+    "summary": "User or Secretary: list unified Chats categories (editable built-in Web AI, Cloud Bots, Board presets plus manual custom categories)",
     "gui": "Chats 分类列表",
     "inputSchema": {
       "type": "object",
@@ -5513,6 +5513,7 @@
       "properties": {
         "scope": {
           "enum": [
+            "all",
             "web",
             "dot-grok",
             "board"
@@ -5527,8 +5528,8 @@
   },
   {
     "name": "chats.category-save",
-    "args": "--scope web|dot-grok|board --name NAME [--members JSON] [--id ID] [--expected-revision N]",
-    "summary": "User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated)",
+    "args": "--name NAME [--scope all|web|dot-grok|board] [--members JSON] [--include web|dot-grok|board|null] [--excluded JSON] [--id ID] [--expected-revision N]",
+    "summary": "User or Secretary: create or update a unified Chats category (including editable built-in type:web, type:dot-grok, type:board categories)",
     "gui": "新建或编辑 Chats 分类",
     "inputSchema": {
       "type": "object",
@@ -5540,6 +5541,7 @@
         },
         "scope": {
           "enum": [
+            "all",
             "web",
             "dot-grok",
             "board"
@@ -5558,13 +5560,33 @@
           },
           "maxItems": 2000
         },
+        "include": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "web",
+            "dot-grok",
+            "board",
+            "null",
+            null
+          ]
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 2000
+        },
         "expectedRevision": {
           "type": "integer",
           "minimum": 0
         }
       },
       "required": [
-        "scope",
         "name"
       ]
     },
@@ -5574,8 +5596,8 @@
   },
   {
     "name": "chats.category-delete",
-    "args": "ID [--scope web|dot-grok|board]",
-    "summary": "User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards",
+    "args": "ID [--scope all|web|dot-grok|board]",
+    "summary": "User or Secretary: delete a custom Chats category without deleting any underlying conversations, bots, or boards",
     "gui": "删除 Chats 分类",
     "inputSchema": {
       "type": "object",
@@ -5587,6 +5609,7 @@
         },
         "scope": {
           "enum": [
+            "all",
             "web",
             "dot-grok",
             "board"
@@ -5603,8 +5626,8 @@
   },
   {
     "name": "chats.category-assign",
-    "args": "--scope web|dot-grok|board --member-id ID --category-ids JSON",
-    "summary": "User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board",
+    "args": "--member-id ID --category-ids JSON [--scope all|web|dot-grok|board] [--member-kind web|dot-grok|board]",
+    "summary": "User or Secretary: set category membership for one Web AI conversation/group, Cloud Bot, or Board across unified categories",
     "gui": "调整 Chats 条目分类",
     "inputSchema": {
       "type": "object",
@@ -5612,6 +5635,7 @@
       "properties": {
         "scope": {
           "enum": [
+            "all",
             "web",
             "dot-grok",
             "board"
@@ -5620,6 +5644,13 @@
         "memberId": {
           "type": "string",
           "minLength": 1
+        },
+        "memberKind": {
+          "enum": [
+            "web",
+            "dot-grok",
+            "board"
+          ]
         },
         "categoryIds": {
           "type": "array",
@@ -5631,7 +5662,6 @@
         }
       },
       "required": [
-        "scope",
         "memberId",
         "categoryIds"
       ]

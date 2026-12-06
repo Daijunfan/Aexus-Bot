@@ -534,7 +534,9 @@ agents view open messages --source SOURCE_ID --json
 ```
 
 `messenger.folder-save` accepts `include: private|groups|telegram|x|youtube` and
-`excluded: string[]`. Rule categories include future matching entries. Explicit
+`excluded: string[]`, and also accepts built-in category IDs (`type:private`, `type:groups`)
+so users can manually add private chats into `Groups` or customize built-in categories.
+Rule categories include future matching entries. Explicit
 `conversations` are additional inclusions. `include:null` removes an existing rule;
 omitting it preserves the current rule on update. All category updates retain
 `expectedRevision` conflict checks. The editor's Deselect all clears the rule and
@@ -3416,10 +3418,10 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chats skill-get</code> | <code>ID_OR_SLUG</code> | Read one local reusable Aexus @Skill by ID or @slug handle | 读取本地技能详情 | chat |
 | <code>agents chats skill-save</code> | <code>--slug SLUG --name NAME --instructions TEXT [--id ID --expected-revision N] [--description TEXT] [--icon ICON] [--accent ACCENT] [--category TEXT] [--pinned true&#124;false]</code> | User or Secretary: create or update a local reusable Aexus @Skill that packages into wire text on send while displaying as a native skill pill in UI | 新建或编辑本地技能 | operator |
 | <code>agents chats skill-delete</code> | <code>ID_OR_SLUG</code> | User or Secretary: delete a local reusable Aexus @Skill (historical rounds retain their skill snapshots) | 删除本地技能 | operator |
-| <code>agents chats category-list</code> | <code>[--scope web&#124;dot-grok&#124;board]</code> | User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews | Chats 分类列表 | operator |
-| <code>agents chats category-save</code> | <code>--scope web&#124;dot-grok&#124;board --name NAME [--members JSON] [--id ID] [--expected-revision N]</code> | User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated) | 新建或编辑 Chats 分类 | operator |
-| <code>agents chats category-delete</code> | <code>ID [--scope web&#124;dot-grok&#124;board]</code> | User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards | 删除 Chats 分类 | operator |
-| <code>agents chats category-assign</code> | <code>--scope web&#124;dot-grok&#124;board --member-id ID --category-ids JSON</code> | User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board | 调整 Chats 条目分类 | operator |
+| <code>agents chats category-list</code> | <code>[--scope all&#124;web&#124;dot-grok&#124;board]</code> | User or Secretary: list unified Chats categories (editable built-in Web AI, Cloud Bots, Board presets plus manual custom categories) | Chats 分类列表 | operator |
+| <code>agents chats category-save</code> | <code>--name NAME [--scope all&#124;web&#124;dot-grok&#124;board] [--members JSON] [--include web&#124;dot-grok&#124;board&#124;null] [--excluded JSON] [--id ID] [--expected-revision N]</code> | User or Secretary: create or update a unified Chats category (including editable built-in type:web, type:dot-grok, type:board categories) | 新建或编辑 Chats 分类 | operator |
+| <code>agents chats category-delete</code> | <code>ID [--scope all&#124;web&#124;dot-grok&#124;board]</code> | User or Secretary: delete a custom Chats category without deleting any underlying conversations, bots, or boards | 删除 Chats 分类 | operator |
+| <code>agents chats category-assign</code> | <code>--member-id ID --category-ids JSON [--scope all&#124;web&#124;dot-grok&#124;board] [--member-kind web&#124;dot-grok&#124;board]</code> | User or Secretary: set category membership for one Web AI conversation/group, Cloud Bot, or Board across unified categories | 调整 Chats 条目分类 | operator |
 | <code>agents worker commands</code> | <code>ID [--filter TEXT]</code> | List Worker controls and commands actually reported by its native engine. No employee identity or inference. | Worker slash menu | worker |
 | <code>agents worker command</code> | <code>ID --text TEXT [--client-message-id KEY]</code> | Run an owned Worker slash command. Settings and queries stay local controls; native skills/review/compact use their documented protocol. Reset/fork retry identities are preserved. | Worker slash commands | worker |
 | <code>agents worker inspect</code> | <code>ID --section capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config</code> | Read the connected Worker native capabilities, commands, skills, MCP, account, usage or redacted configuration; cannot inspect another owner’s Worker. | Worker tools and usage | worker |

@@ -10,6 +10,7 @@ import {
   useState,
   type DragEvent,
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
 } from 'react'
 import type { ChatGroupView } from '../../../../shared/chat-groups'
@@ -37,6 +38,7 @@ import { BoardEditorModal } from './BoardEditorModal'
 import { BoardQuickLaunchModal, formatQuickSlotChip, quickSlotTotalCount } from './BoardQuickLaunchModal'
 import { ChatsAccessModal } from './ChatsAccessModal'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
+import type { BoardSidebarBridge, BoardSidebarSnapshot } from './chatsUnifiedBridge'
 import { ChatSkillBadges, ChatSkillChips, skillToRef } from './ChatSkillBadges'
 import { ChatsSkillModal, type ChatSkillModalDraft } from './ChatsSkillModal'
 import { NativeComposerChips } from './NativeComposerPicker'
@@ -92,6 +94,11 @@ function getWebPageZoom(): number {
 
 export interface BoardSubpageProps {
   active: boolean
+  viewActive?: boolean
+  hideSidebar?: boolean
+  bridgeRef?: MutableRefObject<BoardSidebarBridge | null>
+  onSidebarSnapshot?: (snapshot: BoardSidebarSnapshot) => void
+  onEnsureVisible?: () => void
   status: ChatStatusSnapshot | null
   groups: ChatGroupView[]
   theme?: 'light' | 'dark'
@@ -1415,6 +1422,11 @@ const BoardCard = memo(function BoardCard({
 
 export const BoardSubpage = memo(function BoardSubpage({
   active,
+  viewActive,
+  hideSidebar = false,
+  bridgeRef,
+  onSidebarSnapshot,
+  onEnsureVisible,
   status,
   groups,
   theme = 'light',
@@ -1429,6 +1441,7 @@ export const BoardSubpage = memo(function BoardSubpage({
   onOrganize,
   themeToggle,
 }: BoardSubpageProps) {
+  const catalogActive = viewActive ?? active
   const { language } = useI18n()
   const isZh = language === 'zh-CN'
 
@@ -1484,7 +1497,7 @@ export const BoardSubpage = memo(function BoardSubpage({
     synthesizeTurn,
     stopSynthesis,
     clearSynthesis,
-  } = useChatsBoard(active, status, groups)
+  } = useChatsBoard(catalogActive, status, groups)
 
   const [client] = useState(() => (api.mode === 'web' ? sessionStorage.getItem('aexus-bot-client') : 'desktop'))
   const draftKey = `aexus.board-draft:${client}:${activeBoard.id}`
@@ -1781,6 +1794,10 @@ export const BoardSubpage = memo(function BoardSubpage({
   }, [activeBoard.id])
 
   useEffect(() => {
+    if (!catalogActive) setDirContextMenu(null)
+  }, [catalogActive])
+
+  useEffect(() => {
     if (!dirContextMenu) return
     const onPointerDown = (e: MouseEvent) => {
       if (dirContextMenuRef.current && !dirContextMenuRef.current.contains(e.target as Node)) {
@@ -2015,18 +2032,21 @@ export const BoardSubpage = memo(function BoardSubpage({
     onCatalog(
       sortedBoards.map((board) => {
         const count = board.targetKeys.filter((key) => targetsByKey.has(key)).length
+        const slotCount = quickSlotTotalCount(board.defaultSlots ?? [])
+        const displayCount = count > 0 ? count : slotCount
         const accent = boardAccentHex(board.accent)
         return {
           id: board.id,
+          kind: 'board' as const,
           title: displayBoardName(board, isZh),
           description:
-            count > 0
+            displayCount > 0
               ? isZh
-                ? `${count} 个 AI 成员`
-                : `${count} ${count === 1 ? 'AI member' : 'AI members'}`
+                ? `讨论板 · ${displayCount} 个 AI`
+                : `Board · ${displayCount} ${displayCount === 1 ? 'AI' : 'AIs'}`
               : isZh
-                ? '讨论板 · 暂未添加成员'
-                : 'Board · No members yet',
+                ? '讨论板 · 暂未配置'
+                : 'Board · Empty',
           avatar: (
             <span
               className="chats-board-cat-avatar"
@@ -3189,14 +3209,76 @@ export const BoardSubpage = memo(function BoardSubpage({
   const hasPrefix = Boolean(activeBoard.systemPrefix?.trim())
   const mutedCount = selectedTargets.length - enabledTargets.length
 
+  useEffect(() => {
+    if (!onSidebarSnapshot) return
+    onSidebarSnapshot({
+      boards: sortedBoards,
+      activeBoardId: activeBoard.id,
+      targetsByKey,
+      streamingBoardIds,
+      turnCountsByBoard,
+      catalogReady: true,
+    })
+  }, [onSidebarSnapshot, sortedBoards, activeBoard.id, targetsByKey, streamingBoardIds, turnCountsByBoard])
+
+  useEffect(() => {
+    if (!bridgeRef) return
+    bridgeRef.current = {
+      selectBoard,
+      createBoard: () => {
+        onEnsureVisible?.()
+        handleInstantCreateBoard()
+      },
+      openEditModal: (id) => {
+        onEnsureVisible?.()
+        openEditModal(id)
+      },
+      openQuickLaunch: () => {
+        onEnsureVisible?.()
+        setQuickLaunchOpen(true)
+      },
+      togglePin: togglePinBoard,
+      openContextMenu: (boardId, clientX, clientY) => {
+        setConfirmDeleteBoardId(null)
+        const zoom = getWebPageZoom()
+        const menuW = 188
+        const menuH = 196
+        const viewW = window.innerWidth / zoom
+        const viewH = window.innerHeight / zoom
+        const x = Math.min(clientX / zoom, Math.max(8, viewW - menuW - 8))
+        const y = Math.min(clientY / zoom, Math.max(8, viewH - menuH - 8))
+        setDirContextMenu({ boardId, x, y })
+      },
+      openSession: (target) => {
+        if (target.kind === 'web' && target.character) onOpenWebChat(target.character.id)
+        else if (target.kind === 'bot' && target.group) onOpenBotChat?.(target.group.id)
+      },
+      refresh: handleRefresh,
+    }
+    return () => {
+      bridgeRef.current = null
+    }
+  }, [
+    bridgeRef,
+    selectBoard,
+    onEnsureVisible,
+    handleInstantCreateBoard,
+    openEditModal,
+    togglePinBoard,
+    onOpenWebChat,
+    onOpenBotChat,
+    handleRefresh,
+  ])
+
   return (
     <div
-      className="chats-board-layout"
+      className={`chats-board-layout${hideSidebar ? ' is-unified-stage' : ''}`}
       data-board-id={activeBoard.id}
       data-narrow-drawer={narrowDrawerOpen ? 'open' : 'closed'}
       style={{ '--board-accent': activeAccentHex } as React.CSSProperties}
     >
       {/* Left Sidebar: User-Created Boards Directory (collapses into compact single-row bar at <=760px) */}
+      {!hideSidebar && (
       <aside className="chats-board-sidebar" aria-label={isZh ? '自定义讨论板列表' : 'Custom boards sidebar'}>
         <div className="chats-board-narrow-bar" data-board-narrow-bar="true">
           <div className="chats-board-narrow-pills" role="tablist" aria-label={isZh ? '快速切换讨论板' : 'Quick switch boards'}>
@@ -3718,6 +3800,7 @@ export const BoardSubpage = memo(function BoardSubpage({
           )}
         </div>
       </aside>
+      )}
 
       {/* Right Main Stage */}
       <main
@@ -5393,6 +5476,7 @@ export const BoardSubpage = memo(function BoardSubpage({
                   className="chats-board-dropdown-item"
                   onClick={() => {
                     setDirContextMenu(null)
+                    onEnsureVisible?.()
                     openEditModal(ctxBoard.id)
                   }}
                 >
@@ -5405,6 +5489,7 @@ export const BoardSubpage = memo(function BoardSubpage({
                   className="chats-board-dropdown-item"
                   onClick={() => {
                     setDirContextMenu(null)
+                    onEnsureVisible?.()
                     void ensureBoardPersisted(ctxBoard).finally(() => {
                       setAccessModalBoard({ id: ctxBoard.id, name: displayBoardName(ctxBoard, isZh) })
                     })

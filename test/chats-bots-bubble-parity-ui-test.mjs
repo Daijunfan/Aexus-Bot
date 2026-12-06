@@ -150,6 +150,7 @@ try {
       const inTailStyle = incomingTail ? getComputedStyle(incomingTail) : null
       const inBubbleStyle = incomingBubble ? getComputedStyle(incomingBubble) : null
       const outAvStyle = outgoingAvatar ? getComputedStyle(outgoingAvatar) : null
+      const inAvStyle = incomingAvatar ? getComputedStyle(incomingAvatar) : null
 
       return {
         hasOutgoingTail: Boolean(outgoingTail),
@@ -162,6 +163,11 @@ try {
         incomingOverflow: inBubbleStyle?.overflow ?? '',
         outgoingAvatarBorderWidth: outAvStyle?.borderTopWidth ?? '',
         outgoingAvatarOverflow: outAvStyle?.overflow ?? '',
+        incomingAvatarBorderWidth: inAvStyle?.borderTopWidth ?? '',
+        incomingAvatarBg: inAvStyle?.backgroundColor ?? '',
+        incomingAvatarShadow: inAvStyle?.boxShadow ?? '',
+        incomingAvatarRadius: inAvStyle?.borderRadius ?? '',
+        incomingAvatarOverflow: inAvStyle?.overflow ?? '',
         shortReplyWidth: Math.round(inBox?.width ?? 0),
         outTailClipPath: outTailStyle?.clipPath ?? '',
         inTailClipPath: inTailStyle?.clipPath ?? '',
@@ -181,6 +187,10 @@ try {
     assert.equal(metrics.incomingOverflow, 'visible', `${label}: Incoming AI bubble must use overflow:visible so tail is never clipped`)
     assert.equal(metrics.outgoingAvatarBorderWidth, '0px', `${label}: Anime chibi user avatar should be unframed like Bots`)
     assert.equal(metrics.outgoingAvatarOverflow, 'visible', `${label}: Anime chibi user avatar should not be clipped`)
+    assert.equal(metrics.incomingAvatarBorderWidth, '0px', `${label}: Incoming AI avatar must NOT have circular border wrapper`)
+    assert.equal(metrics.incomingAvatarShadow, 'none', `${label}: Incoming AI avatar must NOT have circular shadow plate`)
+    assert.equal(metrics.incomingAvatarBg, 'rgba(0, 0, 0, 0)', `${label}: Incoming AI avatar must have transparent background`)
+    assert.equal(metrics.incomingAvatarOverflow, 'visible', `${label}: Incoming AI avatar must use native overflow:visible`)
     assert.ok(metrics.shortReplyWidth > 140 && metrics.shortReplyWidth < 560, `${label}: Short reply should hug content like a chat bubble, got ${metrics.shortReplyWidth}px`)
     assert.ok(metrics.outTailClipPath.includes('shape(') || metrics.outTailClipPath.includes('path('), `${label}: Expected tail clip-path, got ${metrics.outTailClipPath}`)
     assert.ok(metrics.inTailClipPath.includes('shape(') || metrics.inTailClipPath.includes('path('), `${label}: Expected tail clip-path, got ${metrics.inTailClipPath}`)

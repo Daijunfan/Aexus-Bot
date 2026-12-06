@@ -3818,7 +3818,7 @@
         "scope",
         "scope",
         "text",
-        true,
+        false,
         false
       ],
       [
@@ -3831,6 +3831,20 @@
       [
         "members",
         "members",
+        "json",
+        false,
+        false
+      ],
+      [
+        "include",
+        "include",
+        "text",
+        false,
+        false
+      ],
+      [
+        "excluded",
+        "excluded",
         "json",
         false,
         false
@@ -3868,7 +3882,7 @@
         "scope",
         "scope",
         "text",
-        true,
+        false,
         false
       ],
       [
@@ -3876,6 +3890,13 @@
         "member-id",
         "text",
         true,
+        false
+      ],
+      [
+        "memberKind",
+        "member-kind",
+        "text",
+        false,
         false
       ],
       [

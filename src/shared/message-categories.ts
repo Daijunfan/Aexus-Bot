@@ -30,4 +30,13 @@ export const MESSAGE_CATEGORY_PRESETS=[
  {id:'type:channels',name:'Channels',include:'channels'}
 ] as const
 export const isBuiltinMessageCategory=(id:string)=>MESSAGE_CATEGORY_PRESETS.some(category=>category.id===id)
-export function conversationCategories(folders:ConversationFolder[]=[]):ConversationFolder[]{return [...MESSAGE_CATEGORY_PRESETS.map(category=>({...category,conversations:[],revision:0})),...folders]}
+export const builtinMessageCategoryPreset=(id:string)=>MESSAGE_CATEGORY_PRESETS.find(category=>category.id===id)
+export function conversationCategories(folders:ConversationFolder[]=[]):ConversationFolder[]{
+ const savedById=new Map(folders.map(folder=>[folder.id,folder]))
+ const presets=MESSAGE_CATEGORY_PRESETS.map(preset=>{
+  const saved=savedById.get(preset.id)
+  return saved?{...saved}:({...preset,conversations:[],revision:0})
+ })
+ const custom=folders.filter(folder=>!isBuiltinMessageCategory(folder.id))
+ return [...presets,...custom]
+}

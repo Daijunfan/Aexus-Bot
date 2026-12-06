@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
   type ReactNode,
 } from 'react'
 import type { NativeBotSummary } from '../../../../shared/bot-management'
@@ -35,6 +36,7 @@ import { MessageMenu, messageContextAnchor } from '../MessageMenu'
 import { useMessengerActions, useMessengerMeta, useMessengerUI } from '../useMessenger'
 import { BotGroupAvatar } from './BotGroupAvatar'
 import type { ChatsCategory } from './ChatsCategories'
+import type { DotGrokSidebarBridge, DotGrokSidebarSnapshot } from './chatsUnifiedBridge'
 import { DotGrokConversation } from './DotGrokConversation'
 
 const BotWorkers = lazy(() =>
@@ -55,6 +57,11 @@ const EMPTY_NATIVE_BOTS: NativeBotSummary[] = []
 
 type Props = {
   active: boolean
+  viewActive?: boolean
+  hideSidebar?: boolean
+  bridgeRef?: MutableRefObject<DotGrokSidebarBridge | null>
+  onSidebarSnapshot?: (snapshot: DotGrokSidebarSnapshot) => void
+  onEnsureVisible?: () => void
   store: Store
   act: (cmd: string, args?: Record<string, unknown>, propagateError?: boolean) => Promise<any>
   chatId?: string
@@ -81,6 +88,11 @@ const dateLabel = (value: number | null) => {
 
 export const DotGrokSubpage = memo(function DotGrokSubpage({
   active,
+  viewActive,
+  hideSidebar = false,
+  bridgeRef,
+  onSidebarSnapshot,
+  onEnsureVisible,
   store,
   act,
   chatId,
@@ -96,12 +108,13 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
   onOrganize,
   themeToggle,
 }: Props) {
+  const catalogActive = viewActive ?? active
   const { language } = useI18n()
   const isZh = language === 'zh-CN'
   const actions = useMessengerActions()
   const meta = useMessengerMeta()
   const ui = useMessengerUI()
-  const native = useNativeBotDirectory(active)
+  const native = useNativeBotDirectory(catalogActive)
   const nativeBotItems = useMemo(() => native.catalog?.items ?? EMPTY_NATIVE_BOTS, [native.catalog?.items])
   const nativeRequests = useRef(new Map<string, Promise<{ id: string }>>())
   const nativeEpoch = useRef(0)
@@ -139,7 +152,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
 
   // Real-time sidebar live avatar animation + automatic directory sync on backend `bot:changed` events!
   useEffect(() => {
-    if (!active) return
+    if (!catalogActive) return
     return api.onEvent((event) => {
       if (event.channel === 'bot:changed') {
         onRefreshCatalogs?.()
@@ -430,6 +443,62 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
     })
   }, [native, onRefreshCatalogs])
 
+  useEffect(() => {
+    if (!onSidebarSnapshot) return
+    onSidebarSnapshot({
+      botGroups: sortedBotGroups,
+      nativeCandidates,
+      nativeBotItems,
+      liveStreams,
+      isCatalogLoading,
+      selectedGroupId,
+      nativeOpeningKey: nativeOpening?.key ?? null,
+    })
+  }, [
+    onSidebarSnapshot,
+    sortedBotGroups,
+    nativeCandidates,
+    nativeBotItems,
+    liveStreams,
+    isCatalogLoading,
+    selectedGroupId,
+    nativeOpening?.key,
+  ])
+
+  useEffect(() => {
+    if (!bridgeRef) return
+    bridgeRef.current = {
+      selectGroup,
+      openNative: (item) => {
+        onEnsureVisible?.()
+        void openNative(item)
+      },
+      manageNative: (target, kind, opts) => {
+        onEnsureVisible?.()
+        manageNative(target, kind, opts)
+      },
+      openLinkDialog: () => {
+        onEnsureVisible?.()
+        setLinkTarget('new')
+      },
+      openRowMenu: handleRowMenu,
+      contextRowMenu: handleRowContext,
+      refresh: handleRefreshDirectory,
+    }
+    return () => {
+      bridgeRef.current = null
+    }
+  }, [
+    bridgeRef,
+    selectGroup,
+    openNative,
+    manageNative,
+    handleRowMenu,
+    handleRowContext,
+    handleRefreshDirectory,
+    onEnsureVisible,
+  ])
+
   const totalCount = category ? filteredGroups.length : botGroups.length + nativeCandidates.length
 
   return (
@@ -437,9 +506,10 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
       <ConnectedBotsContext.Provider value={botGroups}>
       <NativeBotDirectoryContext.Provider value={nativeBotItems}>
         <div
-          className={`dot-grok-subpage${selectedGroup ? ' has-conversation' : ''}`}
+          className={`dot-grok-subpage${selectedGroup ? ' has-conversation' : ''}${hideSidebar ? ' is-unified-stage' : ''}`}
           data-dot-grok-subpage="true"
         >
+          {!hideSidebar && (
           <aside className="dot-grok-sidebar" aria-label={isZh ? '云端机器人' : 'Cloud Bots'}>
             <header className="dot-grok-sidebar-header chats-sidebar-top">
               <div className="chats-sidebar-title">
@@ -760,6 +830,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
               )}
             </div>
           </aside>
+          )}
 
           <div className="dot-grok-stage message-stage">
             {selectedGroup ? (
@@ -820,7 +891,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
               <button role="menuitem" onClick={() => { onOrganize(context.group.id); setContext(null) }}>
                 <Icon name="tag" />{isZh ? '加入分类' : 'Organize conversation'}
               </button>
-              <button role="menuitem" onClick={() => {setLinkTarget(context.group);setContext(null)}}>
+              <button role="menuitem" onClick={() => {onEnsureVisible?.();setLinkTarget(context.group);setContext(null)}}>
                 <Icon name="link" />{isZh ? '关联 Chrome 会话' : 'Link Chrome conversation'}
               </button>
               {context.group.bot?.provider === 'grok' && context.group.bot.kind === 'group' && (
@@ -829,6 +900,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                   onClick={() => {
                     const g = context.group
                     setContext(null)
+                    onEnsureVisible?.()
                     const found = nativeBotItems.find(
                       (item) =>
                         item.connectionId === g.id ||
@@ -852,6 +924,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                   onClick={() => {
                     const g = context.group
                     setContext(null)
+                    onEnsureVisible?.()
                     const memberId = g.bot?.nativeId || g.bot?.remoteId
                     manageNative(undefined, 'group', memberId ? { initialMemberIds: [memberId] } : undefined)
                   }}
@@ -865,6 +938,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 onClick={() => {
                   const g = context.group
                   setContext(null)
+                  onEnsureVisible?.()
                   const found = nativeBotItems.find(
                     (item) =>
                       item.connectionId === g.id ||
@@ -884,6 +958,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 onClick={() => {
                   const g = context.group
                   setContext(null)
+                  onEnsureVisible?.()
                   setAccessTarget(g)
                 }}
               >
@@ -895,6 +970,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 onClick={() => {
                   const g = context.group
                   setContext(null)
+                  onEnsureVisible?.()
                   setBotAction({ bot: g, mode: 'edit' })
                 }}
               >
@@ -906,6 +982,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
                 onClick={() => {
                   const g = context.group
                   setContext(null)
+                  onEnsureVisible?.()
                   setBotAction({ bot: g, mode: 'remove' })
                 }}
               >

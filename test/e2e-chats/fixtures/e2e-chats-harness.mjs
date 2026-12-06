@@ -208,8 +208,8 @@ export class E2EChatsHarness {
     return shelf
   }
 
-  async switchChatsSubpage(page, subpage /* 'web' | 'dot-grok' */) {
-    const tab = page.locator(`[role="tab"][data-chats-subpage="${subpage}"]`)
+  async switchChatsSubpage(page, subpage /* 'web' | 'dot-grok' | 'board' */) {
+    const tab = page.locator(`[data-chats-subpage="${subpage}"]`).first()
     await tab.waitFor({ state: 'visible', timeout: 4_000 })
     await tab.click()
   }

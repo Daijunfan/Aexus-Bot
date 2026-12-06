@@ -9,7 +9,7 @@ import {isAppAdministrator} from './application-authority'
 import {all as channelRows,canonicalChannelId,revision as channelRevision} from './channel-store'
 import {saveChannelContent,saveChannelMessageContent,ensureChannelContent,loadChannelPost,loadChannelMessage} from './channel-content'
 import {socialElements,socialIdentity,categoryRule} from './message-categories'
-import {conversationCategories,inCategory,matchesConversationType,matchesConversationQuery,uniqueConversations,CONVERSATION_TYPES,type CategoryEntry,type ConversationType} from '../shared/message-categories'
+import {builtinMessageCategoryPreset,conversationCategories,inCategory,isBuiltinMessageCategory,matchesConversationType,matchesConversationQuery,uniqueConversations,CONVERSATION_TYPES,type CategoryEntry,type ConversationType} from '../shared/message-categories'
 import {resolveAvatar} from '../shared/avatars'
 import {activeAvatarIds} from './avatar-catalog'
 import {validatedImage} from './image-input'
@@ -213,21 +213,23 @@ export async function messengerRequest(command:string,args:Record<string,any>={}
   case 'messenger.folder-save':{
    if(typeof args.name!=='string'||!args.name.trim()||args.name.trim().length>80)throw Error('Folder name must be between 1 and 80 characters')
    if(!Array.isArray(args.conversations)||args.conversations.length>2000)throw Error('Choose up to 2000 conversations')
-   if(args.id!==undefined&&(typeof args.id!=='string'||!/^mf_[a-f0-9-]{36}$/.test(args.id)))throw Error('Invalid conversation folder ID')
+   const builtinPreset=typeof args.id==='string'?builtinMessageCategoryPreset(args.id):undefined
+   if(args.id!==undefined&&(typeof args.id!=='string'||(!/^mf_[a-f0-9-]{36}$/.test(args.id)&&!builtinPreset)))throw Error('Invalid conversation folder ID')
    if(Object.keys(args).some(key=>!['id','name','conversations','expectedRevision','include','excluded'].includes(key)))throw Error('Unknown category field')
    const conversations=[...new Set<string>(args.conversations.map((value:unknown)=>listIdentity(value).key))].sort(),folders=state.folders??=[]
    const existing=args.id===undefined?undefined:folders.find(folder=>folder.id===args.id)
-   const include=categoryRule(args.include===undefined?existing?.include:args.include) as import('../shared/message-categories').CategoryInclude|undefined,excludedInput=args.excluded??existing?.excluded??[]
+   const include=categoryRule(args.include===undefined?(existing?existing.include:builtinPreset?.include):args.include) as import('../shared/message-categories').CategoryInclude|undefined,excludedInput=args.excluded??existing?.excluded??[]
    if(!Array.isArray(excludedInput)||excludedInput.length>2000||excludedInput.some((key:unknown)=>typeof key!=='string'||!/^(employee|group|channel|source):[a-zA-Z0-9_-]+$/.test(key)))throw Error('Invalid category exclusions')
    const excluded=[...new Set<string>(excludedInput)].sort()
    if(existing&&existing.name===args.name.trim()&&existing.include===include&&JSON.stringify(existing.excluded??[])===JSON.stringify(excluded)&&JSON.stringify([...existing.conversations].sort())===JSON.stringify(conversations))return state
-   if(args.id!==undefined&&!existing&&args.expectedRevision!==0)throw Error('Unknown conversation folder')
+   if(args.id!==undefined&&!existing&&!builtinPreset&&args.expectedRevision!==0)throw Error('Unknown conversation folder')
    if(args.expectedRevision!==undefined&&args.expectedRevision!==(existing?.revision??0))throw Error('Folder changed; reload before saving')
    const value={id:existing?.id??args.id??'mf_'+randomUUID(),name:args.name.trim(),conversations,revision:(existing?.revision??0)+1,...(include?{include}:{}),...(excluded.length?{excluded}:{})}
    state.folders=existing?folders.map(folder=>folder.id===existing.id?value:folder):[...folders,value]
    return write(state)
   }
   case 'messenger.folder-delete':{
+   if(typeof args.id==='string'&&isBuiltinMessageCategory(args.id))throw Error('Built-in categories cannot be deleted')
    const folder=state.folders?.find(folder=>folder.id===args.id);if(!folder)throw Error('Unknown conversation folder')
    if(args.expectedRevision!==undefined&&args.expectedRevision!==folder.revision)throw Error('Folder changed; reload before saving')
    state.folders=state.folders!.filter(value=>value.id!==folder.id)
