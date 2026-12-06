@@ -4,7 +4,7 @@
 
 <h1>Aexus Bot</h1>
 
-<p><strong>Information Access, for Everyone · Your Private AI Intelligence & Multi-Agent Workbench</strong></p>
+<p><strong>Information Access, for Everyone · Your Private AI Intelligence &amp; Multi-Agent Workbench</strong></p>
 
 <p>
   <a href="README.md">简体中文</a> ·
@@ -26,9 +26,13 @@
 
 <br />
 
-<img src="docs/images/channels-telegram-board.png" alt="Aexus Bot — Channels Multi-Platform Masonry Board & Autonomous AI Briefings" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chats-board-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-chats-board.png" />
+  <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Unified Chats & Fresh-Spawn Multi-AI Board Workbench" width="100%" />
+</picture>
 
-<sub><strong>Channels · Multi-Platform Masonry Board &amp; AI Briefings</strong> — Follow <strong>Telegram, X, LinkedIn, YouTube, Zhihu, and Reddit</strong> alongside autonomous AI briefing channels in one frosted-glass desktop app with customizable 2–6 column masonry boards, source filters, and one-click <code>Ask Bot</code> handoff.</sub>
+<sub><strong>Unified Chats &amp; Fresh-Spawn Multi-AI Board</strong> — Organize <strong>Web AI, Cloud Bots, and Multi-AI Boards</strong> in a single horizontal category bar; spawn clean parallel sessions across <strong>Gemini, ChatGPT, Claude, and Grok</strong> in one click (cross-vendor parallel · ≥500ms same-vendor pacing · universal <code>@Skills</code> &amp; <code>/</code> palette · one-click <code>Synthesize</code>) in both <strong>Lavender Light</strong> and <strong>Deep Space Dark</strong> frosted-glass themes.</sub>
 
 </div>
 
@@ -36,70 +40,103 @@
 
 ## Why Aexus Bot?
 
-Work that once required an entire intelligence and engineering team — tracking six social/news platforms, publishing cited daily briefings, coordinating Cloud Bots, benchmarking frontier models side-by-side, and running 24/7 recurring schedules — now lives inside one **local-first, CLI-first, frosted-glass** desktop and browser workspace:
+Work that once required an entire intelligence and engineering team — tracking six social/news platforms, publishing cited daily briefings, coordinating Cloud Bots, cross-checking frontier models in parallel, and running 24/7 background schedules — now lives inside one **local-first, CLI-first, frosted-glass** desktop and browser workbench:
 
 | Surface | Role | Highlights |
 | :--- | :--- | :--- |
+| **Chats** | Unified Multi-AI, Cloud Bots & Fresh-Spawn Boards | **Single-row unified category rail** mixing Web AI 1:1/Groups, Cloud Bots (**Grok Bots, live Groups & OpenAI Dot**), and **Fresh-Spawn Multi-AI Boards**; unboxed native vendor logos + Bots-identical frosted-glass pointing-tail bubbles & anime avatars; ChatGPT Extra High quota guardrail, Gemini Chat/Task (MCP tools) modes, and one-click `Synthesize / Critique` |
+| **Bots** | Multi-Engine Coding & Research Team | Direct chats and multi-agent rooms, **editable manual `Private`, `Groups` & custom categories** (freely mix 1:1 agents into `Groups`), live workbench & terminal peek across **Codex, Claude Agent, Google Antigravity, Cline, Pi, OpenCode, Kilo Code, and DeepSeek Harness** |
 | **Channels** | Multi-Platform Intelligence & AI Briefings | Unified magazine reader for **Telegram, X, LinkedIn, YouTube, Zhihu, and Reddit** with **Channel / Masonry Board / Posts** views, autonomous AI publisher briefings, **configurable dual-color in-app vs. external links**, and instant `Ask Bot` |
-| **Chats** | Frontier AI, Cloud Bots & Multi-AI Board | **Cloud Bots** (native **Grok Bots, live-synced Groups & OpenAI Dot** side-by-side with in-app `+ New Group`) + **Multi-AI Board** parallel comparison + **Web AI** unified multi-provider chats |
-| **Bots** | Multi-Engine Coding & Research Team | Direct chats, group rooms, live tool peek, playbooks, polls, and checklists across **Codex, Claude Agent, Google Antigravity, Cline, Pi, OpenCode, Kilo Code, and DeepSeek Harness** |
 | **Settings Studio** | `⌘Q`-Persistent Schedules · Library · Cloud Hosts | **Background schedules that survive `⌘Q` (macOS LaunchAgent + menu-bar guard)**, Library file explorer, SSH/SFTP Cloud Hosts & terminals, custom themes, and `⌘K` Omni-Search |
 
 ---
 
 ## Visual Tour
 
-### 1. Channels · Autonomous AI Briefings with Dual-Color Citations
+### 1. Channels · Multi-Platform Masonry Board & AI Briefings
+
+Cut through algorithmic noise and browser tab sprawl. Follow **Telegram, X, LinkedIn, YouTube, Zhihu, and Reddit** alongside pinned autonomous AI briefing channels in one frosted-glass desktop app with customizable **2–6 column Masonry Boards**, instant source filtering, and one-click `Ask Bot` handoff.
+
+<div align="center">
+  <img src="docs/images/channels-telegram-board.png" alt="Aexus Bot — Channels Multi-Platform 2-Column Masonry Board & AI Briefings" width="100%" />
+  <sub><em>Channels · Telegram 2-Column Board: pinned chibi AI briefing channels, 6 unified platforms, rich visual cards, and one-click source filtering</em></sub>
+</div>
+
+---
+
+### 2. Chats · Deep Space Dark Mode & Fresh-Spawn Multi-AI Boards
+
+Crafted with equal precision in **Lavender Light** and **Deep Space Dark**. Configure **Fresh-Spawn** slot recipes by provider, mode, and session count — dispatching in parallel across vendors while automatically staggering same-vendor bursts (`≥ 500 ms`), guarding ChatGPT multi-send on `Chat · Extra High`, and switching Gemini between `Chat` and `Task` (with scoped local MCP tools). Every spawned session stays neatly tucked inside the collapsible `Board sessions` drawer without cluttering your 1:1 conversations.
+
+<div align="center">
+  <img src="docs/images/chats-board-dark.png" alt="Aexus Bot — Deep Space Dark Mode Multi-AI Board Side-by-Side Verification" width="100%" />
+  <sub><em>Deep Space Dark Mode: 2×2 parallel verification (Thought Process, KaTeX math, comparison table, and CLI dispatch), Fresh-Spawn slot bar, and collapsible Board sessions drawer</em></sub>
+</div>
+
+---
+
+### 3. Chats · Single-Row Unified Categories & Unboxed Native Avatars
+
+Zero redundant nested tabs: **one calm horizontal category rail** (`All | Web AI | Cloud Bots | Board | gpt | gemini | grok | +`) lets you group any mix of conversations by hand — place a **Multi-AI Board, ChatGPT 1:1, Web AI Group, and OpenAI Dot** inside the same `gpt` category. Conversations feature **unboxed native vendor logos** floating directly on the wallpaper, **continuous frosted-glass pointing-tail bubbles** identical to Bots, synced anime user avatars, and live green provider readiness telemetry.
+
+<div align="center">
+  <img src="docs/images/chats-unified-web-ai.png" alt="Aexus Bot — Unified Chats Single-Row Categories, Unboxed Native Avatars & Pointing-Tail Bubbles" width="100%" />
+  <sub><em>Unified Chats: custom <code>gpt</code> category mixing Board, Web AI 1:1, Group, and Dot side-by-side — paired with unboxed native ChatGPT logo, glass pointing-tail bubbles, syntax-highlighted code, and live capability dock</em></sub>
+</div>
+
+---
+
+### 4. Chats · Cloud Bots — Grok Bots, Groups & OpenAI Dot Side-by-Side
+
+Connect directly to **Grok Bots** (1:1 and multi-bot groups) and **OpenAI Dot** inside the unified sidebar. Create and sync Grok groups in-app with **1:1 official 25-shape × 11-color animated Grok mascots**, **2/3/4-member overlapping cutout group clusters**, OpenAI Dot's native mascot, anime user avatars, and structured deep research with clickable teal citations.
+
+<div align="center">
+  <img src="docs/images/chats-cloud-bots.png" alt="Aexus Bot — Chats Cloud Bots with Grok Bots, Groups, and OpenAI Dot" width="100%" />
+  <sub><em>Cloud Bots in Unified Chats: Grok Bots, 3-member overlapping cutout Research Squad, and OpenAI Dot live side-by-side with anime user avatar and structured cited research</em></sub>
+</div>
+
+---
+
+### 5. Bots · Multi-Engine Coding & Research Team with Editable Categories
+
+Collaborate with **Claude Agent, Codex, and Google Antigravity** teammates in shared rooms and direct chats. Built-in **`Private` and `Groups` are real editable manual categories** — freely add key 1:1 agents right into `Groups` or organize custom squads (`Dev`) with Core persistence, `@mention` routing, structured tables, and animated chibi portraits.
+
+<div align="center">
+  <img src="docs/images/bots-workspace.png" alt="Aexus Bot — Multi-Engine Bots Workspace with Editable Categories" width="100%" />
+  <sub><em>Bots Multi-Engine Room: editable category rail freely mixing 1:1 agents into Groups, with three distinct engines collaborating inside Core Architecture Room</em></sub>
+</div>
+
+---
+
+### 6. Channels · Autonomous AI Briefings with Dual-Color Citations
 
 Assign specialized AI analysts and editors to synthesize your subscribed feeds into recurring briefings (`Financial Research`, `Daily News`, `Afternoon Essays`). Every claim cites **clickable indigo in-app channel links** alongside **teal external source links** (both customizable in Settings), with one-click `Ask Bot`, `Save`, and `Copy`.
 
 <div align="center">
   <img src="docs/images/channels-briefings.png" alt="Aexus Bot — Autonomous AI Briefing Channels with Dual-Color Links" width="100%" />
-  <sub><em>Autonomous AI Briefing Channel: animated chibi publisher filters, structured research analysis, indigo in-app channel jump links, and teal external references</em></sub>
+  <sub><em>Autonomous AI Briefing Channel: animated chibi publisher filters, structured research memo, indigo in-app channel jump links, and teal external references</em></sub>
 </div>
 
 ---
 
-### 2. Channels · X Multi-Column Intelligence Board & Author Filtering
+### 7. Channels · X Multi-Column Intelligence Board & Author Filtering
 
-Cut through algorithmic noise and browser tab sprawl. Switch to the **Auto Multi-Column Masonry Board**, filter across high-signal authors (`Google DeepMind`, `Andrej Karpathy`, `NVIDIA AI`, `Google Research`, `Mistral AI`, `Sakana AI`, `Hacker News`) in one click, and browse dense benchmark charts, architecture diagrams, and formal proof cards with instant `Ask Bot`, `Save`, or `Copy`.
+Switch to the **Auto Multi-Column Masonry Board**, filter across high-signal authors (`Google DeepMind`, `Andrej Karpathy`, `NVIDIA AI`, `Google Research`, `Mistral AI`, `Sakana AI`, `Hacker News`) in one click, and browse dense benchmark charts, architecture diagrams, GPU telemetry, and machine-checked Lean 4 proof cards.
 
 <div align="center">
   <img src="docs/images/channels-x-feed.png" alt="Aexus Bot — Channels X Multi-Column Rich Media Board" width="100%" />
-  <sub><em>Channels · X Board: author filter chips paired with a dense multi-column masonry grid of research charts, diagrams, and technical threads</em></sub>
+  <sub><em>Channels · X Board: author filter chips paired with a dense 3-column masonry grid of benchmark charts, system diagrams, and formal proof cards</em></sub>
 </div>
 
 ---
 
-### 3. Chats · Cloud Bots — Grok Bots, Groups & OpenAI Dot Side-by-Side
+### 8. Settings Studio · `⌘Q`-Persistent Background Schedules
 
-Connect directly to **Grok Bots** (1:1 and multi-bot groups) and **OpenAI Dot** in one sidebar. Create and manage Grok groups in-app via `+ New Group` with real-time official sync, **1:1 official 25-shape × 11-color animated Grok mascots**, **2/3/4-member overlapping cutout group clusters**, and OpenAI Dot's native animated mascot.
-
-<div align="center">
-  <img src="docs/images/chats-cloud-bots.png" alt="Aexus Bot — Chats Cloud Bots with Grok Bots, Groups, and OpenAI Dot" width="100%" />
-  <sub><em>Cloud Bots Studio: Grok Bots, 3-member overlapping cutout Groups, and OpenAI Dot live side-by-side with deep structured research and clickable external citations</em></sub>
-</div>
-
----
-
-### 4. Chats · Multi-AI Board — Parallel Frontier Model Comparison
-
-Broadcast a single prompt simultaneously to **Gemini, ChatGPT, Claude, and Grok** side-by-side — preserving expandable Thought Process traces, Markdown comparison tables, KaTeX math formulas, latency metrics, and one-click `Synthesize`.
-
-<div align="center">
-  <img src="docs/images/hero-chats-board.png" alt="Aexus Bot — Chats Multi-AI Board Side-by-Side Comparison" width="100%" />
-  <sub><em>Multi-AI Board: 2×2 parallel responses with expandable thought process, comparison tables, KaTeX math, syntax-highlighted code, and one-click Synthesis</em></sub>
-</div>
-
----
-
-### 5. Settings Studio · `⌘Q`-Persistent Background Schedules
-
-Treat recurring AI workflows like reliable infrastructure. With **Keep background tasks running after `⌘Q`** enabled, scheduled agent jobs continue executing under the menu bar and macOS LaunchAgent guard even after quitting all windows — with per-job fault isolation and automatic SSH wake retry.
+Treat recurring AI workflows like reliable infrastructure. With **Keep background tasks running after `⌘Q`** enabled, scheduled agent jobs continue executing under the menu bar and macOS LaunchAgent guard even after quitting all windows — with per-job fault isolation, automatic SSH wake retry, plus built-in Library explorer and Cloud Hosts.
 
 <div align="center">
   <img src="docs/images/settings-schedules.png" alt="Aexus Bot — Settings Studio Persistent Background Schedules" width="100%" />
-  <sub><em>Settings Studio · Schedules: menu bar &amp; login guard active, recurring briefings assigned to animated chibi agents, and execution inspector</em></sub>
+  <sub><em>Settings Studio · Schedules: menu bar &amp; login guard active, recurring briefings assigned to multi-engine chibi agents, and live execution history</em></sub>
 </div>
 
 ---
@@ -110,7 +147,8 @@ Treat recurring AI workflows like reliable infrastructure. With **Keep backgroun
 
 | Layer | Supported Providers & Engines |
 | :--- | :--- |
-| **Web AI Chats** | Gemini · ChatGPT · Claude · Grok · DeepSeek · Qwen · Doubao · Kimi |
+| **Web AI Chats** | Gemini (Chat / Task MCP) · ChatGPT (Extra High quota guard) · Claude · Grok · DeepSeek · Qwen · Doubao · Kimi |
+| **Multi-AI Board** | Fresh-Spawn slot recipes · ≥500ms same-vendor pacing · universal `@Skills` & `/` slash palette · `Synthesize` & `Critique` |
 | **Cloud Bots** | Grok Bot (DMs, Groups, live sync, 25×11 official animations) · OpenAI Dot |
 | **Coding & Research Agents** | Codex · Claude Agent · Google Antigravity · Cline · Pi · OpenCode · Kilo Code · DeepSeek Harness |
 | **Channels & Feeds** | Telegram · X · YouTube · Zhihu · LinkedIn · Reddit · Internal Publisher Channels (`chat.create --kind channel`) |
@@ -124,13 +162,13 @@ All business logic lives inside a single authenticated **Node Core**. Desktop UI
 flowchart LR
   UI["Desktop App (Electron) / Web UI"] --> Core["Authenticated Node Core"]
   CLI["aexus-bot CLI / Agent Tools"] --> Core
-  Core --> Chats["Chats Engine (Web AI · Grok/Dot · Board)"]
-  Core --> Agents["Multi-Engine Agents (Local & SSH Hosts)"]
-  Core --> Sched["Persistent Scheduler (LaunchAgent · Tray Guard)"]
-  Core --> Channels["Channels & Library (SQLite · SFTP · Omni-Search)"]
+  Core --> Chats["Unified Chats (Web AI · Cloud Bots · Fresh-Spawn Board)"]
+  Core --> Agents["Multi-Engine Bots (Local & SSH Hosts · Editable Categories)"]
+  Core --> Sched["Persistent Scheduler (LaunchAgent · ⌘Q Tray Guard)"]
+  Core --> Channels["Channels & Library (SQLite FTS5 · SFTP · Omni-Search)"]
 ```
 
-- **Stable identities & isolation:** Employee engines are fixed at creation; workspaces and native sessions preserve stable identities across upgrades.
+- **Stable identities & isolation:** Employee engines are fixed at creation; browser cookie partitions, workspaces, and native sessions preserve stable identities across upgrades.
 - **Role-based authority:** Secretary, Governor, and Manager permissions come strictly from role policy, with explicit per-resource `read / write / create` grants.
 - **Decoupled collectors:** Social media crawlers live in the separate open-source repository [xhs_publisher](https://github.com/Daijunfan/xhs_publisher); Aexus Bot focuses on subscriptions, reading, synthesis, and multi-agent collaboration.
 
@@ -182,6 +220,7 @@ Run `node bin/agents web token` in another terminal, then sign in at `http://127
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Core, Renderer, engine adapter, and isolation design |
 | [PERMISSIONS.md](PERMISSIONS.md) | Role policy, Secretary authority, and per-resource access control |
 | [ENGINE_CAPABILITIES.md](ENGINE_CAPABILITIES.md) | Coding Agent engine capability matrix |
+| [docs/CHATS_API.md](docs/CHATS_API.md) | Unified Chats, Fresh-Spawn Boards, Skills, and Categories API |
 | [docs/SCHEDULER.md](docs/SCHEDULER.md) | Recurring schedules, event rules, and `⌘Q` background persistence |
 | [docs/CHANNELS.md](docs/CHANNELS.md) | Subscribed channels, publisher channels, and collector ingestion |
 | [docs/BOT_WORKERS.md](docs/BOT_WORKERS.md) | Grok Bots and OpenAI Dot protocol & relay integration |
