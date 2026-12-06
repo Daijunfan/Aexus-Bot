@@ -412,7 +412,7 @@ const BoardCard = memo(function BoardCard({
       <header className="chats-board-card-header is-compact-stack">
         <div className="chats-board-card-header-top">
           <div className="chats-board-card-identity">
-            <BoardTargetAvatar target={target} />
+            <BoardTargetAvatar target={target} status={currentStatus} />
             <div className="chats-board-card-copy">
               <strong className="chats-board-card-name" title={target.name}>
                 {target.name}
@@ -1721,10 +1721,14 @@ export const BoardSubpage = memo(function BoardSubpage({
       <aside className="chats-board-sidebar" aria-label={isZh ? '自定义讨论板列表' : 'Custom boards sidebar'}>
         <div className="chats-board-dir-header">
           <div className="chats-board-dir-heading">
+            <span className="chats-board-dir-icon" aria-hidden="true">
+              <Icon name="layout" />
+            </span>
             <h2>{isZh ? '讨论板' : 'Boards'}</h2>
             <span className="chats-board-dir-count">{boards.length}</span>
           </div>
           <div className="chats-board-dir-tools">
+            {themeToggle}
             <button
               type="button"
               className="chats-board-row-btn"
@@ -2034,7 +2038,10 @@ export const BoardSubpage = memo(function BoardSubpage({
                 title={isZh ? '一键重试本轮失败或中断的 AI' : 'Retry all failed/stopped AIs in latest turn'}
               >
                 <Icon name="refresh" />
-                <span>{isZh ? `重试 (${latestProgress.failed})` : `Retry (${latestProgress.failed})`}</span>
+                <span>
+                  <span className="chats-board-retry-word">{isZh ? '重试 ' : 'Retry '}</span>
+                  ({latestProgress.failed})
+                </span>
               </button>
             )}
 
@@ -2241,8 +2248,6 @@ export const BoardSubpage = memo(function BoardSubpage({
                 )}
               </div>
             )}
-
-            {themeToggle}
           </div>
         </header>
 

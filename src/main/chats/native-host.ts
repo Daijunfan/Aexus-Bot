@@ -283,6 +283,7 @@ export interface NativeWebHost {
   executeInView<T = unknown>(key: string, script: string): Promise<T>
   replaceFocusedTextInView?(key: string, text: string, selector?: string, opts?: { append?: boolean }): Promise<void>
   pressKeyInView?(key: string, keyName: 'Enter' | 'Escape', selector?: string): Promise<void>
+  clickInView?(key: string, selector: string): Promise<boolean>
   fetchInSession(providerId: string, url: string, init?: NativeFetchInit): Promise<NativeFetchResponse>
   fetchBinaryInSession(
     providerId: string,

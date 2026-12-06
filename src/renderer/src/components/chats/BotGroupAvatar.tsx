@@ -16,12 +16,14 @@ export function BotGroupAvatar({
   state = 'idle',
   activeMemberId,
   interactive = false,
+  followLiveState = true,
 }: {
   group: ChatGroupView
   large?: boolean
   state?: MessageAvatarState
   activeMemberId?: string
   interactive?: boolean
+  followLiveState?: boolean
 }) {
   const directory = useContext(NativeBotDirectoryContext)
   const connectedBots = useContext(ConnectedBotsContext)
@@ -59,16 +61,18 @@ export function BotGroupAvatar({
   }, [bot.kind, bot.participantIds, bot.provider, connectedBots, directory, native?.members])
 
   const effectiveState: MessageAvatarState =
-    state !== 'idle'
+    !followLiveState
       ? state
-      : bot.liveState === 'streaming'
-        ? 'responding'
-        : bot.liveState === 'thinking' ||
-            bot.liveState === 'searching' ||
-            bot.liveState === 'working' ||
-            native?.isRunning
-          ? 'working'
-          : 'idle'
+      : state !== 'idle'
+        ? state
+        : bot.liveState === 'streaming'
+          ? 'responding'
+          : bot.liveState === 'thinking' ||
+              bot.liveState === 'searching' ||
+              bot.liveState === 'working' ||
+              native?.isRunning
+            ? 'working'
+            : 'idle'
 
   const effectiveActiveMember = activeMemberId || bot.activeGroupMemberId || native?.activeGroupMemberId
 

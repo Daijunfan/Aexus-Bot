@@ -918,6 +918,12 @@
   overflow: hidden;
 }
 
+.chats-board-card-identity .bot-group-avatar:has(.bot-avatar[data-provider='grok']):not(:has(.grok-native-avatar.is-photo)),
+.chats-board-target-row .bot-group-avatar:has(.bot-avatar[data-provider='grok']):not(:has(.grok-native-avatar.is-photo)) {
+  overflow: visible;
+  border-radius: 0;
+}
+
 .chats-board-card-meta {
   display: flex;
   flex-direction: column;
@@ -1284,6 +1290,22 @@
   min-width: 0;
 }
 
+.chats-board-dir-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--board-accent, var(--accent));
+  background: color-mix(in srgb, var(--board-accent, var(--accent)) 13%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--board-accent, var(--accent)) 22%, transparent);
+}
+
+.chats-board-dir-icon .codicon {
+  font-size: 12.5px;
+}
+
 .chats-board-dir-heading h2 {
   margin: 0;
   font-size: 14px;
@@ -1311,6 +1333,18 @@
   align-items: center;
   gap: 5px;
   flex: none;
+}
+
+.chats-board-dir-tools .chats-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  color: var(--fg-dim);
+}
+
+.chats-board-dir-tools .chats-icon-btn:hover {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
 }
 
 .chats-board-dir-search-wrap {
@@ -4036,14 +4070,23 @@
   height: 168px;
 }
 
-/* Full-bleed scroll container flows smoothly behind floating oval header and capsule composer */
+/* Full-bleed scroll container flows smoothly behind floating oval header and capsule composer.
+   Reserve a stable 6px scrollbar track + 10px right padding = exact 16px right inset so the
+   Shared Prompt Bar and Card Grid align pixel-for-pixel with the Floating Toolbar and Composer. */
 .chats-board-stage > .chats-board-grid-scroll {
   position: absolute;
   inset: 0;
   z-index: 1;
-  padding: 74px 16px 124px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 74px 10px 124px 16px;
   scroll-padding-block: 74px 124px;
   box-sizing: border-box;
+}
+
+.chats-board-stage > .chats-board-grid-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
 .chats-board-stage:has(.chats-board-turn-search-bar) > .chats-board-grid-scroll {
@@ -4062,11 +4105,17 @@
   z-index: 12;
 }
 
-/* Floating Oval Header: always preserves Board title + never clips right-side actions */
+.chats-board-stage > .chats-board-turn-search-bar {
+  width: calc(100% - 32px);
+  margin: 4px 16px 0;
+  box-sizing: border-box;
+}
+
+/* Floating Oval Header: exact 16px horizontal inset matching Prompt Bar, Card Grid & Composer */
 .chats-view .chats-board-stage > .chats-stage-toolbar.chats-board-toolbar {
-  width: auto;
-  max-width: calc(100% - 28px);
-  margin: 12px 14px 4px;
+  width: calc(100% - 32px);
+  max-width: calc(100% - 32px);
+  margin: 12px 16px 4px;
   padding: 5px 10px 5px 12px;
   min-height: 48px;
   gap: 8px;
@@ -4078,14 +4127,14 @@
 }
 
 .chats-board-toolbar-left {
-  flex: 1 1 130px;
-  min-width: 112px;
+  flex: 1 1 108px;
+  min-width: 96px;
   gap: 7px;
   overflow: hidden;
 }
 
 .chats-board-toolbar-heading {
-  min-width: 56px;
+  min-width: 48px;
 }
 
 .chats-board-toolbar-right {
@@ -4108,15 +4157,16 @@
   padding: 0 9px;
 }
 
-/* Compact secondary buttons to crisp icon pills before Board title can ever squeeze */
-@container chats-board-stage (max-width: 1080px) {
+/* Compact secondary buttons to crisp icon pills before Board title or right edge can ever squeeze */
+@container chats-board-stage (max-width: 1120px) {
   .chats-board-toolbar-btn.is-access > .chats-board-btn-label,
   .chats-board-toolbar-btn.is-customize > .chats-board-btn-label {
     display: none;
   }
   .chats-board-toolbar-btn.is-access,
   .chats-board-toolbar-btn.is-customize {
-    width: 30px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     justify-content: center;
     position: relative;
@@ -4144,11 +4194,28 @@
   }
 }
 
-@container chats-board-stage (max-width: 820px) {
+@container chats-board-stage (max-width: 880px) {
+  .chats-board-toolbar-right {
+    gap: 4px;
+  }
+  .chats-board-toolbar-right .chats-board-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
   .chats-board-count-badge,
   .chats-board-progress-pill {
     padding: 0 6px;
     font-size: 10.5px;
+    height: 22px;
+  }
+  .chats-board-cols-btn {
+    padding: 0 5.5px;
+    font-size: 10.5px;
+  }
+  .chats-board-toolbar-btn.is-warn {
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 4px;
   }
   .chats-board-toolbar-btn.is-quick > .chats-board-btn-label,
   .chats-board-toolbar-btn.is-synth > .chats-board-btn-label {
@@ -4157,9 +4224,25 @@
   .chats-board-toolbar-btn.is-quick,
   .chats-board-toolbar-btn.is-synth {
     width: 28px;
+    height: 28px;
     padding: 0;
     justify-content: center;
   }
+}
+
+@container chats-board-stage (max-width: 680px) {
+  .chats-board-count-badge {
+    display: none;
+  }
+  .chats-board-retry-word {
+    display: none;
+  }
+}
+
+/* Keep 1x and 1-card layouts aligned edge-to-edge with Toolbar, Prompt Bar & Composer */
+.chats-board-grid[data-cols='1'],
+.chats-board-grid[data-cols='auto'][data-count='1'] {
+  max-width: none;
 }
 
 /* Let 3× column choice genuinely show 3 columns on normal desktop widths (>= 680px stage) */
@@ -4167,6 +4250,27 @@
   .chats-board-grid[data-cols='3'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .chats-board-grid[data-cols='3'] .chats-board-card-header.is-compact-stack {
+    padding: 7px 6px 7px 9px;
+  }
+  .chats-board-grid[data-cols='3'] .chats-board-card-actions .chats-board-icon-btn {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Uniform card heights across multi-row grids so cards never form jagged uneven rows */
+.chats-board-grid:not([data-cols='1']):not([data-cols='auto'][data-count='1']):not([data-cols='auto'][data-count='2']):not([data-cols='auto'][data-count='3']) .chats-board-card {
+  height: 286px;
+  min-height: 286px;
+  max-height: 286px;
+}
+
+.chats-board-grid[data-cols='auto'][data-count='2'] .chats-board-card,
+.chats-board-grid[data-cols='auto'][data-count='3'] .chats-board-card {
+  height: min(58vh, 460px);
+  min-height: 286px;
+  max-height: min(64vh, 520px);
 }
 
 /* Crisp Compact Identity-Stack Card Header & Calm Action Controls */
@@ -4244,7 +4348,10 @@
   font-weight: 600;
   color: var(--fg-dim);
   white-space: nowrap;
-  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .chats-board-card-meta-line .chats-board-mode-badge {
@@ -4252,6 +4359,7 @@
   padding: 0 5px;
   font-size: 9.5px;
   line-height: 1;
+  flex: none;
 }
 
 .chats-board-card-meta-line .chats-board-status-pill {
@@ -4261,6 +4369,8 @@
   font-size: 10px;
   font-weight: 620;
   background: transparent;
+  flex: none;
+  white-space: nowrap;
 }
 
 .chats-board-card-meta-line .chats-board-status-pill.is-done {
@@ -4299,11 +4409,12 @@
   opacity: 1;
 }
 
-/* Two-Zone Floating Frosted-Glass Capsule Composer (fixes right-shifted placeholder!) */
+/* Two-Zone Floating Frosted-Glass Capsule Composer aligned edge-to-edge with Toolbar, Prompt Bar & Grid */
 .chats-board-stage > .chats-board-composer-wrap {
   position: relative;
-  margin: auto auto 12px;
-  width: min(820px, calc(100% - 28px));
+  margin: auto 16px 12px;
+  width: calc(100% - 32px);
+  max-width: none;
   z-index: 14;
   flex: none;
 }

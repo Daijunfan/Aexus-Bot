@@ -1432,18 +1432,67 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         }
         const nativeText = textAfterChips
         const hasPickedChips = pickedHandles.length > 0
+const GEMINI_SEND_BUTTON_SELECTORS = [
+  ':is(button, [role="button"])[aria-label="发送"]',
+  ':is(button, [role="button"])[aria-label="发送消息"]',
+  ':is(button, [role="button"])[aria-label="提交"]',
+  ':is(button, [role="button"])[aria-label="Send" i]',
+  ':is(button, [role="button"])[aria-label="Send message" i]',
+  ':is(button, [role="button"])[aria-label="Send prompt" i]',
+  ':is(button, [role="button"])[aria-label="Submit" i]',
+  ':is(button, [role="button"])[aria-label*="Send" i]:not([aria-label*="Stop" i])',
+  ':is(button, [role="button"])[aria-label*="发送"]:not([aria-label*="停止"])',
+  'button.send-button:not([disabled]):not(.stop)',
+  'button.submit:not([disabled])',
+  'button[data-test-id="send-button"]:not([disabled])',
+  '.send-button-container button:not([disabled]):not(.stop-button)',
+  'button:has(mat-icon[fonticon="send"]):not([disabled])',
+  'button:has(mat-icon[data-mat-icon-name="send"]):not([disabled])',
+] as const
+
+const GEMINI_STOP_BUTTON_SELECTORS = [
+  'button[aria-label="Stop response" i]',
+  'button[aria-label="Stop generating" i]',
+  'button[aria-label="停止生成"]',
+  'button[aria-label="停止回答"]',
+  'button[aria-label="停止回复"]',
+  '.send-button-container button[aria-label="Stop" i]',
+  '.send-button-container button[aria-label="停止"]',
+  '.send-button-container button.stop-button',
+].join(', ')
+
+const GEMINI_SLOT_MAX_HOLD_MS = 9500
+
         const beforeCountForCheck = prep.beforeCount ?? 0
         const beforeUserCountForCheck = prep.beforeUserCount ?? 0
-        const geminiSlot = await beginVendorSendSlot('gemini', req.signal, { maxHoldMs: 5500 })
-        let sent: { ok: boolean; needsTrustedEnter?: boolean; error?: string; url?: string } | undefined
+        const geminiSlot = await beginVendorSendSlot('gemini', req.signal, { maxHoldMs: GEMINI_SLOT_MAX_HOLD_MS })
+        let sent:
+          | {
+              ok: boolean
+              needsTrustedClick?: boolean
+              matchedSendSelector?: string
+              needsTrustedEnter?: boolean
+              error?: string
+              url?: string
+            }
+          | undefined
         try {
-          sent = await host.executeInView<{ ok: boolean; needsTrustedEnter?: boolean; error?: string; url?: string }>(
+          sent = await host.executeInView<{
+            ok: boolean
+            needsTrustedClick?: boolean
+            matchedSendSelector?: string
+            needsTrustedEnter?: boolean
+            error?: string
+            url?: string
+          }>(
           viewKey,
           `(async () => {
             const targetText = ${JSON.stringify(nativeText)};
             const hasChips = ${JSON.stringify(hasPickedChips)};
             const beforeCount = ${JSON.stringify(beforeCountForCheck)};
             const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
+            const sendSelectors = ${JSON.stringify([...GEMINI_SEND_BUTTON_SELECTORS])};
+            const stopSelectors = ${JSON.stringify(GEMINI_STOP_BUTTON_SELECTORS)};
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const norm = s => String(s || '').replace(/\\s+/g, ' ').trim();
             const matchesTarget = (actual, expected) => {
@@ -1484,6 +1533,11 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             if (!el) return { ok: false, error: 'Gemini input was unmounted. Please try again.' };
             const composerScope = el.closest('input-area-v2, input-container, .input-area-container, form') || document;
             const getElText = () => (el.innerText || el.textContent || '').trim();
+            const wakeEditor = () => {
+              try { el.focus(); } catch {}
+              try { el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '' })); } catch {}
+              try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
+            };
             if (norm(targetText).length > 0 && !matchesTarget(getElText(), targetText)) {
               el.focus();
               try {
@@ -1522,28 +1576,39 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             if (norm(targetText).length > 0 && !matchesTarget(getElText(), targetText)) {
               return { ok: false, error: 'Gemini input verification failed; send aborted.' };
             }
-            const sendSelectors = [
-              ':is(button, [role="button"])[aria-label="发送"]',
-              ':is(button, [role="button"])[aria-label="发送消息"]',
-              ':is(button, [role="button"])[aria-label="Send" i]',
-              ':is(button, [role="button"])[aria-label="Send message" i]',
-              'button.send-button:not([disabled])',
-            ];
+            const isNonSendControl = (node) => {
+              const label = (node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || '').trim();
+              if (/stop|停止|mic|microphone|语音|麦克风|live|cancel|取消/i.test(label)) return true;
+              if (node.classList?.contains('stop-button') || node.classList?.contains('stop')) return true;
+              return false;
+            };
             const findSendBtn = () => {
               for (const sel of sendSelectors) {
-                const candidate = composerScope.querySelector(sel) || document.querySelector(sel);
-                if (isVisible(candidate) && !candidate.disabled && candidate.getAttribute('aria-disabled') !== 'true') {
-                  return candidate;
+                let candidates = [];
+                try {
+                  candidates = [...composerScope.querySelectorAll(sel), ...document.querySelectorAll(sel)];
+                } catch {
+                  continue;
+                }
+                for (const candidate of candidates) {
+                  if (
+                    isVisible(candidate) &&
+                    !candidate.disabled &&
+                    candidate.getAttribute('aria-disabled') !== 'true' &&
+                    !isNonSendControl(candidate)
+                  ) {
+                    return { btn: candidate, selector: sel };
+                  }
                 }
               }
               return null;
             };
-            const stopSelectors = 'button[aria-label="Stop response" i], button[aria-label="Stop generating" i], button[aria-label="停止生成"], button[aria-label="停止回答"], button[aria-label="停止回复"], .send-button-container button.stop-button';
             const hasStarted = () => {
               if (norm(targetText).length > 0 && norm(getElText()).length === 0) return true;
               if (document.querySelectorAll('user-query').length > beforeUserCount) return true;
               if (document.querySelectorAll('model-response').length > beforeCount) return true;
               if ([...document.querySelectorAll(stopSelectors)].some(isVisible)) return true;
+              if (document.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending')) return true;
               return false;
             };
             const waitStarted = async (ms) => {
@@ -1554,17 +1619,24 @@ export class GeminiNativeDriver implements NativeProviderDriver {
               }
               return hasStarted();
             };
-            let sendBtn = null;
-            const deadline = Date.now() + 2500;
-            while (!sendBtn && Date.now() < deadline) {
-              sendBtn = findSendBtn();
-              if (sendBtn) break;
+            let found = findSendBtn();
+            if (!found) wakeEditor();
+            let nudgedAgain = false;
+            const startedFindingAt = Date.now();
+            const deadline = startedFindingAt + 3500;
+            while (!found && Date.now() < deadline) {
+              if (!nudgedAgain && Date.now() - startedFindingAt >= 700) {
+                nudgedAgain = true;
+                wakeEditor();
+              }
+              found = findSendBtn();
+              if (found) break;
               await sleep(80);
             }
             let started = false;
-            if (sendBtn) {
-              realisticClick(sendBtn);
-              started = await waitStarted(1400);
+            if (found?.btn) {
+              realisticClick(found.btn);
+              started = await waitStarted(2200);
             }
             if (!started) {
               el.focus();
@@ -1572,34 +1644,68 @@ export class GeminiNativeDriver implements NativeProviderDriver {
               started = await waitStarted(900);
             }
             if (!started) {
-              return { ok: false, needsTrustedEnter: true, error: 'Gemini send button did not trigger submission.' };
+              return {
+                ok: false,
+                needsTrustedClick: Boolean(found?.btn),
+                matchedSendSelector: found?.selector,
+                needsTrustedEnter: true,
+                error: 'Gemini send button did not trigger submission.',
+              };
             }
             return { ok: true, url: location.href };
           })()`,
           )
-          if (!sent?.ok && sent?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
-            await host.pressKeyInView(viewKey, 'Enter', geminiInputSelector)
-            const afterEnter = await host.executeInView<{ started: boolean }>(
-              viewKey,
-              `(async () => {
-                const beforeCount = ${JSON.stringify(beforeCountForCheck)};
-                const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
-                const sleep = ms => new Promise(r => setTimeout(r, ms));
-                const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
-                const getElText = () => (el?.innerText || el?.textContent || '').trim();
-                const until = Date.now() + 2000;
-                while (Date.now() < until) {
-                  if (!getElText() || document.querySelectorAll('user-query').length > beforeUserCount || document.querySelectorAll('model-response').length > beforeCount) {
-                    return { started: true };
-                  }
-                  await sleep(100);
-                }
-                return { started: false };
-              })()`,
-            )
-            if (afterEnter?.started || rpcRequestSeen) {
+          const pollSubmissionStarted = async (timeoutMs: number): Promise<boolean> => {
+            if (rpcRequestSeen) return true
+            const until = Date.now() + timeoutMs
+            while (Date.now() < until && !req.signal.aborted) {
+              if (rpcRequestSeen) return true
+              const snap = await host
+                .executeInView<{ started: boolean }>(
+                  viewKey,
+                  `(() => {
+                    const beforeCount = ${JSON.stringify(beforeCountForCheck)};
+                    const beforeUserCount = ${JSON.stringify(beforeUserCountForCheck)};
+                    const stopSelectors = ${JSON.stringify(GEMINI_STOP_BUTTON_SELECTORS)};
+                    const isVisible = node => {
+                      if (!node) return false;
+                      const r = node.getBoundingClientRect();
+                      const st = getComputedStyle(node);
+                      return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
+                    };
+                    const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
+                    const getElText = () => (el?.innerText || el?.textContent || '').trim();
+                    const started =
+                      !getElText() ||
+                      document.querySelectorAll('user-query').length > beforeUserCount ||
+                      document.querySelectorAll('model-response').length > beforeCount ||
+                      [...document.querySelectorAll(stopSelectors)].some(isVisible) ||
+                      Boolean(document.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending'));
+                    return { started };
+                  })()`,
+                )
+                .catch(() => ({ started: false }))
+              if (snap?.started || rpcRequestSeen) return true
+              await new Promise((r) => setTimeout(r, 120))
+            }
+            return rpcRequestSeen
+          }
+          if (!sent?.ok && !rpcRequestSeen && sent?.needsTrustedClick && typeof host.clickInView === 'function') {
+            const clicked = await host
+              .clickInView(viewKey, sent.matchedSendSelector || GEMINI_SEND_BUTTON_SELECTORS.join(', '))
+              .catch(() => false)
+            if (clicked && (await pollSubmissionStarted(2400))) {
               sent = { ok: true, url: activeUrl }
             }
+          }
+          if (!sent?.ok && !rpcRequestSeen && sent?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
+            await host.pressKeyInView(viewKey, 'Enter', geminiInputSelector)
+            if (await pollSubmissionStarted(3000)) {
+              sent = { ok: true, url: activeUrl }
+            }
+          }
+          if (!sent?.ok && !rpcRequestSeen) {
+            await new Promise((r) => setTimeout(r, 350))
           }
         } finally {
           geminiSlot.release()

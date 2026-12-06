@@ -36,7 +36,7 @@ const localServer = http.createServer((req, res) => {
 
   if (pathname === '/page-b') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    res.end('<!doctype html><html><head><title>Native View Page B</title></head><body><h1>Page B</h1><button id="other">Other</button><div id="editor" contenteditable="true" style="width:300px;height:40px;"><p>旧草稿内容</p></div><script>window.__enterCount=0;document.getElementById("editor").addEventListener("keydown",e=>{if(e.key==="Enter")window.__enterCount++});</script></body></html>')
+    res.end('<!doctype html><html><head><title>Native View Page B</title></head><body><h1>Page B</h1><button id="other">Other</button><div id="editor" contenteditable="true" style="width:300px;height:40px;"><p>旧草稿内容</p></div><button id="send-btn" aria-label="Send prompt" style="width:80px;height:32px;">Send</button><script>window.__enterCount=0;window.__trustedClicks=0;document.getElementById("editor").addEventListener("keydown",e=>{if(e.key==="Enter")window.__enterCount++});document.getElementById("send-btn").addEventListener("click",e=>{if(e.isTrusted)window.__trustedClicks++});</script></body></html>')
     return
   }
 
@@ -238,6 +238,10 @@ app.whenReady().then(async () => {
     await host.pressKeyInView('web:test-cgpt', 'Enter', '#editor')
     const enterCount = await host.executeInView<number>('web:test-cgpt', \`window.__enterCount\`)
     assert.ok(enterCount >= 1, 'pressKeyInView must deliver trusted Enter keydown to editor in hidden view')
+    const clickedSend = await host.clickInView('web:test-cgpt', 'button[aria-label="Send prompt"]')
+    assert.equal(clickedSend, true, 'clickInView must locate and click visible enabled send button in hidden view')
+    const trustedClicks = await host.executeInView<number>('web:test-cgpt', \`window.__trustedClicks\`)
+    assert.ok(trustedClicks >= 1, 'clickInView must deliver genuine trusted mouse click (event.isTrusted === true)')
     await host.ensureView('web:bg-only', 'gemini', \`\${BASE_URL}/page-a\`)
     const bgViewport = await host.executeInView<{ w: number; h: number }>('web:bg-only', \`({ w: window.innerWidth, h: window.innerHeight })\`)
     assert.equal(bgViewport.w, 1280, 'Brand-new unattached WebContentsView must default to 1280px desktop width')

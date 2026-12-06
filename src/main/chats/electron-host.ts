@@ -1126,7 +1126,23 @@ export class ElectronNativeWebHost implements NativeWebHost {
                 const st = getComputedStyle(n);
                 return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
               }) || all[0];
-              if (el && typeof el.focus === 'function') el.focus();
+              if (el && typeof el.focus === 'function') {
+                el.focus();
+                if (el.isContentEditable) {
+                  try {
+                    const s = window.getSelection();
+                    const inside = s && s.rangeCount > 0 && el.contains(s.anchorNode);
+                    if (!inside) {
+                      const range = document.createRange();
+                      const targetNode = el.lastElementChild?.tagName === 'P' ? el.lastElementChild : el;
+                      range.selectNodeContents(targetNode);
+                      range.collapse(false);
+                      s?.removeAllRanges();
+                      s?.addRange(range);
+                    }
+                  } catch {}
+                }
+              }
             })()`,
             true,
           )
@@ -1157,6 +1173,82 @@ export class ElectronNativeWebHost implements NativeWebHost {
         windowsVirtualKeyCode: keyCode,
         nativeVirtualKeyCode: keyCode,
       })
+    } finally {
+      if (!wc.isDestroyed() && entry.debuggerAttached) {
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
+      }
+      if (!hadDebugger) {
+        this.maybeReleaseDebugger(entry)
+      }
+    }
+  }
+
+  async clickInView(key: string, selector: string): Promise<boolean> {
+    const entry = this.views.get(key)
+    if (!entry || entry.view.webContents.isDestroyed()) {
+      throw new Error(`Native view "${key}" is not initialized`)
+    }
+    const wc = entry.view.webContents
+    const hadDebugger = entry.debuggerAttached
+    this.ensureDebuggerAttached(entry)
+    try {
+      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+      const clickPos = await wc
+        .executeJavaScript(
+          `(() => {
+            const sel = ${JSON.stringify(selector || '')};
+            if (!sel) return null;
+            const isVis = (n) => {
+              if (!n || !(n instanceof HTMLElement)) return false;
+              const r = n.getBoundingClientRect();
+              const st = getComputedStyle(n);
+              return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && st.pointerEvents !== 'none';
+            };
+            const isEnabled = (n) => !n.disabled && n.getAttribute('aria-disabled') !== 'true';
+            const all = [...document.querySelectorAll(sel)];
+            const el = all.find((n) => isVis(n) && isEnabled(n)) || all.find(isVis);
+            if (!el || !(el instanceof HTMLElement) || !isEnabled(el)) return null;
+            try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return null;
+            return {
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2),
+            };
+          })()`,
+          true,
+        )
+        .catch(() => null)
+
+      if (!clickPos || typeof clickPos.x !== 'number' || clickPos.x < 0 || clickPos.y < 0) {
+        return false
+      }
+      await wc.debugger
+        .sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: clickPos.x,
+          y: clickPos.y,
+        })
+        .catch(() => {})
+      await wc.debugger
+        .sendCommand('Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x: clickPos.x,
+          y: clickPos.y,
+          button: 'left',
+          clickCount: 1,
+        })
+        .catch(() => {})
+      await wc.debugger
+        .sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: clickPos.x,
+          y: clickPos.y,
+          button: 'left',
+          clickCount: 1,
+        })
+        .catch(() => {})
+      return true
     } finally {
       if (!wc.isDestroyed() && entry.debuggerAttached) {
         await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
