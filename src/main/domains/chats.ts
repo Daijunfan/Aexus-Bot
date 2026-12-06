@@ -1,4 +1,10 @@
-import { isRetiredChatProvider, type ChatBoardQuickSlot, type ClaudeAccount, type ChatProviderId } from '../../shared/chats'
+import {
+  isRetiredChatProvider,
+  type ChatBoardQuickSlot,
+  type ChatsCategoryScope,
+  type ClaudeAccount,
+  type ChatProviderId,
+} from '../../shared/chats'
 import {
   QUICK_DISPATCH_PROVIDER_IDS,
   detectProviderFromConversationUrl,
@@ -1228,6 +1234,60 @@ export const chatsDomain: DomainModule = {
       const deleted = rt.skills.delete(String(a.id))
       publishEvent('chats:changed', { kind: 'skills', skillId: deleted.id })
       return deleted
+    },
+    'chats.category-list': async ({ args: a }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      return rt.categories.list(a.scope as ChatsCategoryScope | undefined)
+    },
+    'chats.category-save': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const saved = rt.categories.save({
+        id: a.id ? String(a.id) : undefined,
+        scope: a.scope as ChatsCategoryScope,
+        name: String(a.name),
+        members: Array.isArray(a.members) ? (a.members as string[]) : undefined,
+        expectedRevision: typeof a.expectedRevision === 'number' ? a.expectedRevision : undefined,
+      })
+      publishEvent('chats:changed', {
+        kind: 'categories',
+        scope: saved.category.scope,
+        categoryId: saved.category.id,
+        revision: saved.revision,
+      })
+      return saved
+    },
+    'chats.category-delete': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const deleted = rt.categories.delete({
+        id: String(a.id),
+        scope: a.scope as ChatsCategoryScope | undefined,
+      })
+      publishEvent('chats:changed', {
+        kind: 'categories',
+        scope: deleted.scope,
+        categoryId: deleted.id,
+        revision: deleted.revision,
+      })
+      return deleted
+    },
+    'chats.category-assign': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const assigned = rt.categories.assign({
+        scope: a.scope as ChatsCategoryScope,
+        memberId: String(a.memberId),
+        categoryIds: Array.isArray(a.categoryIds) ? (a.categoryIds as string[]) : [],
+      })
+      publishEvent('chats:changed', {
+        kind: 'categories',
+        scope: assigned.scope,
+        memberId: assigned.memberId,
+        revision: assigned.revision,
+      })
+      return assigned
     },
   },
 }

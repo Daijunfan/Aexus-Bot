@@ -3752,6 +3752,99 @@
       ]
     ]
   },
+  "chats.category-list": {
+    "fields": [
+      [
+        "scope",
+        "scope",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.category-save": {
+    "fields": [
+      [
+        "id",
+        "id",
+        "text",
+        false,
+        false
+      ],
+      [
+        "scope",
+        "scope",
+        "text",
+        true,
+        false
+      ],
+      [
+        "name",
+        "name",
+        "text",
+        true,
+        false
+      ],
+      [
+        "members",
+        "members",
+        "json",
+        false,
+        false
+      ],
+      [
+        "expectedRevision",
+        "expected-revision",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.category-delete": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "scope",
+        "scope",
+        "text",
+        false,
+        false
+      ]
+    ]
+  },
+  "chats.category-assign": {
+    "fields": [
+      [
+        "scope",
+        "scope",
+        "text",
+        true,
+        false
+      ],
+      [
+        "memberId",
+        "member-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "categoryIds",
+        "category-ids",
+        "json",
+        true,
+        false
+      ]
+    ]
+  },
   "worker.commands": {
     "fields": [
       [

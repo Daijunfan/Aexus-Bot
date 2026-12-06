@@ -504,6 +504,25 @@ export type ChatBoardView = ChatBoardDefinition & {
   targets: ChatBoardTargetSummary[]
 }
 
+export const CHATS_CATEGORY_SCOPES = ['web', 'dot-grok', 'board'] as const
+export type ChatsCategoryScope = typeof CHATS_CATEGORY_SCOPES[number]
+
+export type ChatCategoryDefinition = {
+  id: string
+  scope: ChatsCategoryScope
+  name: string
+  members: string[]
+  revision: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type ChatsCategoryListResult = {
+  revision: number
+  categories: ChatCategoryDefinition[]
+  scopes: Record<ChatsCategoryScope, ChatCategoryDefinition[]>
+}
+
 export type ChatsStreamEvent =
   | {
       runId: string
@@ -654,6 +673,8 @@ const boardGrantSchema = {
 const requestIdSchema = { type: 'string', minLength: 1, maxLength: 160, pattern: '\\S' }
 const pageSize = { type: 'integer', minimum: 1, maximum: 100 }
 const stringListSchema = { type: 'array', items: nonemptySchema, maxItems: 30 }
+const categoryScopeSchema = { enum: [...CHATS_CATEGORY_SCOPES] }
+const categoryMembersSchema = { type: 'array', items: nonemptySchema, maxItems: 2000 }
 
 export const CHATS_COMMANDS: {
   name: string
@@ -1738,5 +1759,53 @@ export const CHATS_COMMANDS: {
     gui: '删除本地技能',
     cli: { positionals: ['id'], required: ['id'] },
     inputSchema: objectSchema({ id: nonemptySchema }, ['id']),
+  },
+  {
+    name: 'chats.category-list',
+    args: '[--scope web|dot-grok|board]',
+    summary: 'User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews',
+    gui: 'Chats 分类列表',
+    cli: {},
+    inputSchema: objectSchema({ scope: categoryScopeSchema }, []),
+  },
+  {
+    name: 'chats.category-save',
+    args: '--scope web|dot-grok|board --name NAME [--members JSON] [--id ID] [--expected-revision N]',
+    summary: 'User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated)',
+    gui: '新建或编辑 Chats 分类',
+    cli: { required: ['scope', 'name'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        scope: categoryScopeSchema,
+        name: { ...nonemptySchema, maxLength: 48 },
+        members: categoryMembersSchema,
+        expectedRevision: { type: 'integer', minimum: 0 },
+      },
+      ['scope', 'name'],
+    ),
+  },
+  {
+    name: 'chats.category-delete',
+    args: 'ID [--scope web|dot-grok|board]',
+    summary: 'User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards',
+    gui: '删除 Chats 分类',
+    cli: { positionals: ['id'], required: ['id'] },
+    inputSchema: objectSchema({ id: nonemptySchema, scope: categoryScopeSchema }, ['id']),
+  },
+  {
+    name: 'chats.category-assign',
+    args: '--scope web|dot-grok|board --member-id ID --category-ids JSON',
+    summary: 'User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board',
+    gui: '调整 Chats 条目分类',
+    cli: { required: ['scope', 'memberId', 'categoryIds'] },
+    inputSchema: objectSchema(
+      {
+        scope: categoryScopeSchema,
+        memberId: nonemptySchema,
+        categoryIds: categoryMembersSchema,
+      },
+      ['scope', 'memberId', 'categoryIds'],
+    ),
   },
 ]

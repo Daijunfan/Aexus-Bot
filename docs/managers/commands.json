@@ -5307,6 +5307,144 @@
     "target": "request"
   },
   {
+    "name": "chats.category-list",
+    "args": "[--scope web|dot-grok|board]",
+    "summary": "User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews",
+    "gui": "Chats 分类列表",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "enum": [
+            "web",
+            "dot-grok",
+            "board"
+          ]
+        }
+      },
+      "required": []
+    },
+    "readOnly": true,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.category-save",
+    "args": "--scope web|dot-grok|board --name NAME [--members JSON] [--id ID] [--expected-revision N]",
+    "summary": "User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated)",
+    "gui": "新建或编辑 Chats 分类",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "web",
+            "dot-grok",
+            "board"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 2000
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "scope",
+        "name"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.category-delete",
+    "args": "ID [--scope web|dot-grok|board]",
+    "summary": "User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards",
+    "gui": "删除 Chats 分类",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "web",
+            "dot-grok",
+            "board"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
+    "name": "chats.category-assign",
+    "args": "--scope web|dot-grok|board --member-id ID --category-ids JSON",
+    "summary": "User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board",
+    "gui": "调整 Chats 条目分类",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "enum": [
+            "web",
+            "dot-grok",
+            "board"
+          ]
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "categoryIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 2000
+        }
+      },
+      "required": [
+        "scope",
+        "memberId",
+        "categoryIds"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "worker.commands",
     "args": "ID [--filter TEXT]",
     "summary": "List Worker controls and commands actually reported by its native engine. No employee identity or inference.",

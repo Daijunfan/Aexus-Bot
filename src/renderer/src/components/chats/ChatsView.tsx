@@ -15,6 +15,7 @@ import { consumeChatsSubpageIntent, useChatsSubpageIntent } from '../../navigati
 import '../../styles/chats-subpages.css'
 import type { GroupDraft } from '../GroupConversationCore'
 import { Icon } from '../Icon'
+import { BotGroupAvatar } from './BotGroupAvatar'
 import {
   ChatsCategoryEditor, ChatsCategoryMembership, ChatsCategoryRail, useChatsCategories,
   type CategoryCandidate, type ChatsCategory,
@@ -64,26 +65,62 @@ export const ChatsView = memo(function ChatsView({
   const subpage = (active ? intent?.subpage : undefined) ?? chatsSubpage ?? 'web'
   const webActive = active && subpage === 'web'
   const boardActive = active && subpage === 'board'
-  const showCategories = subpage !== 'board'
   const categoryState = useChatsCategories(subpage)
   const modeRail = useRef<HTMLElement>(null)
   useSelectionMotion(modeRail, '.chats-mode-pill[aria-selected="true"]', subpage)
   const [webCandidates, setWebCandidates] = useState<CategoryCandidate[]>([])
-  const dotCandidates = useMemo(() => groups.flatMap((group) => group.bot ? [{
-    id: group.id, title: group.name, description: group.bot.provider === 'dots' ? 'Dot' : 'Grok',
-  }] : []), [groups])
-  const candidates = subpage === 'web' ? webCandidates : dotCandidates
+  const [webCatalogReady, setWebCatalogReady] = useState(false)
+  const [boardCandidates, setBoardCandidates] = useState<CategoryCandidate[]>([])
+  const [boardCatalogReady, setBoardCatalogReady] = useState(false)
+  const handleWebCatalog = useCallback((items: CategoryCandidate[]) => {
+    setWebCandidates(items)
+    setWebCatalogReady(true)
+  }, [])
+  const handleBoardCatalog = useCallback((items: CategoryCandidate[]) => {
+    setBoardCandidates(items)
+    setBoardCatalogReady(true)
+  }, [])
+  const dotCandidates = useMemo(
+    () =>
+      groups.flatMap((group) =>
+        group.bot
+          ? [
+              {
+                id: group.id,
+                title: group.name,
+                description:
+                  group.bot.provider === 'dots'
+                    ? 'OpenAI Dot'
+                    : group.bot.kind === 'group'
+                      ? isZh
+                        ? 'Grok · 群组'
+                        : 'Grok · Group'
+                      : 'Grok · Bot',
+                avatar: <BotGroupAvatar group={group} />,
+              },
+            ]
+          : [],
+      ),
+    [groups, isZh],
+  )
+  const candidates =
+    subpage === 'web' ? webCandidates : subpage === 'dot-grok' ? dotCandidates : boardCandidates
+  const candidatesReady =
+    subpage === 'web' ? webCatalogReady : subpage === 'board' ? boardCatalogReady : true
   const [categoryDialog, setCategoryDialog] = useState<{
     scope: ChatsSubpage
     category?: ChatsCategory
     member?: CategoryCandidate
     assignment?: boolean
   }>()
-  const organize = (id: string) => {
-    const member = candidates.find((item) => item.id === id)
-    if (member) setCategoryDialog({ scope: subpage, member, assignment: categoryState.categories.length > 0 })
-  }
-  const closeCategory = () => setCategoryDialog(undefined)
+  const organize = useCallback(
+    (id: string) => {
+      const member = candidates.find((item) => item.id === id)
+      if (member) setCategoryDialog({ scope: subpage, member, assignment: categoryState.categories.length > 0 })
+    },
+    [candidates, categoryState.categories.length, subpage],
+  )
+  const closeCategory = useCallback(() => setCategoryDialog(undefined), [])
   const selectedCategory = categoryState.selected
   const [dotGrokMounted, setDotGrokMounted] = useState(() => subpage === 'dot-grok')
   const [boardMounted, setBoardMounted] = useState(() => subpage === 'board')
@@ -296,7 +333,7 @@ export const ChatsView = memo(function ChatsView({
       data-theme={localTheme}
       data-sidebar-collapsed={sidebarCollapsed ? 'true' : undefined}
       data-chats-subpage-active={subpage}
-      data-chats-has-categories={(showCategories && categoryState.categories.length > 0) || undefined}
+      data-chats-has-categories="true"
       aria-label="Chats"
       hidden={!active}
       inert={!active}
@@ -363,28 +400,51 @@ export const ChatsView = memo(function ChatsView({
               <span>{uiText('Board')}</span>
             </button>
           </nav>
-          {showCategories && (
-            <button type="button" className="chats-icon-btn chats-category-create"
-              aria-label={isZh ? '新建分类' : 'New category'} title={isZh ? '新建分类' : 'New category'}
-              aria-haspopup="dialog" onClick={() => setCategoryDialog({ scope: subpage })}><Icon name="tag" /></button>
-          )}
         </div>
-        {showCategories && categoryState.categories.length > 0 && (
-          <ChatsCategoryRail key={subpage} categories={categoryState.categories} selected={selectedCategory?.id}
-            candidates={candidates} isZh={isZh} onSelect={categoryState.select}
-            onEdit={(category) => setCategoryDialog({ scope: subpage, category })}
-            onRemove={categoryState.remove} />
-        )}
+        <ChatsCategoryRail
+          key={subpage}
+          scope={subpage}
+          categories={categoryState.categories}
+          selected={selectedCategory?.id}
+          candidates={candidates}
+          candidatesReady={candidatesReady}
+          isZh={isZh}
+          onSelect={categoryState.select}
+          onCreate={() => setCategoryDialog({ scope: subpage })}
+          onEdit={(category) => setCategoryDialog({ scope: subpage, category })}
+          onRemove={categoryState.remove}
+        />
       </header>
 
       {active && categoryDialog?.scope === subpage && (
         categoryDialog.assignment && categoryDialog.member
-          ? <ChatsCategoryMembership item={categoryDialog.member} categories={categoryState.categories} isZh={isZh} theme={localTheme}
-              onClose={closeCategory} onCreate={() => setCategoryDialog({ ...categoryDialog, assignment: false })}
-              onSave={(ids) => { categoryState.assign(categoryDialog.member!.id, ids); closeCategory() }} />
-          : <ChatsCategoryEditor initial={categoryDialog.category} member={categoryDialog.member}
-              categories={categoryState.categories} candidates={candidates} isZh={isZh} theme={localTheme}
-              onClose={closeCategory} onSave={(item) => { categoryState.save(item); closeCategory() }} />
+          ? <ChatsCategoryMembership
+              scope={subpage}
+              item={categoryDialog.member}
+              categories={categoryState.categories}
+              isZh={isZh}
+              theme={localTheme}
+              onClose={closeCategory}
+              onCreate={() => setCategoryDialog({ ...categoryDialog, assignment: false })}
+              onSave={async (ids) => {
+                await categoryState.assign(categoryDialog.member!.id, ids)
+                closeCategory()
+              }}
+            />
+          : <ChatsCategoryEditor
+              scope={subpage}
+              initial={categoryDialog.category}
+              member={categoryDialog.member}
+              categories={categoryState.categories}
+              candidates={candidates}
+              isZh={isZh}
+              theme={localTheme}
+              onClose={closeCategory}
+              onSave={async (item, isEdit) => {
+                await categoryState.save(item, isEdit)
+                closeCategory()
+              }}
+            />
       )}
 
       <div
@@ -406,7 +466,7 @@ export const ChatsView = memo(function ChatsView({
           onRefreshStatus={refreshStatus}
           category={webActive ? selectedCategory : undefined}
           onShowAll={() => categoryState.select()}
-          onCatalog={setWebCandidates}
+          onCatalog={handleWebCatalog}
           onOrganize={organize}
           parentOverlayOpen={Boolean(categoryDialog)}
           themeToggle={webActive ? themeButton : undefined}
@@ -463,6 +523,10 @@ export const ChatsView = memo(function ChatsView({
             onRefreshStatus={refreshStatus}
             onOpenWebChat={openBoardWebChat}
             onOpenBotChat={openBoardBotChat}
+            category={boardActive ? selectedCategory : undefined}
+            onShowAll={() => categoryState.select()}
+            onCatalog={handleBoardCatalog}
+            onOrganize={organize}
             themeToggle={subpage === 'board' ? themeButton : undefined}
           />
         )}

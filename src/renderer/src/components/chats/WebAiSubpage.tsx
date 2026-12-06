@@ -1292,7 +1292,16 @@ export const WebAiSubpage = memo(function WebAiSubpage({
         description: getProviderProfile(character.providerId).shortLabel,
         avatar: <WebAiProviderAvatar providerId={character.providerId} className="chats-character-avatar" />,
       })),
-      ...groups.map((group) => ({ id: group.id, title: group.name, description: isZh ? 'AI 群组' : 'AI group' })),
+      ...groups.map((group) => ({
+        id: group.id,
+        title: group.name,
+        description: isZh ? `AI 群组 · ${group.memberIds.length} 位成员` : `AI group · ${group.memberIds.length}`,
+        avatar: (
+          <span className="chats-category-group-av">
+            <Icon name="organization" />
+          </span>
+        ),
+      })),
     ])
   }, [characters, groups, isZh, onCatalog])
 

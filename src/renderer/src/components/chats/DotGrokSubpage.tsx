@@ -430,7 +430,7 @@ export const DotGrokSubpage = memo(function DotGrokSubpage({
     })
   }, [native, onRefreshCatalogs])
 
-  const totalCount = botGroups.length + nativeCandidates.length
+  const totalCount = category ? filteredGroups.length : botGroups.length + nativeCandidates.length
 
   return (
     <NativeBotManageContext.Provider value={manageNative}>

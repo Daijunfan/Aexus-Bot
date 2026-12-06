@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import type {ConversationFolder,MessengerState} from '../../../shared/messenger'
-import {matchesCategory,inCategory,type CategoryInclude,type CategoryEntry} from '../../../shared/message-categories'
+import {isBuiltinMessageCategory,matchesCategory,inCategory,type CategoryInclude,type CategoryEntry} from '../../../shared/message-categories'
 import {api} from '../api'
 import {translate as uiText,useI18n} from '../i18n'
 import {Icon} from './Icon'
@@ -9,10 +9,11 @@ import {useMessenger} from './useMessenger'
 import '../styles/group-chat.css'
 export type FolderConversation={key:string;title:string;description:string;avatar?:ReactNode;archived?:boolean;kind?:CategoryEntry['kind'];chatKind?:CategoryEntry['chatKind'];platform?:string;enabled?:boolean;botKind?:CategoryEntry['botKind']}
 
-export function ConversationFolderEditor({folder,conversations,excludeOutsource=false,onClose,onSaved}:{folder?:ConversationFolder;conversations:FolderConversation[];excludeOutsource?:boolean;onClose:()=>void;onSaved:(id:string)=>void}){
+export function ConversationFolderEditor({folder,initialConversationKey,conversations,excludeOutsource=false,onClose,onSaved}:{folder?:ConversationFolder;initialConversationKey?:string;conversations:FolderConversation[];excludeOutsource?:boolean;onClose:()=>void;onSaved:(id:string)=>void}){
  useI18n()
  const messenger=useMessenger()!,alive=useRef(true),busy=useRef(false),named=useRef(!!folder)
- const initial=folder?.include,[id]=useState(()=>folder?.id??'mf_'+crypto.randomUUID()),[revision,setRevision]=useState(folder?.revision??0),[name,setName]=useState(folder?.name??''),[selected,setSelected]=useState(folder?.conversations??[]),[excluded,setExcluded]=useState(folder?.excluded??[]),[include,setInclude]=useState<CategoryInclude|undefined>(initial)
+ const initial=folder?.include,initialSelected=folder?.conversations??(initialConversationKey?[initialConversationKey]:[])
+ const [id]=useState(()=>folder?.id??'mf_'+crypto.randomUUID()),[revision,setRevision]=useState(folder?.revision??0),[name,setName]=useState(folder?.name??''),[selected,setSelected]=useState<string[]>(initialSelected),[excluded,setExcluded]=useState(folder?.excluded??[]),[include,setInclude]=useState<CategoryInclude|undefined>(initial)
  const [mode,setMode]=useState(initial&&!['telegram','x','youtube','zhihu','linkedin','reddit'].includes(initial)?initial:initial?'platform':'custom'),[platform,setPlatform]=useState<CategoryInclude>(initial&&['telegram','x','youtube','zhihu','linkedin','reddit'].includes(initial)?initial:'telegram'),[query,setQuery]=useState(''),[saving,setSaving]=useState(false),[error,setError]=useState('')
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
  const entry=(item:FolderConversation):CategoryEntry=>({key:item.key,kind:item.kind??item.key.split(':')[0] as CategoryEntry['kind'],chatKind:item.chatKind,platform:item.platform,enabled:item.enabled,botKind:item.botKind})
@@ -26,9 +27,9 @@ export function ConversationFolderEditor({folder,conversations,excludeOutsource=
  const clear=()=>{setInclude(undefined);setExcluded([]);setSelected([])}
  const save=async()=>{if(busy.current||!name.trim())return;busy.current=true;setSaving(true);setError('');try{await messenger.saveFolder({id,name:name.trim(),conversations:selected,include:include??null,excluded,expectedRevision:revision});if(alive.current)onSaved(id)}catch(cause){if(alive.current)setError((cause as Error).message)}finally{busy.current=false;if(alive.current)setSaving(false)}}
  const reload=async()=>{if(busy.current)return;busy.current=true;setSaving(true);try{const state=await api.call<MessengerState>('messenger.state'),current=state.folders?.find(value=>value.id===id);if(!current)throw Error('Unknown conversation folder');if(alive.current){setName(current.name);setSelected(current.conversations);setExcluded(current.excluded??[]);setInclude(current.include);setMode(current.include&&!['telegram','x','youtube','zhihu','linkedin','reddit'].includes(current.include)?current.include:current.include?'platform':'custom');if(current.include&&['telegram','x','youtube','zhihu','linkedin','reddit'].includes(current.include))setPlatform(current.include);setRevision(current.revision);setError('')}}catch(cause){if(alive.current)setError((cause as Error).message)}finally{busy.current=false;if(alive.current)setSaving(false)}}
- const [discard,setDiscard]=useState(false),baseline=useRef(JSON.stringify([folder?.name??'',folder?.conversations??[],folder?.include,folder?.excluded??[]]))
+ const [discard,setDiscard]=useState(false),baseline=useRef(JSON.stringify([folder?.name??'',initialSelected,folder?.include,folder?.excluded??[]]))
  const dirty=JSON.stringify([name,selected,include,excluded])!==baseline.current,close=()=>{if(!busy.current){if(discard)setDiscard(false);else if(dirty)setDiscard(true);else onClose()}}
- const presets=(excludeOutsource?[['custom','Custom selection','checklist'],['private','All private chats','person'],['groups','All groups','organization'],['bot-channels','Channels','megaphone']]:[['custom','Custom selection','checklist'],['outsource','Outsource','hubot'],['private','All private chats','person'],['groups','All groups','organization'],['bot-channels','Bot channels','megaphone'],['channels','News channels','radio-tower'],['platform','Social platform','globe']])
+ const presets=(excludeOutsource?[['custom','Custom selection','checklist'],['private','All private chats','person'],['groups','All groups','organization']]:[['custom','Custom selection','checklist'],['outsource','Outsource','hubot'],['private','All private chats','person'],['groups','All groups','organization'],['bot-channels','Bot channels','megaphone'],['channels','News channels','radio-tower'],['platform','Social platform','globe']])
  return <MessageWorkspace size="sm" navLayout="tabs" className="conversation-folder-editor" title={uiText(folder?'Edit category':'Create category')} icon="tag" closeLabel={uiText('Close category editor')} onClose={close} busy={saving} dirty={dirty} scroll={false} initialFocus="[name=conversation-folder-name]" navigation={<MessageWorkspaceNav className="category-presets" label={uiText('Category type')} value={mode} disabled={saving||discard} items={presets.map(([id,label,icon])=>({id,label:uiText(label),icon}))} onChange={change}/>} footer={<><button disabled={saving} onClick={onClose}>{uiText('Cancel')}</button><button className="primary" disabled={saving||discard||!name.trim()} onClick={()=>void save()}>{uiText(saving?'Saving…':folder?'Save category':'Create category')}</button></>}>
   {discard&&<div className="message-workspace-discard" role="alert"><p>{uiText('Discard unsaved changes?')}</p><button onClick={()=>setDiscard(false)}>{uiText('Keep editing')}</button><button onClick={onClose}>{uiText('Discard changes')}</button></div>}
   {mode==='platform'&&<div className="category-platform"><span>{uiText('Platform')}</span><div className="category-platform-choices" role="group" aria-label={uiText('Social platform')}>{[['telegram','Telegram'],['x','X'],['youtube','YouTube'],['zhihu','知乎'],['linkedin','LinkedIn'],['reddit','Reddit']].map(([value,label])=><button type="button" key={value} disabled={saving} aria-pressed={platform===value} onClick={()=>{setPlatform(value as CategoryInclude);change('platform',value as CategoryInclude)}}>{label}</button>)}</div></div>}
@@ -38,5 +39,53 @@ export function ConversationFolderEditor({folder,conversations,excludeOutsource=
   <div className="group-member-heading"><strong>{uiText(mode==='platform'?'Social elements':'Conversations')}</strong><span>{uiText('{0} selected',[chosen.length])}</span><button disabled={saving||!shown.length} onClick={selectAll}>{uiText(query?'Select shown':'Select all')}</button><button disabled={saving||!chosen.length} onClick={clear}>{uiText('Deselect all')}</button></div>
   <div className="group-member-options folder-conversation-options">{shown.map(item=><label key={item.key}><input type="checkbox" disabled={saving} aria-label={uiText('Include {0}',[item.title])} checked={checked(item)} onChange={()=>toggle(item)}/>{item.avatar&&<span className="folder-conversation-avatar">{item.avatar}</span>}<span><strong>{item.title}</strong><small>{item.description}{item.archived?' · '+uiText('Archived'):''}</small></span></label>)}{!shown.length&&<p>{uiText(mode==='platform'?'No followed social elements on this platform.':'No conversations found')}</p>}</div>
   {error&&<div className="message-folder-error" role="alert">{uiText(error)}{folder&&<button disabled={saving} onClick={()=>void reload()}>{uiText('Load latest')}</button>}</div>}
+ </MessageWorkspace>
+}
+
+export function ConversationCategoryMembership({conversation,folders,onCreate,onClose}:{conversation:FolderConversation;folders:ConversationFolder[];onCreate:()=>void;onClose:()=>void}){
+ const {language}=useI18n()
+ const isZh=language==='zh-CN'
+ const messenger=useMessenger()!,alive=useRef(true),busy=useRef(false)
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+ const customFolders=folders.filter(folder=>!isBuiltinMessageCategory(folder.id))
+ const entry:CategoryEntry={key:conversation.key,kind:conversation.kind??conversation.key.split(':')[0] as CategoryEntry['kind'],chatKind:conversation.chatKind,platform:conversation.platform,enabled:conversation.enabled,botKind:conversation.botKind}
+ const [selected,setSelected]=useState(()=>new Set(customFolders.filter(folder=>inCategory(folder,entry)).map(folder=>folder.id)))
+ const [saving,setSaving]=useState(false),[error,setError]=useState('')
+
+ const save=async()=>{
+  if(busy.current)return
+  busy.current=true;setSaving(true);setError('')
+  try{
+   for(const folder of customFolders){
+    const wasIn=inCategory(folder,entry)
+    const wantIn=selected.has(folder.id)
+    if(wasIn===wantIn)continue
+    const ruleMatches=matchesCategory(folder.include,entry)
+    let nextConversations=folder.conversations
+    let nextExcluded=folder.excluded??[]
+    if(ruleMatches){
+     nextConversations=nextConversations.filter(key=>key!==conversation.key)
+     nextExcluded=wantIn?nextExcluded.filter(key=>key!==conversation.key):[...new Set([...nextExcluded,conversation.key])]
+    }else{
+     nextConversations=wantIn?[...new Set([...nextConversations,conversation.key])]:nextConversations.filter(key=>key!==conversation.key)
+     nextExcluded=nextExcluded.filter(key=>key!==conversation.key)
+    }
+    await messenger.saveFolder({id:folder.id,name:folder.name,conversations:nextConversations,include:folder.include??null,excluded:nextExcluded,expectedRevision:folder.revision})
+   }
+   if(alive.current)onClose()
+  }catch(cause){
+   if(alive.current)setError((cause as Error).message)
+  }finally{
+   busy.current=false
+   if(alive.current)setSaving(false)
+  }
+ }
+
+ return <MessageWorkspace size="sm" className="conversation-folder-editor" title={isZh?'加入分类':'Add to category'} subtitle={conversation.title} icon="tag" closeLabel={uiText('Close category editor')} onClose={()=>{if(!busy.current)onClose()}} busy={saving} footer={<><button type="button" disabled={saving} onClick={onCreate}><Icon name="add"/>{uiText('Create category')}</button><button type="button" className="primary" disabled={saving} onClick={()=>void save()}>{saving?uiText('Saving…'):(isZh?'完成':'Done')}</button></>}>
+  <div className="group-member-options folder-conversation-options">
+   {customFolders.map(folder=><label key={folder.id}><input type="checkbox" disabled={saving} aria-label={folder.name} checked={selected.has(folder.id)} onChange={()=>setSelected(previous=>{const next=new Set(previous);if(next.has(folder.id))next.delete(folder.id);else next.add(folder.id);return next})}/><span><strong>{folder.name}</strong><small>{folder.include?(isZh?'按规则自动包含':'Rule-based category'):(isZh?`${folder.conversations.length} 个会话`:`${folder.conversations.length} ${folder.conversations.length===1?'conversation':'conversations'}`)}</small></span></label>)}
+   {!customFolders.length&&<p>{isZh?'还没有自定义分类，先创建一个吧。':'No custom categories yet.'}</p>}
+  </div>
+  {error&&<div className="message-folder-error" role="alert">{uiText(error)}</div>}
  </MessageWorkspace>
 }

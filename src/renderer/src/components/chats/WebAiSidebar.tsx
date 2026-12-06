@@ -254,7 +254,11 @@ export const WebAiSidebar = memo(function WebAiSidebar({
         <div className="chats-sidebar-title">
           <h2>
             <span>{sidebarTab === 'web' ? (isZh ? '导入已有会话' : 'Import Chats') : uiText('Web AI', [], isZh ? 'zh-CN' : 'en')}</span>
-            {sidebarTab === 'characters' && <span className="chats-sidebar-count">{characters.length + groups.length}</span>}
+            {sidebarTab === 'characters' && (
+              <span className="chats-sidebar-count">
+                {category ? filteredCharacters.length + visibleGroups.length : characters.length + groups.length}
+              </span>
+            )}
           </h2>
           {sidebarTab === 'characters' && (
             <button

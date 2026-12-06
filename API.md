@@ -3295,7 +3295,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 548 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 552 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3416,6 +3416,10 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chats skill-get</code> | <code>ID_OR_SLUG</code> | Read one local reusable Aexus @Skill by ID or @slug handle | 读取本地技能详情 | chat |
 | <code>agents chats skill-save</code> | <code>--slug SLUG --name NAME --instructions TEXT [--id ID --expected-revision N] [--description TEXT] [--icon ICON] [--accent ACCENT] [--category TEXT] [--pinned true&#124;false]</code> | User or Secretary: create or update a local reusable Aexus @Skill that packages into wire text on send while displaying as a native skill pill in UI | 新建或编辑本地技能 | operator |
 | <code>agents chats skill-delete</code> | <code>ID_OR_SLUG</code> | User or Secretary: delete a local reusable Aexus @Skill (historical rounds retain their skill snapshots) | 删除本地技能 | operator |
+| <code>agents chats category-list</code> | <code>[--scope web&#124;dot-grok&#124;board]</code> | User or Secretary: list manual Chats categories across Web AI, Cloud Bots, and Board subviews | Chats 分类列表 | operator |
+| <code>agents chats category-save</code> | <code>--scope web&#124;dot-grok&#124;board --name NAME [--members JSON] [--id ID] [--expected-revision N]</code> | User or Secretary: create or update a manual Chats category (explicit member list, never auto-populated) | 新建或编辑 Chats 分类 | operator |
+| <code>agents chats category-delete</code> | <code>ID [--scope web&#124;dot-grok&#124;board]</code> | User or Secretary: delete a Chats category without deleting any underlying conversations, bots, or boards | 删除 Chats 分类 | operator |
+| <code>agents chats category-assign</code> | <code>--scope web&#124;dot-grok&#124;board --member-id ID --category-ids JSON</code> | User or Secretary: set manual category membership for one Web AI conversation/group, Cloud Bot, or Board | 调整 Chats 条目分类 | operator |
 | <code>agents worker commands</code> | <code>ID [--filter TEXT]</code> | List Worker controls and commands actually reported by its native engine. No employee identity or inference. | Worker slash menu | worker |
 | <code>agents worker command</code> | <code>ID --text TEXT [--client-message-id KEY]</code> | Run an owned Worker slash command. Settings and queries stay local controls; native skills/review/compact use their documented protocol. Reset/fork retry identities are preserved. | Worker slash commands | worker |
 | <code>agents worker inspect</code> | <code>ID --section capabilities&#124;skills&#124;mcp&#124;account&#124;usage&#124;config</code> | Read the connected Worker native capabilities, commands, skills, MCP, account, usage or redacted configuration; cannot inspect another owner’s Worker. | Worker tools and usage | worker |

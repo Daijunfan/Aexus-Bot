@@ -1,6 +1,6 @@
 /** Shared read-only classification. Unknown commands require write approval and replay protection; Core authorization is independent. */
 export const READ_ONLY_APIS=new Set(`
-chats.status chats.providers chats.provider-modes chats.list chats.get chats.history chats.round chats.search chats.attachment-read chats.request-status chats.claude-accounts chats.auth-status chats.protocol-status chats.connectors chats.remote-sessions chats.remote-history chats.skill-list chats.skill-get chats.board-list chats.board-get chats.board-history chats.board-turn chats.board-request-status
+chats.status chats.providers chats.provider-modes chats.list chats.get chats.history chats.round chats.search chats.attachment-read chats.request-status chats.claude-accounts chats.auth-status chats.protocol-status chats.connectors chats.remote-sessions chats.remote-history chats.skill-list chats.skill-get chats.category-list chats.board-list chats.board-get chats.board-history chats.board-turn chats.board-request-status
 question.get question.list question.wait
 schedule.schema schedule.status schedule.list schedule.get schedule.preview schedule.history
 workspace.catalog conversation.files conversation.entry conversation.download-status channel.post-trigger-list channel.post-trigger-history channel.post-trigger-batch

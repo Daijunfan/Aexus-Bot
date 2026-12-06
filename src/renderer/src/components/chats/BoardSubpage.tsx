@@ -32,6 +32,7 @@ import { useDialogFocus } from '../../office/useDialogFocus'
 import { BoardEditorModal } from './BoardEditorModal'
 import { BoardQuickLaunchModal, formatQuickSlotChip, quickSlotTotalCount } from './BoardQuickLaunchModal'
 import { ChatsAccessModal } from './ChatsAccessModal'
+import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
 import { ChatSkillBadges, ChatSkillChips, skillToRef } from './ChatSkillBadges'
 import { ChatsSkillModal, type ChatSkillModalDraft } from './ChatsSkillModal'
 import { useChatSkills } from './useChatSkills'
@@ -93,6 +94,10 @@ export interface BoardSubpageProps {
   onRefreshStatus: () => Promise<void>
   onOpenWebChat: (id: string) => void
   onOpenBotChat?: (groupId: string) => void
+  category?: ChatsCategory
+  onShowAll?: () => void
+  onCatalog?: (items: CategoryCandidate[]) => void
+  onOrganize?: (id: string) => void
   themeToggle?: ReactNode
 }
 
@@ -1404,6 +1409,10 @@ export const BoardSubpage = memo(function BoardSubpage({
   onRefreshStatus,
   onOpenWebChat,
   onOpenBotChat,
+  category,
+  onShowAll,
+  onCatalog,
+  onOrganize,
   themeToggle,
 }: BoardSubpageProps) {
   const { language } = useI18n()
@@ -1821,10 +1830,45 @@ export const BoardSubpage = memo(function BoardSubpage({
     })
   }, [boards])
 
+  useEffect(() => {
+    if (!onCatalog) return
+    onCatalog(
+      sortedBoards.map((board) => {
+        const count = board.targetKeys.filter((key) => targetsByKey.has(key)).length
+        const accent = boardAccentHex(board.accent)
+        return {
+          id: board.id,
+          title: displayBoardName(board, isZh),
+          description:
+            count > 0
+              ? isZh
+                ? `${count} 个 AI 成员`
+                : `${count} ${count === 1 ? 'AI member' : 'AI members'}`
+              : isZh
+                ? '讨论板 · 暂未添加成员'
+                : 'Board · No members yet',
+          avatar: (
+            <span
+              className="chats-board-cat-avatar"
+              style={{
+                background: `color-mix(in srgb, ${accent} 16%, transparent)`,
+                color: accent,
+              }}
+            >
+              <Icon name="layout" />
+            </span>
+          ),
+        }
+      }),
+    )
+  }, [isZh, onCatalog, sortedBoards, targetsByKey])
+
   const filteredBoards = useMemo(() => {
+    const members = category ? new Set(category.members) : undefined
     const q = boardSearch.trim().toLowerCase()
-    if (!q) return sortedBoards
     return sortedBoards.filter((board) => {
+      if (members && !members.has(board.id)) return false
+      if (!q) return true
       if (board.name.toLowerCase().includes(q)) return true
       if (board.description?.toLowerCase().includes(q)) return true
       if (board.systemPrefix?.toLowerCase().includes(q)) return true
@@ -1835,7 +1879,7 @@ export const BoardSubpage = memo(function BoardSubpage({
           : false
       })
     })
-  }, [boardSearch, sortedBoards, targetsByKey])
+  }, [boardSearch, category, sortedBoards, targetsByKey])
 
   const matchSidebarTarget = useCallback((t: BoardTarget, q: string) => {
     return (
@@ -2680,9 +2724,24 @@ export const BoardSubpage = memo(function BoardSubpage({
               <div className="chats-board-directory-scroll" role="listbox" aria-label={isZh ? '我的自定义讨论板' : 'User boards'}>
           {filteredBoards.length === 0 ? (
             <div className="chats-board-dir-empty">
-              <p>{isZh ? '没有匹配的讨论板' : 'No matching boards'}</p>
-              <button type="button" className="chats-board-link-btn" onClick={() => setBoardSearch('')}>
-                {isZh ? '清除筛选' : 'Clear search'}
+              <p>
+                {boardSearch.trim()
+                  ? (isZh ? '没有匹配的讨论板' : 'No matching boards')
+                  : category
+                    ? (isZh ? '此分类还没有讨论板' : 'No boards in this category')
+                    : (isZh ? '暂无讨论板' : 'No boards yet')}
+              </p>
+              <button
+                type="button"
+                className="chats-board-link-btn"
+                onClick={() => {
+                  setBoardSearch('')
+                  if (category) onShowAll?.()
+                }}
+              >
+                {category && !boardSearch.trim()
+                  ? (isZh ? '查看全部讨论板' : 'Show all boards')
+                  : (isZh ? '清除筛选' : 'Clear filters')}
               </button>
             </div>
           ) : (
@@ -2774,6 +2833,21 @@ export const BoardSubpage = memo(function BoardSubpage({
                   </div>
 
                   <div className="chats-board-dir-actions">
+                    {onOrganize && (
+                      <button
+                        type="button"
+                        className="chats-board-row-btn"
+                        title={isZh ? '加入分类' : 'Add to category'}
+                        aria-label={isZh ? '加入分类' : 'Add to category'}
+                        data-board-organize={board.id}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onOrganize(board.id)
+                        }}
+                      >
+                        <Icon name="tag" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="chats-board-row-btn"
@@ -3214,7 +3288,7 @@ export const BoardSubpage = memo(function BoardSubpage({
                 <span className="chats-board-btn-label">{isZh ? '自定义' : 'Customize'}</span>
               </button>
 
-              {(activeTurns.length > 0 || enabledTargets.some((t) => t.kind === 'web')) && (
+              {(Boolean(onOrganize) || activeTurns.length > 0 || enabledTargets.some((t) => t.kind === 'web')) && (
                 <div className="chats-board-menu-wrap" ref={boardMenuRef}>
                   <button
                     type="button"
@@ -3230,6 +3304,21 @@ export const BoardSubpage = memo(function BoardSubpage({
                   </button>
                 {boardMenuOpen && (
                   <div className="chats-board-dropdown-menu is-toolbar-menu" role="menu">
+                    {onOrganize && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="chats-board-dropdown-item"
+                        data-board-toolbar-organize="true"
+                        onClick={() => {
+                          setBoardMenuOpen(false)
+                          onOrganize(activeBoard.id)
+                        }}
+                      >
+                        <Icon name="tag" />
+                        <span>{isZh ? '加入分类' : 'Add to category'}</span>
+                      </button>
+                    )}
                     {activeTurns.length > 0 && (
                       <>
                         <button
@@ -4396,6 +4485,21 @@ export const BoardSubpage = memo(function BoardSubpage({
               style={{ left: dirContextMenu.x, top: dirContextMenu.y }}
             >
               <div className="chats-board-dropdown-menu is-context-menu" role="menu" data-board-context-menu={ctxBoard.id}>
+                {onOrganize && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chats-board-dropdown-item"
+                    data-board-ctx-organize={ctxBoard.id}
+                    onClick={() => {
+                      setDirContextMenu(null)
+                      onOrganize(ctxBoard.id)
+                    }}
+                  >
+                    <Icon name="tag" />
+                    <span>{isZh ? '加入分类' : 'Add to category'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
