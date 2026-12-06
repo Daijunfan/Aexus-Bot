@@ -2568,7 +2568,6 @@ export const BoardSubpage = memo(function BoardSubpage({
                     setNarrowDrawerOpen(false)
                   }}
                 >
-                  <Icon name={board.icon} />
                   <span className="chats-board-narrow-pill-name">{displayBoardName(board, isZh)}</span>
                   <span className="chats-board-narrow-pill-count">{memberCount}</span>
                 </button>
@@ -2719,16 +2718,12 @@ export const BoardSubpage = memo(function BoardSubpage({
                     setDirContextMenu({ boardId: board.id, x, y })
                   }}
                 >
-                  <span className="chats-board-dir-avatar" aria-hidden="true">
-                    <Icon name={board.icon} />
-                    {isBoardStreaming && <i className="chats-board-dir-live-dot" />}
-                  </span>
-
                   <div className="chats-board-dir-meta">
                     <div className="chats-board-dir-top">
                       <span className="chats-board-dir-name" title={displayBoardName(board, isZh)}>
                         {displayBoardName(board, isZh)}
                       </span>
+                      {isBoardStreaming && <i className="chats-board-dir-live-dot" aria-hidden="true" />}
                       {board.pinned && (
                         <span className="chats-board-dir-pin-mark" title={isZh ? '已置顶' : 'Pinned'}>
                           <Icon name="pinned" />
@@ -2984,9 +2979,6 @@ export const BoardSubpage = memo(function BoardSubpage({
 
         <header className="chats-stage-toolbar chats-board-toolbar">
           <div className="chats-board-toolbar-left">
-            <span className="chats-board-toolbar-icon" aria-hidden="true">
-              <Icon name={activeBoard.icon} />
-            </span>
             <div className="chats-board-toolbar-heading" key={activeBoard.id}>
               {editingTitleBoardId === activeBoard.id ? (
                 <input
@@ -3333,9 +3325,6 @@ export const BoardSubpage = memo(function BoardSubpage({
             <div className="chats-board-empty-stage">
               <div className="chats-thread-empty chats-board-empty-card chats-board-launchpad" data-board-launchpad="true">
                 <div className="chats-board-launchpad-hero">
-                  <div className="chats-board-empty-icon">
-                    <Icon name={activeBoard.icon} />
-                  </div>
                   <div className="chats-board-launchpad-copy">
                     <h3>{activeBoardDisplayName}</h3>
                     <p>

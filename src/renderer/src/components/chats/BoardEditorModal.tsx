@@ -6,7 +6,6 @@ import { BoardTargetAvatar } from './BoardTargetAvatar'
 import { WebAiProviderAvatar } from './WebAiProviderAvatar'
 import {
   BOARD_ACCENT_OPTIONS,
-  BOARD_ICON_OPTIONS,
   boardAccentHex,
   displayBoardName,
   type BoardAccentId,
@@ -91,7 +90,7 @@ export const BoardEditorModal = memo(function BoardEditorModal({
 }: BoardEditorModalProps) {
   const [name, setName] = useState(initial ? displayBoardName(initial, isZh) : defaultName)
   const [description, setDescription] = useState(initial?.description ?? '')
-  const [icon, setIcon] = useState<BoardIconId>(initial?.icon ?? 'broadcast')
+  const icon: BoardIconId = initial?.icon ?? 'broadcast'
   const [accent, setAccent] = useState<BoardAccentId>(initial?.accent ?? 'indigo')
   const [targetKeys, setTargetKeys] = useState<string[]>(() => initial?.targetKeys?.slice() ?? [])
   const [columns, setColumns] = useState<BoardGridCols>(initial?.columns ?? 'auto')
@@ -298,9 +297,6 @@ export const BoardEditorModal = memo(function BoardEditorModal({
       >
         <header className="chats-board-modal-header">
           <div className="chats-board-modal-title-wrap">
-            <span className="chats-board-modal-preview-icon" aria-hidden="true">
-              <Icon name={icon} />
-            </span>
             <div className="chats-board-modal-title-meta">
               <h2 id="chats-board-modal-title">
                 {mode === 'create'
@@ -614,26 +610,6 @@ export const BoardEditorModal = memo(function BoardEditorModal({
                 </label>
 
                 <div className="chats-board-appearance-grid">
-                  <div className="chats-board-field">
-                    <span>{isZh ? '图标' : 'Icon'}</span>
-                    <div className="chats-board-icon-picker" role="radiogroup" aria-label={isZh ? '讨论板图标' : 'Board icon'}>
-                      {BOARD_ICON_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={icon === opt.id}
-                          className={`chats-board-icon-choice ${icon === opt.id ? 'is-selected' : ''}`}
-                          title={isZh ? opt.labelZh : opt.labelEn}
-                          aria-label={isZh ? opt.labelZh : opt.labelEn}
-                          onClick={() => setIcon(opt.id)}
-                        >
-                          <Icon name={opt.id} />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <div className="chats-board-field">
                     <span>{isZh ? '主题色' : 'Accent Color'}</span>
                     <div className="chats-board-color-picker" role="radiogroup" aria-label={isZh ? '主题色' : 'Accent color'}>
