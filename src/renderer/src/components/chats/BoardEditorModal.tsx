@@ -1,8 +1,17 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ChatProviderId } from '../../../../shared/chats'
+import type { ChatBoardQuickSlot, ChatProviderId, ChatStatusSnapshot } from '../../../../shared/chats'
+import {
+  CHAT_BOARD_PRESETS,
+  QUICK_DISPATCH_PROVIDER_IDS,
+  formatProviderModeLabel,
+  getProviderModes,
+  getProviderProfile,
+  getProviderShortLabel,
+  isChatGptProModel,
+  resolveSafeChatGptModel,
+} from '../../../../shared/chats-capabilities'
 import { Icon } from '../Icon'
-import { BoardTargetAvatar } from './BoardTargetAvatar'
 import { WebAiProviderAvatar } from './WebAiProviderAvatar'
 import {
   BOARD_ACCENT_OPTIONS,
@@ -13,8 +22,18 @@ import {
   type BoardGridCols,
   type BoardIconId,
   type BoardPatch,
-  type BoardTarget,
 } from './useChatsBoard'
+
+const MAX_PER_SLOT = 12
+const MAX_TOTAL_SLOTS = 24
+
+function slotKey(providerId: ChatProviderId, modeId: string): string {
+  return `${providerId}:${modeId}`
+}
+
+function totalSlotCount(slots: readonly ChatBoardQuickSlot[]): number {
+  return slots.reduce((sum, s) => sum + Math.max(0, Number(s.count) || 0), 0)
+}
 
 type BoardEditorModalProps = {
   mode: 'create' | 'edit'
@@ -22,57 +41,11 @@ type BoardEditorModalProps = {
   defaultName: string
   theme: 'light' | 'dark'
   isZh: boolean
-  webTargets: BoardTarget[]
-  botTargets: BoardTarget[]
-  allTargets: BoardTarget[]
+  status?: ChatStatusSnapshot | null
   canDelete?: boolean
-  onRefreshSessions: () => void
   onSave: (patch: BoardPatch) => void
   onDelete?: () => void
   onClose: () => void
-}
-
-type VendorGroup = {
-  id: string
-  label: string
-  providerId?: ChatProviderId
-  accentColor: string
-  items: BoardTarget[]
-}
-
-const VENDOR_ORDER: readonly string[] = [
-  'chatgpt',
-  'gemini',
-  'grok',
-  'claude',
-  'deepseek',
-  'qwen',
-  'doubao',
-  'kimi',
-  'perplexity',
-  'aistudio',
-  'dots',
-]
-
-const VENDOR_DISPLAY: Record<string, { label: string; labelZh?: string; providerId?: ChatProviderId; color: string }> = {
-  chatgpt: { label: 'ChatGPT', providerId: 'chatgpt', color: '#10a37f' },
-  gemini: { label: 'Gemini', providerId: 'gemini', color: '#4285f4' },
-  grok: { label: 'Grok', providerId: 'grok', color: '#64748b' },
-  claude: { label: 'Claude', providerId: 'claude', color: '#d97757' },
-  deepseek: { label: 'DeepSeek', providerId: 'deepseek', color: '#4d6bfe' },
-  qwen: { label: 'Qwen', labelZh: '通义千问', providerId: 'qwen', color: '#6366f1' },
-  doubao: { label: 'Doubao', labelZh: '豆包', providerId: 'doubao', color: '#3b82f6' },
-  kimi: { label: 'Kimi', providerId: 'kimi', color: '#0ea5e9' },
-  perplexity: { label: 'Perplexity', providerId: 'perplexity', color: '#20b2aa' },
-  aistudio: { label: 'AI Studio', providerId: 'aistudio', color: '#1a73e8' },
-  dots: { label: 'Dot', color: '#8b5cf6' },
-}
-
-function normalizeVendorCategoryId(target: BoardTarget): string {
-  const raw = String(target.vendorId || '').trim().toLowerCase()
-  if (raw === 'claude_code') return 'claude'
-  if (raw === 'grokbot') return 'grok'
-  return raw || 'other'
 }
 
 export const BoardEditorModal = memo(function BoardEditorModal({
@@ -81,9 +54,8 @@ export const BoardEditorModal = memo(function BoardEditorModal({
   defaultName,
   theme,
   isZh,
-  allTargets,
+  status,
   canDelete = false,
-  onRefreshSessions,
   onSave,
   onDelete,
   onClose,
@@ -92,12 +64,13 @@ export const BoardEditorModal = memo(function BoardEditorModal({
   const [description, setDescription] = useState(initial?.description ?? '')
   const icon: BoardIconId = initial?.icon ?? 'broadcast'
   const [accent, setAccent] = useState<BoardAccentId>(initial?.accent ?? 'indigo')
-  const [targetKeys, setTargetKeys] = useState<string[]>(() => initial?.targetKeys?.slice() ?? [])
+  const [slots, setSlots] = useState<ChatBoardQuickSlot[]>(() =>
+    initial?.defaultSlots?.length ? initial.defaultSlots.map((s) => ({ ...s })) : [],
+  )
+  const [freshPerSend, setFreshPerSend] = useState(Boolean(initial?.freshPerSend))
   const [columns, setColumns] = useState<BoardGridCols>(initial?.columns ?? 'auto')
   const [systemPrefix, setSystemPrefix] = useState(initial?.systemPrefix ?? '')
   const [pinned, setPinned] = useState(Boolean(initial?.pinned))
-  const [activeVendor, setActiveVendor] = useState<string>('all')
-  const [sessionQuery, setSessionQuery] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     Boolean(mode === 'edit' && (initial?.description?.trim() || initial?.systemPrefix?.trim())),
   )
@@ -116,9 +89,7 @@ export const BoardEditorModal = memo(function BoardEditorModal({
     const raf = requestAnimationFrame(() => {
       advancedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
       const body = modalBodyRef.current
-      if (body) {
-        body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' })
-      }
+      if (body) body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' })
     })
     return () => cancelAnimationFrame(raf)
   }, [advancedOpen])
@@ -130,113 +101,104 @@ export const BoardEditorModal = memo(function BoardEditorModal({
     if (mode === 'create') input.select()
   }, [mode])
 
-  const targetByKey = useMemo(() => {
-    const map = new Map<string, BoardTarget>()
-    for (const item of allTargets) map.set(item.key, item)
+  const providerStatusById = useMemo(() => {
+    const map = new Map<ChatProviderId, NonNullable<ChatStatusSnapshot['providers']>[number]>()
+    for (const p of status?.providers ?? []) map.set(p.id, p)
     return map
-  }, [allTargets])
+  }, [status?.providers])
 
-  const selectedKeySet = useMemo(() => new Set(targetKeys), [targetKeys])
+  const slotByKey = useMemo(() => {
+    const map = new Map<string, ChatBoardQuickSlot>()
+    for (const s of slots) map.set(slotKey(s.providerId, s.mode || 'chat'), s)
+    return map
+  }, [slots])
 
-  const selectedTargets = useMemo(
-    () => targetKeys.map((key) => targetByKey.get(key)).filter((item): item is BoardTarget => Boolean(item)),
-    [targetKeys, targetByKey],
+  const totalCount = useMemo(() => totalSlotCount(slots), [slots])
+
+  const setSlotCount = useCallback(
+    (providerId: ChatProviderId, modeId: string, nextCount: number) => {
+      const safeMode = providerId === 'chatgpt' && (modeId === 'work' || modeId === 'task') ? 'chat' : modeId
+      const k = slotKey(providerId, safeMode)
+      setSlots((prev) => {
+        const existing = prev.find((s) => slotKey(s.providerId, s.mode || 'chat') === k)
+        const prevCount = existing?.count ?? 0
+        const prevTotal = totalSlotCount(prev)
+        const clamped = Math.max(0, Math.min(MAX_PER_SLOT, nextCount))
+        const delta = clamped - prevCount
+        if (delta > 0 && prevTotal + delta > MAX_TOTAL_SLOTS) return prev
+        const rest = prev.filter((s) => slotKey(s.providerId, s.mode || 'chat') !== k)
+        if (clamped <= 0) return rest
+        const pInfo = providerStatusById.get(providerId)
+        const sameProviderPeer = prev.find((s) => s.providerId === providerId)
+        const defaultModel =
+          existing?.model ??
+          sameProviderPeer?.model ??
+          (providerId === 'chatgpt' ? resolveSafeChatGptModel(pInfo?.models) : undefined)
+        const defaultEffort =
+          existing?.effort ??
+          sameProviderPeer?.effort ??
+          (providerId === 'chatgpt' ? 'extra_high' : undefined)
+        return [
+          ...rest,
+          {
+            providerId,
+            mode: safeMode,
+            count: clamped,
+            ...(defaultModel ? { model: defaultModel } : {}),
+            ...(defaultEffort ? { effort: defaultEffort } : {}),
+            ...(existing?.tools?.length ? { tools: existing.tools } : {}),
+          },
+        ]
+      })
+    },
+    [providerStatusById],
   )
 
-  // Group every existing Web AI & Cloud Bot session cleanly by vendor/model family
-  const vendorGroups = useMemo<VendorGroup[]>(() => {
-    const buckets = new Map<string, BoardTarget[]>()
-    for (const target of allTargets) {
-      const vid = normalizeVendorCategoryId(target)
-      const list = buckets.get(vid)
-      if (list) list.push(target)
-      else buckets.set(vid, [target])
-    }
-    const orderedIds = [...buckets.keys()].sort((a, b) => {
-      const ia = VENDOR_ORDER.indexOf(a)
-      const ib = VENDOR_ORDER.indexOf(b)
-      if (ia !== -1 && ib !== -1) return ia - ib
-      if (ia !== -1) return -1
-      if (ib !== -1) return 1
-      return a.localeCompare(b)
-    })
-    return orderedIds.map((id) => {
-      const items = buckets.get(id) ?? []
-      const meta = VENDOR_DISPLAY[id]
-      return {
-        id,
-        label: meta ? (isZh ? (meta.labelZh ?? meta.label) : meta.label) : (items[0]?.vendorLabel ?? id),
-        providerId: meta?.providerId,
-        accentColor: meta?.color ?? items[0]?.accentColor ?? '#6366f1',
-        items,
+  const updateProviderConfig = useCallback(
+    (providerId: ChatProviderId, patch: { model?: string; effort?: string }) => {
+      setSlots((prev) =>
+        prev.map((s) => {
+          if (s.providerId !== providerId) return s
+          const next = { ...s }
+          if ('model' in patch) {
+            if (patch.model) next.model = patch.model
+            else delete next.model
+          }
+          if ('effort' in patch) {
+            if (patch.effort) next.effort = patch.effort
+            else delete next.effort
+          }
+          return next
+        }),
+      )
+    },
+    [],
+  )
+
+  const applyPreset = useCallback(
+    (presetId: string) => {
+      const preset = CHAT_BOARD_PRESETS.find((p) => p.id === presetId)
+      if (!preset) return
+      const cgptModels = providerStatusById.get('chatgpt')?.models
+      setSlots(
+        preset.slots.map((s) => ({
+          ...s,
+          ...(s.providerId === 'chatgpt'
+            ? {
+                mode: 'chat',
+                model: s.model || resolveSafeChatGptModel(cgptModels),
+                effort: s.effort || 'extra_high',
+              }
+            : {}),
+        })),
+      )
+      setAccent(preset.accent)
+      if (mode === 'create' || !name.trim() || name.trim() === defaultName) {
+        setName(isZh ? preset.nameZh : preset.nameEn)
       }
-    })
-  }, [allTargets, isZh])
-
-  // If the currently active vendor tab disappears after a refresh, gracefully fall back to All
-  useEffect(() => {
-    if (activeVendor !== 'all' && !vendorGroups.some((g) => g.id === activeVendor)) {
-      setActiveVendor('all')
-    }
-  }, [activeVendor, vendorGroups])
-
-  const visibleGroups = useMemo<VendorGroup[]>(() => {
-    const q = sessionQuery.trim().toLowerCase()
-    const scoped = activeVendor === 'all' ? vendorGroups : vendorGroups.filter((g) => g.id === activeVendor)
-    if (!q) return scoped
-    return scoped
-      .map((group) => ({
-        ...group,
-        items: group.items.filter(
-          (item) =>
-            item.name.toLowerCase().includes(q) ||
-            item.vendorLabel.toLowerCase().includes(q) ||
-            (item.model || '').toLowerCase().includes(q) ||
-            group.label.toLowerCase().includes(q),
-        ),
-      }))
-      .filter((group) => group.items.length > 0)
-  }, [activeVendor, sessionQuery, vendorGroups])
-
-  const visibleTargets = useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups])
-
-  const toggleTargetKey = useCallback((key: string) => {
-    setTargetKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
-  }, [])
-
-  const moveTarget = useCallback((key: string, delta: -1 | 1) => {
-    setTargetKeys((prev) => {
-      const idx = prev.indexOf(key)
-      const nextIdx = idx + delta
-      if (idx === -1 || nextIdx < 0 || nextIdx >= prev.length) return prev
-      const next = prev.slice()
-      const [moved] = next.splice(idx, 1)
-      next.splice(nextIdx, 0, moved)
-      return next
-    })
-  }, [])
-
-  const selectItems = useCallback((items: BoardTarget[]) => {
-    const keys = items.map((item) => item.key)
-    setTargetKeys((prev) => Array.from(new Set([...prev, ...keys])))
-  }, [])
-
-  const toggleGroupSelection = useCallback((items: BoardTarget[]) => {
-    const keys = items.map((item) => item.key)
-    setTargetKeys((prev) => {
-      const prevSet = new Set(prev)
-      const allSelected = keys.length > 0 && keys.every((k) => prevSet.has(k))
-      if (allSelected) {
-        const drop = new Set(keys)
-        return prev.filter((k) => !drop.has(k))
-      }
-      return Array.from(new Set([...prev, ...keys]))
-    })
-  }, [])
-
-  const clearAllSelected = useCallback(() => {
-    setTargetKeys([])
-  }, [])
+    },
+    [defaultName, isZh, mode, name, providerStatusById],
+  )
 
   const handleSubmit = useCallback(() => {
     const finalName = name.trim() || defaultName
@@ -245,12 +207,13 @@ export const BoardEditorModal = memo(function BoardEditorModal({
       description: description.trim(),
       icon,
       accent,
-      targetKeys,
+      defaultSlots: slots,
+      freshPerSend,
       columns,
       systemPrefix: systemPrefix.trim(),
       pinned,
     })
-  }, [accent, columns, defaultName, description, icon, name, onSave, pinned, systemPrefix, targetKeys])
+  }, [accent, columns, defaultName, description, freshPerSend, icon, name, onSave, pinned, slots, systemPrefix])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -266,18 +229,38 @@ export const BoardEditorModal = memo(function BoardEditorModal({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleSubmit, onClose])
 
-  const accentHex = boardAccentHex(accent)
+  const providerCards = useMemo(() => {
+    return QUICK_DISPATCH_PROVIDER_IDS.map((providerId) => {
+      const profile = getProviderProfile(providerId)
+      const modes = getProviderModes(providerId)
+      const pInfo = providerStatusById.get(providerId)
+      const providerSlots = slots.filter((s) => s.providerId === providerId)
+      const providerTotal = providerSlots.reduce((sum, s) => sum + s.count, 0)
+      const activeModel = providerSlots[0]?.model ?? ''
+      const activeEffort = providerSlots[0]?.effort ?? ''
+      const models = (pInfo?.models ?? []).filter((m) => Boolean(m.id || m.name))
+      const efforts =
+        pInfo?.efforts?.length
+          ? pInfo.efforts
+          : (profile.defaultEfforts ?? []).map((e) => ({
+              id: e.id,
+              name: isZh ? (e.labelZh ?? e.label) : e.label,
+            }))
+      return {
+        providerId,
+        label: getProviderShortLabel(profile, isZh),
+        modes,
+        providerTotal,
+        activeModel,
+        activeEffort,
+        models,
+        efforts,
+        supportsModelSwitch: profile.supportsModelSwitch,
+      }
+    })
+  }, [isZh, providerStatusById, slots])
 
-  const renderVendorGlyph = (group: VendorGroup) =>
-    group.providerId ? (
-      <WebAiProviderAvatar providerId={group.providerId} size={15} />
-    ) : (
-      <span
-        className="chats-board-vendor-tab-dot"
-        style={{ background: group.accentColor }}
-        aria-hidden="true"
-      />
-    )
+  const accentHex = boardAccentHex(accent)
 
   const content = (
     <div
@@ -289,10 +272,11 @@ export const BoardEditorModal = memo(function BoardEditorModal({
       }}
     >
       <div
-        className="chats-board-modal"
+        className="chats-board-modal is-fresh-config"
         role="dialog"
         aria-modal="true"
         aria-labelledby="chats-board-modal-title"
+        data-board-config-modal="true"
         style={{ '--board-accent': accentHex } as React.CSSProperties}
       >
         <header className="chats-board-modal-header">
@@ -300,13 +284,13 @@ export const BoardEditorModal = memo(function BoardEditorModal({
             <div className="chats-board-modal-title-meta">
               <h2 id="chats-board-modal-title">
                 {mode === 'create'
-                  ? (isZh ? '新建讨论板' : 'New Board')
-                  : (isZh ? '管理讨论板' : 'Customize Board')}
+                  ? (isZh ? '新建群发讨论板' : 'New Fresh-Spawn Board')
+                  : (isZh ? '配置讨论板发送方案' : 'Configure Board Dispatch')}
               </h2>
               <p>
                 {isZh
-                  ? '按厂商分类多选已有 AI 会话，打造你的专属对比面板'
-                  : 'Multi-select existing AI sessions organized by vendor'}
+                  ? '讨论板只向新建网页端对话群发，绝不干扰已有单聊；可随时调整厂商、模式、模型与并发数。'
+                  : 'Boards only message freshly spawned web chats — never existing 1:1 threads. Edit providers, modes & counts anytime.'}
               </p>
             </div>
           </div>
@@ -322,7 +306,6 @@ export const BoardEditorModal = memo(function BoardEditorModal({
         </header>
 
         <div ref={modalBodyRef} className="chats-board-modal-body">
-          {/* Top Compact Name Field */}
           <label className="chats-board-field">
             <span>{isZh ? '讨论板名称' : 'Board Name'}</span>
             <input
@@ -331,298 +314,236 @@ export const BoardEditorModal = memo(function BoardEditorModal({
               maxLength={60}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={isZh ? '例如：观点对比、架构评审、深度研报' : 'e.g. Strategy Review, Coding Council'}
+              placeholder={isZh ? '例如：GPT 多发 · Extra High、三家混合对比' : 'e.g. Multi-GPT Extra High, Frontier Trio'}
             />
           </label>
 
-          {/* Centerpiece: Vendor-Categorized Multi-Select AI Member Picker */}
-          <section className="chats-board-modal-section chats-board-picker-section">
+          {/* 1-Click Fresh-Spawn Presets */}
+          <section className="chats-board-modal-section">
             <div className="chats-board-modal-sec-head">
               <div className="chats-board-modal-sec-title">
-                <span>{isZh ? '选择 AI 成员' : 'Select AI Members'}</span>
-                <span className="chats-board-count-badge">
-                  {isZh ? `已选 ${selectedTargets.length}` : `${selectedTargets.length} selected`}
-                </span>
+                <span>{isZh ? '一键方案预设' : 'Instant Templates'}</span>
               </div>
-              <div className="chats-board-quick-ops">
-                {visibleTargets.length > 0 && (
-                  <button
-                    type="button"
-                    className="chats-board-link-btn"
-                    onClick={() => selectItems(visibleTargets)}
-                  >
-                    {isZh ? '全选' : 'Select All'}
-                  </button>
-                )}
-                {targetKeys.length > 0 && (
-                  <button
-                    type="button"
-                    className="chats-board-link-btn"
-                    onClick={clearAllSelected}
-                  >
-                    {isZh ? '清空' : 'Clear'}
-                  </button>
-                )}
+              {totalCount > 0 && (
                 <button
                   type="button"
-                  className="chats-board-row-btn"
-                  title={isZh ? '刷新会话列表' : 'Refresh sessions'}
-                  aria-label={isZh ? '刷新会话列表' : 'Refresh sessions'}
-                  onClick={onRefreshSessions}
+                  className="chats-board-link-btn"
+                  onClick={() => setSlots([])}
                 >
-                  <Icon name="refresh" />
+                  {isZh ? '清空配置' : 'Clear slots'}
                 </button>
-              </div>
-            </div>
-
-            {/* Vendor Category Filter Tabs (Always starts with All) */}
-            {allTargets.length > 0 && (
-              <div
-                className="chats-board-vendor-tabs"
-                role="tablist"
-                aria-label={isZh ? '按厂商分类筛选' : 'Filter by AI vendor'}
-                data-board-vendor-tabs="true"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeVendor === 'all'}
-                  data-board-vendor-tab="all"
-                  className={`chats-board-vendor-tab ${activeVendor === 'all' ? 'is-active' : ''}`}
-                  onClick={() => setActiveVendor('all')}
-                >
-                  <span>{isZh ? '全部' : 'All'}</span>
-                  <span className="chats-board-vendor-tab-count">{allTargets.length}</span>
-                </button>
-                {vendorGroups.map((group) => {
-                  const selectedInVendor = group.items.filter((item) => selectedKeySet.has(item.key)).length
-                  const isActive = activeVendor === group.id
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      data-board-vendor-tab={group.id}
-                      className={`chats-board-vendor-tab ${isActive ? 'is-active' : ''} ${selectedInVendor > 0 ? 'has-selected' : ''}`}
-                      onClick={() => setActiveVendor(group.id)}
-                    >
-                      {renderVendorGlyph(group)}
-                      <span>{group.label}</span>
-                      <span className={`chats-board-vendor-tab-count ${selectedInVendor > 0 ? 'is-selected' : ''}`}>
-                        {selectedInVendor > 0 ? `${selectedInVendor}/${group.items.length}` : group.items.length}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-
-            {allTargets.length > 4 && (
-              <label className="chats-board-search chats-board-modal-search">
-                <Icon name="search" />
-                <input
-                  type="search"
-                  value={sessionQuery}
-                  onChange={(e) => setSessionQuery(e.target.value)}
-                  placeholder={isZh ? '搜索会话名称、模型或厂商…' : 'Search by session, model, or vendor…'}
-                />
-              </label>
-            )}
-
-            {/* Categorized Multi-Select Member List */}
-            <div className="chats-board-vendor-list-scroll" data-board-member-list="true">
-              {allTargets.length === 0 ? (
-                <p className="chats-board-group-empty">
-                  {isZh
-                    ? '暂无已有会话。请先在 Web AI 或 Cloud Bots 中创建会话，再回到这里多选添加。'
-                    : 'No sessions yet. Create sessions in Web AI or Cloud Bots first, then multi-select them here.'}
-                </p>
-              ) : visibleGroups.length === 0 ? (
-                <p className="chats-board-group-empty">
-                  {isZh ? '没有匹配的模型会话' : 'No matching sessions found'}
-                </p>
-              ) : (
-                visibleGroups.map((group) => {
-                  const selectedInGroup = group.items.filter((item) => selectedKeySet.has(item.key)).length
-                  const allGroupSelected = selectedInGroup === group.items.length && group.items.length > 0
-                  return (
-                    <div
-                      key={group.id}
-                      className="chats-board-vendor-group"
-                      data-board-vendor-group={group.id}
-                    >
-                      <div className="chats-board-vendor-group-head">
-                        <div className="chats-board-vendor-group-title">
-                          {renderVendorGlyph(group)}
-                          <strong>{group.label}</strong>
-                          <small>{group.items.length}</small>
-                        </div>
-                        {group.items.length > 1 && (
-                          <button
-                            type="button"
-                            className="chats-board-link-btn"
-                            onClick={() => toggleGroupSelection(group.items)}
-                          >
-                            {allGroupSelected
-                              ? (isZh ? '取消本组' : 'Deselect')
-                              : (isZh ? '全选本组' : 'Select group')}
-                          </button>
-                        )}
-                      </div>
-                      <ul className="chats-board-target-list chats-board-vendor-grid" data-count={group.items.length}>
-                        {group.items.map((target) => {
-                          const checked = selectedKeySet.has(target.key)
-                          const distinctVendor = target.name.trim().toLowerCase() !== target.vendorLabel.trim().toLowerCase()
-                          const subLabel =
-                            target.model ||
-                            (target.kind === 'bot'
-                              ? (isZh ? '云端机器人' : 'Cloud Bot')
-                              : distinctVendor
-                                ? target.vendorLabel
-                                : '')
-                          const hasSubMeta = Boolean(subLabel || target.character?.accountId || target.transport === 'mac_ax')
-                          return (
-                            <li key={target.key}>
-                              <label
-                                className={`chats-board-target-row ${checked ? 'is-checked' : ''}`}
-                                style={{ '--board-vendor-color': target.accentColor } as React.CSSProperties}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleTargetKey(target.key)}
-                                />
-                                <span className="chats-board-checkbox" aria-hidden="true">
-                                  {checked && <Icon name="check" />}
-                                </span>
-                                <BoardTargetAvatar target={target} />
-                                <span className="chats-board-target-info">
-                                  <span className="chats-board-target-name" title={target.name}>
-                                    {target.name}
-                                  </span>
-                                  {hasSubMeta && (
-                                    <span className="chats-board-target-sub">
-                                      {subLabel && (
-                                        <span className="chats-board-target-model" title={subLabel}>
-                                          {subLabel}
-                                        </span>
-                                      )}
-                                      {target.character?.accountId && (
-                                        <span className="chats-board-ax-tag">{target.character.accountId}</span>
-                                      )}
-                                      {target.transport === 'mac_ax' && <span className="chats-board-ax-tag">AX</span>}
-                                    </span>
-                                  )}
-                                </span>
-                              </label>
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    </div>
-                  )
-                })
               )}
             </div>
-
-            {/* Selected Lineup Order Strip */}
-            {selectedTargets.length > 0 && (
-              <div className="chats-board-selected-order" aria-label={isZh ? '已选 AI 展示顺序' : 'Selected AI display order'}>
-                {selectedTargets.map((target, index) => {
-                  const chipColor =
-                    normalizeVendorCategoryId(target) === 'chatgpt' ? '#10a37f' : target.accentColor
-                  return (
-                  <span
-                    key={target.key}
-                    className="chats-board-order-chip"
-                    style={{ '--board-vendor-color': chipColor } as React.CSSProperties}
-                  >
-                    <span className="chats-board-order-idx">{index + 1}</span>
-                    <span className="chats-board-order-name">
-                      {[target.name, target.character?.accountId].filter(Boolean).join(' · ')}
-                    </span>
-                    <span className="chats-board-order-ops">
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        title={isZh ? '前移' : 'Move left'}
-                        aria-label={isZh ? '前移' : 'Move left'}
-                        onClick={() => moveTarget(target.key, -1)}
-                      >
-                        <Icon name="chevron-left" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === selectedTargets.length - 1}
-                        title={isZh ? '后移' : 'Move right'}
-                        aria-label={isZh ? '后移' : 'Move right'}
-                        onClick={() => moveTarget(target.key, 1)}
-                      >
-                        <Icon name="chevron-right" />
-                      </button>
-                      <button
-                        type="button"
-                        title={isZh ? '移除' : 'Remove'}
-                        aria-label={isZh ? '移除' : 'Remove'}
-                        onClick={() => toggleTargetKey(target.key)}
-                      >
-                        <Icon name="close" />
-                      </button>
-                    </span>
-                  </span>
-                  )
-                })}
-              </div>
-            )}
+            <div className="chats-board-quick-presets" data-board-config-presets="true">
+              {CHAT_BOARD_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="chats-board-quick-preset-chip"
+                  data-board-preset={preset.id}
+                  title={isZh ? preset.descZh : preset.descEn}
+                  onClick={() => applyPreset(preset.id)}
+                >
+                  <Icon name="sparkle" />
+                  <span>{isZh ? preset.nameZh : preset.nameEn}</span>
+                </button>
+              ))}
+            </div>
           </section>
 
-          {/* Clean Collapsible Secondary Settings: Appearance, Columns & Shared Prefix */}
-          <section ref={advancedRef} className="chats-board-advanced-box">
+          {/* Safety Banner */}
+          <div className="chats-board-quick-safety is-inline" data-board-config-safety="true">
+            <Icon name="shield" />
+            <span>
+              {isZh
+                ? '安全兜底：同厂商多会话严格 ≥500ms（±10ms 抖动）错峰发车 + 瞬时限流自动延迟重试；ChatGPT 默认聊天模式 + Extra High（保留 Pro 配额）。'
+                : 'Safety lock: Same-vendor sessions strictly pace ≥500ms (±10ms jitter) with delayed transient retry; ChatGPT defaults to Chat mode + Extra High (Pro reserved).'}
+            </span>
+          </div>
+
+          {/* Centerpiece: Fresh-Spawn Provider Slot Configurator */}
+          <section className="chats-board-modal-section">
+            <div className="chats-board-modal-sec-head">
+              <div className="chats-board-modal-sec-title">
+                <span>{isZh ? '默认新建会话配置' : 'Default Fresh-Spawn Targets'}</span>
+                <span className="chats-board-count-badge" data-board-config-total={totalCount}>
+                  {isZh ? `共 ${totalCount} 个新会话` : `${totalCount} fresh chat${totalCount === 1 ? '' : 's'}`}
+                </span>
+              </div>
+            </div>
+
+            <div className="chats-board-quick-grid is-editor" data-board-slot-grid="true">
+              {providerCards.map((card) => (
+                <section
+                  key={card.providerId}
+                  className={`chats-board-quick-provider${card.providerTotal > 0 ? ' is-selected' : ''}`}
+                  data-config-provider={card.providerId}
+                >
+                  <header className="chats-board-quick-provider-head">
+                    <div className="chats-board-quick-provider-id">
+                      <WebAiProviderAvatar providerId={card.providerId} size={20} />
+                      <strong>{card.label}</strong>
+                    </div>
+                    {card.providerTotal > 0 && (
+                      <span className="chats-board-quick-provider-badge" data-config-provider-count={card.providerId}>
+                        ×{card.providerTotal}
+                      </span>
+                    )}
+                  </header>
+
+                  <div className="chats-board-quick-modes">
+                    {card.modes.map((m) => {
+                      const slot = slotByKey.get(slotKey(card.providerId, m.id))
+                      const count = slot?.count ?? 0
+                      const modeTitle = formatProviderModeLabel(card.providerId, m.id, isZh, true)
+                      const modeDesc = isZh ? m.descriptionZh : m.description
+                      return (
+                        <div
+                          key={m.id}
+                          className={`chats-board-quick-mode-row${count > 0 ? ' is-active' : ''}`}
+                          data-config-slot={`${card.providerId}:${m.id}`}
+                          title={modeDesc}
+                        >
+                          <button
+                            type="button"
+                            className="chats-board-quick-mode-label"
+                            onClick={() => setSlotCount(card.providerId, m.id, count > 0 ? count + 1 : 1)}
+                          >
+                            <Icon name={m.icon} />
+                            <span>{modeTitle}</span>
+                          </button>
+                          <div className="chats-board-quick-stepper">
+                            <button
+                              type="button"
+                              className="chats-board-quick-step-btn"
+                              data-config-dec={`${card.providerId}:${m.id}`}
+                              disabled={count <= 0}
+                              aria-label={`${isZh ? '减少' : 'Decrease'} ${card.label} ${modeTitle}`}
+                              onClick={() => setSlotCount(card.providerId, m.id, count - 1)}
+                            >
+                              −
+                            </button>
+                            <span className="chats-board-quick-step-val" data-config-val={`${card.providerId}:${m.id}`}>
+                              {count}
+                            </span>
+                            <button
+                              type="button"
+                              className="chats-board-quick-step-btn"
+                              data-config-inc={`${card.providerId}:${m.id}`}
+                              disabled={count >= MAX_PER_SLOT || totalCount >= MAX_TOTAL_SLOTS}
+                              aria-label={`${isZh ? '增加' : 'Increase'} ${card.label} ${modeTitle}`}
+                              onClick={() => setSlotCount(card.providerId, m.id, count + 1)}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {card.providerTotal > 0 && (card.models.length > 0 || card.efforts.length > 0) && (
+                    <div className="chats-board-slot-params" data-config-params={card.providerId}>
+                      {card.supportsModelSwitch && card.models.length > 0 && (
+                        <label className="chats-board-slot-select">
+                          <span>{isZh ? '模型' : 'Model'}</span>
+                          <select
+                            value={card.activeModel}
+                            data-config-model={card.providerId}
+                            onChange={(e) => updateProviderConfig(card.providerId, { model: e.target.value })}
+                          >
+                            <option value="">{isZh ? '官网默认' : 'Provider default'}</option>
+                            {card.models.map((m) => {
+                              const isPro = card.providerId === 'chatgpt' && (isChatGptProModel(m.id) || isChatGptProModel(m.name))
+                              return (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                  {isPro ? (isZh ? '（Pro 配额珍贵）' : ' (Pro quota)') : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </label>
+                      )}
+                      {card.efforts.length > 0 && (
+                        <label className="chats-board-slot-select">
+                          <span>{isZh ? '推理' : 'Effort'}</span>
+                          <select
+                            value={card.activeEffort}
+                            data-config-effort={card.providerId}
+                            onChange={(e) => updateProviderConfig(card.providerId, { effort: e.target.value })}
+                          >
+                            <option value="">{isZh ? '默认' : 'Default'}</option>
+                            {card.efforts.map((e) => (
+                              <option key={e.id} value={e.id}>
+                                {e.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          </section>
+
+          {/* Fresh-Per-Send Toggle */}
+          <label className="chats-board-pin-toggle is-fresh-option" data-board-fresh-toggle="true">
+            <input
+              type="checkbox"
+              checked={freshPerSend}
+              onChange={(e) => setFreshPerSend(e.target.checked)}
+            />
+            <span>
+              {isZh
+                ? '每次发送都自动开启全新对话（关闭则本板内可继续追问已新建的会话，也可随时一键重开）'
+                : 'Spawn brand-new chats on every send (when off, follow-ups continue on this Board’s newly spawned chats)'}
+            </span>
+          </label>
+
+          {/* Collapsible Advanced Section */}
+          <section ref={advancedRef} className={`chats-board-advanced-section ${advancedOpen ? 'is-open' : ''}`}>
             <button
               type="button"
               className="chats-board-advanced-toggle"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((v) => !v)}
             >
-              <span className="chats-board-advanced-toggle-left">
-                <Icon name={advancedOpen ? 'chevron-down' : 'chevron-right'} />
-                <span>{isZh ? '外观、布局与前置指令' : 'Appearance, Layout & Prefix'}</span>
-              </span>
-              <span className="chats-board-advanced-summary">
-                {columns === 'auto' ? (isZh ? '自动列数' : 'Auto grid') : `${columns}×`}
-                {systemPrefix.trim() ? (isZh ? ' · 含前置指令' : ' · Prefix') : ''}
-                {pinned ? (isZh ? ' · 置顶' : ' · Pinned') : ''}
-              </span>
+              <Icon name={advancedOpen ? 'chevron-down' : 'chevron-right'} />
+              <span>{isZh ? '外观、列数与公共前置指令' : 'Appearance, Layout & Prefix'}</span>
+              {(description.trim() || systemPrefix.trim() || pinned || columns !== 'auto') && (
+                <span className="chats-board-advanced-dot" aria-hidden="true" />
+              )}
             </button>
 
             {advancedOpen && (
               <div className="chats-board-advanced-body">
                 <label className="chats-board-field">
-                  <span>{isZh ? '简介（可选）' : 'Description (Optional)'}</span>
+                  <span>{isZh ? '用途备注（可选）' : 'Description (optional)'}</span>
                   <input
                     type="text"
                     maxLength={120}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder={isZh ? '一句话说明这个讨论板的用途' : 'Short note for this board'}
+                    placeholder={isZh ? '例如：3 路 GPT Extra High 并发对比架构方案' : 'e.g. 3× GPT Extra High parallel comparison'}
                   />
                 </label>
 
-                <div className="chats-board-appearance-grid">
-                  <div className="chats-board-field">
-                    <span>{isZh ? '主题色' : 'Accent Color'}</span>
-                    <div className="chats-board-color-picker" role="radiogroup" aria-label={isZh ? '主题色' : 'Accent color'}>
+                <div className="chats-board-appearance-row">
+                  <div className="chats-board-appearance-group">
+                    <span className="chats-board-field-label">{isZh ? '主题色' : 'Accent'}</span>
+                    <div className="chats-board-color-row" role="radiogroup" aria-label={isZh ? '主题色' : 'Accent color'}>
                       {BOARD_ACCENT_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           role="radio"
                           aria-checked={accent === opt.id}
-                          className={`chats-board-color-swatch ${accent === opt.id ? 'is-selected' : ''}`}
-                          style={{ '--swatch-hex': opt.hex } as React.CSSProperties}
+                          className={`chats-board-color-dot ${accent === opt.id ? 'is-active' : ''}`}
+                          style={{ '--dot-color': opt.hex } as React.CSSProperties}
                           title={isZh ? opt.labelZh : opt.labelEn}
-                          aria-label={isZh ? opt.labelZh : opt.labelEn}
                           onClick={() => setAccent(opt.id)}
                         >
                           {accent === opt.id && <Icon name="check" />}
@@ -630,52 +551,43 @@ export const BoardEditorModal = memo(function BoardEditorModal({
                       ))}
                     </div>
                   </div>
-                </div>
-
-                <div className="chats-board-modal-layout-row">
-                  <div className="chats-board-field">
-                    <span>{isZh ? '默认网格列数' : 'Default Grid Layout'}</span>
-                    <div className="chats-board-cols-switch" role="radiogroup" aria-label={isZh ? '默认网格列数' : 'Default grid layout'}>
-                      {(['auto', '1', '2', '3'] as const).map((opt) => (
+                  <div className="chats-board-appearance-group">
+                    <span className="chats-board-field-label">{isZh ? '默认布局列数' : 'Default Columns'}</span>
+                    <div className="chats-board-cols-switch is-modal">
+                      {(['auto', '1', '2', '3'] as const).map((col) => (
                         <button
-                          key={opt}
+                          key={col}
                           type="button"
-                          role="radio"
-                          aria-checked={columns === opt}
-                          className={`chats-board-cols-btn ${columns === opt ? 'is-active' : ''}`}
-                          onClick={() => setColumns(opt)}
+                          className={`chats-board-cols-btn ${columns === col ? 'is-active' : ''}`}
+                          onClick={() => setColumns(col)}
                         >
-                          {opt === 'auto' ? (isZh ? '自动' : 'Auto') : `${opt}×`}
+                          {col === 'auto' ? (isZh ? '自动' : 'Auto') : `${col}×`}
                         </button>
                       ))}
                     </div>
                   </div>
-
-                  <label className="chats-board-pin-toggle">
-                    <input
-                      type="checkbox"
-                      checked={pinned}
-                      onChange={(e) => setPinned(e.target.checked)}
-                    />
-                    <span className="chats-board-checkbox" aria-hidden="true">
-                      {pinned && <Icon name="check" />}
-                    </span>
-                    <span>{isZh ? '置顶在左侧栏顶部' : 'Pin to top of sidebar'}</span>
-                  </label>
                 </div>
 
                 <label className="chats-board-field">
-                  <span>{isZh ? '共享前置指令 / 讨论规则（可选）' : 'Shared Prompt Prefix (Optional)'}</span>
+                  <div className="chats-board-field-head">
+                    <span>{isZh ? '公共前置指令（可选）' : 'Shared System Prefix (optional)'}</span>
+                    <small>{isZh ? '每次发送时自动附加在提问之前' : 'Prepended automatically to every broadcast'}</small>
+                  </div>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={systemPrefix}
                     onChange={(e) => setSystemPrefix(e.target.value)}
                     placeholder={
                       isZh
-                        ? '例如：请先用一句话给出明确立场，再从底层机制和反方风险拆解。每次广播将自动附加此指令。'
-                        : 'e.g. Start with a concise verdict, then compare trade-offs and edge cases. Prepended automatically on broadcast.'
+                        ? '例如：请先用 3 条要点给出核心结论，再列出潜在风险与执行步骤。'
+                        : 'e.g. Start with 3 concise bullet takeaways, then list risks and next steps.'
                     }
                   />
+                </label>
+
+                <label className="chats-board-pin-toggle">
+                  <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+                  <span>{isZh ? '置顶此讨论板' : 'Pin this board to top of sidebar'}</span>
                 </label>
               </div>
             )}
@@ -687,7 +599,7 @@ export const BoardEditorModal = memo(function BoardEditorModal({
             {mode === 'edit' && canDelete && onDelete && (
               <button
                 type="button"
-                className={`chats-board-modal-danger-btn ${confirmDelete ? 'is-confirming' : ''}`}
+                className={`chats-board-danger-btn ${confirmDelete ? 'is-confirming' : ''}`}
                 onClick={() => {
                   if (!confirmDelete) {
                     setConfirmDelete(true)
@@ -695,25 +607,32 @@ export const BoardEditorModal = memo(function BoardEditorModal({
                   }
                   onDelete()
                 }}
-                onBlur={() => setConfirmDelete(false)}
               >
-                <Icon name="trash" />
+                <Icon name={confirmDelete ? 'check' : 'trash'} />
                 <span>
                   {confirmDelete
-                    ? (isZh ? '再次点击确认删除' : 'Click again to confirm')
+                    ? (isZh ? '再次点击确认删除' : 'Click again to delete')
                     : (isZh ? '删除讨论板' : 'Delete Board')}
                 </span>
               </button>
             )}
           </div>
           <div className="chats-board-modal-footer-right">
-            <button type="button" className="chats-board-modal-cancel-btn" onClick={onClose}>
+            <button type="button" className="chats-board-secondary-btn" onClick={onClose}>
               {isZh ? '取消' : 'Cancel'}
             </button>
-            <button type="button" className="chats-board-primary-btn" onClick={handleSubmit}>
-              {mode === 'create'
-                ? (isZh ? '创建讨论板' : 'Create Board')
-                : (isZh ? '保存更改' : 'Save Changes')}
+            <button
+              type="button"
+              className="chats-board-primary-btn"
+              data-board-config-save="true"
+              onClick={handleSubmit}
+            >
+              <Icon name="check" />
+              <span>
+                {mode === 'create'
+                  ? (isZh ? '创建讨论板' : 'Create Board')
+                  : (isZh ? '保存配置' : 'Save Config')}
+              </span>
             </button>
           </div>
         </footer>

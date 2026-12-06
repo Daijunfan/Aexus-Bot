@@ -1397,7 +1397,7 @@
   .chats-board-stage:not(:has(.chats-board-shared-prompt-bar)) > .chats-board-grid-scroll {
     padding-top: 62px;
   }
-  .chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+  .chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-meta-strip, .chats-skill-chips-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
     padding-bottom: 176px;
     scroll-padding-bottom: 176px;
   }
@@ -4304,7 +4304,7 @@
   height: 132px;
 }
 
-.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip)::after {
+.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-meta-strip, .chats-skill-chips-bar, .chats-board-quote-strip)::after {
   height: 168px;
 }
 
@@ -4332,7 +4332,7 @@
   scroll-padding-top: 118px;
 }
 
-.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-meta-strip, .chats-skill-chips-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
   padding-bottom: 164px;
   scroll-padding-bottom: 164px;
 }
@@ -6301,7 +6301,7 @@ html[data-client-mode='web'] .chats-board-layout {
   scroll-padding-top: 102px;
 }
 
-.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+.chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-meta-strip, .chats-skill-chips-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
   padding-bottom: 148px;
   scroll-padding-bottom: 148px;
 }
@@ -6394,7 +6394,7 @@ html[data-client-mode='web'] .chats-board-layout {
   --board-extra-y: 0px;
 }
 
-.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip) {
+.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-chips-bar, .chats-board-meta-strip) {
   --board-extra-y: 48px;
 }
 
@@ -6402,7 +6402,7 @@ html[data-client-mode='web'] .chats-board-layout {
   --board-extra-y: 44px;
 }
 
-.chats-board-stage:has(.chats-board-turn-search-bar):has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip) {
+.chats-board-stage:has(.chats-board-turn-search-bar):has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-chips-bar, .chats-board-meta-strip) {
   --board-extra-y: 92px;
 }
 
@@ -6416,7 +6416,7 @@ html[data-client-mode='web'] .chats-board-layout {
   max-height: 430px;
 }
 
-.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-draft-bar, .chats-board-meta-strip, .chats-board-turn-search-bar) .chats-board-grid:not([data-cols='1']):not([data-cols='auto'][data-count='1']):not([data-cols='auto'][data-count='2']):not([data-cols='auto'][data-count='3']):not([data-cols='2'][data-count='2']):not([data-cols='3'][data-count='3']) .chats-board-card {
+.chats-board-stage:has(.chats-board-quote-strip, .chats-board-quick-armed-strip, .chats-skill-chips-bar, .chats-board-meta-strip, .chats-board-turn-search-bar) .chats-board-grid:not([data-cols='1']):not([data-cols='auto'][data-count='1']):not([data-cols='auto'][data-count='2']):not([data-cols='auto'][data-count='3']):not([data-cols='2'][data-count='2']):not([data-cols='3'][data-count='3']) .chats-board-card {
   height: clamp(228px, calc((var(--board-vh, 100vh) - 274px - var(--board-extra-y, 0px)) / 2), 410px);
   min-height: 228px;
   max-height: 410px;
@@ -7265,7 +7265,7 @@ html[data-client-mode='web'] .chats-board-layout {
   .chats-board-stage:not(:has(.chats-board-shared-prompt-bar)) > .chats-board-grid-scroll {
     padding-top: 56px;
   }
-  .chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-mention-strip, .chats-skill-draft-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
+  .chats-board-stage:has(.chats-board-quick-armed-strip, .chats-board-meta-strip, .chats-skill-chips-bar, .chats-board-quote-strip) > .chats-board-grid-scroll {
     padding-bottom: 164px;
     scroll-padding-bottom: 164px;
   }

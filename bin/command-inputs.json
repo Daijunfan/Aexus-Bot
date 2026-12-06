@@ -3015,6 +3015,20 @@
         false
       ],
       [
+        "defaultSlots",
+        "default-slots",
+        "json",
+        false,
+        false
+      ],
+      [
+        "freshPerSend",
+        "fresh-per-send",
+        "boolean-value",
+        false,
+        false
+      ],
+      [
         "columns",
         "columns",
         "text",
@@ -3161,9 +3175,23 @@
         false
       ],
       [
+        "composerSelections",
+        "composer-selections",
+        "json",
+        false,
+        false
+      ],
+      [
         "targetKeys",
         "targets",
         "json",
+        false,
+        false
+      ],
+      [
+        "spawnFresh",
+        "spawn-fresh",
+        "boolean-value",
         false,
         false
       ],
@@ -3224,6 +3252,20 @@
         "skillIds",
         "skill-ids",
         "json",
+        false,
+        false
+      ],
+      [
+        "composerSelections",
+        "composer-selections",
+        "json",
+        false,
+        false
+      ],
+      [
+        "replaceTargets",
+        "replace-targets",
+        "boolean-value",
         false,
         false
       ],

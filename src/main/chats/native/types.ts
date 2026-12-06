@@ -242,12 +242,42 @@ export function resolveRequestedConnectors(
   const mentionRe = /(?:^|[\s(（])@([a-zA-Z0-9][a-zA-Z0-9_-]{1,48})/g
   let match: RegExpExecArray | null
   while ((match = mentionRe.exec(scanPrompt)) !== null) {
+    const tokenLower = match[1].toLowerCase()
+    if (tokenLower === 'gpu') {
+      collected.push('djf-GPU')
+      continue
+    }
     const norm = normalizeConnectorKey(match[1])
     if (norm === 'djf-mac' || norm === 'djf-GPU') {
       collected.push(norm)
     }
   }
   return normalizeConnectorIds(collected)
+}
+
+/**
+ * Strip literal `@connector` tokens from a prompt once those connectors have been genuinely
+ * bound via a provider's live `@` mention picker, avoiding duplicate raw text after bound chips.
+ */
+export function stripRequestedConnectorMentions(prompt: string, boundHandles: readonly string[]): string {
+  if (!prompt || !boundHandles.length) return prompt
+  const boundKeys = new Set<string>()
+  for (const h of boundHandles) {
+    const clean = String(h || '').trim().replace(/^@+/, '')
+    if (!clean) continue
+    boundKeys.add(clean.toLowerCase().replace(/[-_\s]+/g, ''))
+    const norm = normalizeConnectorKey(clean)
+    if (norm) boundKeys.add(norm.toLowerCase().replace(/[-_\s]+/g, ''))
+    if (norm === 'djf-GPU') boundKeys.add('gpu')
+  }
+  if (boundKeys.size === 0) return prompt
+  return prompt
+    .replace(/(^|[\s(（])@([a-zA-Z0-9][a-zA-Z0-9_-]{1,48})(?=$|[\s)）,，。！？!?.;:])/g, (full, lead: string, token: string) => {
+      const key = token.toLowerCase().replace(/[-_\s]+/g, '')
+      return boundKeys.has(key) ? lead : full
+    })
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
 }
 
 /** Incrementally parse SSE `data:` payloads from arbitrary UTF-8 stream chunks (multi-byte safe). */

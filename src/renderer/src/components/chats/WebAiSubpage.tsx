@@ -1290,12 +1290,14 @@ export const WebAiSubpage = memo(function WebAiSubpage({
 
   useEffect(() => {
     onCatalog([
-      ...characters.map((character) => ({
-        id: character.id,
-        title: character.name,
-        description: getProviderProfile(character.providerId).shortLabel,
-        avatar: <WebAiProviderAvatar providerId={character.providerId} className="chats-character-avatar" />,
-      })),
+      ...characters
+        .filter((character) => !character.boardId)
+        .map((character) => ({
+          id: character.id,
+          title: character.name,
+          description: getProviderProfile(character.providerId).shortLabel,
+          avatar: <WebAiProviderAvatar providerId={character.providerId} className="chats-character-avatar" />,
+        })),
       ...groups.map((group) => ({
         id: group.id,
         title: group.name,
@@ -1319,6 +1321,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
     const members = category ? new Set(category.members) : undefined
     return characters
       .filter((character) => {
+        if (character.boardId && character.id !== focusId) return false
         const profile = getProviderProfile(character.providerId)
         return (
           (!members || members.has(character.id)) &&

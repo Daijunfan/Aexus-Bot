@@ -197,7 +197,7 @@
 .chats-board-quick-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 260;
+  z-index: 1400;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -671,6 +671,365 @@
 
 @media (max-width: 720px) {
   .chats-board-quick-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Fresh-Spawn Board Configurator, Inline Composer Mode Dock & Slash Palette
+   ========================================================================== */
+
+.chats-board-modal.is-fresh-config {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.chats-board-quick-grid.is-editor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.chats-board-quick-safety.is-inline {
+  margin: 0;
+}
+
+.chats-board-slot-params {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px dashed var(--border-soft, rgba(148, 163, 184, 0.25));
+}
+
+.chats-board-slot-select {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.chats-board-slot-select > span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+
+.chats-board-slot-select > select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.chats-board-slot-select > select:focus {
+  border-color: var(--accent);
+}
+
+.chats-board-pin-toggle.is-fresh-option {
+  margin-top: 2px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-elev));
+}
+
+/* Sidebar lower accordion: Fresh Launch Slots preview */
+.chats-board-roster-row.is-slot-preview {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.chats-board-slot-count-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chats-board-slots-empty {
+  padding: 10px 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+/* Empty Board Launchpad: Presets + Armed Chips */
+.chats-board-launchpad-armed {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.chats-board-quick-armed-chip.is-launchpad {
+  padding: 4px 10px;
+  gap: 6px;
+}
+
+.chats-board-launchpad-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+
+.chats-board-launchpad-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev));
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+}
+
+.chats-board-launchpad-preset-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.chats-board-launchpad-preset-icons {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chats-board-launchpad-preset-icons > :not(:first-child) {
+  margin-left: -4px;
+}
+
+/* Inline Board Composer Dock (Chat/Task Switch + Slot Pill + Fresh Toggle + Safety Lock) */
+.chats-board-composer-dock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px 7px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.chats-board-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--fg) 4%, var(--bg-elev));
+  gap: 2px;
+}
+
+.chats-board-mode-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.chats-board-mode-opt .codicon {
+  font-size: 12px;
+}
+
+.chats-board-mode-opt:hover:not(.is-active) {
+  color: var(--fg);
+}
+
+.chats-board-mode-opt.is-active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.chats-board-dock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+button.chats-board-dock-pill {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+button.chats-board-dock-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev));
+}
+
+.chats-board-dock-pill.is-fresh.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--accent);
+  font-weight: 640;
+}
+
+.chats-board-dock-pill.is-gpt-guard {
+  border-color: rgba(16, 163, 127, 0.28);
+  background: rgba(16, 163, 127, 0.08);
+  color: #0f7a60;
+}
+
+.chats-board-dock-pill.is-safety {
+  margin-left: auto;
+  border-color: rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.08);
+  color: #059669;
+  font-size: 11px;
+}
+
+.chats-board-dock-pill .codicon {
+  font-size: 12px;
+}
+
+/* Keyboard active highlight + Slash Palette */
+.chats-board-popover-item.is-keyboard-active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.chats-board-popover-desc {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chats-board-popover-hint {
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.chats-board-popover.is-slash-palette {
+  max-height: 320px;
+}
+
+.chats-board-slash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 268px;
+  overflow-y: auto;
+}
+
+.chats-board-slash-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.chats-board-slash-cmd {
+  flex: none;
+  min-width: 74px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+/* Dark theme harmonization for new Board controls */
+.chats-view[data-theme='dark'] .chats-board-composer-dock {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+.chats-view[data-theme='dark'] .chats-board-mode-switch {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.chats-view[data-theme='dark'] .chats-board-dock-pill {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+}
+
+.chats-view[data-theme='dark'] .chats-board-dock-pill.is-gpt-guard {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: rgba(16, 163, 127, 0.16);
+  color: #6ee7b7;
+}
+
+.chats-view[data-theme='dark'] .chats-board-dock-pill.is-safety {
+  border-color: rgba(52, 211, 153, 0.3);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.chats-view[data-theme='dark'] .chats-board-launchpad-preset-btn {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+}
+
+.chats-view[data-theme='dark'] .chats-board-launchpad-preset-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 68%, #fff);
+  background: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.06));
+  color: #fff;
+}
+
+.chats-board-modal-backdrop[data-theme='dark'] .chats-board-slot-select > select {
+  background: #172338;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+}
+
+@media (max-width: 720px) {
+  .chats-board-quick-grid.is-editor {
     grid-template-columns: 1fr;
   }
 }

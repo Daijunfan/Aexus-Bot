@@ -1,13 +1,14 @@
 import { isChatGptResearchPlaceholder, isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from '../../shared/chats'
 import type { ChatCitation, ChatConnectorItem, ChatImageGenState, ChatInteractiveAction, ChatProtocolMetrics, ChatSkillRef, ChatToolCall } from '../../shared/chats'
 import { packPromptWithSkills, unpackPackedSkillsPrompt } from '../../shared/chats-skills'
-import { beginVendorSendSlot, getVendorSendMetrics, waitForProviderSendGap, withProviderSend } from './provider-send'
+import { beginVendorSendSlot, canonicalSendVendor, getVendorSendMetrics, waitForProviderSendGap, withProviderSend } from './provider-send'
 import type { ChatSkillStore } from './skills'
 import { watchRelayResponse } from './response-watch'
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { cachedComposerChoices, discardComposerChoices, saveComposerChoices } from './composer-cache'
+import { setTimeout as sleepWithSignal } from 'node:timers/promises'
+import { cachedComposerChoices, cachedProviderComposerChoices, discardComposerChoices, saveComposerChoices } from './composer-cache'
 import { MacAxRelay } from './mac-ax'
 import { getNativeWebHost, type NativeAuthStatus } from './native-host'
 import { NativeDriverRegistry, isNativeDriverSupported } from './native'
@@ -27,6 +28,15 @@ function isProvisionalChatGPTUrl(url: string): boolean {
 }
 
 const CHATGPT_THREAD_LIMIT_MESSAGE = 'ChatGPT 官网暂时限制载入这条会话，请稍后重试。'
+
+function isTransientDelayFallbackError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || err || '').trim()
+  if (!msg) return false
+  if (/sign\s*in|log\s*in|logged\s*out|登录|auth|cloudflare|challenge|captcha|stopped\s+by\s+user|aborted/i.test(msg)) {
+    return false
+  }
+  return /\b429\b|rate[\s_-]*limit|too many requests|temporarily unavailable|composer.*not ready|send button was not ready|submit.*timeout|still generating|failed to submit/i.test(msg)
+}
 
 function isChatGPTThreadLimited(providerId: string, page?: { hasInput?: boolean; bodyText?: string } | null): boolean {
   return providerId === 'chatgpt' && !page?.hasInput &&
@@ -4754,7 +4764,7 @@ export class RelayEngine {
 
     if (providerId && this._useNativeDriver(providerId, character?.transport) && host) {
       const driver = this.nativeDrivers.get(providerId)!
-      const connectors = await this._withNativeAuthAutoSync(providerId, () =>
+      const liveConnectors = await this._withNativeAuthAutoSync(providerId, () =>
         driver.getConnectors(host, {
           characterId: character?.id,
           sessionUrl: character?.sessionUrl,
@@ -4762,10 +4772,39 @@ export class RelayEngine {
           fresh: Boolean(opts.refresh),
         }),
       )
+      const enabledSet = new Set(activeIds.map((id) => normalizeConnectorKey(id).toLowerCase()))
+      const merged = new Map<string, ChatConnectorItem>()
+      for (const item of liveConnectors) {
+        const key = normalizeConnectorKey(item.id || item.label || item.name).toLowerCase()
+        if (key && !merged.has(key)) merged.set(key, item)
+      }
+      // Seed from local disk composer-options cache when live probe returned empty or missed cached @ apps
+      const providerScopes = this.store
+        .list()
+        .filter((c) => c.providerId === providerId)
+        .map((c) => this.composerScope(c.id))
+      for (const choice of cachedProviderComposerChoices(providerId, '@', '', providerScopes)) {
+        if (choice.kind !== 'app' && choice.kind !== 'skill') continue
+        const normId = normalizeConnectorKey(choice.label)
+        const key = normId.toLowerCase()
+        if (!key || merged.has(key)) continue
+        merged.set(key, {
+          id: normId,
+          name: choice.label,
+          label: choice.label,
+          description: choice.description,
+          providerId,
+          kind: choice.kind === 'skill' ? 'plugin' : 'mcp',
+          enabled: enabledSet.has(key),
+          available: true,
+          aliases: [choice.label, normId],
+          trigger: '@',
+        })
+      }
       return {
         providerId,
         characterId: character?.id ?? null,
-        connectors,
+        connectors: [...merged.values()],
       }
     }
 
@@ -4968,14 +5007,16 @@ export class RelayEngine {
     }
     if (
       selections &&
-      (characters.length !== 1 ||
-        (!this._isExt() && !this._useNativeDriver(characters[0].providerId, characters[0].transport)) ||
-        this._isFixtureProvider(characters[0].providerId))
+      characters.every(
+        (char) =>
+          (!this._isExt() && !this._useNativeDriver(char.providerId, char.transport)) ||
+          this._isFixtureProvider(char.providerId),
+      )
     ) {
-      throw Error('Send native apps and skills to one conversation through the native session or Chrome relay.')
+      throw Error('Send native apps and skills through the native session or Chrome relay.')
     }
-    if (!promptText.trim() && resolvedAttachments.length === 0) {
-      throw new Error('prompt or attachments is required')
+    if (!promptText.trim() && resolvedAttachments.length === 0 && !attachedSkills?.length) {
+      throw new Error('prompt, attachments, or skills is required')
     }
     if (
       !this._isTransportConnected() &&
@@ -5109,6 +5150,7 @@ export class RelayEngine {
       let completedCount = 0
       let failedCount = 0
       let anyAborted = false
+      const vendorDispatchSeq = new Map<string, number>()
 
       const settled = await Promise.allSettled(
         characters.map(async (char): Promise<ChatsSendRunResult> => {
@@ -5116,6 +5158,9 @@ export class RelayEngine {
           const ctrl = runControllers.get(char.id)!
           const startedAt = Date.now()
           const adapter = getProviderById(char.providerId, this.adapters)
+          const vendorKey = canonicalSendVendor(char.providerId)
+          const seqIdx = vendorDispatchSeq.get(vendorKey) ?? 0
+          vendorDispatchSeq.set(vendorKey, seqIdx + 1)
 
           this._recordStreamEvent(runId, {
             runId,
@@ -5125,6 +5170,16 @@ export class RelayEngine {
             event: 'start',
             timestamp: startedAt,
           })
+          if (seqIdx > 0) {
+            this._recordStreamEvent(runId, {
+              runId,
+              characterId: char.id,
+              roundId,
+              providerId: char.providerId,
+              event: 'status',
+              phase: 'staggered_queue',
+            })
+          }
 
           if (!adapter) {
             failedCount++
@@ -5209,112 +5264,144 @@ export class RelayEngine {
                 }
               }
 
-              return await this._runCharacterPrompt(latestChar, adapter, wirePromptText, {
-                newChat: Boolean(opts.newChat || (opts.request && !latestChar.sessionUrl)),
-                attachments: resolvedAttachments,
-                model: opts.model,
-                effort: opts.effort,
-                providerMode: opts.providerMode,
-                tools: opts.tools,
-                connectors: opts.connectors,
-                selections,
-                branchAction: opts.branchAction,
-                sourceRoundIndex: opts.sourceRoundIndex,
-                sourcePrompt: opts.sourcePrompt,
-                onEffortUnavailable: async (requested, effort) => {
-                  await this.store.updateRound(char.id, roundId, { requestedEffort: requested, effort })
-                  this.emitEvent('chats:changed', { kind: 'character', characterId: char.id, roundId })
-                },
-                onNativeSelections: async (nativeSelections) => {
-                  await this.store.updateRound(char.id, roundId, { nativeSelections })
-                  this.emitEvent('chats:changed', { kind: 'character', characterId: char.id, roundId })
-                },
-                rememberSubmittedThread: (url, remoteConversationId) => {
-                  if (remoteConversationId && submittedRemoteConversationId !== remoteConversationId) {
-                    submittedRemoteConversationId = remoteConversationId
-                    void this.store.update(char.id, { remoteConversationId }).catch(() => {})
+              const perTargetSelections =
+                selections &&
+                !this._isFixtureProvider(latestChar.providerId) &&
+                (this._isExt() || this._useNativeDriver(latestChar.providerId, latestChar.transport))
+                  ? selections
+                  : undefined
+
+              const MAX_TRANSIENT_DELAY_RETRIES = 2
+              for (let attempt = 0; ; attempt++) {
+                try {
+                  return await this._runCharacterPrompt(latestChar, adapter, wirePromptText, {
+                    newChat: Boolean(opts.newChat || (opts.request && !latestChar.sessionUrl)),
+                    attachments: resolvedAttachments,
+                    model: opts.model,
+                    effort: opts.effort,
+                    providerMode: opts.providerMode,
+                    tools: opts.tools,
+                    connectors: opts.connectors,
+                    selections: perTargetSelections,
+                    branchAction: opts.branchAction,
+                    sourceRoundIndex: opts.sourceRoundIndex,
+                    sourcePrompt: opts.sourcePrompt,
+                    onEffortUnavailable: async (requested, effort) => {
+                      await this.store.updateRound(char.id, roundId, { requestedEffort: requested, effort })
+                      this.emitEvent('chats:changed', { kind: 'character', characterId: char.id, roundId })
+                    },
+                    onNativeSelections: async (nativeSelections) => {
+                      await this.store.updateRound(char.id, roundId, { nativeSelections })
+                      this.emitEvent('chats:changed', { kind: 'character', characterId: char.id, roundId })
+                    },
+                    rememberSubmittedThread: (url, remoteConversationId) => {
+                      if (remoteConversationId && submittedRemoteConversationId !== remoteConversationId) {
+                        submittedRemoteConversationId = remoteConversationId
+                        void this.store.update(char.id, { remoteConversationId }).catch(() => {})
+                      }
+                      if (submittedThreadUrl === url || isProvisionalChatGPTUrl(url)) return
+                      submittedThreadUrl = url
+                      // Preserve the receipt while streaming so a restart can recover this exact turn.
+                      void this.store.updateRound(char.id, roundId, { sessionUrl: url }, url).catch(() => {})
+                    },
+                    expectedUrl: opts.newChat ? '' : (latestChar.sessionUrl || ''),
+                    signal: ctrl.signal,
+                    assertRequestAccess: opts.assertRequestAccess,
+                    onStatus: (phase, extra) => {
+                      if (extra?.thinkingText !== undefined) latestThinkingText = extra.thinkingText
+                      if (extra?.researchState !== undefined) latestResearchState = extra.researchState
+                      if (extra?.imageGen !== undefined) latestImageGen = extra.imageGen
+                      const statusImageGen =
+                        extra?.imageGen ?? (phase === 'provider_creating_image' ? latestImageGen : undefined)
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'status',
+                        phase,
+                        ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
+                        ...(latestResearchState ? { researchState: latestResearchState } : {}),
+                        ...(statusImageGen ? { imageGen: statusImageGen } : {}),
+                      })
+                    },
+                    onChunk: (delta, fullText, extra) => {
+                      latestText = fullText
+                      if (extra?.thinkingText !== undefined) latestThinkingText = extra.thinkingText
+                      if (extra?.researchState !== undefined) latestResearchState = extra.researchState
+                      if (extra?.imageGen !== undefined) latestImageGen = extra.imageGen
+                      if (extra?.toolCalls?.length) latestToolCalls = extra.toolCalls
+                      if (extra?.citations?.length) latestCitations = extra.citations
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'chunk',
+                        delta,
+                        fullText,
+                        ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
+                        ...(latestResearchState ? { researchState: latestResearchState } : {}),
+                        ...(extra?.imageGen ? { imageGen: extra.imageGen } : {}),
+                        ...(latestToolCalls?.length ? { toolCalls: latestToolCalls } : {}),
+                        ...(latestCitations?.length ? { citations: latestCitations } : {}),
+                      })
+                    },
+                    onToolCall: (toolCalls) => {
+                      latestToolCalls = toolCalls
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'chunk',
+                        delta: '',
+                        fullText: latestText,
+                        ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
+                        ...(latestResearchState ? { researchState: latestResearchState } : {}),
+                        toolCalls: latestToolCalls,
+                        ...(latestCitations?.length ? { citations: latestCitations } : {}),
+                      })
+                    },
+                    onCitations: (citations) => {
+                      latestCitations = citations
+                      this._recordStreamEvent(runId, {
+                        runId,
+                        characterId: char.id,
+                        roundId,
+                        providerId: char.providerId,
+                        event: 'chunk',
+                        delta: '',
+                        fullText: latestText,
+                        ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
+                        ...(latestResearchState ? { researchState: latestResearchState } : {}),
+                        ...(latestToolCalls?.length ? { toolCalls: latestToolCalls } : {}),
+                        citations: latestCitations,
+                      })
+                    },
+                  })
+                } catch (runErr) {
+                  if (
+                    attempt < MAX_TRANSIENT_DELAY_RETRIES &&
+                    !latestText &&
+                    !ctrl.signal.aborted &&
+                    isTransientDelayFallbackError(runErr)
+                  ) {
+                    const backoffMs = 1200 * (attempt + 1) + randomInt(100, 450)
+                    this._recordStreamEvent(runId, {
+                      runId,
+                      characterId: char.id,
+                      roundId,
+                      providerId: char.providerId,
+                      event: 'status',
+                      phase: 'delay_fallback_retry',
+                    })
+                    await sleepWithSignal(backoffMs, undefined, { signal: ctrl.signal })
+                    continue
                   }
-                  if (submittedThreadUrl === url || isProvisionalChatGPTUrl(url)) return
-                  submittedThreadUrl = url
-                  // Preserve the receipt while streaming so a restart can recover this exact turn.
-                  void this.store.updateRound(char.id, roundId, { sessionUrl: url }, url).catch(() => {})
-                },
-                expectedUrl: opts.newChat ? '' : (latestChar.sessionUrl || ''),
-                signal: ctrl.signal,
-                assertRequestAccess: opts.assertRequestAccess,
-                onStatus: (phase, extra) => {
-                  if (extra?.thinkingText !== undefined) latestThinkingText = extra.thinkingText
-                  if (extra?.researchState !== undefined) latestResearchState = extra.researchState
-                  if (extra?.imageGen !== undefined) latestImageGen = extra.imageGen
-                  const statusImageGen =
-                    extra?.imageGen ?? (phase === 'provider_creating_image' ? latestImageGen : undefined)
-                  this._recordStreamEvent(runId, {
-                    runId,
-                    characterId: char.id,
-                    roundId,
-                    providerId: char.providerId,
-                    event: 'status',
-                    phase,
-                    ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
-                    ...(latestResearchState ? { researchState: latestResearchState } : {}),
-                    ...(statusImageGen ? { imageGen: statusImageGen } : {}),
-                  })
-                },
-                onChunk: (delta, fullText, extra) => {
-                  latestText = fullText
-                  if (extra?.thinkingText !== undefined) latestThinkingText = extra.thinkingText
-                  if (extra?.researchState !== undefined) latestResearchState = extra.researchState
-                  if (extra?.imageGen !== undefined) latestImageGen = extra.imageGen
-                  if (extra?.toolCalls?.length) latestToolCalls = extra.toolCalls
-                  if (extra?.citations?.length) latestCitations = extra.citations
-                  this._recordStreamEvent(runId, {
-                    runId,
-                    characterId: char.id,
-                    roundId,
-                    providerId: char.providerId,
-                    event: 'chunk',
-                    delta,
-                    fullText,
-                    ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
-                    ...(latestResearchState ? { researchState: latestResearchState } : {}),
-                    ...(extra?.imageGen ? { imageGen: extra.imageGen } : {}),
-                    ...(latestToolCalls?.length ? { toolCalls: latestToolCalls } : {}),
-                    ...(latestCitations?.length ? { citations: latestCitations } : {}),
-                  })
-                },
-                onToolCall: (toolCalls) => {
-                  latestToolCalls = toolCalls
-                  this._recordStreamEvent(runId, {
-                    runId,
-                    characterId: char.id,
-                    roundId,
-                    providerId: char.providerId,
-                    event: 'chunk',
-                    delta: '',
-                    fullText: latestText,
-                    ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
-                    ...(latestResearchState ? { researchState: latestResearchState } : {}),
-                    toolCalls: latestToolCalls,
-                    ...(latestCitations?.length ? { citations: latestCitations } : {}),
-                  })
-                },
-                onCitations: (citations) => {
-                  latestCitations = citations
-                  this._recordStreamEvent(runId, {
-                    runId,
-                    characterId: char.id,
-                    roundId,
-                    providerId: char.providerId,
-                    event: 'chunk',
-                    delta: '',
-                    fullText: latestText,
-                    ...(latestThinkingText !== undefined ? { thinkingText: latestThinkingText } : {}),
-                    ...(latestResearchState ? { researchState: latestResearchState } : {}),
-                    ...(latestToolCalls?.length ? { toolCalls: latestToolCalls } : {}),
-                    citations: latestCitations,
-                  })
-                },
-              })
+                  throw runErr
+                }
+              }
             })
 
             const latencyMs = Date.now() - startedAt

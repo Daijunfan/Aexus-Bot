@@ -316,6 +316,7 @@ export type ClaudeAccount = {
 export type ChatCharacter = {
   id: string
   groupId?: string
+  boardId?: string
   transport?: ChatTransportMode
   name: string
   avatar: AvatarKind
@@ -343,6 +344,7 @@ export type ChatCharacter = {
 export type ChatCharacterSummary = {
   id: string
   groupId?: string
+  boardId?: string
   transport?: ChatTransportMode
   name: string
   avatar: AvatarKind
@@ -489,6 +491,10 @@ export type ChatBoardDefinition = {
   accent: ChatBoardAccentId
   targetKeys: string[]
   mutedKeys?: string[]
+  /** Persistent fresh-spawn launch configuration (provider × mode × count × model × effort). */
+  defaultSlots?: ChatBoardQuickSlot[]
+  /** When true, every Board send auto-spawns fresh sessions from defaultSlots instead of continuing existing Board cards. */
+  freshPerSend?: boolean
   columns: ChatBoardGridCols
   systemPrefix?: string
   pinned?: boolean
@@ -933,6 +939,7 @@ export const CHATS_COMMANDS: {
       anyOf: [
         { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
         { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+        { required: ['skillIds'], properties: { skillIds: { type: 'array', minItems: 1 } } },
       ],
     },
   },
@@ -1427,10 +1434,14 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.board-save',
-    args: '--name NAME [--id ID --expected-revision N] [--targets JSON] [--muted JSON] [--description TEXT] [--icon ICON] [--accent ACCENT] [--columns auto|1|2|3] [--system-prefix TEXT] [--pinned true|false]',
-    summary: 'User or Secretary: create or update a Multi-AI Board definition and its member targets',
+    args: '--name NAME [--id ID --expected-revision N] [--default-slots JSON] [--fresh-per-send true|false] [--targets JSON] [--muted JSON] [--description TEXT] [--icon ICON] [--accent ACCENT] [--columns auto|1|2|3] [--system-prefix TEXT] [--pinned true|false]',
+    summary: 'User or Secretary: create or update a Multi-AI Board definition, its fresh-spawn defaultSlots config, and its member targets',
     gui: '新建或编辑 Board',
-    cli: { aliases: { targetKeys: 'targets', mutedKeys: 'muted' }, required: ['name'], booleanValues: ['pinned'] },
+    cli: {
+      aliases: { targetKeys: 'targets', mutedKeys: 'muted', defaultSlots: 'default-slots', freshPerSend: 'fresh-per-send' },
+      required: ['name'],
+      booleanValues: ['pinned', 'freshPerSend'],
+    },
     inputSchema: objectSchema(
       {
         id: nonemptySchema,
@@ -1440,6 +1451,8 @@ export const CHATS_COMMANDS: {
         accent: boardAccentSchema,
         targetKeys: boardTargetKeysSchema,
         mutedKeys: boardTargetKeysSchema,
+        defaultSlots: { type: 'array', items: quickSlotSchema, maxItems: 16 },
+        freshPerSend: booleanSchema,
         columns: boardColsSchema,
         systemPrefix: { type: 'string', maxLength: 4000 },
         pinned: booleanSchema,
@@ -1503,10 +1516,10 @@ export const CHATS_COMMANDS: {
   },
   {
     name: 'chats.board-send',
-    args: 'ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--targets JSON] [--use-prefix true|false] [--async]',
-    summary: 'User or Secretary: broadcast a prompt or attachments (with optional @skills) to all enabled (or specified) targets of a Multi-AI Board; same-vendor submissions strictly obey the >=500ms (±10ms) safety lock',
+    args: 'ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--composer-selections JSON] [--targets JSON] [--spawn-fresh true|false] [--use-prefix true|false] [--async]',
+    summary: 'User or Secretary: broadcast a prompt or attachments (with optional @skills / native @ selections) to all enabled targets of a Multi-AI Board (auto-spawning from defaultSlots when fresh or unspawned); same-vendor submissions strictly obey the >=500ms (±10ms) safety lock',
     gui: 'Board 广播发送',
-    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id'], booleanValues: ['usePrefix'] },
+    cli: { positionals: ['id'], aliases: { targetKeys: 'targets' }, required: ['id'], booleanValues: ['usePrefix', 'spawnFresh'] },
     inputSchema: {
       ...objectSchema(
         {
@@ -1514,7 +1527,9 @@ export const CHATS_COMMANDS: {
           prompt: { type: 'string', maxLength: 100000 },
           attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
           skillIds: skillIdsSchema,
+          composerSelections: CHAT_COMPOSER_SELECTIONS_SCHEMA,
           targetKeys: { ...boardTargetKeysSchema, minItems: 1 },
+          spawnFresh: booleanSchema,
           usePrefix: booleanSchema,
           async: booleanSchema,
         },
@@ -1523,15 +1538,16 @@ export const CHATS_COMMANDS: {
       anyOf: [
         { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
         { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+        { required: ['skillIds'], properties: { skillIds: { type: 'array', minItems: 1 } } },
       ],
     },
   },
   {
     name: 'chats.board-quick-send',
-    args: '--slots JSON|@file [--board-id ID] [--board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--include-existing true|false] [--use-prefix true|false] [--async]',
-    summary: 'User or Secretary: auto-spawn Web AI sessions across any providers, cloud-native modes (e.g. Gemini Chat/Work, Grok Chat/Builder), and counts, attach them to a Multi-AI Board, and broadcast in one step with a strict >=500ms (±10ms) same-vendor pacing guarantee',
+    args: '--slots JSON|@file [--board-id ID] [--board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--composer-selections JSON] [--replace-targets true|false] [--include-existing true|false] [--use-prefix true|false] [--async]',
+    summary: 'User or Secretary: auto-spawn fresh Web AI sessions across any providers, cloud-native modes (e.g. Gemini Chat/Work, Grok Chat/Builder, ChatGPT Chat/Extra High), and counts, attach them to a Multi-AI Board, and broadcast in one step with a strict >=500ms (±10ms) same-vendor pacing guarantee',
     gui: 'Board 一键自动建会话并群发',
-    cli: { required: ['slots'], booleanValues: ['includeExisting', 'usePrefix'] },
+    cli: { required: ['slots'], booleanValues: ['includeExisting', 'replaceTargets', 'usePrefix'] },
     inputSchema: {
       ...objectSchema(
         {
@@ -1541,6 +1557,8 @@ export const CHATS_COMMANDS: {
           prompt: { type: 'string', maxLength: 100000 },
           attachments: { type: 'array', items: nonemptySchema, maxItems: 20 },
           skillIds: skillIdsSchema,
+          composerSelections: CHAT_COMPOSER_SELECTIONS_SCHEMA,
+          replaceTargets: booleanSchema,
           includeExisting: booleanSchema,
           usePrefix: booleanSchema,
           async: booleanSchema,
@@ -1550,6 +1568,7 @@ export const CHATS_COMMANDS: {
       anyOf: [
         { required: ['prompt'], properties: { prompt: { type: 'string', pattern: '\\S' } } },
         { required: ['attachments'], properties: { attachments: { type: 'array', minItems: 1 } } },
+        { required: ['skillIds'], properties: { skillIds: { type: 'array', minItems: 1 } } },
       ],
     },
   },

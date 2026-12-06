@@ -67,6 +67,7 @@ function summarizeCharacter(c: ChatCharacter): ChatCharacterSummary {
   return {
     id: c.id,
     ...(c.groupId ? { groupId: c.groupId } : {}),
+    ...(c.boardId ? { boardId: c.boardId } : {}),
     ...(c.transport ? { transport: c.transport } : {}),
     name: c.name,
     avatar: c.avatar,
@@ -309,6 +310,7 @@ export class ChatCharacterStore {
     forkedFromId?: string
     forkedAtRoundId?: string
     groupId?: string
+    boardId?: string
     customAvatar?: true
   }, inheritedAvatar?: AvatarKind): Promise<ChatCharacter> {
     if (!VALID_PROVIDER_SET.has(input.providerId)) {
@@ -341,6 +343,7 @@ export class ChatCharacterStore {
     const record: ChatCharacter = {
       id,
       ...(input.groupId ? { groupId: input.groupId } : {}),
+      ...(input.boardId ? { boardId: input.boardId } : {}),
       ...(input.transport ? { transport: input.transport } : {}),
       name: trimmedName,
       avatar: resolvedAvatar,

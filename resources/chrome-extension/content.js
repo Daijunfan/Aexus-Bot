@@ -2771,13 +2771,14 @@
       efforts = await probeSliderEffortLabels(efforts, beforeEls);
     }
     const canonical = value => {
-      const label = String(value || '').trim().toLowerCase();
+      const label = String(value || '').trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
       return ({
         '低': 'low',
         '中': 'medium',
         '高': 'high',
         '极高': 'extra high',
         '最高': 'max',
+        '即时': 'instant',
         '标准': 'standard',
         '扩展': 'extended',
         '扩展思考': 'extended',

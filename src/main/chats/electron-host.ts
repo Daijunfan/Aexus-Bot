@@ -191,7 +191,7 @@ const GEMINI_SIGNED_OUT_DETECT_EXPR = `(() => {
 const PROXY_REFRESH_INTERVAL_MS = 60_000
 const DEFAULT_NAV_TIMEOUT_MS = 15_000
 const MAX_TRACKED_REQUESTS = 2_000
-const MAX_BACKGROUND_VIEWS = 16
+const MAX_BACKGROUND_VIEWS = 24
 const WS_BINDING_NAME = '__aexusNativeWsBridge'
 const NET_STREAM_BINDING_NAME = '__aexusNativeNetStreamBridge'
 
@@ -221,6 +221,7 @@ type ManagedView = {
   lastUsedAt: number
   attached: boolean
   debuggerAttached: boolean
+  focusEmulationHeld: number
   networkEnabled: boolean
   wsBridgeReady: boolean
   streamTapBindingReady: boolean
@@ -863,6 +864,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
       lastUsedAt: Date.now(),
       attached: false,
       debuggerAttached: false,
+      focusEmulationHeld: 0,
       networkEnabled: false,
       wsBridgeReady: false,
       streamTapBindingReady: false,
@@ -1069,11 +1071,30 @@ export class ElectronNativeWebHost implements NativeWebHost {
     return await this.executeJsWithGuard<T>(entry.view.webContents, script, { timeoutMs: 30_000, abortOnNavigate: true })
   }
 
+  async setViewFocusEmulation(key: string, enabled: boolean): Promise<void> {
+    const entry = this.views.get(key)
+    if (!entry || entry.view.webContents.isDestroyed()) return
+    const wc = entry.view.webContents
+    if (enabled) {
+      this.ensureDebuggerAttached(entry)
+      entry.focusEmulationHeld += 1
+      await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: true }, 6000).catch(() => {})
+      return
+    }
+    entry.focusEmulationHeld = Math.max(0, entry.focusEmulationHeld - 1)
+    if (entry.focusEmulationHeld === 0) {
+      if (!wc.isDestroyed() && entry.debuggerAttached) {
+        await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
+      }
+      this.maybeReleaseDebugger(entry)
+    }
+  }
+
   async replaceFocusedTextInView(
     key: string,
     text: string,
     selector?: string,
-    opts?: { append?: boolean },
+    opts?: { append?: boolean; skipClick?: boolean },
   ): Promise<void> {
     const entry = this.views.get(key)
     if (!entry || entry.view.webContents.isDestroyed()) {
@@ -1088,37 +1109,42 @@ export class ElectronNativeWebHost implements NativeWebHost {
       await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: true }, 6000).catch(() => {})
 
       const appendMode = Boolean(opts?.append)
-      const clickPos = await this.executeJsWithGuard<{ x: number; y: number } | null>(
-        wc,
-        `(() => {
-            const sel = ${JSON.stringify(selector || '')};
-            const append = ${JSON.stringify(appendMode)};
-            const isVis = (n) => {
-              if (!n || !(n instanceof HTMLElement)) return false;
-              const r = n.getBoundingClientRect();
-              const st = getComputedStyle(n);
-              return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
-            };
-            const pick = () => {
-              if (!sel) return document.activeElement;
-              const all = [...document.querySelectorAll(sel)];
-              return all.find(isVis) || all[0] || document.activeElement;
-            };
-            const el = pick();
-            if (!el || !(el instanceof HTMLElement)) return null;
-            try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
-            const r = el.getBoundingClientRect();
-            el.focus();
-            const clickX = append
-              ? Math.round(r.left + Math.max(8, r.width - Math.min(24, r.width / 4)))
-              : Math.round(r.left + Math.min(r.width / 2, 40));
-            return {
-              x: r.width > 0 ? clickX : -1,
-              y: r.height > 0 ? Math.round(r.top + Math.min(r.height / 2, 20)) : -1,
-            };
-          })()`,
-        { timeoutMs: 8000 },
-      ).catch(() => null)
+      // When appending (e.g. typing a filter after `@`), skip dispatching a mouse click on the editor
+      // so Angular CDK / Radix OutsideClickDispatcher does NOT dismiss an open `@` mention popover!
+      const shouldClick = opts?.skipClick === true ? false : !appendMode
+      const clickPos = shouldClick
+        ? await this.executeJsWithGuard<{ x: number; y: number } | null>(
+            wc,
+            `(() => {
+                const sel = ${JSON.stringify(selector || '')};
+                const append = ${JSON.stringify(appendMode)};
+                const isVis = (n) => {
+                  if (!n || !(n instanceof HTMLElement)) return false;
+                  const r = n.getBoundingClientRect();
+                  const st = getComputedStyle(n);
+                  return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0 && !n.closest('[hidden],[inert],[aria-hidden="true"]');
+                };
+                const pick = () => {
+                  if (!sel) return document.activeElement;
+                  const all = [...document.querySelectorAll(sel)];
+                  return all.find(isVis) || all[0] || document.activeElement;
+                };
+                const el = pick();
+                if (!el || !(el instanceof HTMLElement)) return null;
+                try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+                const r = el.getBoundingClientRect();
+                el.focus();
+                const clickX = append
+                  ? Math.round(r.left + Math.max(8, r.width - Math.min(24, r.width / 4)))
+                  : Math.round(r.left + Math.min(r.width / 2, 40));
+                return {
+                  x: r.width > 0 ? clickX : -1,
+                  y: r.height > 0 ? Math.round(r.top + Math.min(r.height / 2, 20)) : -1,
+                };
+              })()`,
+            { timeoutMs: 8000 },
+          ).catch(() => null)
+        : null
 
       if (clickPos && typeof clickPos.x === 'number' && clickPos.x >= 0 && clickPos.y >= 0) {
         await this.sendDebuggerCommandWithTimeout(
@@ -1129,6 +1155,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
             x: clickPos.x,
             y: clickPos.y,
             button: 'left',
+            buttons: 1,
             clickCount: 1,
           },
           6000,
@@ -1157,7 +1184,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
               if (!n || !(n instanceof HTMLElement)) return false;
               const r = n.getBoundingClientRect();
               const st = getComputedStyle(n);
-              return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+              return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0 && !n.closest('[hidden],[inert],[aria-hidden="true"]');
             };
             const pick = () => {
               if (!sel) return document.activeElement;
@@ -1166,16 +1193,19 @@ export class ElectronNativeWebHost implements NativeWebHost {
             };
             const el = pick();
             if (!el || !(el instanceof HTMLElement)) return false;
-            el.focus();
+            if (document.activeElement !== el) el.focus();
             if (el.isContentEditable) {
               try {
                 const s = window.getSelection();
-                const range = document.createRange();
-                const targetNode = append && el.lastElementChild?.tagName === 'P' ? el.lastElementChild : el;
-                range.selectNodeContents(targetNode);
-                if (append) range.collapse(false);
-                s?.removeAllRanges();
-                s?.addRange(range);
+                const alreadyInside = append && s && s.rangeCount > 0 && el.contains(s.anchorNode) && s.isCollapsed;
+                if (!alreadyInside) {
+                  const range = document.createRange();
+                  const targetNode = append && el.lastElementChild?.tagName === 'P' ? el.lastElementChild : el;
+                  range.selectNodeContents(targetNode);
+                  if (append) range.collapse(false);
+                  s?.removeAllRanges();
+                  s?.addRange(range);
+                }
               } catch {}
               if (!append) document.execCommand('selectAll', false);
             } else if ('select' in el && typeof el.select === 'function') {
@@ -1216,10 +1246,10 @@ export class ElectronNativeWebHost implements NativeWebHost {
         await this.sendDebuggerCommandWithTimeout(wc, 'Input.insertText', { text }, 8000).catch(() => {})
       }
     } finally {
-      if (!wc.isDestroyed() && entry.debuggerAttached) {
+      if (!wc.isDestroyed() && entry.debuggerAttached && entry.focusEmulationHeld === 0) {
         await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
-      if (!hadDebugger) {
+      if (!hadDebugger && entry.focusEmulationHeld === 0) {
         this.maybeReleaseDebugger(entry)
       }
     }
@@ -1306,10 +1336,10 @@ export class ElectronNativeWebHost implements NativeWebHost {
         6000,
       ).catch(() => {})
     } finally {
-      if (!wc.isDestroyed() && entry.debuggerAttached) {
+      if (!wc.isDestroyed() && entry.debuggerAttached && entry.focusEmulationHeld === 0) {
         await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
-      if (!hadDebugger) {
+      if (!hadDebugger && entry.focusEmulationHeld === 0) {
         this.maybeReleaseDebugger(entry)
       }
     }
@@ -1334,9 +1364,20 @@ export class ElectronNativeWebHost implements NativeWebHost {
               if (!n || !(n instanceof HTMLElement)) return false;
               const r = n.getBoundingClientRect();
               const st = getComputedStyle(n);
-              return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && st.pointerEvents !== 'none';
+              return (
+                r.width > 0 &&
+                r.height > 0 &&
+                st.visibility !== 'hidden' &&
+                st.display !== 'none' &&
+                parseFloat(st.opacity || '1') > 0 &&
+                st.pointerEvents !== 'none' &&
+                !n.closest('[hidden],[inert],[aria-hidden="true"]')
+              );
             };
-            const isEnabled = (n) => !n.disabled && n.getAttribute('aria-disabled') !== 'true';
+            const isEnabled = (n) =>
+              !n.disabled &&
+              n.getAttribute('aria-disabled') !== 'true' &&
+              !n.classList?.contains('mat-mdc-button-disabled');
             const all = [...document.querySelectorAll(sel)];
             const el = all.find((n) => isVis(n) && isEnabled(n)) || all.find(isVis);
             if (!el || !(el instanceof HTMLElement) || !isEnabled(el)) return null;
@@ -1372,6 +1413,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
           x: clickPos.x,
           y: clickPos.y,
           button: 'left',
+          buttons: 1,
           clickCount: 1,
         },
         6000,
@@ -1390,10 +1432,10 @@ export class ElectronNativeWebHost implements NativeWebHost {
       ).catch(() => {})
       return true
     } finally {
-      if (!wc.isDestroyed() && entry.debuggerAttached) {
+      if (!wc.isDestroyed() && entry.debuggerAttached && entry.focusEmulationHeld === 0) {
         await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
-      if (!hadDebugger) {
+      if (!hadDebugger && entry.focusEmulationHeld === 0) {
         this.maybeReleaseDebugger(entry)
       }
     }
@@ -1821,6 +1863,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
 
     const detachListener = () => {
       entry.debuggerAttached = false
+      entry.focusEmulationHeld = 0
       entry.networkEnabled = false
       entry.wsBridgeReady = false
       entry.streamTapBindingReady = false
@@ -1862,13 +1905,14 @@ export class ElectronNativeWebHost implements NativeWebHost {
       // Ignore detach race during teardown.
     }
     entry.debuggerAttached = false
+    entry.focusEmulationHeld = 0
     entry.networkEnabled = false
     entry.wsBridgeReady = false
     entry.streamTapBindingReady = false
   }
 
   private maybeReleaseDebugger(entry: ManagedView): void {
-    if (entry.taps.size > 0 || entry.webSockets.size > 0) return
+    if (entry.taps.size > 0 || entry.webSockets.size > 0 || entry.focusEmulationHeld > 0) return
     if (!entry.debuggerAttached) return
     this.detachDebuggerSync(entry)
   }
@@ -2164,6 +2208,8 @@ export class ElectronNativeWebHost implements NativeWebHost {
     let reloaded = 0
     for (const entry of this.views.values()) {
       if (entry.partition !== targetPartition || entry.view.webContents.isDestroyed()) continue
+      // Never reload views that have active streaming taps, WebSockets, or held focus interactions!
+      if (entry.taps.size > 0 || entry.webSockets.size > 0 || entry.focusEmulationHeld > 0) continue
       const currentUrl = entry.view.webContents.getURL() || entry.url
       if (!currentUrl || currentUrl === 'about:blank') continue
       try {
@@ -2227,7 +2273,13 @@ export class ElectronNativeWebHost implements NativeWebHost {
       if (meta?.loginUrlPatterns.some((re) => re.test(currentUrl))) {
         warmViewOnLoginPage = true
       }
-      if (id === 'gemini' && currentUrl && currentUrl !== 'about:blank') {
+      if (
+        id === 'gemini' &&
+        currentUrl &&
+        currentUrl !== 'about:blank' &&
+        entry.taps.size === 0 &&
+        entry.focusEmulationHeld === 0
+      ) {
         try {
           const signedOut = await Promise.race<boolean>([
             entry.view.webContents

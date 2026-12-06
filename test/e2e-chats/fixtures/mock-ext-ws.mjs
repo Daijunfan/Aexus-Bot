@@ -615,6 +615,12 @@ export class MockExtWsClient {
         return { ok: true, currentModel: tab.currentModel, matched: true, tools }
       }
 
+      case 'switchEffort': {
+        const requested = String(params.effortName || '').trim()
+        tab.currentEffort = requested
+        return { ok: true, currentEffort: requested }
+      }
+
       case 'toggleTool': {
         const needle = String(params.toolIdOrName || '').toLowerCase()
         const resolved = def.tools.find((id) => {

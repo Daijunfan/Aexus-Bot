@@ -1,12 +1,14 @@
 import { memo, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import type { ChatBoardQuickSlot, ChatProviderId } from '../../../../shared/chats'
+import type { ChatBoardQuickSlot, ChatProviderId, ChatStatusSnapshot } from '../../../../shared/chats'
 import {
   QUICK_DISPATCH_PROVIDER_IDS,
   formatProviderModeLabel,
   getProviderModes,
   getProviderProfile,
   getProviderShortLabel,
+  isChatGptProModel,
+  resolveSafeChatGptModel,
 } from '../../../../shared/chats-capabilities'
 import { Icon } from '../Icon'
 import { WebAiProviderAvatar } from './WebAiProviderAvatar'
@@ -26,8 +28,20 @@ export function quickSlotTotalCount(slots: readonly ChatBoardQuickSlot[]): numbe
 export function formatQuickSlotChip(slot: ChatBoardQuickSlot, isZh: boolean): string {
   const profile = getProviderProfile(slot.providerId)
   const providerLabel = getProviderShortLabel(profile, isZh)
-  const modeLabel = formatProviderModeLabel(slot.providerId, slot.mode || 'chat', isZh, true)
-  return `${providerLabel} ${modeLabel} ×${slot.count}`
+  const rawMode = slot.mode || 'chat'
+  const modeLabel =
+    isZh && rawMode === 'chat'
+      ? '聊天'
+      : isZh && (rawMode === 'task' || rawMode === 'work')
+        ? '任务'
+        : formatProviderModeLabel(slot.providerId, rawMode, isZh, true)
+  const effortSuffix =
+    slot.providerId === 'chatgpt' && slot.effort === 'extra_high'
+      ? ' · Extra High'
+      : slot.effort && slot.effort !== 'auto' && slot.effort !== 'medium'
+        ? ` · ${slot.effort}`
+        : ''
+  return `${providerLabel} ${modeLabel}${effortSuffix} ×${slot.count}`
 }
 
 type QuickPreset = {
@@ -39,9 +53,15 @@ type QuickPreset = {
 
 const QUICK_LAUNCH_PRESETS: readonly QuickPreset[] = [
   {
+    id: 'gpt-multi',
+    labelEn: 'GPT Extra High ×3',
+    labelZh: 'GPT Extra High ×3',
+    slots: [{ providerId: 'chatgpt', mode: 'chat', count: 3, effort: 'extra_high' }],
+  },
+  {
     id: 'gemini-dual',
-    labelEn: 'Gemini Chat×2 + Work×1',
-    labelZh: 'Gemini Chat×2 + Work×1',
+    labelEn: 'Gemini Chat×2 + Task×1',
+    labelZh: 'Gemini 聊天×2 + 任务×1',
     slots: [
       { providerId: 'gemini', mode: 'chat', count: 2 },
       { providerId: 'gemini', mode: 'task', count: 1 },
@@ -50,20 +70,20 @@ const QUICK_LAUNCH_PRESETS: readonly QuickPreset[] = [
   {
     id: 'grok-builder',
     labelEn: 'Grok Chat×1 + Builder×2',
-    labelZh: 'Grok Chat×1 + Builder×2',
+    labelZh: 'Grok 聊天×1 + Builder×2',
     slots: [
       { providerId: 'grok', mode: 'chat', count: 1 },
       { providerId: 'grok', mode: 'builder', count: 2 },
     ],
   },
   {
-    id: 'frontier-trio',
-    labelEn: 'Gemini + ChatGPT + Claude',
-    labelZh: 'Gemini + ChatGPT + Claude',
+    id: 'trio-mix',
+    labelEn: 'GPT + Gemini + Grok',
+    labelZh: 'GPT + Gemini + Grok 三家',
     slots: [
+      { providerId: 'chatgpt', mode: 'chat', count: 1, effort: 'extra_high' },
       { providerId: 'gemini', mode: 'chat', count: 1 },
-      { providerId: 'chatgpt', mode: 'chat', count: 1 },
-      { providerId: 'claude', mode: 'chat', count: 1 },
+      { providerId: 'grok', mode: 'chat', count: 1 },
     ],
   },
 ]
@@ -71,20 +91,18 @@ const QUICK_LAUNCH_PRESETS: readonly QuickPreset[] = [
 export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
   theme = 'light',
   isZh,
+  status,
   slots,
-  hasExistingMembers,
-  includeExisting,
   onChangeSlots,
-  onChangeIncludeExisting,
+  onSaveAsDefault,
   onClose,
 }: {
   theme?: 'light' | 'dark'
   isZh: boolean
+  status?: ChatStatusSnapshot | null
   slots: ChatBoardQuickSlot[]
-  hasExistingMembers: boolean
-  includeExisting: boolean
   onChangeSlots: (next: ChatBoardQuickSlot[]) => void
-  onChangeIncludeExisting: (next: boolean) => void
+  onSaveAsDefault?: (next: ChatBoardQuickSlot[]) => void
   onClose: () => void
 }) {
   useEffect(() => {
@@ -98,6 +116,12 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
+  const providerStatusById = useMemo(() => {
+    const map = new Map<ChatProviderId, NonNullable<ChatStatusSnapshot['providers']>[number]>()
+    for (const p of status?.providers ?? []) map.set(p.id, p)
+    return map
+  }, [status?.providers])
+
   const countByKey = useMemo(() => {
     const map = new Map<string, number>()
     for (const s of slots) {
@@ -110,32 +134,84 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
   const totalCount = useMemo(() => quickSlotTotalCount(slots), [slots])
 
   const setSlotCount = (providerId: ChatProviderId, modeId: string, nextCount: number) => {
-    const k = slotKey(providerId, modeId)
+    const safeMode = providerId === 'chatgpt' && (modeId === 'work' || modeId === 'task') ? 'chat' : modeId
+    const k = slotKey(providerId, safeMode)
+    const existing = slots.find((s) => slotKey(s.providerId, s.mode || 'chat') === k)
     const prevCount = countByKey.get(k) ?? 0
     const clamped = Math.max(0, Math.min(MAX_PER_SLOT, nextCount))
     const delta = clamped - prevCount
     if (delta > 0 && totalCount + delta > MAX_TOTAL_SLOTS) return
     const filtered = slots.filter((s) => slotKey(s.providerId, s.mode || 'chat') !== k)
     if (clamped > 0) {
-      filtered.push({ providerId, mode: modeId, count: clamped })
+      const pInfo = providerStatusById.get(providerId)
+      const peer = slots.find((s) => s.providerId === providerId)
+      const model =
+        existing?.model ??
+        peer?.model ??
+        (providerId === 'chatgpt' ? resolveSafeChatGptModel(pInfo?.models) : undefined)
+      const effort =
+        existing?.effort ??
+        peer?.effort ??
+        (providerId === 'chatgpt' ? 'extra_high' : undefined)
+      filtered.push({
+        providerId,
+        mode: safeMode,
+        count: clamped,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(existing?.tools?.length ? { tools: existing.tools } : {}),
+      })
     }
     onChangeSlots(filtered)
+  }
+
+  const updateProviderParam = (providerId: ChatProviderId, patch: { model?: string; effort?: string }) => {
+    onChangeSlots(
+      slots.map((s) => {
+        if (s.providerId !== providerId) return s
+        const next = { ...s }
+        if ('model' in patch) {
+          if (patch.model) next.model = patch.model
+          else delete next.model
+        }
+        if ('effort' in patch) {
+          if (patch.effort) next.effort = patch.effort
+          else delete next.effort
+        }
+        return next
+      }),
+    )
   }
 
   const providerCards = useMemo(() => {
     return QUICK_DISPATCH_PROVIDER_IDS.map((providerId) => {
       const profile = getProviderProfile(providerId)
       const modes = getProviderModes(providerId)
+      const pInfo = providerStatusById.get(providerId)
+      const providerSlots = slots.filter((s) => s.providerId === providerId)
       const providerTotal = modes.reduce((sum, m) => sum + (countByKey.get(slotKey(providerId, m.id)) ?? 0), 0)
+      const models = (pInfo?.models ?? []).filter((m) => Boolean(m.id || m.name))
+      const efforts =
+        pInfo?.efforts?.length
+          ? pInfo.efforts
+          : (profile.defaultEfforts ?? []).map((e) => ({
+              id: e.id,
+              name: isZh ? (e.labelZh ?? e.label) : e.label,
+            }))
       return {
         providerId,
         label: getProviderShortLabel(profile, isZh),
         color: profile.color,
         modes,
         providerTotal,
+        activeModel: providerSlots[0]?.model ?? '',
+        activeEffort: providerSlots[0]?.effort ?? '',
+        models,
+        efforts,
+        supportsModelSwitch: profile.supportsModelSwitch,
       }
     })
-  }, [countByKey, isZh])
+  }, [countByKey, isZh, providerStatusById, slots])
 
   const modalNode = (
     <div
@@ -160,12 +236,12 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
             </span>
             <div>
               <h2 id="chats-board-quick-title">
-                {isZh ? '一键自动建会话并群发' : 'Quick Auto-Spawn Dispatch'}
+                {isZh ? '新建会话群发配置' : 'Fresh-Spawn Dispatch Slots'}
               </h2>
               <p>
                 {isZh
-                  ? '无需提前新建会话 — 直接选择厂商、云原生模式与并发数量，发送时自动创建并同步群发。'
-                  : 'No pre-created chats needed — pick providers, cloud-native modes & counts; sessions spawn automatically on send.'}
+                  ? '只对新建网页端会话群发，绝不干扰已有单聊 — 自由配置厂商、聊天/任务模式、模型与并发数量。'
+                  : 'Only spawns brand-new web chats — never existing 1:1 threads. Configure providers, Chat/Task modes, models & counts.'}
               </p>
             </div>
           </div>
@@ -184,8 +260,8 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
             <Icon name="shield" />
             <span>
               {isZh
-                ? '安全兜底：同一 LLM 厂商下任意两个会话发送间隔严格保证 ≥ 500ms（±10ms 防风控抖动），跨厂商并行发车。'
-                : 'Safety lock: Same-vendor sessions are strictly spaced ≥ 500ms (±10ms jitter); different vendors run in parallel.'}
+                ? '延迟兜底：同一 LLM 厂商下任意两个会话发送间隔严格保证 ≥ 500ms（±10ms 防风控抖动），瞬时限流自动延迟重试，跨厂商并行发车。'
+                : 'Safety lock: Same-vendor sessions strictly pace ≥ 500ms (±10ms jitter) with automatic delayed retry; different vendors run in parallel.'}
             </span>
           </div>
           <div className="chats-board-quick-presets">
@@ -195,7 +271,17 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
                 type="button"
                 className="chats-board-quick-preset-chip"
                 data-quick-preset={preset.id}
-                onClick={() => onChangeSlots(preset.slots.map((s) => ({ ...s })))}
+                onClick={() => {
+                  const cgptModels = providerStatusById.get('chatgpt')?.models
+                  const safeCgptModel = resolveSafeChatGptModel(cgptModels)
+                  onChangeSlots(
+                    preset.slots.map((s) =>
+                      s.providerId === 'chatgpt'
+                        ? { ...s, mode: 'chat', effort: s.effort || 'extra_high', ...(s.model ? {} : safeCgptModel ? { model: safeCgptModel } : {}) }
+                        : { ...s },
+                    ),
+                  )
+                }}
               >
                 <Icon name="sparkle" />
                 <span>{isZh ? preset.labelZh : preset.labelEn}</span>
@@ -273,6 +359,47 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
                     )
                   })}
                 </div>
+
+                {card.providerTotal > 0 && (card.models.length > 0 || card.efforts.length > 0) && (
+                  <div className="chats-board-slot-params">
+                    {card.supportsModelSwitch && card.models.length > 0 && (
+                      <label className="chats-board-slot-select">
+                        <span>{isZh ? '模型' : 'Model'}</span>
+                        <select
+                          value={card.activeModel}
+                          onChange={(e) => updateProviderParam(card.providerId, { model: e.target.value })}
+                        >
+                          <option value="">{isZh ? '官网默认' : 'Provider default'}</option>
+                          {card.models.map((m) => {
+                            const isPro = card.providerId === 'chatgpt' && (isChatGptProModel(m.id) || isChatGptProModel(m.name))
+                            return (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                                {isPro ? (isZh ? '（Pro 配额珍贵）' : ' (Pro quota)') : ''}
+                              </option>
+                            )
+                          })}
+                        </select>
+                      </label>
+                    )}
+                    {card.efforts.length > 0 && (
+                      <label className="chats-board-slot-select">
+                        <span>{isZh ? '推理' : 'Effort'}</span>
+                        <select
+                          value={card.activeEffort}
+                          onChange={(e) => updateProviderParam(card.providerId, { effort: e.target.value })}
+                        >
+                          <option value="">{isZh ? '默认' : 'Default'}</option>
+                          {card.efforts.map((e) => (
+                            <option key={e.id} value={e.id}>
+                              {e.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
               </section>
             ))}
           </div>
@@ -289,16 +416,6 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
                   ? '点击任意厂商模式右侧 + 号选择并发数'
                   : 'Click + beside any provider mode to arm sessions'}
             </span>
-            {hasExistingMembers && totalCount > 0 && (
-              <label className="chats-board-quick-existing-toggle">
-                <input
-                  type="checkbox"
-                  checked={includeExisting}
-                  onChange={(e) => onChangeIncludeExisting(e.target.checked)}
-                />
-                <span>{isZh ? '同时发送给讨论板已有成员' : 'Also send to existing board members'}</span>
-              </label>
-            )}
           </div>
           <div className="chats-board-quick-foot-right">
             {totalCount > 0 && (
@@ -315,14 +432,17 @@ export const BoardQuickLaunchModal = memo(function BoardQuickLaunchModal({
               type="button"
               className="chats-board-quick-done-btn"
               data-quick-confirm="true"
-              onClick={onClose}
+              onClick={() => {
+                onSaveAsDefault?.(slots)
+                onClose()
+              }}
             >
               <Icon name="check" />
               <span>
                 {totalCount > 0
                   ? isZh
-                    ? `确认 (${totalCount} 个会话)`
-                    : `Arm ${totalCount} Session${totalCount === 1 ? '' : 's'}`
+                    ? `保存并就绪 (${totalCount} 个新会话)`
+                    : `Save & Arm (${totalCount})`
                   : isZh
                     ? '完成'
                     : 'Done'}

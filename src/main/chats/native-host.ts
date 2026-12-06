@@ -281,7 +281,13 @@ export interface NativeWebHost {
   ensureView(key: string, providerId: string, url?: string): Promise<NativeViewHandle>
   destroyView(key: string): Promise<void>
   executeInView<T = unknown>(key: string, script: string): Promise<T>
-  replaceFocusedTextInView?(key: string, text: string, selector?: string, opts?: { append?: boolean }): Promise<void>
+  setViewFocusEmulation?(key: string, enabled: boolean): Promise<void>
+  replaceFocusedTextInView?(
+    key: string,
+    text: string,
+    selector?: string,
+    opts?: { append?: boolean; skipClick?: boolean },
+  ): Promise<void>
   pressKeyInView?(key: string, keyName: 'Enter' | 'Escape', selector?: string): Promise<void>
   clickInView?(key: string, selector: string): Promise<boolean>
   fetchInSession(providerId: string, url: string, init?: NativeFetchInit): Promise<NativeFetchResponse>

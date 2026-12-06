@@ -26,6 +26,7 @@ import {
   resolveRequestedConnectors,
   stageNativeGeneratedImage,
   stageNativeGeneratedImageData,
+  stripRequestedConnectorMentions,
   type NativeConversationHistory,
   type NativeConversationMessage,
   type NativeMetaAndModels,
@@ -424,8 +425,8 @@ export class GrokNativeDriver implements NativeProviderDriver {
       }
     }
 
-    // 2. Also probe Grok's live attach -> Skills / Connectors menu via warm WebView (bypasses REST-only Cloudflare blocks)
-    if ((opts?.fresh || !probedConnectorEndpointOk) && host.isAvailable()) {
+    // 2. Also probe Grok's live attach -> Skills / Connectors menu via warm WebView (bypasses REST-only Cloudflare blocks or empty REST responses)
+    if ((opts?.fresh || discovered.size === 0) && host.isAvailable()) {
       try {
         const viewKey = this.viewKey(opts?.characterId)
         await host.ensureView(viewKey, 'grok', opts?.sessionUrl || `${GROK_ORIGIN}/`)
@@ -717,10 +718,12 @@ export class GrokNativeDriver implements NativeProviderDriver {
           .filter((sel) => sel?.trigger === '@' && sel.kind === 'skill' && typeof sel.label === 'string' && sel.label.trim())
           .map((sel) => sel.label.trim())
       : []
+    const hasComposerAtApps = Array.isArray(req.composerSelections)
+      && req.composerSelections.some((sel) => sel?.trigger === '@' && sel.kind === 'app' && typeof sel.label === 'string' && sel.label.trim())
     const tools = applySlashSelectionsToTools(req.tools, req.composerSelections)
     const providerModeLower = String(req.providerMode || '').trim().toLowerCase()
     const isBuilderMode = providerModeLower === 'builder' || providerModeLower === 'build' || providerModeLower === 'grok_builder'
-    const requiresOfficialView = isBuilderMode || nativeGrokSkills.length > 0
+    const requiresOfficialView = isBuilderMode || nativeGrokSkills.length > 0 || hasComposerAtApps
     const effortLower = (req.effort || '').toLowerCase()
     const isThinking = tools.includes('think') || effortLower === 'think' || effortLower === 'high'
     const isDeepSearch =
@@ -1585,24 +1588,34 @@ export class GrokNativeDriver implements NativeProviderDriver {
             }
           }
 
-          // Attempt to toggle requested Connectors/Plugins via Grok's attach/connectors menu
+          // Attempt to toggle requested Connectors/Plugins via Grok's attach -> Connectors / MCP submenu
           let activatedViaMenu = new Set();
           if (connectors.length > 0) {
-            const attachBtn = document.querySelector('button[data-testid="attach-button"], button[aria-label*="Add files" i], button[aria-label*="Connector" i]');
-            if (attachBtn) {
+            const attachBtn = document.querySelector('button[data-testid="attach-button"], button[aria-label*="Attach" i], button[aria-label*="Add files" i], button[aria-label*="Connector" i]');
+            if (attachBtn && isVisible(attachBtn)) {
               attachBtn.click();
               await sleep(240);
-              const items = [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"], button')];
+              let items = [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"], [data-radix-popper-content-wrapper] button, button')].filter(isVisible);
+              const subEntry = items.find((node) => {
+                const txt = (node.innerText || node.getAttribute('aria-label') || '').trim().split('\\n')[0] || '';
+                return /^(?:connectors?|connected\\s*apps?|mcp|apps?|plugins?|tools?|连接器|插件|应用|工具)$/i.test(txt);
+              });
+              if (subEntry) {
+                subEntry.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true }));
+                subEntry.click();
+                await sleep(260);
+                items = [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="option"], [data-radix-popper-content-wrapper] button, button')].filter(isVisible);
+              }
               for (const target of connectors) {
-                const needle = target.toLowerCase().replace(/[-_]/g, '');
+                const needle = target.toLowerCase().replace(/[-_\\s]+/g, '');
                 const match = items.find(node => {
-                  const txt = (node.innerText || node.getAttribute('aria-label') || '').trim().toLowerCase().replace(/[-_]/g, '');
+                  const txt = (node.innerText || node.getAttribute('aria-label') || '').trim().toLowerCase().replace(/[-_\\s]+/g, '');
                   return txt && (txt === needle || txt.includes(needle));
                 });
                 if (match) {
                   if (match.getAttribute('aria-checked') !== 'true') match.click();
                   activatedViaMenu.add(target);
-                  await sleep(120);
+                  await sleep(140);
                 }
               }
               document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -1646,12 +1659,6 @@ export class GrokNativeDriver implements NativeProviderDriver {
             }
           }
 
-          const remainingMentions = connectors
-            .filter(c => !activatedViaMenu.has(c) && !prompt.includes('@' + c))
-            .map(c => '@' + c)
-            .join(' ');
-          const finalPrompt = remainingMentions ? remainingMentions + ' ' + prompt : prompt;
-
           el = findInput() || el;
           el.focus();
           if (el.isContentEditable) {
@@ -1665,7 +1672,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
           } else if (typeof el.select === 'function') {
             el.select();
           }
-          return { ok: true, url: location.href, beforeCount, beforeImgCount, finalPrompt };
+          return { ok: true, url: location.href, beforeCount, beforeImgCount, activatedViaMenu: [...activatedViaMenu] };
         })()`,
       )
       if (!prepared?.ok) {
@@ -1676,19 +1683,147 @@ export class GrokNativeDriver implements NativeProviderDriver {
         throw new Error(prepared?.error || 'Failed to prepare Grok in-app session.')
       }
 
-      const finalPrompt = prepared.finalPrompt ?? req.prompt
       const grokInputSelector = 'div.ProseMirror[contenteditable="true"], div.tiptap.ProseMirror[contenteditable="true"], textarea[aria-label*="Ask Grok" i], textarea'
-      if (typeof host.replaceFocusedTextInView === 'function') {
-        await host.replaceFocusedTextInView(viewKey, finalPrompt, grokInputSelector)
+      const activatedViaMenu = new Set<string>(
+        ((prepared as { activatedViaMenu?: string[] }).activatedViaMenu ?? []).filter(Boolean),
+      )
+      const pickedViaAt: string[] = []
+      const pendingAtConnectors = connectors.filter((c) => !activatedViaMenu.has(c))
+
+      if (pendingAtConnectors.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
+        const tryClickGrokMention = async (label: string): Promise<boolean> =>
+          Boolean(
+            await host.executeInView<boolean>(
+              viewKey,
+              `(async () => {
+                const want = ${JSON.stringify(label.trim().toLowerCase())};
+                const norm = (s) => String(s || '').toLowerCase().replace(/[-_\\s]+/g, '');
+                const wantNorm = norm(want);
+                const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                const isVis = (el) => {
+                  if (!el) return false;
+                  const r = el.getBoundingClientRect();
+                  const st = getComputedStyle(el);
+                  return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+                };
+                const sel = '[role="option"], [role="menuitem"], [role="menuitemradio"], [cmdk-item], [data-radix-popper-content-wrapper] button, [data-testid*="mention"] button, [class*="mention"] button, [class*="suggestion"] button';
+                for (let i = 0; i < 8; i++) {
+                  const opts = Array.from(document.querySelectorAll(sel)).filter(isVis);
+                  const exact = opts.find((b) => {
+                    const txt = (b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0].toLowerCase();
+                    return txt === want || norm(txt) === wantNorm;
+                  });
+                  const partial = exact || opts.find((b) => {
+                    const txt = (b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0].toLowerCase();
+                    return txt.includes(want) || norm(txt).includes(wantNorm);
+                  });
+                  if (partial) {
+                    partial.click();
+                    await sleep(180);
+                    return true;
+                  }
+                  await sleep(90);
+                }
+                return false;
+              })()`,
+            ),
+          )
+
+        const removeTrailingGrokDraft = async (suffix: string): Promise<boolean> =>
+          Boolean(
+            await host
+              .executeInView<boolean>(
+                viewKey,
+                `(() => {
+                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                  const el = document.querySelector(${JSON.stringify(grokInputSelector)});
+                  if (!el) return false;
+                  const suffix = ${JSON.stringify(suffix)};
+                  if (!el.isContentEditable && typeof el.value === 'string') {
+                    const trimmed = el.value.trimEnd();
+                    if (trimmed.toLowerCase().endsWith(suffix.toLowerCase())) {
+                      el.value = trimmed.slice(0, trimmed.length - suffix.length).trimEnd();
+                      el.dispatchEvent(new Event('input', { bubbles: true }));
+                      return true;
+                    }
+                    return false;
+                  }
+                  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let lastText = null;
+                  let n;
+                  while ((n = walker.nextNode())) lastText = n;
+                  if (lastText && typeof lastText.nodeValue === 'string') {
+                    const trimmedEnd = lastText.nodeValue.trimEnd();
+                    if (trimmedEnd.toLowerCase().endsWith(suffix.toLowerCase())) {
+                      lastText.nodeValue = trimmedEnd.slice(0, trimmedEnd.length - suffix.length).trimEnd();
+                      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+                      return true;
+                    }
+                  }
+                  return false;
+                })()`,
+              )
+              .catch(() => false),
+          )
+
+        for (const label of pendingAtConnectors) {
+          const append = pickedViaAt.length > 0
+          await host.replaceFocusedTextInView(viewKey, append ? ' @' : '@', grokInputSelector, { append })
+          await new Promise((r) => setTimeout(r, 180))
+          await host.replaceFocusedTextInView(viewKey, label, grokInputSelector, { append: true })
+          let picked = await tryClickGrokMention(label)
+          let lastToken = `@${label}`
+          if (!picked && /[-_]/.test(label)) {
+            const prefix = label.split(/[-_]/)[0] || label
+            if (append) {
+              await removeTrailingGrokDraft(`@${label}`)
+              await host.replaceFocusedTextInView(viewKey, ` @${prefix}`, grokInputSelector, { append: true })
+            } else {
+              await host.replaceFocusedTextInView(viewKey, `@${prefix}`, grokInputSelector)
+            }
+            lastToken = `@${prefix}`
+            picked = await tryClickGrokMention(label)
+          }
+          if (picked) {
+            pickedViaAt.push(label)
+          } else {
+            if (typeof host.pressKeyInView === 'function') {
+              await host.pressKeyInView(viewKey, 'Escape', grokInputSelector).catch(() => {})
+            }
+            if (append) {
+              await removeTrailingGrokDraft(lastToken)
+            } else {
+              await host.replaceFocusedTextInView(viewKey, '', grokInputSelector)
+            }
+          }
+        }
       }
 
-      const grokViewSlot = await beginVendorSendSlot('grok', req.signal)
+      const confirmedMentions = [...new Set([...activatedViaMenu, ...pickedViaAt])]
+      const strippedBody = stripRequestedConnectorMentions(req.prompt, confirmedMentions)
+      const unconfirmedMentions = connectors
+        .filter((c) => !confirmedMentions.includes(c) && !strippedBody.toLowerCase().includes(`@${c.toLowerCase()}`))
+        .map((c) => `@${c}`)
+        .join(' ')
+      const finalPrompt = unconfirmedMentions ? `${unconfirmedMentions} ${strippedBody}`.trim() : strippedBody
+      const hasBoundMentions = pickedViaAt.length > 0
+
+      if (typeof host.replaceFocusedTextInView === 'function') {
+        if (hasBoundMentions) {
+          await host.replaceFocusedTextInView(viewKey, ` ${finalPrompt}`, grokInputSelector, { append: true })
+        } else {
+          await host.replaceFocusedTextInView(viewKey, finalPrompt, grokInputSelector)
+        }
+      }
+
+      const grokViewSlot = await beginVendorSendSlot('grok', req.signal, { maxHoldMs: 4500 })
       let submitted: { ok: boolean; error?: string; url?: string } | undefined
       try {
         submitted = await host.executeInView<{ ok: boolean; error?: string; url?: string }>(
         viewKey,
         `(async () => {
           const finalPrompt = ${JSON.stringify(finalPrompt)};
+          const hasBoundMentions = ${JSON.stringify(hasBoundMentions)};
           const sleep = ms => new Promise(r => setTimeout(r, ms));
           const norm = s => String(s || '').replace(/\\s+/g, ' ').trim();
           const isVisible = node => {
@@ -1739,7 +1874,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
             }
             return false;
           };
-          if (expected && !matchesTarget(getText())) {
+          if (expected && !hasBoundMentions && !matchesTarget(getText())) {
             if (!el.isContentEditable) {
               const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
               const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -1785,7 +1920,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
               }
             }
           }
-          if (expected && !matchesTarget(getText())) {
+          if (expected && !hasBoundMentions && !matchesTarget(getText())) {
             return { ok: false, error: 'Grok input verification failed; send aborted.' };
           }
 
@@ -1968,7 +2103,7 @@ export class GrokNativeDriver implements NativeProviderDriver {
         turnSelectors: GROK_TURN_SELECTORS,
       }).catch(() => [])
       return {
-        confirmedMentions: [...connectors],
+        confirmedMentions,
         interactiveActions,
         imageUrls: [...capturedDomImages],
       }

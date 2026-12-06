@@ -222,9 +222,8 @@ export const BoardSynthesisModal = memo(function BoardSynthesisModal({
   onClose: () => void
 }) {
   const candidates = (() => {
-    const boardWeb = selectedTargets.filter((t) => t.kind === 'web')
-    const seen = new Set(boardWeb.map((t) => t.key))
-    return [...boardWeb, ...webTargets.filter((t) => !seen.has(t.key))]
+    // Only allow Board-owned Web AI sessions to act as synthesizer (never leak standalone 1:1 Web AI chats!)
+    return selectedTargets.filter((t) => t.kind === 'web')
   })()
 
   const latestResultForTarget = (targetKey: string): BoardTargetResult | undefined => {
@@ -418,8 +417,28 @@ export const BoardSynthesisModal = memo(function BoardSynthesisModal({
 
 function focusStatusLabel(status: BoardTargetStatus, isZh: boolean, statusText?: string, muted?: boolean): string {
   if (muted && status === 'idle') return isZh ? '已暂停' : 'Paused'
+  if ((status === 'sending' || status === 'streaming') && statusText === 'staggered_queue') {
+    return isZh ? '错峰排队中' : 'Staggered'
+  }
+  if ((status === 'sending' || status === 'streaming') && statusText === 'delay_fallback_retry') {
+    return isZh ? '延迟兜底重试' : 'Delayed retry'
+  }
+  if ((status === 'sending' || status === 'streaming') && statusText === 'provider_reconnecting') {
+    return isZh ? '重连恢复中' : 'Reconnecting'
+  }
   if (status === 'streaming' && statusText === 'provider_creating_image') return isZh ? '正在生图' : 'Creating image'
+  if (status === 'streaming' && statusText === 'provider_delayed') return isZh ? '等待响应' : 'Waiting'
+  if (status === 'streaming' && statusText === 'provider_document_preparing') return isZh ? '正在生成文档' : 'Building file'
+  if (status === 'streaming' && (statusText === 'waiting_reply' || statusText === 'Waiting for reply…')) {
+    return isZh ? '等待回复' : 'Waiting'
+  }
+  if (status === 'streaming' && (statusText === 'Starting…' || statusText === 'Preparing…')) {
+    return isZh ? '准备中' : 'Preparing'
+  }
   if (status === 'streaming' && statusText === 'thinking') return isZh ? '思考中' : 'Thinking'
+  if ((status === 'sending' || status === 'streaming') && statusText === 'Retrying…') {
+    return isZh ? '重试中' : 'Retrying'
+  }
   switch (status) {
     case 'sending':
       return isZh ? '发送中' : 'Sending'

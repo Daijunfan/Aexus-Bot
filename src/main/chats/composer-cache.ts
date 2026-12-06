@@ -12,6 +12,31 @@ export function cachedComposerChoices(scope: string, trigger: ChatComposerTrigge
   return (read()[scope]?.[trigger] ?? []).filter(choice => choice.label.toLowerCase().includes(term))
 }
 
+export function cachedProviderComposerChoices(
+  providerId: string,
+  trigger: ChatComposerTrigger,
+  query = '',
+  extraScopes?: readonly string[],
+): ChatComposerChoice[] {
+  const catalog = read()
+  const prefix = `${providerId}:`
+  const scopeSet = extraScopes?.length ? new Set(extraScopes) : null
+  const term = query.trim().toLowerCase()
+  const merged = new Map<string, ChatComposerChoice>()
+  for (const [scope, entry] of Object.entries(catalog)) {
+    const matched =
+      scope.startsWith(prefix) ||
+      Boolean(scopeSet?.has(scope)) ||
+      scope.includes(`,"${providerId}",`)
+    if (!matched) continue
+    for (const choice of entry?.[trigger] ?? []) {
+      const key = `${choice.kind}:${choice.label.toLowerCase()}`
+      if (!merged.has(key)) merged.set(key, choice)
+    }
+  }
+  return [...merged.values()].filter(choice => !term || choice.label.toLowerCase().includes(term))
+}
+
 export function saveComposerChoices(scope: string, trigger: ChatComposerTrigger, query: string, items: ChatComposerChoice[]) {
   const catalog = read()
   const previous = catalog[scope] ?? {}

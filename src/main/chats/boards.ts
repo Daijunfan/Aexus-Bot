@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  CHAT_PROVIDER_IDS,
   isRetiredChatProvider,
   type ChatAccess,
   type ChatAccessLevel,
@@ -19,6 +20,8 @@ import {
   type ChatBoardTurnKind,
   type ChatBoardView,
   type ChatCharacter,
+  type ChatComposerChoice,
+  type ChatProviderId,
   type ChatSkillRef,
 } from '../../shared/chats'
 import {
@@ -27,7 +30,7 @@ import {
   getProviderProfile,
   resolveProviderMode,
 } from '../../shared/chats-capabilities'
-import { getVendorSendMetrics } from './provider-send'
+import { canonicalSendVendor, getVendorSendMetrics } from './provider-send'
 import type { PrincipalRef } from '../../shared/management'
 import { atomicJson, invalidateCachedJsonFile, readJson } from '../atomic-file'
 import { isAppAdministrator } from '../application-authority'
@@ -45,7 +48,39 @@ const VALID_ACCENTS = new Set<ChatBoardAccentId>([
   'indigo', 'blue', 'emerald', 'amber', 'rose', 'violet', 'teal', 'slate',
 ])
 const VALID_COLS = new Set<ChatBoardGridCols>(['auto', '1', '2', '3'])
+const VALID_PROVIDERS = new Set<string>(CHAT_PROVIDER_IDS)
 const MAX_TURNS_PER_BOARD = 200
+
+function normalizeDefaultSlots(raw: unknown): ChatBoardQuickSlot[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: ChatBoardQuickSlot[] = []
+  let total = 0
+  for (const item of raw.slice(0, 16)) {
+    if (!item || typeof item !== 'object') continue
+    const s = item as Partial<ChatBoardQuickSlot>
+    if (typeof s.providerId !== 'string' || !VALID_PROVIDERS.has(s.providerId) || isRetiredChatProvider(s.providerId)) continue
+    const count = Number(s.count)
+    if (!Number.isInteger(count) || count < 1 || count > 12) continue
+    if (total + count > 24) continue
+    const pid = s.providerId as ChatProviderId
+    const resolvedMode = resolveProviderMode(pid, s.mode) ?? resolveProviderMode(pid, 'chat')
+    const modeId = pid === 'chatgpt' && (s.mode === 'work' || s.mode === 'task') ? 'chat' : (resolvedMode?.id ?? 'chat')
+    const tools = Array.isArray(s.tools)
+      ? Array.from(new Set(s.tools.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())))
+      : undefined
+    out.push({
+      providerId: pid,
+      mode: modeId,
+      count,
+      ...(typeof s.model === 'string' && s.model.trim() ? { model: s.model.trim() } : {}),
+      ...(typeof s.effort === 'string' && s.effort.trim() ? { effort: s.effort.trim() } : {}),
+      ...(tools?.length ? { tools } : {}),
+      ...(typeof s.namePrefix === 'string' && s.namePrefix.trim() ? { namePrefix: s.namePrefix.trim().slice(0, 40) } : {}),
+    })
+    total += count
+  }
+  return out
+}
 
 type BoardHistoryFile = {
   turns: ChatBoardTurn[]
@@ -84,6 +119,7 @@ function normalizeBoardRecord(raw: unknown): ChatBoardDefinition | null {
           ),
         }
       : undefined
+  const defaultSlots = normalizeDefaultSlots(item.defaultSlots)
   return {
     id: item.id,
     name: item.name.trim() || 'Untitled Board',
@@ -92,6 +128,8 @@ function normalizeBoardRecord(raw: unknown): ChatBoardDefinition | null {
     accent: typeof item.accent === 'string' && VALID_ACCENTS.has(item.accent as ChatBoardAccentId) ? (item.accent as ChatBoardAccentId) : 'indigo',
     targetKeys,
     mutedKeys,
+    ...(defaultSlots !== undefined ? { defaultSlots } : {}),
+    ...(item.freshPerSend !== undefined ? { freshPerSend: Boolean(item.freshPerSend) } : {}),
     columns: typeof item.columns === 'string' && VALID_COLS.has(item.columns as ChatBoardGridCols) ? (item.columns as ChatBoardGridCols) : 'auto',
     systemPrefix: typeof item.systemPrefix === 'string' ? item.systemPrefix.trim() : '',
     pinned: Boolean(item.pinned),
@@ -214,6 +252,8 @@ export class ChatBoardStore {
     accent?: ChatBoardAccentId
     targetKeys?: string[]
     mutedKeys?: string[]
+    defaultSlots?: ChatBoardQuickSlot[]
+    freshPerSend?: boolean
     columns?: ChatBoardGridCols
     systemPrefix?: string
     pinned?: boolean
@@ -223,6 +263,7 @@ export class ChatBoardStore {
     if (!name) throw Object.assign(Error('Enter a Board name.'), { code: 'INVALID_ARGS', status: 400 })
     const boards = this.readBoardsRaw()
     const now = Date.now()
+    const cleanSlots = input.defaultSlots !== undefined ? normalizeDefaultSlots(input.defaultSlots) ?? [] : undefined
 
     if (input.id) {
       if (!SAFE_BOARD_ID_RE.test(input.id)) {
@@ -244,6 +285,8 @@ export class ChatBoardStore {
         const nextMuted = input.mutedKeys !== undefined
           ? Array.from(new Set(input.mutedKeys.filter((k) => targetSet.has(k))))
           : (prev.mutedKeys ?? []).filter((k) => targetSet.has(k))
+        const nextSlots = cleanSlots !== undefined ? cleanSlots : prev.defaultSlots
+        const nextFresh = input.freshPerSend !== undefined ? Boolean(input.freshPerSend) : prev.freshPerSend
         const updated: ChatBoardDefinition = {
           ...prev,
           name,
@@ -252,6 +295,8 @@ export class ChatBoardStore {
           accent: input.accent && VALID_ACCENTS.has(input.accent) ? input.accent : prev.accent,
           targetKeys: nextTargets,
           mutedKeys: nextMuted,
+          ...(nextSlots !== undefined ? { defaultSlots: nextSlots } : {}),
+          ...(nextFresh !== undefined ? { freshPerSend: nextFresh } : {}),
           columns: input.columns && VALID_COLS.has(input.columns) ? input.columns : prev.columns,
           systemPrefix: input.systemPrefix !== undefined ? input.systemPrefix.trim() : prev.systemPrefix ?? '',
           pinned: input.pinned !== undefined ? Boolean(input.pinned) : Boolean(prev.pinned),
@@ -280,6 +325,8 @@ export class ChatBoardStore {
       accent: input.accent && VALID_ACCENTS.has(input.accent) ? input.accent : 'indigo',
       targetKeys,
       mutedKeys,
+      ...(cleanSlots !== undefined ? { defaultSlots: cleanSlots } : {}),
+      ...(input.freshPerSend !== undefined ? { freshPerSend: Boolean(input.freshPerSend) } : {}),
       columns: input.columns && VALID_COLS.has(input.columns) ? input.columns : 'auto',
       systemPrefix: (input.systemPrefix ?? '').trim(),
       pinned: Boolean(input.pinned),
@@ -910,10 +957,14 @@ export function syncBoardTurnLive(rt: ChatsRuntime, boardId: string, turn: ChatB
         if (round.status === 'streaming') {
           let liveText = round.assistantText
           let liveThinking = round.thinkingText
+          let liveStatusPhase: string | undefined
           if (res.runId) {
             const snap = rt.engine.getFollowSnapshot({ runId: res.runId })
             for (let i = snap.events.length - 1; i >= 0; i--) {
               const ev = snap.events[i]
+              if (!liveStatusPhase && ev.event === 'status' && ev.roundId === round.id && ev.phase) {
+                liveStatusPhase = ev.phase
+              }
               if (ev.event === 'chunk' && ev.roundId === round.id) {
                 liveText = ev.fullText
                 if (ev.thinkingText) liveThinking = ev.thinkingText
@@ -921,12 +972,20 @@ export function syncBoardTurnLive(rt: ChatsRuntime, boardId: string, turn: ChatB
               }
             }
           }
-          if (liveText !== res.text || res.status !== 'streaming') {
+          const nextStatusText = liveText
+            ? undefined
+            : liveStatusPhase === 'staggered_queue' || liveStatusPhase === 'delay_fallback_retry'
+              ? liveStatusPhase
+              : liveStatusPhase && res.statusText === 'staggered_queue'
+                ? 'Waiting for reply…'
+                : res.statusText
+          if (liveText !== res.text || res.status !== 'streaming' || nextStatusText !== res.statusText) {
             changed = true
             nextResults[key] = {
               ...res,
               status: 'streaming',
               text: liveText,
+              statusText: nextStatusText,
               ...(liveThinking ? { thinkingText: liveThinking } : {}),
               updatedAt: Date.now(),
             }
@@ -1040,7 +1099,9 @@ export async function sendBoardTurn(
     prompt?: string
     attachments?: string[]
     skills?: ChatSkillRef[]
+    composerSelections?: ChatComposerChoice[]
     targetKeys?: string[]
+    spawnFresh?: boolean
     usePrefix?: boolean
     async?: boolean
     request?: { principal: PrincipalRef; clientRequestId: string }
@@ -1050,6 +1111,27 @@ export async function sendBoardTurn(
 ): Promise<{ boardId: string; turnId: string; runIds: string[]; turn: ChatBoardTurn }> {
   const board = rt.boards.get(opts.boardId)
   const resolvedTargets = resolveBoardTargets(rt, board)
+  if (
+    !opts.targetKeys?.length &&
+    !opts.request &&
+    board.defaultSlots?.length &&
+    (opts.spawnFresh || board.freshPerSend || resolvedTargets.length === 0)
+  ) {
+    const spawned = await quickSendBoardTurn(rt, {
+      boardId: board.id,
+      slots: board.defaultSlots,
+      prompt: opts.prompt,
+      attachments: opts.attachments,
+      skills: opts.skills,
+      composerSelections: opts.composerSelections,
+      replaceTargets: true,
+      includeExisting: false,
+      usePrefix: opts.usePrefix,
+      async: opts.async,
+      publishEvent: opts.publishEvent,
+    })
+    return { boardId: spawned.boardId, turnId: spawned.turnId, runIds: spawned.runIds, turn: spawned.turn }
+  }
   const muted = new Set(board.mutedKeys ?? [])
   const requestedSet = opts.targetKeys?.length ? new Set(opts.targetKeys) : null
   const targets = requestedSet
@@ -1076,22 +1158,26 @@ export async function sendBoardTurn(
 
   const promptText = (opts.prompt ?? '').trim()
   const attachments = opts.attachments?.length ? opts.attachments : undefined
-  if (!promptText && !attachments?.length) {
-    throw Object.assign(Error('Provide a prompt or at least one attachment.'), { code: 'INVALID_ARGS', status: 400 })
+  const attachedSkills = opts.skills?.length ? opts.skills : undefined
+  if (!promptText && !attachments?.length && !attachedSkills?.length) {
+    throw Object.assign(Error('Provide a prompt, attachment, or skill.'), { code: 'INVALID_ARGS', status: 400 })
   }
 
   const appliedPrefix = opts.usePrefix !== false && board.systemPrefix?.trim() ? board.systemPrefix.trim() : undefined
-  const attachedSkills = opts.skills?.length ? opts.skills : undefined
   const dispatchedPrompt = appliedPrefix && promptText ? `${appliedPrefix}\n\n${promptText}` : promptText
   const now = Date.now()
   const turnId = `bt_${randomUUID()}`
 
   const initialResults: Record<string, ChatBoardTargetResult> = {}
+  const vendorSeen = new Map<string, number>()
   for (const target of targets) {
+    const vendor = canonicalSendVendor(target.vendorId)
+    const seqIdx = vendorSeen.get(vendor) ?? 0
+    vendorSeen.set(vendor, seqIdx + 1)
     initialResults[target.key] = {
       status: 'sending',
       text: '',
-      statusText: 'Sending…',
+      statusText: seqIdx > 0 ? 'staggered_queue' : 'Sending…',
       targetName: target.name,
       vendorId: target.vendorId,
       updatedAt: now,
@@ -1117,7 +1203,7 @@ export async function sendBoardTurn(
   const botTargets = targets.filter((t) => t.kind === 'bot')
   const runIds: string[] = []
 
-  // 1. Dispatch Web AI targets concurrently via RelayEngine
+  // 1. Dispatch Web AI targets concurrently via RelayEngine (with >=500ms per-vendor lock & transient delay fallback)
   if (webTargets.length > 0) {
     const characterIds = webTargets.map((t) => t.id)
     try {
@@ -1126,6 +1212,7 @@ export async function sendBoardTurn(
         prompt: dispatchedPrompt,
         attachments,
         ...(attachedSkills ? { skills: attachedSkills } : {}),
+        ...(opts.composerSelections?.length ? { composerSelections: opts.composerSelections } : {}),
         async: true,
         ...(opts.assertBoardAccess ? { assertRequestAccess: opts.assertBoardAccess } : {}),
       })
@@ -1134,12 +1221,13 @@ export async function sendBoardTurn(
         const nextResults = { ...cur.results }
         for (const t of webTargets) {
           const roundId = res.roundIds?.[t.id]
+          const prevStatusText = nextResults[t.key]?.statusText
           nextResults[t.key] = {
             ...nextResults[t.key],
             runId: res.runId,
             ...(roundId ? { roundId } : {}),
             status: 'streaming',
-            statusText: 'Waiting for reply…',
+            statusText: prevStatusText === 'staggered_queue' ? 'staggered_queue' : 'Waiting for reply…',
             updatedAt: Date.now(),
           }
         }
@@ -1461,6 +1549,8 @@ export async function quickSendBoardTurn(
     prompt?: string
     attachments?: string[]
     skills?: ChatSkillRef[]
+    composerSelections?: ChatComposerChoice[]
+    replaceTargets?: boolean
     includeExisting?: boolean
     usePrefix?: boolean
     async?: boolean
@@ -1497,7 +1587,8 @@ export async function quickSendBoardTurn(
       })
     }
     totalSpawnCount += count
-    const modeOption = resolveProviderMode(slot.providerId, slot.mode)
+    const rawMode = slot.providerId === 'chatgpt' && (slot.mode === 'work' || slot.mode === 'task') ? 'chat' : slot.mode
+    const modeOption = resolveProviderMode(slot.providerId, rawMode)
     if (!modeOption) {
       const supported = getProviderModes(slot.providerId).map((m) => m.id).join(', ')
       throw Object.assign(
@@ -1505,7 +1596,7 @@ export async function quickSendBoardTurn(
         { code: 'INVALID_MODE', status: 400 },
       )
     }
-    return { slot, count, modeOption }
+    return { slot: { ...slot, mode: modeOption.id }, count, modeOption }
   })
 
   if (totalSpawnCount > MAX_QUICK_SPAWN_TOTAL) {
@@ -1517,12 +1608,13 @@ export async function quickSendBoardTurn(
 
   const promptText = (opts.prompt ?? '').trim()
   const attachments = opts.attachments?.length ? opts.attachments : undefined
-  if (!promptText && !attachments?.length) {
-    throw Object.assign(Error('Provide a prompt or at least one attachment.'), { code: 'INVALID_ARGS', status: 400 })
+  if (!promptText && !attachments?.length && !opts.skills?.length) {
+    throw Object.assign(Error('Provide a prompt, attachment, or skill.'), { code: 'INVALID_ARGS', status: 400 })
   }
 
   // Validate target board before creating any characters so invalid boardId fails cleanly with zero orphaned sessions.
   const existingBoard = opts.boardId ? rt.boards.get(opts.boardId) : null
+  const targetBoardId = existingBoard ? existingBoard.id : `brd_${randomUUID()}`
   const existingNames = new Set(rt.store.list().map((c) => c.name.trim().toLowerCase()))
   const createdCharacters: ChatCharacter[] = []
   const spawnedTargetKeys: string[] = []
@@ -1541,6 +1633,7 @@ export async function quickSendBoardTurn(
       const created = await rt.store.create({
         name,
         providerId: slot.providerId,
+        boardId: targetBoardId,
         ...(slot.model?.trim() ? { model: slot.model.trim() } : {}),
         ...(effort ? { effort } : {}),
         ...(providerMode ? { providerMode } : {}),
@@ -1552,9 +1645,22 @@ export async function quickSendBoardTurn(
     }
   }
 
+  const normalizedSlots = validatedSlots.map((v) => v.slot)
   let boardDef: ChatBoardDefinition
   if (existingBoard) {
-    boardDef = rt.boards.addMembers(existingBoard.id, spawnedTargetKeys, existingBoard.revision)
+    const latest = rt.boards.get(existingBoard.id)
+    if (opts.replaceTargets) {
+      boardDef = rt.boards.save({
+        id: latest.id,
+        name: latest.name,
+        targetKeys: spawnedTargetKeys,
+        mutedKeys: [],
+        defaultSlots: latest.defaultSlots?.length ? latest.defaultSlots : normalizedSlots,
+        expectedRevision: latest.revision,
+      })
+    } else {
+      boardDef = rt.boards.addMembers(latest.id, spawnedTargetKeys, latest.revision)
+    }
   } else {
     const summaryLabel = validatedSlots
       .slice(0, 3)
@@ -1564,15 +1670,17 @@ export async function quickSendBoardTurn(
       })
       .join(' · ')
     boardDef = rt.boards.save({
+      id: targetBoardId,
       name: opts.boardName?.trim() || `Quick Board (${summaryLabel})`,
       targetKeys: spawnedTargetKeys,
+      defaultSlots: normalizedSlots,
       icon: 'zap',
       accent: 'violet',
     })
   }
   opts.publishEvent?.('chats:changed', { kind: 'boards', boardId: boardDef.id })
 
-  const targetKeysForTurn = opts.includeExisting
+  const targetKeysForTurn = opts.includeExisting && !opts.replaceTargets
     ? undefined
     : spawnedTargetKeys
 
@@ -1581,6 +1689,7 @@ export async function quickSendBoardTurn(
     prompt: promptText,
     attachments,
     skills: opts.skills,
+    composerSelections: opts.composerSelections,
     targetKeys: targetKeysForTurn,
     usePrefix: opts.usePrefix,
     async: opts.async,

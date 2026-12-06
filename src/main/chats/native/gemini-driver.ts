@@ -20,6 +20,7 @@ import {
   createMetricsTracker,
   extractDomain,
   resolveRequestedConnectors,
+  stripRequestedConnectorMentions,
   stageNativeGeneratedImage,
   stageNativeGeneratedImageData,
   type NativeConversationHistory,
@@ -463,10 +464,41 @@ export class GeminiNativeDriver implements NativeProviderDriver {
       }
     }
 
-    if (opts?.fresh) {
+    if ((opts?.fresh || discovered.size === 0) && host.isAvailable()) {
       try {
-        const viewKey = this.viewKey(opts.characterId)
-        await host.ensureView(viewKey, 'gemini', opts.sessionUrl || GEMINI_APP_URL)
+        const viewKey = this.viewKey(opts?.characterId)
+        await host.ensureView(viewKey, 'gemini', opts?.sessionUrl || GEMINI_APP_URL)
+        const liveChoices = await discoverComposerOptionsInNativeView(host, viewKey, {
+          providerId: 'gemini',
+          inputSelectors: [
+            'rich-textarea .ql-editor[contenteditable="true"]',
+            '.ql-editor[contenteditable="true"]',
+            '[role="textbox"][contenteditable="true"]',
+          ],
+          trigger: '@',
+          query: '',
+        })
+        if (liveChoices.length > 0) {
+          this.cachedAtChoices = { at: Date.now(), items: liveChoices }
+        }
+        for (const choice of liveChoices) {
+          if (choice.kind !== 'app') continue
+          const normId = normalizeConnectorKey(choice.label)
+          const key = normId.toLowerCase()
+          if (!key) continue
+          discovered.set(key, {
+            id: normId,
+            name: choice.label,
+            label: choice.label,
+            description: choice.description,
+            providerId: 'gemini',
+            kind: 'mcp',
+            enabled: activeSet.has(key),
+            available: true,
+            aliases: [choice.label, normId],
+            trigger: '@',
+          })
+        }
         const liveItems = await host.executeInView<Array<{ name: string; description?: string }>>(
           viewKey,
           `(() => {
@@ -481,6 +513,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         for (const item of liveItems ?? []) {
           const normId = normalizeConnectorKey(item.name)
           const key = normId.toLowerCase()
+          if (discovered.has(key)) continue
           discovered.set(key, {
             id: normId,
             name: item.name,
@@ -824,6 +857,12 @@ export class GeminiNativeDriver implements NativeProviderDriver {
     })
 
     let removeTap: (() => void) | undefined
+    let focusEmulationActive = false
+    const releaseFocusEmulation = async () => {
+      if (!focusEmulationActive) return
+      focusEmulationActive = false
+      await host.setViewFocusEmulation?.(viewKey, false).catch(() => {})
+    }
     try {
       const auth = await host.getAuthStatus('gemini')
       if (!auth.authenticated) {
@@ -835,6 +874,10 @@ export class GeminiNativeDriver implements NativeProviderDriver {
       }
 
       await host.ensureView(viewKey, 'gemini', targetUrl)
+      if (typeof host.setViewFocusEmulation === 'function') {
+        await host.setViewFocusEmulation(viewKey, true).catch(() => {})
+        focusEmulationActive = true
+      }
 
       // Parse real-time StreamGenerate `)]}'` chunks AND only mark stream finished on `ev.kind === 'finished'`!
       let streamCompletedSignal = false
@@ -915,22 +958,42 @@ export class GeminiNativeDriver implements NativeProviderDriver {
 
       let activeRpcReqId: string | undefined
       let rpcRequestSeen = false
+      let submitPhaseStarted = false
       let rpcErrorStatus: number | undefined
+      const seenRpcMethods: string[] = []
+      const recordRpcMethod = (rawUrl?: string) => {
+        if (!rawUrl || seenRpcMethods.length >= 16) return
+        try {
+          const u = new URL(rawUrl)
+          const rpcids = u.searchParams.get('rpcids')
+          const tail = u.pathname.split('/').pop() || u.pathname
+          const tag = rpcids ? `${tail}:${rpcids}` : tail
+          if (!seenRpcMethods.includes(tag)) seenRpcMethods.push(tag)
+        } catch {}
+      }
       removeTap = await host.installNetworkTap(
         viewKey,
-        { urlPatterns: [GEMINI_STREAM_ENDPOINT], methods: ['POST'] },
+        {
+          urlPatterns: taskModeRequested ? [GEMINI_STREAM_ENDPOINT, '/_/BardChatUi/data/'] : [GEMINI_STREAM_ENDPOINT],
+          methods: ['POST'],
+        },
         (ev) => {
+          const isStreamGenerate = Boolean(ev.url?.includes('StreamGenerate'))
+          if (submitPhaseStarted) recordRpcMethod(ev.url)
           const piece = ev.chunk || ev.bodySnippet
           if (ev.kind === 'request') {
-            rpcRequestSeen = true
+            if (isStreamGenerate) rpcRequestSeen = true
           } else if (ev.kind === 'response' && ev.status) {
-            rpcRequestSeen = true
-            tracker.setStatus(ev.status)
-            if (ev.status >= 400) {
-              rpcErrorStatus = ev.status
-              wake.wake()
+            if (isStreamGenerate) {
+              rpcRequestSeen = true
+              tracker.setStatus(ev.status)
+              if (ev.status >= 400) {
+                rpcErrorStatus = ev.status
+                wake.wake()
+              }
             }
           } else if (ev.kind === 'chunk' && typeof piece === 'string' && piece) {
+            if (!isStreamGenerate) return
             rpcRequestSeen = true
             if (ev.requestId) {
               if (ev.requestId.startsWith('cdp_') && activeRpcReqId && !activeRpcReqId.startsWith('cdp_')) return
@@ -940,6 +1003,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             lastRpcChunkAt = Date.now()
             rpcParser.push(piece)
           } else if (ev.kind === 'finished') {
+            if (!isStreamGenerate) return
             if (activeRpcReqId) {
               if (ev.requestId && ev.requestId !== activeRpcReqId) return
             } else if (
@@ -986,6 +1050,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         needsNativeInsert?: boolean
         nativeText?: string
         taskModeActive?: boolean
+        taskModeDetail?: string
         url?: string
       }>(
         viewKey,
@@ -1005,7 +1070,14 @@ export class GeminiNativeDriver implements NativeProviderDriver {
           const isVisible = el => {
             if (!el) return false;
             const r = el.getBoundingClientRect();
-            return (r.width > 0 || r.height > 0) && getComputedStyle(el).visibility !== 'hidden';
+            const st = getComputedStyle(el);
+            return (
+              (r.width > 0 || r.height > 0) &&
+              st.visibility !== 'hidden' &&
+              st.display !== 'none' &&
+              parseFloat(st.opacity || '1') > 0 &&
+              !el.closest('[hidden],[inert],[aria-hidden="true"]')
+            );
           };
           const dismissOverlays = async () => {
             const backdrop = document.querySelector('.cdk-overlay-backdrop.cdk-overlay-backdrop-showing, .cdk-overlay-backdrop');
@@ -1020,9 +1092,10 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             return { ok: false, authRequired: true, error: ${JSON.stringify(GEMINI_AUTH_REQUIRED_MSG)} };
           }
           const findInput = () => {
-            for (const sel of ['div.ql-editor[role="textbox"][contenteditable="true"]', 'rich-textarea .ql-editor[contenteditable="true"]', 'div[contenteditable="true"][role="textbox"]']) {
-              const el = document.querySelector(sel);
-              if (isVisible(el)) return el;
+            for (const sel of ['div.ql-editor[role="textbox"][contenteditable="true"]', 'rich-textarea .ql-editor[contenteditable="true"]', 'div[contenteditable="true"][role="textbox"]', 'textarea']) {
+              const all = [...document.querySelectorAll(sel)];
+              const hit = all.find(isVisible);
+              if (hit) return hit;
             }
             return null;
           };
@@ -1036,7 +1109,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
           }
           if (!el) return { ok: false, error: 'Gemini input is not ready. Check your in-app Google sign-in and proxy settings.' };
 
-          const composerScope = el.closest('input-container, .input-area-container, form') || document.body;
+          let composerScope = el.closest('input-container, .input-area-container, form') || document.body;
 
           // 1. Toggle Temp Chat if requested
           if (wantTemp) {
@@ -1047,50 +1120,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             }
           }
 
-          // 2. Switch Model via Gemini mode picker trigger -> gem-menu-item[role="menuitemradio"]
-          if (wantModel) {
-            const normWant = wantModel.trim().toLowerCase();
-            const wantTokens =
-              normWant === 'fast' || normWant === '快速' || normWant === 'flash'
-                ? ['fast', '快速', 'flash']
-                : normWant === 'thinking' || normWant === '思考' || normWant === '推理'
-                  ? ['thinking', '思考', '推理']
-                  : normWant === 'pro' || normWant === '专业' || normWant === '高级'
-                    ? ['pro', '专业', '高级']
-                    : normWant === 'auto' || normWant === '自动'
-                      ? ['auto', '自动']
-                      : [normWant];
-            const matchesModelText = (txt) => {
-              const low = (txt || '').trim().toLowerCase();
-              const firstLine = low.split('\\n')[0]?.trim() || low;
-              return wantTokens.some(tok => firstLine === tok || low === tok || low.startsWith(tok + '\\n') || firstLine.includes(tok));
-            };
-            const modeMenuSel = 'button[data-test-id="' + 'bard-mode-' + 'menu-button"]';
-            const modeBtn = document.querySelector(modeMenuSel)
-              || composerScope.querySelector('bard-mode-switcher button, button.input-area-switch');
-            const currentLabel = (modeBtn?.innerText || modeBtn?.getAttribute('aria-label') || '').trim();
-            if (isVisible(modeBtn) && !matchesModelText(currentLabel)) {
-              modeBtn.click();
-              await sleep(240);
-              const opt = [...document.querySelectorAll('gem-menu-item[role="menuitemradio"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container .bard-mode-list-button, .cdk-overlay-container button.mat-mdc-menu-item')]
-                .find(b => isVisible(b) && matchesModelText(b.innerText || b.getAttribute('aria-label') || ''));
-              if (opt) {
-                if (opt.getAttribute('aria-checked') !== 'true') {
-                  opt.click();
-                  await sleep(220);
-                } else {
-                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                  await sleep(80);
-                }
-              } else {
-                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                await sleep(80);
-              }
-            }
-          }
-          await dismissOverlays();
-
-          // 4. Composer-scoped tool toggle with strict post-click active verification AND off-toggling on warm views
+          // 2. Composer-scoped tool toggle helper (defined before Task Mode so Task Mode can run BEFORE model switch!)
           const setComposerTool = async (wantOn, labels, activeRe) => {
             const findActiveChip = () => [...composerScope.querySelectorAll('button[aria-label], [role="button"][aria-label]')]
               .find(b => isVisible(b) && activeRe.test(b.getAttribute('aria-label') || ''));
@@ -1136,7 +1166,11 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             return Boolean(findActiveChip());
           };
 
-          // Task Mode (任务模式): top-level segmented button / tab ("Chat"/"对话" vs "Task"/"任务") or toolbox chip
+          // 3. Task Mode (任务模式) FIRST: switching Chat -> Task can remount Quill or reset the model picker.
+          let taskModeDetail = '';
+          const describeCtrl = (b) => b
+            ? (b.tagName.toLowerCase() + ':' + (b.innerText || b.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 32) + '[pressed=' + b.getAttribute('aria-pressed') + ',sel=' + b.getAttribute('aria-selected') + ',cls=' + String(b.className || '').slice(0, 36) + ']')
+            : 'none';
           const setTaskMode = async (wantOn) => {
             const isActiveCtrl = (b) =>
               Boolean(
@@ -1160,15 +1194,20 @@ export class GeminiNativeDriver implements NativeProviderDriver {
             if (taskBtn || chatBtn) {
               if (wantOn) {
                 if (!taskBtn) return false;
-                if (isActiveCtrl(taskBtn)) return true;
+                if (isActiveCtrl(taskBtn)) {
+                  taskModeDetail = 'seg-already:' + describeCtrl(taskBtn);
+                  return true;
+                }
                 taskBtn.click();
-                await sleep(280);
+                await sleep(420);
                 const verifyTaskBtn = findSegBtn(taskRe) || taskBtn;
-                return isActiveCtrl(verifyTaskBtn);
+                const active = isActiveCtrl(verifyTaskBtn);
+                taskModeDetail = 'seg-clicked:' + describeCtrl(verifyTaskBtn) + ',url=' + location.href;
+                return active;
               } else {
                 if (chatBtn && !isActiveCtrl(chatBtn)) {
                   chatBtn.click();
-                  await sleep(260);
+                  await sleep(320);
                   const verifyChatBtn = findSegBtn(chatRe) || chatBtn;
                   return !isActiveCtrl(verifyChatBtn);
                 }
@@ -1176,17 +1215,75 @@ export class GeminiNativeDriver implements NativeProviderDriver {
                 return Boolean(verifyTaskBtn && isActiveCtrl(verifyTaskBtn));
               }
             }
-            return setComposerTool(
+            const toolActive = await setComposerTool(
               wantOn,
               ['任务模式', 'Task mode', 'Work mode', 'Work', 'Task', '任务', '工作模式'],
               /(?:取消选择|移除|Deselect|Remove).*(?:任务模式|Task mode|Work mode|工作模式|任务|Task|Work)/i
             );
+            taskModeDetail = 'drawer-tool:' + String(toolActive) + ',url=' + location.href;
+            return toolActive;
           };
 
           const taskModeActive = await setTaskMode(wantTask);
           if (wantTask && !taskModeActive) {
             return { ok: false, error: 'Gemini Task Mode was not detected as active on the page; message was not sent. Check account access in the web view.' };
           }
+          // Re-acquire input & composer scope after Chat <-> Task switch and let Quill/Angular settle
+          if (wantTask) {
+            await sleep(250);
+          }
+          for (let i = 0; i < 20; i++) {
+            const refreshedEl = findInput();
+            if (refreshedEl && refreshedEl.isConnected) {
+              el = refreshedEl;
+              composerScope = el.closest('input-area-v2, input-container, .input-area-container, form') || document.body;
+              if (!wantTask || i >= 2) break;
+            }
+            await sleep(100);
+          }
+
+          // 4. Switch Model via Gemini mode picker trigger -> gem-menu-item[role="menuitemradio"]
+          if (wantModel) {
+            const normWant = wantModel.trim().toLowerCase();
+            const wantTokens =
+              normWant === 'fast' || normWant === '快速' || normWant === 'flash'
+                ? ['fast', '快速', 'flash']
+                : normWant === 'thinking' || normWant === '思考' || normWant === '推理'
+                  ? ['thinking', '思考', '推理']
+                  : normWant === 'pro' || normWant === '专业' || normWant === '高级'
+                    ? ['pro', '专业', '高级']
+                    : normWant === 'auto' || normWant === '自动'
+                      ? ['auto', '自动']
+                      : [normWant];
+            const matchesModelText = (txt) => {
+              const low = (txt || '').trim().toLowerCase();
+              const firstLine = low.split('\\n')[0]?.trim() || low;
+              return wantTokens.some(tok => firstLine === tok || low === tok || low.startsWith(tok + '\\n') || firstLine.includes(tok));
+            };
+            const modeMenuSel = 'button[data-test-id="' + 'bard-mode-' + 'menu-button"]';
+            const modeBtn = document.querySelector(modeMenuSel)
+              || composerScope.querySelector('bard-mode-switcher button, button.input-area-switch');
+            const currentLabel = (modeBtn?.innerText || modeBtn?.getAttribute('aria-label') || '').trim();
+            if (isVisible(modeBtn) && !matchesModelText(currentLabel)) {
+              modeBtn.click();
+              await sleep(240);
+              const opt = [...document.querySelectorAll('gem-menu-item[role="menuitemradio"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container .bard-mode-list-button, .cdk-overlay-container button.mat-mdc-menu-item')]
+                .find(b => isVisible(b) && matchesModelText(b.innerText || b.getAttribute('aria-label') || ''));
+              if (opt) {
+                if (opt.getAttribute('aria-checked') !== 'true') {
+                  opt.click();
+                  await sleep(220);
+                } else {
+                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                  await sleep(80);
+                }
+              } else {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await sleep(80);
+              }
+            }
+          }
+          await dismissOverlays();
           await setComposerTool(wantResearch, ['Deep Research', '深度研究', '深入研究'], /(?:取消选择|移除|Deselect|Remove).*(?:Deep Research|研究)/i);
           await setComposerTool(wantCanvas, ['Canvas', '画布'], /(?:取消选择|移除|Deselect|Remove).*(?:Canvas|画布)/i);
           await setComposerTool(wantImage, ['生成图片', 'Create image', '制作图片'], /(?:取消选择|移除|Deselect|Remove).*(?:image|图)/i);
@@ -1249,6 +1346,7 @@ export class GeminiNativeDriver implements NativeProviderDriver {
               beforeCount,
               beforeUserCount,
               taskModeActive,
+              taskModeDetail,
               url: location.href,
             };
           }
@@ -1320,113 +1418,214 @@ export class GeminiNativeDriver implements NativeProviderDriver {
         throw new Error(prep?.error || 'Gemini send failed')
       }
 
+      let pickedHandles: string[] = []
+      const atOverlaySamples: string[] = []
       if ((prep as { needsNativeInsert?: boolean }).needsNativeInsert) {
-        const geminiInputSelector = 'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]'
+        const geminiInputSelector = 'div.ql-editor[role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"], textarea'
         const rawPrompt = req.prompt
         // If connectors (@djf_mac / @djf_gpu) were requested, trigger Gemini's real @ picker via native Blink IME
-        // so Gemini binds the genuine MCP extension chip before appending the prompt text!
-        const handlesToPick = connectorHandles.filter((h) => !rawPrompt.includes(`@${h}`))
-        let pickedHandles: string[] = []
+        // so Gemini binds the genuine MCP extension chip (even when typed inline as `@djf_mac` / `@djf-mac` / `@gpu`)!
+        const handlesToPick = [...connectorHandles]
         let nativeTextResolved: string | undefined
-        if (handlesToPick.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
-          const tryPickOption = async (handle: string, attempts = 8): Promise<boolean> => {
-            return Boolean(
-              await host.executeInView<boolean>(
+        const stripTrailingGeminiMention = async (typedSuffix: string): Promise<boolean> =>
+          Boolean(
+            await host
+              .executeInView<boolean>(
                 viewKey,
-                `(async () => {
-                  const handle = ${JSON.stringify(handle)};
-                  const normH = s => String(s || '').toLowerCase().replace(/[-_\\s]+/g, '');
-                  const want = normH(handle);
-                  const sleep = ms => new Promise(r => setTimeout(r, ms));
-                  const isVis = el => {
-                    if (!el) return false;
-                    const r = el.getBoundingClientRect();
-                    const st = getComputedStyle(el);
-                    return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
-                  };
-                  const sel = '.cdk-overlay-container [role="option"], .cdk-overlay-container [role="menuitem"], .cdk-overlay-container gem-menu-item, .cdk-overlay-container button, [role="listbox"] [role="option"]';
-                  for (let i = 0; i < ${attempts}; i++) {
-                    const opt = [...document.querySelectorAll(sel)]
-                      .find(b => isVis(b) && normH(b.innerText || b.getAttribute('aria-label') || '').includes(want));
-                    if (opt) {
-                      opt.click();
-                      await sleep(200);
+                `(() => {
+                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                  const el = [...document.querySelectorAll(${JSON.stringify(geminiInputSelector)})].find((n) => {
+                    const r = n.getBoundingClientRect();
+                    const st = getComputedStyle(n);
+                    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+                  }) || document.querySelector(${JSON.stringify(geminiInputSelector)});
+                  if (!el) return false;
+                  const suffix = ${JSON.stringify(typedSuffix)};
+                  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let lastText = null;
+                  let n;
+                  while ((n = walker.nextNode())) lastText = n;
+                  if (lastText && typeof lastText.nodeValue === 'string') {
+                    const trimmedEnd = lastText.nodeValue.trimEnd();
+                    if (trimmedEnd.toLowerCase().endsWith(suffix.toLowerCase())) {
+                      lastText.nodeValue = trimmedEnd.slice(0, trimmedEnd.length - suffix.length).trimEnd();
+                      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
                       return true;
                     }
-                    await sleep(90);
                   }
                   return false;
                 })()`,
-              ),
+              )
+              .catch(() => false),
+          )
+        if (handlesToPick.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
+          const tryPickOption = async (handle: string, attempts = 6): Promise<{ picked: boolean; sample?: string[] }> => {
+            return (
+              (await host
+                .executeInView<{ picked: boolean; sample?: string[] }>(
+                  viewKey,
+                  `(async () => {
+                    const handle = ${JSON.stringify(handle)};
+                    const normH = s => String(s || '').toLowerCase().replace(/[-_\\s]+/g, '');
+                    const want = normH(handle);
+                    const sleep = ms => new Promise(r => setTimeout(r, ms));
+                    const isVis = el => {
+                      if (!el) return false;
+                      const r = el.getBoundingClientRect();
+                      const st = getComputedStyle(el);
+                      return (
+                        el.getClientRects().length > 0 &&
+                        r.width > 0 &&
+                        r.height > 0 &&
+                        st.visibility !== 'hidden' &&
+                        st.display !== 'none' &&
+                        parseFloat(st.opacity || '1') > 0 &&
+                        !el.closest('[hidden],[inert],[aria-hidden="true"],nav,aside,[role="navigation"]')
+                      );
+                    };
+                    const realisticClick = (target) => {
+                      const r = target.getBoundingClientRect();
+                      const opts = { bubbles: true, composed: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+                      try { target.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerType: 'mouse', isPrimary: true })); } catch {}
+                      try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+                      try { target.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerType: 'mouse', isPrimary: true })); } catch {}
+                      try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
+                      target.click();
+                    };
+                    const sel = [
+                      '[role="option"]',
+                      '[role="menuitem"]',
+                      '[role="menuitemradio"]',
+                      '[role="menuitemcheckbox"]',
+                      '[cmdk-item]',
+                      'button.mat-mdc-menu-item',
+                      'gem-menu-item',
+                      '.cdk-overlay-pane button',
+                      '.cdk-overlay-container button',
+                      '[role="listbox"] button',
+                      '[role="menu"] button',
+                    ].join(', ');
+                    let lastSample = [];
+                    for (let i = 0; i < ${attempts}; i++) {
+                      const cands = [...document.querySelectorAll(sel)].filter(isVis);
+                      lastSample = cands
+                        .slice(0, 12)
+                        .map((b) => (b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0].slice(0, 32))
+                        .filter(Boolean);
+                      const exact = cands.find((b) => {
+                        const firstLine = (b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0];
+                        return normH(firstLine) === want;
+                      });
+                      const partial = exact || cands.find((b) => {
+                        const full = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                        return normH(full).includes(want);
+                      });
+                      if (partial) {
+                        realisticClick(partial);
+                        await sleep(240);
+                        return { picked: true };
+                      }
+                      await sleep(90);
+                    }
+                    return { picked: false, sample: lastSample };
+                  })()`,
+                )
+                .catch(() => ({ picked: false }))) || { picked: false }
             )
           }
 
           const alreadyTypedFallbackHandles = new Set<string>()
           for (const handle of handlesToPick) {
             const append = pickedHandles.length > 0
-            // Type '@' first so Gemini opens the @ mention overlay, then append the handle query
-            await host.replaceFocusedTextInView(viewKey, append ? ' @' : '@', geminiInputSelector, { append })
-            await new Promise((r) => setTimeout(r, 180))
-            await host.replaceFocusedTextInView(viewKey, handle, geminiInputSelector, { append: true })
-            let picked = await tryPickOption(handle, 7)
-            if (!picked && !append && /[-_]/.test(handle)) {
-              // Retry with alternate prefix (e.g. '@djf') in case extension label uses hyphen instead of underscore
-              const prefix = handle.split(/[-_]/)[0] || handle
-              await host.replaceFocusedTextInView(viewKey, `@${prefix}`, geminiInputSelector)
-              picked = await tryPickOption(handle, 6)
+            // 1. Type ONLY '@' first (Gemini's @ overlay already renders all extensions/MCP apps including djf_mac & djf_gpu!)
+            //    On 2nd+ handles, insert a separating space first, then single-char '@' so Quill's @ mention trigger fires cleanly!
+            if (append) {
+              await host.replaceFocusedTextInView(viewKey, ' ', geminiInputSelector, {
+                append: true,
+                skipClick: true,
+              })
+              await new Promise((r) => setTimeout(r, 60))
             }
-            if (picked) {
+            await host.replaceFocusedTextInView(viewKey, '@', geminiInputSelector, {
+              append,
+              skipClick: append,
+            })
+            await new Promise((r) => setTimeout(r, 180))
+            let attemptRes = await tryPickOption(handle, 6)
+            // 2. If not immediately visible after '@', append handle text WITHOUT clicking the editor
+            if (!attemptRes.picked) {
+              await host.replaceFocusedTextInView(viewKey, handle, geminiInputSelector, {
+                append: true,
+                skipClick: true,
+              })
+              attemptRes = await tryPickOption(handle, 6)
+            }
+            // 3. Retry with prefix (e.g. '@djf') if handle contains '-' or '_'
+            if (!attemptRes.picked && /[-_]/.test(handle)) {
+              const prefix = handle.split(/[-_]/)[0] || handle
+              if (append) {
+                await stripTrailingGeminiMention(`@${handle}`)
+                await host.replaceFocusedTextInView(viewKey, ` @${prefix}`, geminiInputSelector, {
+                  append: true,
+                  skipClick: true,
+                })
+              } else {
+                await host.replaceFocusedTextInView(viewKey, `@${prefix}`, geminiInputSelector)
+              }
+              attemptRes = await tryPickOption(handle, 6)
+              if (!attemptRes.picked && append) {
+                const removed = await stripTrailingGeminiMention(`@${prefix}`)
+                if (!removed) alreadyTypedFallbackHandles.add(handle)
+              }
+            }
+            if (attemptRes.picked) {
               pickedHandles.push(handle)
-            } else if (append) {
-              // Dismiss open overlay and avoid duplicating the unpicked `@handle` that remains in Quill.
-              const removed = await host
-                .executeInView<boolean>(
-                  viewKey,
-                  `(() => {
-                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                    const el = document.querySelector(${JSON.stringify(geminiInputSelector)});
-                    if (!el) return false;
-                    const suffix = ${JSON.stringify(`@${handle}`)};
-                    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                    let lastText = null;
-                    let n;
-                    while ((n = walker.nextNode())) lastText = n;
-                    if (lastText && typeof lastText.nodeValue === 'string') {
-                      const trimmedEnd = lastText.nodeValue.trimEnd();
-                      if (trimmedEnd.endsWith(suffix)) {
-                        lastText.nodeValue = trimmedEnd.slice(0, trimmedEnd.length - suffix.length).trimEnd();
-                        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
-                        return true;
-                      }
-                    }
-                    return false;
-                  })()`,
-                )
-                .catch(() => false)
-              if (!removed) alreadyTypedFallbackHandles.add(handle)
+            } else {
+              if (attemptRes.sample?.length && atOverlaySamples.length < 10) {
+                atOverlaySamples.push(`${handle}:[${attemptRes.sample.slice(0, 6).join(',')}]`)
+              }
+              if (typeof host.pressKeyInView === 'function') {
+                await host.pressKeyInView(viewKey, 'Escape', geminiInputSelector).catch(() => {})
+              }
+              if (append && !alreadyTypedFallbackHandles.has(handle)) {
+                const removed = await stripTrailingGeminiMention(`@${handle}`)
+                if (!removed) alreadyTypedFallbackHandles.add(handle)
+              } else if (!append) {
+                await host.replaceFocusedTextInView(viewKey, '', geminiInputSelector).catch(() => {})
+              }
             }
           }
+          const cleanedPrompt = pickedHandles.length > 0 ? stripRequestedConnectorMentions(rawPrompt, pickedHandles) : rawPrompt
           const remainingHandles = handlesToPick.filter(
-            (h) => !pickedHandles.includes(h) && !alreadyTypedFallbackHandles.has(h),
+            (h) =>
+              !pickedHandles.includes(h) &&
+              !alreadyTypedFallbackHandles.has(h) &&
+              !cleanedPrompt.toLowerCase().includes(`@${h.toLowerCase()}`),
           )
-          const textAfterChips = remainingHandles.length ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${rawPrompt}` : rawPrompt
+          const textAfterChips = remainingHandles.length ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${cleanedPrompt}`.trim() : cleanedPrompt
 
           if (pickedHandles.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
             // Append prompt after the bound @chip via native Blink IME without clearing the chip!
-            await host.replaceFocusedTextInView(viewKey, ` ${textAfterChips}`, geminiInputSelector, { append: true })
+            await host.replaceFocusedTextInView(viewKey, ` ${textAfterChips}`, geminiInputSelector, {
+              append: true,
+              skipClick: true,
+            })
           } else if (typeof host.replaceFocusedTextInView === 'function') {
             await host.replaceFocusedTextInView(viewKey, textAfterChips, geminiInputSelector)
           }
           nativeTextResolved = textAfterChips
         }
 
-        const remainingHandles = handlesToPick.filter((h) => !pickedHandles.includes(h))
+        const cleanedFallbackPrompt = pickedHandles.length > 0 ? stripRequestedConnectorMentions(rawPrompt, pickedHandles) : rawPrompt
+        const remainingHandles = handlesToPick.filter(
+          (h) => !pickedHandles.includes(h) && !cleanedFallbackPrompt.toLowerCase().includes(`@${h.toLowerCase()}`),
+        )
         const textAfterChips =
           typeof nativeTextResolved === 'string'
             ? nativeTextResolved
             : remainingHandles.length
-              ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${rawPrompt}`
-              : rawPrompt
+              ? `${remainingHandles.map((h) => `@${h}`).join(' ')} ${cleanedFallbackPrompt}`.trim()
+              : cleanedFallbackPrompt
         if (handlesToPick.length === 0 && typeof host.replaceFocusedTextInView === 'function') {
           await host.replaceFocusedTextInView(viewKey, textAfterChips, geminiInputSelector)
         }
@@ -1436,18 +1635,25 @@ const GEMINI_SEND_BUTTON_SELECTORS = [
   ':is(button, [role="button"])[aria-label="发送"]',
   ':is(button, [role="button"])[aria-label="发送消息"]',
   ':is(button, [role="button"])[aria-label="提交"]',
+  ':is(button, [role="button"])[aria-label="开始任务"]',
+  ':is(button, [role="button"])[aria-label="开始执行"]',
   ':is(button, [role="button"])[aria-label="Send" i]',
   ':is(button, [role="button"])[aria-label="Send message" i]',
   ':is(button, [role="button"])[aria-label="Send prompt" i]',
   ':is(button, [role="button"])[aria-label="Submit" i]',
+  ':is(button, [role="button"])[aria-label="Start task" i]',
   ':is(button, [role="button"])[aria-label*="Send" i]:not([aria-label*="Stop" i])',
   ':is(button, [role="button"])[aria-label*="发送"]:not([aria-label*="停止"])',
+  ':is(button, [role="button"])[aria-label*="开始"]:not([aria-label*="停止"]):not([aria-label*="新对话"]):not([aria-label*="临时"])',
   'button.send-button:not([disabled]):not(.stop)',
   'button.submit:not([disabled])',
   'button[data-test-id="send-button"]:not([disabled])',
   '.send-button-container button:not([disabled]):not(.stop-button)',
   'button:has(mat-icon[fonticon="send"]):not([disabled])',
   'button:has(mat-icon[data-mat-icon-name="send"]):not([disabled])',
+  'button:has(mat-icon[fonticon="arrow_upward"]):not([disabled])',
+  'button:has(mat-icon[data-mat-icon-name="arrow_upward"]):not([disabled])',
+  'button:has(mat-icon[fonticon="play_arrow"]):not([disabled])',
 ] as const
 
 const GEMINI_STOP_BUTTON_SELECTORS = [
@@ -1461,11 +1667,12 @@ const GEMINI_STOP_BUTTON_SELECTORS = [
   '.send-button-container button.stop-button',
 ].join(', ')
 
-const GEMINI_SLOT_MAX_HOLD_MS = 9500
+const GEMINI_SLOT_MAX_HOLD_MS = 18000
 
         const beforeCountForCheck = prep.beforeCount ?? 0
         const beforeUserCountForCheck = prep.beforeUserCount ?? 0
         const geminiSlot = await beginVendorSendSlot('gemini', req.signal, { maxHoldMs: GEMINI_SLOT_MAX_HOLD_MS })
+        submitPhaseStarted = true
         let sent:
           | {
               ok: boolean
@@ -1511,15 +1718,23 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               if (!node) return false;
               const r = node.getBoundingClientRect();
               const st = getComputedStyle(node);
-              return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
+              return (
+                r.width > 0 &&
+                r.height > 0 &&
+                st.visibility !== 'hidden' &&
+                st.display !== 'none' &&
+                parseFloat(st.opacity || '1') > 0 &&
+                st.pointerEvents !== 'none' &&
+                !node.closest('[hidden],[inert],[aria-hidden="true"]')
+              );
             };
             const realisticClick = (target) => {
               if (!target) return;
               const r = target.getBoundingClientRect();
-              const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-              try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+              const opts = { bubbles: true, composed: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+              try { target.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerType: 'mouse', isPrimary: true })); } catch {}
               try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
-              try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch {}
+              try { target.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerType: 'mouse', isPrimary: true })); } catch {}
               try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch {}
               target.click();
             };
@@ -1529,10 +1744,25 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               try { backdrop.click(); } catch {}
               await sleep(100);
             }
-            const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
+            const beforeUrl = location.href;
+            const findVisibleInput = () => {
+              for (const sel of [
+                'div.ql-editor[role="textbox"][contenteditable="true"]',
+                'rich-textarea .ql-editor[contenteditable="true"]',
+                '.ql-editor[contenteditable="true"]',
+                '[role="textbox"][contenteditable="true"]',
+                'textarea',
+              ]) {
+                for (const node of document.querySelectorAll(sel)) {
+                  if (isVisible(node)) return node;
+                }
+              }
+              return document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"], textarea');
+            };
+            const el = findVisibleInput();
             if (!el) return { ok: false, error: 'Gemini input was unmounted. Please try again.' };
             const composerScope = el.closest('input-area-v2, input-container, .input-area-container, form') || document;
-            const getElText = () => (el.innerText || el.textContent || '').trim();
+            const getElText = () => (el.tagName === 'TEXTAREA' ? (el.value || '') : (el.innerText || el.textContent || '')).trim();
             const wakeEditor = () => {
               try { el.focus(); } catch {}
               try { el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '' })); } catch {}
@@ -1582,6 +1812,13 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               if (node.classList?.contains('stop-button') || node.classList?.contains('stop')) return true;
               return false;
             };
+            const isBtnDisabled = (node) =>
+              Boolean(
+                node.disabled ||
+                  node.getAttribute('aria-disabled') === 'true' ||
+                  node.classList?.contains('mat-mdc-button-disabled') ||
+                  node.classList?.contains('disabled'),
+              );
             const findSendBtn = () => {
               for (const sel of sendSelectors) {
                 let candidates = [];
@@ -1591,24 +1828,33 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
                   continue;
                 }
                 for (const candidate of candidates) {
-                  if (
-                    isVisible(candidate) &&
-                    !candidate.disabled &&
-                    candidate.getAttribute('aria-disabled') !== 'true' &&
-                    !isNonSendControl(candidate)
-                  ) {
-                    return { btn: candidate, selector: sel };
+                  if (isVisible(candidate) && !isBtnDisabled(candidate) && !isNonSendControl(candidate)) {
+                    const scoped = composerScope !== document && composerScope.contains(candidate)
+                      ? 'input-area-v2 ' + sel + ', input-container ' + sel + ', ' + sel
+                      : sel;
+                    return { btn: candidate, selector: scoped };
                   }
                 }
               }
+              const byText = [...composerScope.querySelectorAll('button, [role="button"]')].find((b) => {
+                if (!isVisible(b) || isBtnDisabled(b) || isNonSendControl(b)) return false;
+                const txt = ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
+                return /^(?:发送|提交|开始|开始任务|执行|运行|Send|Submit|Start|Start task|Run)$/i.test(txt);
+              });
+              if (byText) return { btn: byText, selector: 'input-area-v2 button, input-container button, button' };
               return null;
             };
+            const countVisibleSpinners = () =>
+              [...document.querySelectorAll('mat-progress-spinner, mat-progress-bar')].filter(isVisible).length;
+            const beforeSpinnerCount = countVisibleSpinners();
             const hasStarted = () => {
-              if (norm(targetText).length > 0 && norm(getElText()).length === 0) return true;
+              if (location.href !== beforeUrl && /\\/(?:app|task|tasks|work|agent)\\/[a-zA-Z0-9_-]{6,}/i.test(location.href)) return true;
+              if (el && el.isConnected && norm(targetText).length > 0 && norm(getElText()).length === 0) return true;
               if (document.querySelectorAll('user-query').length > beforeUserCount) return true;
               if (document.querySelectorAll('model-response').length > beforeCount) return true;
               if ([...document.querySelectorAll(stopSelectors)].some(isVisible)) return true;
-              if (document.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending')) return true;
+              if ([...document.querySelectorAll('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending')].some(isVisible)) return true;
+              if (countVisibleSpinners() > beforeSpinnerCount) return true;
               return false;
             };
             const waitStarted = async (ms) => {
@@ -1644,12 +1890,42 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               started = await waitStarted(900);
             }
             if (!started) {
+              const scopeBtns = [...composerScope.querySelectorAll('button, [role="button"]')]
+                .filter(isVisible)
+                .slice(0, 14)
+                .map((b) => {
+                  const st = getComputedStyle(b);
+                  return (
+                    (b.getAttribute('aria-label') || b.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 32) +
+                    '[dis=' + String(isBtnDisabled(b)) +
+                    ',op=' + st.opacity +
+                    ',cls=' + String(b.className || '').slice(0, 28) + ']'
+                  );
+                });
+              const toasts = [...document.querySelectorAll('snack-bar-container, simple-snack-bar, [role="alert"], [role="dialog"]')]
+                .filter(isVisible)
+                .map((n) => (n.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 120))
+                .filter(Boolean)
+                .slice(0, 3);
+              const taskFlag = ${JSON.stringify(Boolean(prep.taskModeActive))};
+              const taskDetail = ${JSON.stringify(prep.taskModeDetail || '')};
+              const chipsInfo = ${JSON.stringify(pickedHandles)};
+              const overlayDebug = ${JSON.stringify(atOverlaySamples)};
               return {
                 ok: false,
                 needsTrustedClick: Boolean(found?.btn),
                 matchedSendSelector: found?.selector,
                 needsTrustedEnter: true,
-                error: 'Gemini send button did not trigger submission.',
+                error:
+                  'Gemini send button did not trigger submission. [url=' + location.href +
+                  ', task=' + String(taskFlag) +
+                  ', taskDetail=' + taskDetail +
+                  ', chips=' + JSON.stringify(chipsInfo) +
+                  ', atOverlay=' + JSON.stringify(overlayDebug) +
+                  ', elLen=' + getElText().length +
+                  ', btn=' + (found ? (found.btn.getAttribute('aria-label') || found.btn.innerText || found.selector).trim().slice(0, 32) : 'NONE') +
+                  ', btns=' + JSON.stringify(scopeBtns) +
+                  (toasts.length ? ', toasts=' + JSON.stringify(toasts) : '') + ']',
               };
             }
             return { ok: true, url: location.href };
@@ -1671,16 +1947,24 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
                       if (!node) return false;
                       const r = node.getBoundingClientRect();
                       const st = getComputedStyle(node);
-                      return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
+                      return (
+                        r.width > 0 &&
+                        r.height > 0 &&
+                        st.visibility !== 'hidden' &&
+                        st.display !== 'none' &&
+                        parseFloat(st.opacity || '1') > 0 &&
+                        !node.closest('[hidden],[inert],[aria-hidden="true"]')
+                      );
                     };
-                    const el = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"]');
-                    const getElText = () => (el?.innerText || el?.textContent || '').trim();
+                    const el = [...document.querySelectorAll('div.ql-editor[role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], [role="textbox"][contenteditable="true"], textarea')].find(isVisible);
+                    const getElText = () => (el ? (el.tagName === 'TEXTAREA' ? (el.value || '') : (el.innerText || el.textContent || '')).trim() : '');
                     const started =
-                      !getElText() ||
+                      (Boolean(el) && !getElText()) ||
+                      /\\/(?:app|task|tasks|work|agent)\\/[a-zA-Z0-9_-]{6,}/i.test(location.href) ||
                       document.querySelectorAll('user-query').length > beforeUserCount ||
                       document.querySelectorAll('model-response').length > beforeCount ||
                       [...document.querySelectorAll(stopSelectors)].some(isVisible) ||
-                      Boolean(document.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending'));
+                      [...document.querySelectorAll('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending')].some(isVisible);
                     return { started };
                   })()`,
                 )
@@ -1709,6 +1993,7 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
           }
         } finally {
           geminiSlot.release()
+          await releaseFocusEmulation()
         }
         if (!sent?.ok && !rpcRequestSeen) {
           throw new Error(sent?.error || 'Gemini send failed (page submission did not start). Check sign-in or page status.')
@@ -1724,6 +2009,7 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
       const deadline = pollStartedAt + (deepResearchRequested || taskModeRequested ? 900_000 : 240_000)
       let quietTicks = 0
       let lastFullLen = 0
+      let consecutivePollErrors = 0
       while (!req.signal.aborted && Date.now() < deadline) {
         if (!fullText && (rpcErrorStatus === 401 || rpcErrorStatus === 403)) {
           tracker.setError('NATIVE_AUTH_REQUIRED')
@@ -1740,28 +2026,35 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
           Date.now() - lastRpcChunkAt < 1_800
         await wake.wait(rpcStreamingHot ? 500 : 180, req.signal)
         if (req.signal.aborted) break
-        const snap = await host.executeInView<{
-          count: number
-          userCount?: number
-          signedOut?: boolean
-          text: string
-          thinking: string
-          generating: boolean
-          imageGenerating: boolean
-          planReady: boolean
-          url: string
-          citations: Array<{ title: string; url: string }>
-          tools: Array<{ name: string; status: 'running' | 'done' }>
-          imageUrls?: string[]
-        }>(
-          viewKey,
-          `(async () => {
+        let snap:
+          | {
+              count: number
+              userCount?: number
+              signedOut?: boolean
+              text: string
+              thinking: string
+              generating: boolean
+              imageGenerating: boolean
+              planReady: boolean
+              taskActive?: boolean
+              toasts?: string[]
+              mainSnippet?: string
+              url: string
+              citations: Array<{ title: string; url: string }>
+              tools: Array<{ name: string; status: 'running' | 'done' }>
+              imageUrls?: string[]
+            }
+          | undefined
+        try {
+          snap = await host.executeInView(
+            viewKey,
+            `(async () => {
             const signedOut = Boolean(${GEMINI_SIGNED_OUT_JS});
             const isVis = el => {
               if (!el) return false;
               const r = el.getBoundingClientRect();
               const st = getComputedStyle(el);
-              return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
+              return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0;
             };
             const responses = [...document.querySelectorAll('model-response')];
             const userCount = document.querySelectorAll('user-query').length;
@@ -1777,8 +2070,12 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               '.send-button-container button.stop-button',
             ].join(', ');
             const stopBtnVis = [...document.querySelectorAll(stopSelectors)].some(isVis);
+            const taskActive = Boolean(
+              [...document.querySelectorAll('[data-test-id*="task-progress" i], [data-test-id*="task-running" i], [class*="task-running" i], [class*="step-running" i], [class*="task-status" i], [class*="agent-working" i]')].some(isVis)
+            );
             const streamingNode = Boolean(
-              last?.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending') ||
+              taskActive ||
+              last?.querySelector('.response-container-content.generating, .response-container-content[data-streaming="true"], message-content .pending, mat-progress-spinner, mat-progress-bar, [aria-busy="true"], [data-test-id*="running"], [class*="task-running"], [class*="step-running"]') ||
               ([...(last?.querySelectorAll('thinking-overlay') || [])].some(el => isVis(el) && (el.innerText || '').trim().length > 0))
             );
             const isNewResponse = responses.length > ${JSON.stringify(beforeCount)};
@@ -1806,6 +2103,14 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
                 skip.remove();
               }
               extractedText = (clone.innerText || clone.textContent || '').trim();
+            }
+            if (!extractedText && ${JSON.stringify(taskModeRequested)} && !isNewResponse) {
+              const taskPanels = [...document.querySelectorAll('[class*="task-result" i], [class*="task-output" i], [class*="task-response" i], [class*="agent-response" i], immersive-panel message-content, immersive-panel .markdown')]
+                .filter(n => isVis(n) && !n.closest('nav, aside, input-area-v2, input-container, ' + thoughtSkipSel));
+              for (const tp of taskPanels) {
+                const t = (tp.innerText || '').trim();
+                if (t.length > extractedText.length) extractedText = t;
+              }
             }
             const thinkNode = last?.querySelector('model-thoughts, .thoughts-content, [data-test-id*="thought"]');
             const confirmBtns = [...(last || document).querySelectorAll('deep-research-confirmation-widget button, button[aria-label*="Start research" i], button[aria-label*="开始研究"]')];
@@ -1881,6 +2186,14 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
                 }
               }
             }
+            const toasts = [...document.querySelectorAll('snack-bar-container, simple-snack-bar, [role="alert"], [role="dialog"]')]
+              .filter(isVis)
+              .map((n) => (n.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 120))
+              .filter(Boolean)
+              .slice(0, 3);
+            const mainSnippet = (!extractedText && ${JSON.stringify(taskModeRequested)})
+              ? (document.querySelector('main')?.innerText || document.body?.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 220)
+              : '';
             return {
               count: responses.length,
               userCount,
@@ -1890,13 +2203,30 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
               generating,
               imageGenerating,
               planReady: Boolean(planBtn),
+              taskActive,
+              toasts,
+              mainSnippet,
               url: location.href,
               citations: citations.slice(0, 30),
               tools: tools.slice(0, 10),
               imageUrls: imageUrls.slice(0, 8),
             };
           })()`,
-        )
+          )
+          consecutivePollErrors = 0
+        } catch (pollErr) {
+          const code = (pollErr as { code?: string })?.code
+          consecutivePollErrors += 1
+          if (
+            !req.signal.aborted &&
+            (code === 'VIEW_NAVIGATED' || code === 'VIEW_EXEC_TIMEOUT') &&
+            consecutivePollErrors <= 8
+          ) {
+            await new Promise((r) => setTimeout(r, 600))
+            continue
+          }
+          throw pollErr
+        }
 
         if (!fullText && snap?.signedOut) {
           tracker.setError('NATIVE_AUTH_REQUIRED')
@@ -1907,24 +2237,29 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
         }
 
         const navigatedToNewConv = Boolean(
-          snap?.url && extractGeminiConversationId(snap.url) && snap.url !== targetUrl,
+          snap?.url &&
+            (extractGeminiConversationId(snap.url) || /\/(?:task|tasks|work|agent)\/[a-zA-Z0-9_-]{6,}/i.test(snap.url)) &&
+            snap.url !== targetUrl,
         )
+        const noProgressTimeoutMs = taskModeRequested ? 65_000 : 45_000
         if (
           !fullText &&
           !thinkingText &&
-          !rpcRequestSeen &&
+          (!rpcRequestSeen || taskModeRequested) &&
           !navigatedToNewConv &&
           !snap?.generating &&
+          !snap?.taskActive &&
           !snap?.imageGenerating &&
           !imageGenActive &&
           generatedImageUrls.size === 0 &&
-          !taskModeRequested &&
           !deepResearchRequested &&
           (snap?.count ?? 0) <= beforeCount &&
           (snap?.userCount ?? beforeUserCount) <= beforeUserCount &&
-          Date.now() - pollStartedAt > 45_000
+          Date.now() - pollStartedAt > noProgressTimeoutMs
         ) {
-          throw new Error('Gemini did not detect message submission or a reply. Check page status and try again.')
+          throw new Error(
+            `Gemini did not detect message submission or a reply. [url=${snap?.url || activeUrl}, task=${taskModeRequested}, taskDetail=${prep.taskModeDetail || ''}, chips=${JSON.stringify(pickedHandles)}, seenRpc=${JSON.stringify(seenRpcMethods)}, toasts=${JSON.stringify(snap?.toasts || [])}, main=${JSON.stringify(snap?.mainSnippet || '')}]`,
+          )
         }
 
         if (snap?.url && snap.url !== activeUrl) {
@@ -2002,15 +2337,16 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
           }
           break
         }
-        const hasNewDomText = Boolean(snap && snap.count > beforeCount && snap.text)
-        const domHasMoreThanRpc = hasNewDomText && streamCompletedSignal && snap.text.length > fullText.length + 16
+        const hasNewDomText = Boolean(snap && (snap.count > beforeCount || taskModeRequested) && snap.text)
+        const snapText = snap?.text || ''
+        const domHasMoreThanRpc = hasNewDomText && streamCompletedSignal && snapText.length > fullText.length + 16
         if (
-          ((!receivedRpcText || !fullText) && hasNewDomText && snap.text !== fullText) ||
-          (domHasMoreThanRpc && snap.text !== fullText)
+          ((!receivedRpcText || !fullText) && hasNewDomText && snapText !== fullText) ||
+          (domHasMoreThanRpc && snapText !== fullText)
         ) {
           tracker.markChunk()
-          const delta = computeDelta(fullText, snap.text)
-          fullText = snap.text
+          const delta = computeDelta(fullText, snapText)
+          fullText = snapText
           quietTicks = 0
           callbacks.onChunk(delta, fullText, {
             ...(thinkingText ? { thinkingText } : {}),
@@ -2020,9 +2356,15 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
           })
         } else if ((fullText || generatedImageUrls.size > 0) && !snap?.generating && !snap?.imageGenerating) {
           quietTicks += 1
-          // When the StreamGenerate RPC request is still open (especially during MCP tool calls),
-          // allow a wider quiet buffer so intermediate pauses never cut off the final answer.
-          const requiredQuietTicks = streamCompletedSignal ? 3 : requestedConnectors.length > 0 ? 18 : 10
+          // When Task Mode or MCP tool calls are active, intermediate pauses between tool steps can last
+          // several seconds even after a StreamGenerate turn finishes — keep a generous settle window.
+          const requiredQuietTicks = taskModeRequested
+            ? (requestedConnectors.length > 0 ? 36 : 24)
+            : streamCompletedSignal
+              ? 3
+              : requestedConnectors.length > 0
+                ? 18
+                : 10
           if (quietTicks >= requiredQuietTicks) break
         }
       }
@@ -2073,8 +2415,11 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
 
       const nativeSelections = [
         ...new Set([
-          ...(req.composerSelections ?? []).map((s) => s.label).filter(Boolean),
-          ...requestedConnectors,
+          ...pickedHandles,
+          ...(req.composerSelections ?? [])
+            .filter((s) => s.trigger !== '@' || pickedHandles.length === 0)
+            .map((s) => s.label)
+            .filter(Boolean),
         ]),
       ]
 
@@ -2095,6 +2440,7 @@ const GEMINI_SLOT_MAX_HOLD_MS = 9500
         protocolMetrics: metrics,
       }
     } finally {
+      await releaseFocusEmulation()
       removeTap?.()
       this.activeStreams = Math.max(0, this.activeStreams - 1)
       this.activeStops.delete(req.characterId)

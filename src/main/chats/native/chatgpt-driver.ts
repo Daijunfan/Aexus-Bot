@@ -27,6 +27,7 @@ import {
   createSseParser,
   extractDomain,
   resolveRequestedConnectors,
+  stripRequestedConnectorMentions,
   stageNativeGeneratedImage,
   stageNativeGeneratedImageData,
   type NativeConversationHistory,
@@ -1142,14 +1143,26 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       registerStop(() => session)
 
       const requestedConnectors = resolveRequestedConnectors(req.prompt, req.connectors, req.composerSelections)
-      const requestedAtLabels = [
-        ...new Set([
-          ...(req.composerSelections ?? [])
-            .filter((s) => s?.trigger === '@' && s.label?.trim())
-            .map((s) => s.label.trim()),
-          ...requestedConnectors,
-        ]),
-      ]
+      const mapChatGptMentionLabel = (raw: string): string => {
+        const norm = normalizeConnectorKey(raw)
+        if (norm === 'djf-mac') return 'djf_mac'
+        if (norm === 'djf-GPU') return 'djf_gpu'
+        return raw.trim()
+      }
+      const seenAtCompact = new Set<string>()
+      const requestedAtLabels: string[] = []
+      for (const rawLabel of [
+        ...(req.composerSelections ?? [])
+          .filter((s) => s?.trigger === '@' && s.kind !== 'skill' && s.label?.trim())
+          .map((s) => s.label.trim()),
+        ...requestedConnectors,
+      ]) {
+        const mapped = mapChatGptMentionLabel(rawLabel)
+        const compact = mapped.toLowerCase().replace(/[-_\s]+/g, '')
+        if (!compact || seenAtCompact.has(compact)) continue
+        seenAtCompact.add(compact)
+        requestedAtLabels.push(mapped)
+      }
       const tools = applySlashSelectionsToTools(req.tools, req.composerSelections)
       const tempChat = tools.includes('temp_chat')
       const deepResearch = tools.includes('deep_research')
@@ -1162,7 +1175,8 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
         .find(Boolean)
       const needsOfficialViewForMentions = Boolean(
         !matchedGizmoId &&
-          req.composerSelections?.some((s) => s?.trigger === '@' && s.origin === 'apps-menu') &&
+          (requestedConnectors.length > 0 ||
+            req.composerSelections?.some((s) => s?.trigger === '@' && s.kind !== 'skill')) &&
           typeof host.replaceFocusedTextInView === 'function' &&
           host.isAvailable(),
       )
@@ -2062,6 +2076,19 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
                 emitAnswerDelta(computeDelta(fullText, nextText))
               }
             },
+            onThinking: (nextThinking) => {
+              if (nextThinking && nextThinking !== thinkingText) {
+                thinkingText = nextThinking
+                callbacks.onStatus('thinking', { thinkingText })
+              }
+            },
+            onToolCalls: (nextTools) => {
+              if (nextTools.length) {
+                toolCalls.length = 0
+                toolCalls.push(...nextTools)
+                callbacks.onToolCall?.([...toolCalls])
+              }
+            },
             onUrl: (url) => {
               const cid = extractChatGptConversationId(url)
               if (cid) activeConversationId = cid
@@ -2224,6 +2251,8 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
     onSseData: (raw: string) => void,
     sink: {
       onText: (text: string) => void
+      onThinking?: (thinking: string) => void
+      onToolCalls?: (tools: ChatToolCall[]) => void
       onUrl: (url: string) => void
       onStatus?: (status: number) => void
       onImageGen?: (patch: Partial<ChatImageGenState>) => void
@@ -2338,15 +2367,33 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             node && node.closest('article[data-testid^="conversation-turn-"], section[data-turn], [data-message-author-role], [data-turn]')
           );
           const normModel = s => String(s || '').toLowerCase().replace(/chatgpt/g, 'gpt').replace(/[^a-z0-9]+/g, ' ').trim();
+          const wantProModel = wantModelCandidates.some((cand) => /\\bpro\\b/i.test(normModel(cand)));
           const modelMatches = (labelText) => {
             const hay = normModel(labelText);
             if (!hay) return false;
+            if (!wantProModel && /\\bpro\\b/i.test(hay)) return false;
             return wantModelCandidates.some((cand) => {
               const needle = normModel(cand);
               if (!needle) return false;
               const compactNeedle = needle.replace(/^gpt\\s+/, '');
-              return hay.includes(needle) || (compactNeedle.length >= 3 && hay.includes(compactNeedle));
+              const baseNeedle = needle.replace(/\\s+(?:thinking|instant|reasoning)$/, '').trim();
+              const compactBase = baseNeedle.replace(/^gpt\\s+/, '').trim();
+              return (
+                hay.includes(needle) ||
+                (compactNeedle.length >= 3 && hay.includes(compactNeedle)) ||
+                (baseNeedle.length >= 5 && hay.includes(baseNeedle)) ||
+                (compactBase.length >= 3 && (hay === compactBase || hay === 'gpt ' + compactBase || hay.startsWith('gpt ' + compactBase + ' ')))
+              );
             });
+          };
+          const openRadixTrigger = async (btn) => {
+            if (!btn) return;
+            const r = btn.getBoundingClientRect();
+            const opts = { bubbles: true, composed: true, cancelable: true, isPrimary: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerType: 'mouse' };
+            try { btn.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch {}
+            try { btn.dispatchEvent(new MouseEvent('mousedown', opts)); } catch {}
+            try { btn.click(); } catch {}
+            await sleep(240);
           };
           const getTurnContainers = () => {
             const articles = document.querySelectorAll('article[data-testid^="conversation-turn-"]');
@@ -2427,44 +2474,187 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
                 await sleep(200);
               }
             }
-            if (wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动') {
-              const switcher = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
-              if (isVisible(switcher) && !modelMatches(switcher.innerText || switcher.getAttribute('aria-label') || '')) {
-                switcher.click();
-                await sleep(240);
-                const opts = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [data-testid^="model-switcher-"]')];
-                const match = opts.find(b => isVisible(b) && modelMatches(b.innerText || b.getAttribute('aria-label') || ''));
-                if (match) {
-                  match.click();
-                  await sleep(220);
-                } else {
-                  menuMayBeOpen = true;
-                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                  await sleep(80);
-                }
+            const effNorm = wantEffort ? wantEffort.toLowerCase().replace(/_/g, ' ').trim() : '';
+            const wantProEffort = effNorm === 'pro';
+            const effTokens =
+              effNorm === 'extra high'
+                ? ['extra high', 'extra_high', '极高']
+                : effNorm === 'high'
+                  ? ['high', '高']
+                  : effNorm === 'medium'
+                    ? ['medium', '标准', '中']
+                    : effNorm === 'low' || effNorm === 'instant'
+                      ? ['instant', 'low', 'light', '即时', '低']
+                      : effNorm
+                        ? [effNorm]
+                        : [];
+            const matchesEffortText = (txt) => {
+              const low = String(txt || '').toLowerCase().replace(/_/g, ' ').trim();
+              if (!low) return false;
+              if (!wantProEffort && /\\bpro\\b/i.test(low)) return false;
+              if (effNorm === 'high' && (low.includes('extra high') || low.includes('极高'))) return false;
+              return effTokens.some((tok) => low.includes(tok));
+            };
+            const applyEffortInOpenPopover = async () => {
+              if (!effNorm) return false;
+              const opt = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"]')]
+                .find((b) => isVisible(b) && matchesEffortText(b.innerText || b.getAttribute('aria-label') || ''));
+              if (opt) {
+                opt.click();
+                await sleep(200);
+                return true;
               }
-            }
-            if (wantEffort) {
-              const effNorm = wantEffort.toLowerCase().replace(/_/g, ' ');
-              if (/^(?:instant|low|light|standard|medium|high|extra high|extended)$/.test(effNorm)) {
-                const effTokens = effNorm === 'low' ? ['low', 'light', 'instant'] : [effNorm];
-                const effTrigger = [...document.querySelectorAll('form button, header button')].find(
-                  b => isVisible(b) && /(?:effort|thinking|instant|low|medium|high|extra high|思考)/i.test(b.getAttribute('aria-label') || b.innerText || '') && !/send|发送|stop|停止|voice|语音|attach|上传/i.test(b.getAttribute('aria-label') || '')
-                );
-                const curEffTxt = (effTrigger?.innerText || '').toLowerCase();
-                if (effTrigger && !effTokens.some(tok => curEffTxt.includes(tok))) {
-                  effTrigger.click();
-                  await sleep(200);
-                  const effOpt = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"]')]
-                    .find(b => isVisible(b) && effTokens.some(tok => (b.innerText || '').toLowerCase().includes(tok)));
-                  if (effOpt) {
-                    effOpt.click();
-                    await sleep(180);
-                  } else {
-                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                    await sleep(80);
+              const slider = [...document.querySelectorAll('[role="slider"], input[type="range"]')].find(isVisible);
+              if (!slider) return false;
+              const min = Number(slider.getAttribute('aria-valuemin') ?? slider.min ?? 0);
+              const max = Number(slider.getAttribute('aria-valuemax') ?? slider.max ?? 4);
+              if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return false;
+              const isVertical = slider.getAttribute('aria-orientation') === 'vertical';
+              const sliderBox = slider.closest('[role="menu"], [role="dialog"], [data-radix-popper-content-wrapper], [role="group"]') || slider.parentElement;
+              const readSliderLabel = () => {
+                const vt = (slider.getAttribute('aria-valuetext') || '').trim();
+                if (vt && !/^\\d+$/.test(vt)) return vt;
+                if (sliderBox) {
+                  const effortLabelRe = /^(?:instant|low|light|standard|medium|high|extra\\s*high|extended|pro|即时|低|中|高|极高|标准)$/i;
+                  for (const n of sliderBox.querySelectorAll('span, div, p')) {
+                    if (!isVisible(n) || n.children.length > 1) continue;
+                    const t = (n.innerText || '').trim();
+                    if (t && t.length <= 24 && effortLabelRe.test(t)) return t;
                   }
                 }
+                return '';
+              };
+              const moveTo = async (targetVal) => {
+                slider.focus?.();
+                if (slider.tagName === 'INPUT' && slider.type === 'range') {
+                  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                  if (setter) setter.call(slider, String(targetVal));
+                  else slider.value = String(targetVal);
+                  slider.dispatchEvent(new Event('input', { bubbles: true }));
+                  slider.dispatchEvent(new Event('change', { bubbles: true }));
+                  await sleep(100);
+                  return true;
+                }
+                for (let g = 0; g < 12; g++) {
+                  const cur = Number(slider.getAttribute('aria-valuenow') ?? NaN);
+                  if (!Number.isFinite(cur) || cur === targetVal) return true;
+                  const key = targetVal > cur ? (isVertical ? 'ArrowUp' : 'ArrowRight') : (isVertical ? 'ArrowDown' : 'ArrowLeft');
+                  slider.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+                  slider.dispatchEvent(new KeyboardEvent('keyup', { key, code: key, bubbles: true, cancelable: true }));
+                  await sleep(90);
+                }
+                return Number(slider.getAttribute('aria-valuenow') ?? NaN) === targetVal;
+              };
+              const curLabel = readSliderLabel();
+              if (curLabel && matchesEffortText(curLabel)) return true;
+              const labelsByStep = [];
+              for (let step = min; step <= max; step++) {
+                await moveTo(step);
+                const lbl = readSliderLabel();
+                labelsByStep.push({ step, lbl });
+                if (lbl && matchesEffortText(lbl)) {
+                  await sleep(140);
+                  return true;
+                }
+              }
+              // Fallback: if slider ends on Pro at max step and we want Extra High, pick the highest non-Pro step!
+              if (!wantProEffort) {
+                const nonProSteps = labelsByStep.filter((x) => !/\\bpro\\b/i.test(x.lbl || ''));
+                const target = effNorm === 'extra high' || effNorm === 'high'
+                  ? nonProSteps[nonProSteps.length - 1]
+                  : effNorm === 'instant' || effNorm === 'low'
+                    ? nonProSteps[0]
+                    : nonProSteps[Math.floor(nonProSteps.length / 2)];
+                if (target) {
+                  await moveTo(target.step);
+                  await sleep(140);
+                  return true;
+                }
+              }
+              return false;
+            };
+
+            const switcher = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
+            const currentSwitcherText = switcher ? (switcher.innerText || switcher.getAttribute('aria-label') || '') : '';
+            const currentlyOnPro = /\\bpro\\b/i.test(normModel(currentSwitcherText));
+            let effortApplied = false;
+            if (isVisible(switcher) && (
+              (wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动' && !modelMatches(currentSwitcherText)) ||
+              (!wantProModel && currentlyOnPro) ||
+              Boolean(effNorm)
+            )) {
+              await openRadixTrigger(switcher);
+              // First switch model if needed
+              if ((wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动' && !modelMatches(currentSwitcherText)) || (!wantProModel && currentlyOnPro)) {
+                let opts = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [data-testid^="model-switcher-"]')].filter(isVisible);
+                let match = wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动'
+                  ? opts.find(b => modelMatches(b.innerText || b.getAttribute('aria-label') || ''))
+                  : null;
+                if (!match) {
+                  const moreSub = opts.find(b => /^(?:more\\s+models|legacy\\s+models|other\\s+models|更多模型|旧版模型)$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0]));
+                  if (moreSub) {
+                    const r = moreSub.getBoundingClientRect();
+                    moreSub.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerType: 'mouse' }));
+                    moreSub.click();
+                    await sleep(260);
+                    opts = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [data-testid^="model-switcher-"]')].filter(isVisible);
+                    match = wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动'
+                      ? opts.find(b => modelMatches(b.innerText || b.getAttribute('aria-label') || ''))
+                      : null;
+                  }
+                }
+                if (!match && !wantProModel && currentlyOnPro) {
+                  match = opts.find(b => {
+                    const hay = normModel(b.innerText || b.getAttribute('aria-label') || '');
+                    return hay && !/\\bpro\\b|research/i.test(hay) && /6 2|thinking/i.test(hay);
+                  }) || opts.find(b => {
+                    const hay = normModel(b.innerText || b.getAttribute('aria-label') || '');
+                    return hay && !/\\bpro\\b|research/i.test(hay);
+                  });
+                }
+                if (match) {
+                  match.click();
+                  await sleep(260);
+                  // Re-open switcher if clicking model closed it and we still need to set effort!
+                  if (effNorm && !document.querySelector('[role="slider"], input[type="range"]')) {
+                    const sw2 = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
+                    if (isVisible(sw2)) await openRadixTrigger(sw2);
+                  }
+                }
+              }
+              if (effNorm) {
+                effortApplied = await applyEffortInOpenPopover();
+              }
+              if (document.querySelector('[role="menu"], [role="listbox"], [role="slider"]')) {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await sleep(100);
+              }
+            }
+            if (effNorm && !effortApplied) {
+              const effTrigger = [...document.querySelectorAll('form button, header button')].find(
+                b => isVisible(b) && /(?:effort|thinking|instant|low|medium|high|extra high|pro|思考|极高|标准)/i.test(b.getAttribute('aria-label') || b.innerText || '') && !/send|发送|stop|停止|voice|语音|attach|上传|model selector/i.test(b.getAttribute('aria-label') || '') && b.getAttribute('data-testid') !== 'model-switcher-dropdown-button'
+              );
+              const curEffTxt = effTrigger ? ((effTrigger.innerText || '') + ' ' + (effTrigger.getAttribute('aria-label') || '')) : '';
+              if (effTrigger && (!matchesEffortText(curEffTxt) || (!wantProEffort && /\\bpro\\b/i.test(curEffTxt)))) {
+                await openRadixTrigger(effTrigger);
+                effortApplied = await applyEffortInOpenPopover();
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                await sleep(80);
+              }
+            }
+            // HARD FAIL-CLOSED PRO GUARD: never burn ChatGPT Pro quota when caller requested non-Pro / Extra High!
+            if (!wantProModel && !wantProEffort) {
+              const swAfter = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
+              const swLabel = swAfter ? (swAfter.innerText || swAfter.getAttribute('aria-label') || '').trim() : '';
+              const effBtnAfter = [...document.querySelectorAll('form button, header button')].find(
+                b => isVisible(b) && /(?:^|\\s)pro(?:$|\\s)/i.test((b.innerText || '').trim()) && b.getAttribute('data-testid') !== 'model-switcher-dropdown-button' && !/upgrade|plus|business|team|enterprise/i.test(b.innerText || '')
+              );
+              if (/\\bpro\\b/i.test(normModel(swLabel)) || effBtnAfter) {
+                return {
+                  ok: false,
+                  error: 'Refused to send on ChatGPT Pro to protect Pro quota (active switcher="' + swLabel + '", effort="' + (effBtnAfter?.innerText || '').trim() + '").',
+                  url: location.href,
+                };
               }
             }
             const toolLabelMap = {
@@ -2660,9 +2850,35 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       // focus ProseMirror cleanly on Turn 1 AND Turn 2+ without ever showing/focusing the main window.
       const chatGptInputSelector = 'div.ProseMirror[role="textbox"][contenteditable="true"], #prompt-textarea[contenteditable="true"], div.ProseMirror[contenteditable="true"], #prompt-textarea'
       const confirmedMentions: string[] = []
-      const mentionsToPick = requestedMentions.filter((m) => m && !req.prompt.includes(`@${m}`))
+      const mentionsToPick = requestedMentions.filter(Boolean)
+      const stripTrailingChatGptTypedMention = async (typedSuffix: string): Promise<boolean> =>
+        Boolean(
+          await host
+            .executeInView<boolean>(
+              viewKey,
+              `(() => {
+                const el = document.querySelector(${JSON.stringify(chatGptInputSelector)});
+                if (!el) return false;
+                const suffix = ${JSON.stringify(typedSuffix)};
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                let lastText = null;
+                let n;
+                while ((n = walker.nextNode())) lastText = n;
+                if (lastText && typeof lastText.nodeValue === 'string') {
+                  const trimmedEnd = lastText.nodeValue.trimEnd();
+                  if (trimmedEnd.toLowerCase().endsWith(suffix.toLowerCase())) {
+                    lastText.nodeValue = trimmedEnd.slice(0, trimmedEnd.length - suffix.length).trimEnd();
+                    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+                    return true;
+                  }
+                }
+                return false;
+              })()`,
+            )
+            .catch(() => false),
+        )
       if (mentionsToPick.length > 0 && typeof host.replaceFocusedTextInView === 'function') {
-        const tryClickChatGptMention = async (label: string): Promise<boolean> =>
+        const tryClickChatGptMention = async (label: string, attempts = 8): Promise<boolean> =>
           Boolean(
             await host.executeInView<boolean>(
               viewKey,
@@ -2678,7 +2894,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
                   return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
                 };
                 const sel = '[role="option"], [role="menuitem"], [role="menuitemradio"], [cmdk-item], [data-radix-popper-content-wrapper] button';
-                for (let i = 0; i < 8; i++) {
+                for (let i = 0; i < ${attempts}; i++) {
                   const opts = Array.from(document.querySelectorAll(sel)).filter(isVis);
                   const exact = opts.find((b) => {
                     const txt = (b.innerText || b.getAttribute('aria-label') || '').trim().split('\\n')[0].toLowerCase();
@@ -2690,7 +2906,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
                   });
                   if (partial) {
                     partial.click();
-                    await sleep(180);
+                    await sleep(200);
                     return true;
                   }
                   await sleep(90);
@@ -2703,20 +2919,39 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
         for (const label of mentionsToPick) {
           const append = confirmedMentions.length > 0
           await host.replaceFocusedTextInView(viewKey, append ? ' @' : '@', chatGptInputSelector, { append })
-          await new Promise((r) => setTimeout(r, 180))
+          await new Promise((r) => setTimeout(r, 200))
           await host.replaceFocusedTextInView(viewKey, label, chatGptInputSelector, { append: true })
-          let picked = await tryClickChatGptMention(label)
+          let picked = await tryClickChatGptMention(label, 8)
+          if (!picked && /[-_]/.test(label)) {
+            const prefix = label.split(/[-_]/)[0] || label
+            if (append) {
+              await stripTrailingChatGptTypedMention(`@${label}`)
+              await host.replaceFocusedTextInView(viewKey, ` @${prefix}`, chatGptInputSelector, { append: true })
+            } else {
+              await host.replaceFocusedTextInView(viewKey, `@${prefix}`, chatGptInputSelector)
+            }
+            picked = await tryClickChatGptMention(label, 6)
+            if (!picked && append) {
+              await stripTrailingChatGptTypedMention(`@${prefix}`)
+            }
+          }
           if (!picked) {
             // Clear typed `@label` and try opening ChatGPT's `+ -> Apps / More` menu
             if (typeof host.pressKeyInView === 'function') {
               await host.pressKeyInView(viewKey, 'Escape', chatGptInputSelector).catch(() => {})
             }
-            if (!append) await host.replaceFocusedTextInView(viewKey, '', chatGptInputSelector)
+            if (append) {
+              await stripTrailingChatGptTypedMention(`@${label}`)
+            } else {
+              await host.replaceFocusedTextInView(viewKey, '', chatGptInputSelector)
+            }
             picked = Boolean(
               await host.executeInView<boolean>(
                 viewKey,
                 `(async () => {
                   const want = ${JSON.stringify(label.trim().toLowerCase())};
+                  const norm = (s) => String(s || '').toLowerCase().replace(/[-_\\s]+/g, '');
+                  const wantNorm = norm(want);
                   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                   const isVis = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
                   const plus = Array.from(document.querySelectorAll('button[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="添加文件"]')).find(isVis);
@@ -2733,8 +2968,11 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
                     await sleep(260);
                     items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], [data-radix-popper-content-wrapper] button')).filter(isVis);
                   }
-                  const hit = items.find((b) => (b.innerText || b.getAttribute('aria-label') || '').toLowerCase().includes(want));
-                  if (hit) { hit.click(); await sleep(180); return true; }
+                  const hit = items.find((b) => {
+                    const txt = (b.innerText || b.getAttribute('aria-label') || '').toLowerCase();
+                    return txt.includes(want) || norm(txt).includes(wantNorm);
+                  });
+                  if (hit) { hit.click(); await sleep(200); return true; }
                   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
                   return false;
                 })()`,
@@ -2745,10 +2983,13 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
         }
       }
 
-      const remainingMentions = mentionsToPick.filter((m) => !confirmedMentions.includes(m))
+      const cleanedPrompt = confirmedMentions.length > 0 ? stripRequestedConnectorMentions(req.prompt, confirmedMentions) : req.prompt
+      const remainingMentions = mentionsToPick.filter(
+        (m) => !confirmedMentions.includes(m) && !cleanedPrompt.toLowerCase().includes(`@${m.toLowerCase()}`),
+      )
       const effectivePrompt = remainingMentions.length
-        ? `${remainingMentions.map((m) => `@${m}`).join(' ')} ${req.prompt}`.trim()
-        : req.prompt
+        ? `${remainingMentions.map((m) => `@${m}`).join(' ')} ${cleanedPrompt}`.trim()
+        : cleanedPrompt
       if (typeof host.replaceFocusedTextInView === 'function') {
         if (confirmedMentions.length > 0) {
           await host.replaceFocusedTextInView(viewKey, ` ${effectivePrompt}`, chatGptInputSelector, { append: true })
@@ -2763,7 +3004,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       const beforeArticleCount = prepared.beforeArticleCount ?? 0
       const hasBoundMentions = confirmedMentions.length > 0
 
-      const cgptViewSlot = await beginVendorSendSlot('chatgpt', req.signal, { maxHoldMs: 1200 })
+      const cgptViewSlot = await beginVendorSendSlot('chatgpt', req.signal, { maxHoldMs: 15000 })
       let submitted: { ok: boolean; error?: string; url?: string } | undefined
       try {
         submitted = await host.executeInView<{ ok: boolean; error?: string; url?: string }>(
@@ -3013,15 +3254,12 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           return { ok: true, url: location.href };
         })()`,
         )
-      } finally {
-        cgptViewSlot.release()
-      }
-      if (!submitted?.ok && (submitted as { needsTrustedEnter?: boolean })?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
-        // Final trusted Chromium Enter key submission while Blink focus emulation is enabled
-        await host.pressKeyInView(viewKey, 'Enter', chatGptInputSelector)
-        const afterEnter = await host.executeInView<{ started: boolean }>(
-          viewKey,
-          `(async () => {
+        if (!submitted?.ok && (submitted as { needsTrustedEnter?: boolean })?.needsTrustedEnter && typeof host.pressKeyInView === 'function') {
+          // Final trusted Chromium Enter key submission while Blink focus emulation is enabled (kept inside vendor send lock)
+          await host.pressKeyInView(viewKey, 'Enter', chatGptInputSelector)
+          const afterEnter = await host.executeInView<{ started: boolean }>(
+            viewKey,
+            `(async () => {
             const beforeCount = ${JSON.stringify(beforeCount)};
             const beforeUserCount = ${JSON.stringify(beforeUserCount)};
             const beforeArticleCount = ${JSON.stringify(beforeArticleCount)};
@@ -3062,31 +3300,72 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             }
             return { started: hasStarted() };
           })()`,
-        )
-        if (!afterEnter?.started) {
-          const diag = submitted as { btnFound?: boolean; composerLen?: number; formBtns?: string[]; docBtns?: string[]; elMeta?: string }
-          throw new Error(
-            `${submitted?.error || 'ChatGPT in-app submission failed'} [btn=${String(diag.btnFound)}, len=${String(diag.composerLen)}, el=${String(diag.elMeta)}, formBtns=${JSON.stringify(diag.formBtns || [])}, docBtns=${JSON.stringify(diag.docBtns || [])}]`,
           )
+          if (afterEnter?.started) {
+            submitted = { ok: true }
+          }
         }
-      } else if (!submitted?.ok) {
+      } finally {
+        cgptViewSlot.release()
+      }
+      if (!submitted?.ok) {
         const diag = submitted as { btnFound?: boolean; composerLen?: number; formBtns?: string[]; docBtns?: string[]; elMeta?: string }
-        const extra = diag?.formBtns ? ` [btn=${String(diag.btnFound)}, len=${String(diag.composerLen)}, el=${String(diag.elMeta)}, formBtns=${JSON.stringify(diag.formBtns)}, docBtns=${JSON.stringify(diag.docBtns || [])}]` : ''
+        const extra = diag?.formBtns || diag?.btnFound !== undefined
+          ? ` [btn=${String(diag.btnFound)}, len=${String(diag.composerLen)}, el=${String(diag.elMeta)}, formBtns=${JSON.stringify(diag.formBtns || [])}, docBtns=${JSON.stringify(diag.docBtns || [])}]`
+          : ''
         throw new Error(`${submitted?.error || 'ChatGPT in-app submission failed'}${extra}`)
       }
 
-      const deadline = Date.now() + 180_000
-      const noActivityDeadline = Date.now() + 35_000
-      const noOutputGeneratingDeadline = Date.now() + 120_000
+      const isHeavyTurn = requestedMentions.length > 0 || /extra|high/i.test(req.effort || '')
+      const pollStartedAt = Date.now()
+      const deadline = pollStartedAt + (isHeavyTurn ? 360_000 : 180_000)
+      const noActivityDeadline = pollStartedAt + (isHeavyTurn ? 120_000 : 35_000)
+      const noOutputGeneratingDeadline = pollStartedAt + (isHeavyTurn ? 240_000 : 120_000)
       let quietTicks = 0
       let consecutivePollErrors = 0
       let lastObserved = ''
       let lastSinkLen = 0
       let hasLiveImage = false
       let imageGenStartedAt = 0
+      let activeCid = conversationId
+      let lastBackendPollAt = 0
+      let lastBackendText = ''
+      let backendStableCount = 0
       const liveDomImages = new Set<string>()
       const seenLiveFrameKeys = new Set<string>()
       const hasAnyOutput = () => Boolean(lastObserved || sink.hasText() || hasLiveImage || sink.hasImage?.())
+      const tryBackendSync = async (): Promise<boolean> => {
+        if (!activeCid) return false
+        lastBackendPollAt = Date.now()
+        try {
+          const hist = await this.readConversation(host, { remoteConversationId: activeCid })
+          const assistants = hist.messages.filter((m) => m.role === 'assistant')
+          const latest = assistants[assistants.length - 1]
+          const isNewAssistant = Boolean(
+            latest?.text &&
+              (assistants.length > beforeCount || (beforeCount > 0 && latest.text !== beforeLastText)),
+          )
+          if (isNewAssistant && latest) {
+            if (latest.thinkingText) sink.onThinking?.(latest.thinkingText)
+            if (latest.toolCalls?.length) sink.onToolCalls?.(latest.toolCalls)
+            if (latest.text !== lastObserved) {
+              lastObserved = latest.text
+              quietTicks = 0
+              sink.onText(latest.text)
+            }
+            if (latest.text === lastBackendText) {
+              backendStableCount += 1
+            } else {
+              lastBackendText = latest.text
+              backendStableCount = 0
+            }
+            return true
+          }
+        } catch {
+          // Best-effort backend snapshot fallback while stream/DOM continues.
+        }
+        return false
+      }
       while (!signal.aborted && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 150))
         if (signal.aborted) break
@@ -3227,7 +3506,23 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           await new Promise((r) => setTimeout(r, 400))
           continue
         }
-        if (snap?.url && snap.url !== targetUrl) sink.onUrl(snap.url)
+        if (snap?.url && snap.url !== targetUrl) {
+          sink.onUrl(snap.url)
+          const parsedCid = extractChatGptConversationId(snap.url)
+          if (parsedCid) activeCid = parsedCid
+        }
+
+        // Authoritative backend recovery for Extra High / MCP tool runs (which often stream via WebSocket)
+        if (
+          activeCid &&
+          Date.now() - lastBackendPollAt >= 3_000 &&
+          (!hasAnyOutput() || streamFinished || !snap?.generating || Date.now() - pollStartedAt >= 8_000)
+        ) {
+          const gotBackend = await tryBackendSync()
+          if (gotBackend && !snap?.generating && !snap?.imageGenerating && (backendStableCount >= 1 || streamFinished)) {
+            break
+          }
+        }
 
         const curSinkLen = sink.getTextLength()
         if (curSinkLen > lastSinkLen) {
@@ -3279,10 +3574,13 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           (
             (!snap?.generating &&
               !snap?.imageGenerating &&
-              ((streamFinishedAt > 0 && Date.now() - streamFinishedAt > 8_000) || Date.now() > noActivityDeadline)) ||
+              ((streamFinishedAt > 0 && Date.now() - streamFinishedAt > (isHeavyTurn ? 45_000 : 8_000)) || Date.now() > noActivityDeadline)) ||
             Date.now() > noOutputGeneratingDeadline
           )
         ) {
+          if (await tryBackendSync()) {
+            break
+          }
           throw new Error('ChatGPT did not start generating a reply (timed out). Please try again or check the web view.')
         }
       }

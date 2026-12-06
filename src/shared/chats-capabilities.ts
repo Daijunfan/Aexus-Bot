@@ -1099,7 +1099,7 @@ export const PROVIDER_MODE_CATALOG: Record<ChatProviderId, readonly ProviderMode
       description: 'Grok Build Mode for interactive apps, dashboards, and live code previews',
       descriptionZh: 'Grok Builder 构建模式，直接生成可交互应用、页面与实时代码预览',
       icon: 'tools',
-      aliases: ['builder', 'build', 'grok_builder', 'work'],
+      aliases: ['builder', 'build', 'grok_builder', 'work', 'task'],
       applyProviderMode: 'builder',
       applyTools: [],
     },
@@ -1400,4 +1400,120 @@ export function formatProviderModeLabel(
   if (short) return isZh ? opt.shortLabelZh : opt.shortLabel
   return isZh ? opt.labelZh : opt.label
 }
+
+/** Guardrail: identify ChatGPT Pro models so Board presets & auto-defaults never spend precious Pro quota. */
+export function isChatGptProModel(modelIdOrName?: string | null): boolean {
+  const raw = String(modelIdOrName ?? '').trim().toLowerCase()
+  if (!raw) return false
+  return /(?:^|[\s\-_/])pro(?:$|[\s\-_/])/i.test(raw)
+}
+
+/** Resolve the preferred default non-Pro ChatGPT Thinking model from live models (never picks Pro). */
+export function resolveSafeChatGptModel(models?: readonly ChatProviderModelOption[]): string | undefined {
+  const safe = (models ?? []).filter((m) => !isChatGptProModel(m.id) && !isChatGptProModel(m.name))
+  if (!safe.length) return undefined
+  const exact62 = safe.find((m) => m.id === 'gpt-6-2-thinking')
+  if (exact62) return exact62.id
+  const thinking = safe.find((m) => /thinking/i.test(m.id) || /thinking/i.test(m.name))
+  if (thinking) return thinking.id
+  const nonResearch = safe.find((m) => m.id !== 'research' && !/deep research/i.test(m.name))
+  return nonResearch?.id
+}
+
+/** Map high-level Chat vs Task(Work) mode onto each provider's native mode ID. ChatGPT strictly stays in Chat mode (never Work). */
+export function resolveBoardCategoryMode(providerId: ChatProviderId, kind: 'chat' | 'task'): string {
+  if (kind === 'chat') return 'chat'
+  if (providerId === 'gemini' || providerId === 'fixture') return 'task'
+  if (providerId === 'grok') return 'builder'
+  return 'chat'
+}
+
+/** Whether a provider supports toggling between Chat Mode and Task/Work Mode on a Board. */
+export function supportsBoardTaskMode(providerId: ChatProviderId): boolean {
+  return providerId === 'gemini' || providerId === 'grok' || providerId === 'fixture'
+}
+
+export type ChatBoardPresetSpec = {
+  id: string
+  nameEn: string
+  nameZh: string
+  descEn: string
+  descZh: string
+  accent: 'indigo' | 'blue' | 'emerald' | 'amber' | 'rose' | 'violet' | 'teal' | 'slate'
+  slots: readonly {
+    providerId: ChatProviderId
+    mode?: string
+    count: number
+    model?: string
+    effort?: string
+  }[]
+}
+
+/** Curated fresh-spawn multi-send Board presets. ChatGPT always uses Chat mode + Extra High (never Pro, never Work). */
+export const CHAT_BOARD_PRESETS: readonly ChatBoardPresetSpec[] = [
+  {
+    id: 'gpt-multi',
+    nameEn: 'Multi-GPT · Extra High',
+    nameZh: 'GPT 多发 · Extra High',
+    descEn: '3 fresh ChatGPT chats in Chat mode with Extra High reasoning (Pro reserved)',
+    descZh: '同时新建 3 个 ChatGPT 聊天会话（Extra High 推理 · 聊天模式 · 保留 Pro 配额）',
+    accent: 'emerald',
+    slots: [{ providerId: 'chatgpt', mode: 'chat', count: 3, effort: 'extra_high' }],
+  },
+  {
+    id: 'gemini-multi',
+    nameEn: 'Multi-Gemini · Chat',
+    nameZh: 'Gemini 多发',
+    descEn: '3 fresh Gemini chats (switchable between Chat & Task mode anytime)',
+    descZh: '同时新建 3 个 Gemini 会话（支持一键切换聊天模式 / 任务模式）',
+    accent: 'blue',
+    slots: [{ providerId: 'gemini', mode: 'chat', count: 3 }],
+  },
+  {
+    id: 'gemini-task-multi',
+    nameEn: 'Multi-Gemini · Task',
+    nameZh: 'Gemini 任务多发',
+    descEn: '2 fresh Gemini Task/Work sessions for parallel agentic work',
+    descZh: '同时新建 2 个 Gemini 任务模式会话并行执行',
+    accent: 'indigo',
+    slots: [{ providerId: 'gemini', mode: 'task', count: 2 }],
+  },
+  {
+    id: 'grok-multi',
+    nameEn: 'Multi-Grok',
+    nameZh: 'Grok 多发',
+    descEn: '3 fresh Grok sessions (switchable between Chat & Task/Builder mode)',
+    descZh: '同时新建 3 个 Grok 会话（支持一键切换聊天模式 / 任务模式）',
+    accent: 'slate',
+    slots: [{ providerId: 'grok', mode: 'chat', count: 3 }],
+  },
+  {
+    id: 'trio-mix',
+    nameEn: 'GPT + Gemini + Grok Trio',
+    nameZh: 'GPT + Gemini + Grok 三家混合',
+    descEn: '1× ChatGPT (Extra High · Chat) + 1× Gemini + 1× Grok fresh side-by-side',
+    descZh: 'ChatGPT（Extra High 聊天模式）+ Gemini + Grok 三家全新会话同步对比',
+    accent: 'violet',
+    slots: [
+      { providerId: 'chatgpt', mode: 'chat', count: 1, effort: 'extra_high' },
+      { providerId: 'gemini', mode: 'chat', count: 1 },
+      { providerId: 'grok', mode: 'chat', count: 1 },
+    ],
+  },
+  {
+    id: 'frontier-five',
+    nameEn: '5-Model Frontier Panel',
+    nameZh: '五家全量对比',
+    descEn: 'Fresh chats across ChatGPT (Extra High), Gemini, Grok, Claude & DeepSeek',
+    descZh: '同时新建 ChatGPT（Extra High）、Gemini、Grok、Claude、DeepSeek 五家对比',
+    accent: 'amber',
+    slots: [
+      { providerId: 'chatgpt', mode: 'chat', count: 1, effort: 'extra_high' },
+      { providerId: 'gemini', mode: 'chat', count: 1 },
+      { providerId: 'grok', mode: 'chat', count: 1 },
+      { providerId: 'claude', mode: 'chat', count: 1 },
+      { providerId: 'deepseek', mode: 'chat', count: 1 },
+    ],
+  },
+] as const
 

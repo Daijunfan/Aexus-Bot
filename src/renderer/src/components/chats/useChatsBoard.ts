@@ -5,6 +5,7 @@ import {
   formatProviderModeLabel,
   getProviderProfile,
   getProviderShortLabel,
+  resolveBoardCategoryMode,
 } from '../../../../shared/chats-capabilities'
 import { isRetiredChatProvider, mayHaveLateReply, replyDocumentsForRound } from '../../../../shared/chats'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,6 +17,7 @@ import type {
   ChatCharacter,
   ChatCharacterSummary,
   ChatCitation,
+  ChatComposerChoice,
   ChatImageGenState,
   ChatInteractiveAction,
   ChatProviderId,
@@ -102,6 +104,8 @@ export type BoardDefinition = {
   accent: BoardAccentId
   targetKeys: string[]
   mutedKeys?: string[]
+  defaultSlots?: ChatBoardQuickSlot[]
+  freshPerSend?: boolean
   columns: BoardGridCols
   systemPrefix?: string
   pinned?: boolean
@@ -119,6 +123,8 @@ export type BoardPatch = {
   accent?: BoardAccentId
   targetKeys?: string[]
   mutedKeys?: string[]
+  defaultSlots?: ChatBoardQuickSlot[]
+  freshPerSend?: boolean
   columns?: BoardGridCols
   systemPrefix?: string
   pinned?: boolean
@@ -224,6 +230,7 @@ export type BoardTurn = {
   images?: ChatsDraftFile[]
   appliedPrefix?: string
   skills?: ChatSkillRef[]
+  composerSelections?: ChatComposerChoice[]
   createdAt: number
   targetKeys: string[]
   results: Record<string, BoardTargetResult>
@@ -300,6 +307,19 @@ function normalizeBoard(item: Partial<BoardDefinition>): BoardDefinition | null 
   const mutedKeys = Array.isArray(item.mutedKeys)
     ? Array.from(new Set(item.mutedKeys.filter((k): k is string => typeof k === 'string' && targetSet.has(k))))
     : []
+  const defaultSlots = Array.isArray(item.defaultSlots)
+    ? item.defaultSlots
+        .filter((s): s is ChatBoardQuickSlot => Boolean(s && typeof s.providerId === 'string' && Number(s.count) >= 1))
+        .map((s) => ({
+          providerId: s.providerId,
+          mode: s.mode || 'chat',
+          count: Math.max(1, Math.min(12, Math.floor(Number(s.count) || 1))),
+          ...(s.model ? { model: s.model } : {}),
+          ...(s.effort ? { effort: s.effort } : {}),
+          ...(Array.isArray(s.tools) && s.tools.length ? { tools: [...s.tools] } : {}),
+          ...(s.namePrefix ? { namePrefix: s.namePrefix } : {}),
+        }))
+    : undefined
   return {
     id: item.id,
     name: item.name.trim() || 'Untitled Board',
@@ -308,6 +328,8 @@ function normalizeBoard(item: Partial<BoardDefinition>): BoardDefinition | null 
     accent: typeof item.accent === 'string' && VALID_ACCENTS.has(item.accent) ? (item.accent as BoardAccentId) : 'indigo',
     targetKeys,
     mutedKeys,
+    ...(defaultSlots !== undefined ? { defaultSlots } : {}),
+    ...(item.freshPerSend !== undefined ? { freshPerSend: Boolean(item.freshPerSend) } : {}),
     columns: typeof item.columns === 'string' && VALID_COLS.has(item.columns) ? (item.columns as BoardGridCols) : 'auto',
     systemPrefix: typeof item.systemPrefix === 'string' ? item.systemPrefix.trim() : '',
     pinned: Boolean(item.pinned),
@@ -733,6 +755,8 @@ export function useChatsBoard(
           accent: board.accent,
           targetKeys: board.targetKeys,
           mutedKeys: board.mutedKeys ?? [],
+          ...(board.defaultSlots !== undefined ? { defaultSlots: board.defaultSlots } : {}),
+          ...(board.freshPerSend !== undefined ? { freshPerSend: Boolean(board.freshPerSend) } : {}),
           columns: board.columns,
           systemPrefix: board.systemPrefix ?? '',
           pinned: Boolean(board.pinned),
@@ -853,6 +877,8 @@ export function useChatsBoard(
           accent: VALID_ACCENTS.has(b.accent) ? b.accent : 'indigo',
           targetKeys: b.targetKeys ?? [],
           mutedKeys: b.mutedKeys ?? [],
+          ...(b.defaultSlots !== undefined ? { defaultSlots: b.defaultSlots } : {}),
+          ...(b.freshPerSend !== undefined ? { freshPerSend: Boolean(b.freshPerSend) } : {}),
           columns: VALID_COLS.has(b.columns) ? b.columns : 'auto',
           systemPrefix: b.systemPrefix ?? '',
           pinned: Boolean(b.pinned),
@@ -996,12 +1022,19 @@ export function useChatsBoard(
 
   const sameVendorGroups = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const t of enabledTargets) {
-      const v = canonicalBoardVendor(t.vendorId)
-      counts.set(v, (counts.get(v) ?? 0) + 1)
+    if (enabledTargets.length > 0 && !activeBoard.freshPerSend) {
+      for (const t of enabledTargets) {
+        const v = canonicalBoardVendor(t.vendorId)
+        counts.set(v, (counts.get(v) ?? 0) + 1)
+      }
+    } else if (activeBoard.defaultSlots?.length) {
+      for (const s of activeBoard.defaultSlots) {
+        const v = canonicalBoardVendor(s.providerId)
+        counts.set(v, (counts.get(v) ?? 0) + Math.max(0, Number(s.count) || 0))
+      }
     }
     return [...counts.entries()].filter(([, count]) => count > 1)
-  }, [enabledTargets])
+  }, [activeBoard.defaultSlots, activeBoard.freshPerSend, enabledTargets])
 
   const activeTurns = useMemo(
     () => turnsByBoard[activeBoard.id] ?? [],
@@ -1166,7 +1199,11 @@ export function useChatsBoard(
         }
         switch (stream.event) {
           case 'start':
-            return { ...next, status: 'streaming', statusText: 'Starting…' }
+            return {
+              ...next,
+              status: 'streaming',
+              statusText: current.statusText === 'staggered_queue' ? 'staggered_queue' : 'Starting…',
+            }
           case 'status':
             return { ...next, status: 'streaming', statusText: stream.phase }
           case 'chunk':
@@ -1492,6 +1529,7 @@ export function useChatsBoard(
       prompt: string,
       files: ChatsDraftFile[],
       skills?: ChatSkillRef[],
+      composerSelections?: ChatComposerChoice[],
     ) => {
       const skillIds = skills?.length ? skills.map((s) => s.id || s.slug) : undefined
       const webNormal = targets.filter((t) => t.kind === 'web' && t.transport !== 'mac_ax')
@@ -1503,7 +1541,7 @@ export function useChatsBoard(
       const sendWeb = async (members: BoardTarget[], waitForCompletion: boolean, allowAttachments: boolean) => {
         if (!members.length || dispatch.stopped) return
         const effectiveAttachments = allowAttachments ? files : []
-        if (!prompt.trim() && !effectiveAttachments.length) {
+        if (!prompt.trim() && !effectiveAttachments.length && !skillIds?.length) {
           for (const t of members) {
             updateTurnResult(boardId, turnId, t.key, (current) => ({
               ...current,
@@ -1521,6 +1559,7 @@ export function useChatsBoard(
             prompt,
             async: true,
             ...(skillIds?.length ? { skillIds } : {}),
+            ...(composerSelections?.length ? { composerSelections } : {}),
             ...(effectiveAttachments.length ? { attachments: effectiveAttachments.map((file) => file.id) } : {}),
           })
           if (dispatch.stopped) {
@@ -1535,7 +1574,7 @@ export function useChatsBoard(
               status: 'streaming',
               runId,
               roundId: roundIds[t.id],
-              statusText: 'Waiting for reply…',
+              statusText: current.statusText === 'staggered_queue' ? 'staggered_queue' : 'Waiting for reply…',
               updatedAt: Date.now(),
             }))
           }
@@ -1629,6 +1668,7 @@ export function useChatsBoard(
         images?: ChatsDraftFile[]
         targetKeysOverride?: string[]
         skills?: ChatSkillRef[]
+        composerSelections?: ChatComposerChoice[]
         quotedRef?: BoardQuotedRef
         turnKind?: BoardTurnKind
         wirePromptOverride?: string
@@ -1637,13 +1677,14 @@ export function useChatsBoard(
       const prompt = rawPrompt.trim()
       const files = options?.images ?? []
       const skills = options?.skills?.length ? options.skills : undefined
+      const composerSelections = options?.composerSelections?.length ? options.composerSelections : undefined
       const targets =
         options?.targetKeysOverride && options.targetKeysOverride.length > 0
           ? options.targetKeysOverride
               .map((k) => targetsByKey.get(k))
               .filter((t): t is BoardTarget => Boolean(t))
           : enabledTargets
-      if ((!prompt && !files.length) || targets.length === 0) return
+      if ((!prompt && !files.length && !skills?.length) || targets.length === 0) return
       const boardId = activeBoard.id
       const prefix = options?.usePrefix === false ? '' : (activeBoard.systemPrefix?.trim() ?? '')
       const baseWire = options?.wirePromptOverride
@@ -1655,11 +1696,15 @@ export function useChatsBoard(
       const turnId = makeId('turn')
       const now = Date.now()
       const initialResults: Record<string, BoardTargetResult> = {}
+      const seenVendor = new Map<string, number>()
       for (const t of targets) {
+        const v = canonicalBoardVendor(t.vendorId)
+        const seq = seenVendor.get(v) ?? 0
+        seenVendor.set(v, seq + 1)
         initialResults[t.key] = {
           status: 'sending',
           text: '',
-          statusText: 'Sending…',
+          statusText: seq > 0 ? 'staggered_queue' : 'Sending…',
           updatedAt: now,
         }
       }
@@ -1671,6 +1716,7 @@ export function useChatsBoard(
         ...(options?.quotedRef ? { quotedRef: options.quotedRef } : {}),
         ...(files.length ? { images: files } : {}),
         ...(skills ? { skills } : {}),
+        ...(composerSelections?.length ? { composerSelections } : {}),
         appliedPrefix: prefix && !options?.wirePromptOverride ? prefix : undefined,
         createdAt: now,
         targetKeys: targets.map((t) => t.key),
@@ -1681,7 +1727,7 @@ export function useChatsBoard(
         ...prev,
         [boardId]: [...(prev[boardId] ?? []), turn],
       }))
-      await dispatchTargets(boardId, turnId, targets, dispatchedPrompt, files, skills)
+      await dispatchTargets(boardId, turnId, targets, dispatchedPrompt, files, skills, composerSelections)
     },
     [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, enabledTargets, isZh, markTurnDirtyForCore, setTurnsByBoard, targetsByKey],
   )
@@ -1784,12 +1830,16 @@ export function useChatsBoard(
       prompt: string
       images?: ChatsDraftFile[]
       skills?: ChatSkillRef[]
+      composerSelections?: ChatComposerChoice[]
+      quotedRef?: BoardQuotedRef
+      replaceTargets?: boolean
       includeExisting?: boolean
       usePrefix?: boolean
     }) => {
       const prompt = opts.prompt.trim()
       const files = opts.images ?? []
-      if ((!prompt && !files.length) || !opts.slots.length) return
+      if ((!prompt && !files.length && !opts.skills?.length) || !opts.slots.length) return
+      const effectivePrompt = opts.quotedRef ? buildQuotedWirePrompt(prompt, opts.quotedRef, isZh) : prompt
       await persistBoardToCore(activeBoard)
       const res = await api.call<{
         ok: true
@@ -1803,9 +1853,11 @@ export function useChatsBoard(
       }>('chats.board-quick-send', {
         boardId: activeBoard.id,
         slots: opts.slots,
-        prompt,
+        prompt: effectivePrompt,
         ...(files.length ? { attachments: files.map((f) => f.id) } : {}),
         ...(opts.skills?.length ? { skillIds: opts.skills.map((s) => s.id || s.slug) } : {}),
+        ...(opts.composerSelections?.length ? { composerSelections: opts.composerSelections } : {}),
+        ...(opts.replaceTargets !== undefined ? { replaceTargets: Boolean(opts.replaceTargets) } : {}),
         includeExisting: Boolean(opts.includeExisting),
         usePrefix: opts.usePrefix !== false,
         async: true,
@@ -1815,6 +1867,7 @@ export function useChatsBoard(
       if (Array.isArray(res.createdCharacters) && res.createdCharacters.length > 0) {
         const summaries: ChatCharacterSummary[] = res.createdCharacters.map((c) => ({
           id: c.id,
+          ...(c.boardId ? { boardId: c.boardId } : {}),
           name: c.name,
           avatar: c.avatar,
           ...(c.color ? { color: c.color } : {}),
@@ -1844,6 +1897,8 @@ export function useChatsBoard(
                   ...b,
                   targetKeys: res.board.targetKeys,
                   mutedKeys: res.board.mutedKeys ?? [],
+                  ...(res.board.defaultSlots !== undefined ? { defaultSlots: res.board.defaultSlots } : {}),
+                  ...(res.board.freshPerSend !== undefined ? { freshPerSend: Boolean(res.board.freshPerSend) } : {}),
                   revision: res.board.revision,
                   updatedAt: res.board.updatedAt,
                 }
@@ -1854,7 +1909,8 @@ export function useChatsBoard(
       if (res.turn) {
         const boardTurn: BoardTurn = {
           id: res.turn.id,
-          prompt: res.turn.prompt,
+          prompt: prompt || res.turn.prompt,
+          ...(opts.quotedRef ? { quotedRef: opts.quotedRef, wirePrompt: effectivePrompt } : {}),
           ...(files.length ? { images: files } : {}),
           ...(res.turn.appliedPrefix ? { appliedPrefix: res.turn.appliedPrefix } : {}),
           ...(res.turn.skills?.length ? { skills: res.turn.skills } : opts.skills?.length ? { skills: opts.skills } : {}),
@@ -1885,7 +1941,7 @@ export function useChatsBoard(
       void loadCoreBoards()
       return res
     },
-    [activeBoard, loadCharacters, loadCoreBoards, persistBoardToCore, reconcileRun, setTurnsByBoard],
+    [activeBoard, isZh, loadCharacters, loadCoreBoards, persistBoardToCore, reconcileRun, setTurnsByBoard],
   )
 
   const retryTarget = useCallback(
@@ -1938,7 +1994,15 @@ export function useChatsBoard(
         }))
       }
 
-      await dispatchTargets(boardId, resolvedTurnId, [target], dispatchedPrompt, files, existingTurn?.skills)
+      await dispatchTargets(
+        boardId,
+        resolvedTurnId,
+        [target],
+        dispatchedPrompt,
+        files,
+        existingTurn?.skills,
+        existingTurn?.composerSelections,
+      )
     },
     [activeBoard.id, activeBoard.systemPrefix, dispatchTargets, markTurnDirtyForCore, setTurnsByBoard, targetsByKey, updateTurnResult],
   )
@@ -1973,7 +2037,15 @@ export function useChatsBoard(
         : turn.appliedPrefix
           ? `${turn.appliedPrefix}\n\n${turn.prompt}`
           : turn.prompt
-      await dispatchTargets(boardId, turn.id, failedTargets, dispatchedPrompt, turn.images ?? [], turn.skills)
+      await dispatchTargets(
+        boardId,
+        turn.id,
+        failedTargets,
+        dispatchedPrompt,
+        turn.images ?? [],
+        turn.skills,
+        turn.composerSelections,
+      )
     },
     [activeBoard.id, dispatchTargets, targetsByKey, updateTurnResult],
   )
@@ -2378,6 +2450,8 @@ export function useChatsBoard(
         ? Array.from(new Set(patch.targetKeys.filter((k): k is string => typeof k === 'string')))
         : [],
       mutedKeys: [],
+      ...(patch.defaultSlots !== undefined ? { defaultSlots: patch.defaultSlots.map((s) => ({ ...s })) } : {}),
+      ...(patch.freshPerSend !== undefined ? { freshPerSend: Boolean(patch.freshPerSend) } : {}),
       columns: patch.columns && VALID_COLS.has(patch.columns) ? patch.columns : 'auto',
       systemPrefix: patch.systemPrefix?.trim() ?? '',
       pinned: Boolean(patch.pinned),
@@ -2417,6 +2491,8 @@ export function useChatsBoard(
         ...(patch.accent !== undefined && VALID_ACCENTS.has(patch.accent) ? { accent: patch.accent } : {}),
         targetKeys: nextTargets,
         mutedKeys: nextMuted,
+        ...(patch.defaultSlots !== undefined ? { defaultSlots: patch.defaultSlots.map((s) => ({ ...s })) } : {}),
+        ...(patch.freshPerSend !== undefined ? { freshPerSend: Boolean(patch.freshPerSend) } : {}),
         ...(patch.columns !== undefined && VALID_COLS.has(patch.columns) ? { columns: patch.columns } : {}),
         ...(patch.systemPrefix !== undefined ? { systemPrefix: patch.systemPrefix.trim() } : {}),
         ...(patch.pinned !== undefined ? { pinned: Boolean(patch.pinned) } : {}),
@@ -2462,8 +2538,10 @@ export function useChatsBoard(
       ...source,
       id: nextId,
       name: `${source.name} (${copySuffix})`,
-      targetKeys: source.targetKeys.slice(),
-      mutedKeys: (source.mutedKeys ?? []).slice(),
+      targetKeys: [],
+      mutedKeys: [],
+      ...(source.defaultSlots ? { defaultSlots: source.defaultSlots.map((s) => ({ ...s })) } : {}),
+      ...(source.freshPerSend !== undefined ? { freshPerSend: Boolean(source.freshPerSend) } : {}),
       pinned: false,
       revision: undefined,
       accessCount: 0,
@@ -2609,6 +2687,67 @@ export function useChatsBoard(
     return counts
   }, [stored.boards, turnsByBoard])
 
+  const applyBoardModeKind = useCallback(
+    async (kind: 'chat' | 'task') => {
+      const board = activeBoard
+      const baseSlots = board.defaultSlots ?? []
+      if (baseSlots.length > 0) {
+        const nextSlots = baseSlots.map((slot) => ({
+          ...slot,
+          mode: resolveBoardCategoryMode(slot.providerId, kind),
+        }))
+        updateBoard(board.id, { defaultSlots: nextSlots })
+      }
+      // Also update already-spawned Web AI targets on this Board for providers that support Task/Builder mode (never ChatGPT!)
+      const webMembers = selectedTargets.filter(
+        (t) => t.kind === 'web' && (t.vendorId === 'gemini' || t.vendorId === 'grok' || t.vendorId === 'fixture'),
+      )
+      if (webMembers.length > 0) {
+        await Promise.allSettled(
+          webMembers.map((t) =>
+            api.call('chats.mode-set', {
+              characterId: t.id,
+              mode: resolveBoardCategoryMode(t.vendorId as ChatProviderId, kind),
+            }),
+          ),
+        )
+        void loadCharacters()
+      }
+    },
+    [activeBoard, loadCharacters, selectedTargets, updateBoard],
+  )
+
+  const toggleBoardTool = useCallback(
+    async (toolId: string) => {
+      const board = activeBoard
+      const baseSlots = board.defaultSlots ?? []
+      let nextEnabled = true
+      if (baseSlots.length > 0) {
+        const allHave = baseSlots.every((s) => (s.tools ?? []).includes(toolId))
+        nextEnabled = !allHave
+        const nextSlots = baseSlots.map((slot) => {
+          const cur = new Set(slot.tools ?? [])
+          if (nextEnabled) cur.add(toolId)
+          else cur.delete(toolId)
+          return { ...slot, tools: [...cur] }
+        })
+        updateBoard(board.id, { defaultSlots: nextSlots })
+      }
+      const webMembers = selectedTargets.filter((t) => t.kind === 'web')
+      if (webMembers.length > 0) {
+        const allOn = webMembers.every((t) => t.character?.tools?.includes(toolId))
+        const desired = baseSlots.length > 0 ? nextEnabled : !allOn
+        await Promise.allSettled(
+          webMembers.map((t) => api.call('chats.tool-toggle', { characterId: t.id, tool: toolId, enabled: desired })),
+        )
+        void loadCharacters()
+        return desired
+      }
+      return nextEnabled
+    },
+    [activeBoard, loadCharacters, selectedTargets, updateBoard],
+  )
+
   return {
     boards: stored.boards,
     activeBoard,
@@ -2642,6 +2781,8 @@ export function useChatsBoard(
     selectAllTargets,
     sendPrompt,
     quickLaunchSend,
+    applyBoardModeKind,
+    toggleBoardTool,
     toggleTurnWinner,
     critiqueTarget,
     peerReviewTurn,
