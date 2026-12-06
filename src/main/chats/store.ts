@@ -332,6 +332,12 @@ export class ChatCharacterStore {
 
     const now = new Date().toISOString()
     const id = `cc_${randomUUID()}`
+    const inferredRemoteId =
+      input.remoteConversationId !== undefined
+        ? input.remoteConversationId || undefined
+        : input.sessionUrl
+          ? (/\/(?:c|app)\/([\w-]+)/.exec(input.sessionUrl)?.[1] ?? undefined)
+          : undefined
     const record: ChatCharacter = {
       id,
       ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -343,7 +349,7 @@ export class ChatCharacterStore {
       providerId: input.providerId,
       ...(input.accountId ? { accountId: input.accountId } : {}),
       sessionUrl: input.sessionUrl ?? null,
-      ...(input.remoteConversationId ? { remoteConversationId: input.remoteConversationId } : {}),
+      ...(inferredRemoteId ? { remoteConversationId: inferredRemoteId } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.providerMode ? { providerMode: input.providerMode } : {}),

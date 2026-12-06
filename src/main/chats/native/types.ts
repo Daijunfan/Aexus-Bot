@@ -263,7 +263,11 @@ export function createSseParser(onData: (data: string, eventName?: string) => vo
       const ev = currentEvent || undefined
       dataLines = []
       currentEvent = ''
-      onData(payload, ev)
+      try {
+        onData(payload, ev)
+      } catch {
+        // Isolate malformed/unexpected SSE event errors so subsequent chunks and [DONE] are never dropped.
+      }
     } else {
       currentEvent = ''
     }
@@ -295,8 +299,8 @@ export function createSseParser(onData: (data: string, eventName?: string) => vo
       const tail = decoder.decode()
       if (tail) {
         buffer += tail
-        drainLines()
       }
+      drainLines()
       if (buffer.trim()) {
         const line = buffer.replace(/\r$/, '')
         buffer = ''

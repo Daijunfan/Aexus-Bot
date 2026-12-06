@@ -3173,6 +3173,7 @@ export class RelayEngine {
             providerId: adapter.id,
             title: nativeHistory.title,
             url: nativeHistory.url,
+            ...(nativeHistory.remoteConversationId ? { remoteConversationId: nativeHistory.remoteConversationId } : {}),
             currentModel: nativeHistory.currentModel || '',
             messages: nativeHistory.messages.map((m) => ({
               role: m.role,
@@ -3594,7 +3595,9 @@ export class RelayEngine {
         targetChar.id,
         importedRounds,
         scrapeResult.url,
-        scrapeResult.currentModel || undefined, scrapeResult.accountId,
+        scrapeResult.currentModel || undefined,
+        scrapeResult.accountId,
+        (scrapeResult as { remoteConversationId?: string }).remoteConversationId,
       )
       await this.closeCharacterTab(targetChar.id)
     } else {
@@ -3607,6 +3610,7 @@ export class RelayEngine {
         avatarStyle: opts.avatarStyle,
         model: scrapeResult.currentModel || undefined,
         sessionUrl: scrapeResult.url,
+        remoteConversationId: (scrapeResult as { remoteConversationId?: string }).remoteConversationId,
         rounds: importedRounds,
       })
     }

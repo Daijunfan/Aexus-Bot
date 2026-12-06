@@ -670,11 +670,13 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
     }
 
     // 2. Live warm-WebView `@` + `+ -> Apps` DOM discovery when API returned empty OR fresh sync was requested!
+    // Always use the shared pool view key so background connector discovery NEVER races with or wipes
+    // an active character view (`chatgpt:${characterId}`) right after importing/opening a conversation.
     if ((discovered.size === 0 || opts?.fresh) && host.isAvailable()) {
       try {
-        const viewKey = this.viewKey(opts?.characterId)
-        await host.ensureView(viewKey, 'chatgpt', opts?.sessionUrl || `${CHATGPT_ORIGIN}/`)
-        const liveChoices = await discoverComposerOptionsInNativeView(host, viewKey, {
+        const probeViewKey = this.viewKey()
+        await host.ensureView(probeViewKey, 'chatgpt', `${CHATGPT_ORIGIN}/`)
+        const liveChoices = await discoverComposerOptionsInNativeView(host, probeViewKey, {
           providerId: 'chatgpt',
           inputSelectors: CHATGPT_INPUT_SELECTORS,
           trigger: '@',
@@ -827,6 +829,13 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
     }
     const mapping = (data.mapping || {}) as Record<string, any>
     const currentNode = typeof data.current_node === 'string' ? data.current_node : ''
+    if (conversationId && currentNode) {
+      if (this.lastNodeByConversation.size > 200) {
+        const oldest = this.lastNodeByConversation.keys().next().value
+        if (oldest) this.lastNodeByConversation.delete(oldest)
+      }
+      this.lastNodeByConversation.set(conversationId, currentNode)
+    }
 
     // Walk active branch from current_node back to root, then reverse.
     const chain: any[] = []
@@ -1685,9 +1694,19 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       }
 
       const applyV1Op = (path: string | undefined, op: string | undefined, value: any) => {
-        const p = path !== undefined ? path : lastPath
+        // Detect new root message / conversation envelope BEFORE falling back to stale `lastPath`
+        // (multi-message thinking turns like gpt-6-2-thinking emit user -> thoughts -> assistant
+        // without repeating `p: ""` after prior `/message/status` or `/message/metadata` patches).
+        const isRootMessageEnvelope =
+          (path === undefined || path === '' || path === '/') &&
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          ('message' in value || 'conversation_id' in value)
+        const p = isRootMessageEnvelope ? '' : path !== undefined ? path : lastPath
         const o = op !== undefined ? op : lastOp
-        if (path !== undefined) lastPath = path
+        if (isRootMessageEnvelope) lastPath = ''
+        else if (path !== undefined) lastPath = path
         if (op !== undefined) lastOp = op
 
         if (!p.includes('partial_image_b64') && partialB64Buffers.size > 0) {
@@ -1846,10 +1865,14 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           flushPartialB64()
           return
         }
-        let parsed: Record<string, any>
+        let parsed: any
         try {
           parsed = JSON.parse(raw)
         } catch {
+          return
+        }
+        // Ignore primitive JSON SSE frames such as `event: delta_encoding` -> `data: "v1"`.
+        if (!parsed || typeof parsed !== 'object') {
           return
         }
         if (typeof parsed.conversation_id === 'string' && parsed.conversation_id) {
@@ -1885,8 +1908,14 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             }
             return
           }
+          const explicitPath =
+            typeof parsed.p === 'string'
+              ? parsed.p
+              : parsed.v && typeof parsed.v === 'object' && ('message' in parsed.v || 'conversation_id' in parsed.v)
+                ? ''
+                : undefined
           applyV1Op(
-            typeof parsed.p === 'string' ? parsed.p : undefined,
+            explicitPath,
             typeof parsed.o === 'string' ? parsed.o : undefined,
             parsed.v,
           )
@@ -2008,8 +2037,13 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       let interactiveActions: ChatInteractiveAction[] = []
       let nativeSelections: string[] = matchedGizmoId ? [...requestedAtLabels] : []
       let viewImageUrls: string[] = []
-      if (!meta.ok && !fullText && !sawImageGenActivity && generatedAssetPointers.size === 0 && SENTINEL_FALLBACK_STATUSES.has(meta.status)) {
-        if (!uploadHitSentinel && !needsOfficialViewForMentions) {
+      const shouldFallbackToOfficialView =
+        !fullText &&
+        !sawImageGenActivity &&
+        generatedAssetPointers.size === 0 &&
+        ((!meta.ok && SENTINEL_FALLBACK_STATUSES.has(meta.status)) || (meta.ok && !abortController.signal.aborted))
+      if (shouldFallbackToOfficialView) {
+        if (!meta.ok && !uploadHitSentinel && !needsOfficialViewForMentions) {
           this.preferOfficialViewUntil = Date.now() + 10 * 60_000
         }
         usingViewFallback = true
@@ -2232,7 +2266,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       onSseData(data)
     })
 
-    const removeTap = await host.installNetworkTap(
+    let removeTap = await host.installNetworkTap(
       viewKey,
       { urlPatterns: ['/backend-api/f/conversation', '/backend-api/conversation'], methods: ['POST'] },
       (ev) => {
@@ -2270,18 +2304,26 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           base64: (await fs.readFile(item.path)).toString('base64'),
         })),
       )
-      const prepared = await host.executeInView<{
-        ok: boolean
-        error?: string
-        url?: string
-        beforeCount?: number
-        beforeLastText?: string
-        beforeUserCount?: number
-        beforeArticleCount?: number
-      }>(
-        viewKey,
-        `(async () => {
-          const wantModel = ${JSON.stringify(req.model || '')};
+      // Resolve imported raw model slugs (e.g. "gpt-6-2-thinking") to their human display name too
+      // so the live ChatGPT model switcher matches cleanly without opening & failing a Radix dropdown.
+      const requestedModelRaw = String(req.model || '').trim()
+      const matchedModelOption = requestedModelRaw
+        ? this.cachedModels?.models.find(
+            (m) =>
+              m.id.toLowerCase() === requestedModelRaw.toLowerCase() ||
+              m.name.toLowerCase() === requestedModelRaw.toLowerCase(),
+          )
+        : undefined
+      const wantModelCandidates = [
+        ...new Set(
+          [requestedModelRaw, matchedModelOption?.name, matchedModelOption?.id]
+            .filter((s): s is string => Boolean(s && s.trim()))
+            .map((s) => s.trim()),
+        ),
+      ]
+      const prepareScript = `(async () => {
+          const wantModel = ${JSON.stringify(matchedModelOption?.name || requestedModelRaw)};
+          const wantModelCandidates = ${JSON.stringify(wantModelCandidates)};
           const wantEffort = ${JSON.stringify(req.effort || '')};
           const wantTools = ${JSON.stringify(req.tools ?? [])};
           const files = ${JSON.stringify(stagedFiles)};
@@ -2292,10 +2334,39 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             const st = getComputedStyle(node);
             return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
           };
+          const isInsideTurn = node => Boolean(
+            node && node.closest('article[data-testid^="conversation-turn-"], section[data-turn], [data-message-author-role], [data-turn]')
+          );
+          const normModel = s => String(s || '').toLowerCase().replace(/chatgpt/g, 'gpt').replace(/[^a-z0-9]+/g, ' ').trim();
+          const modelMatches = (labelText) => {
+            const hay = normModel(labelText);
+            if (!hay) return false;
+            return wantModelCandidates.some((cand) => {
+              const needle = normModel(cand);
+              if (!needle) return false;
+              const compactNeedle = needle.replace(/^gpt\\s+/, '');
+              return hay.includes(needle) || (compactNeedle.length >= 3 && hay.includes(compactNeedle));
+            });
+          };
+          const getTurnContainers = () => {
+            const articles = document.querySelectorAll('article[data-testid^="conversation-turn-"]');
+            if (articles.length > 0) return [...articles];
+            return [...document.querySelectorAll('section[data-turn]')];
+          };
           const getAssistantTurns = () => {
-            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]');
+            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"], section[data-turn="assistant"] [data-message-author-role="assistant"]');
             if (primary.length > 0) return [...primary];
-            return [...document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"]')];
+            const byRole = document.querySelectorAll('[data-message-author-role="assistant"]');
+            if (byRole.length > 0) return [...byRole];
+            return [...document.querySelectorAll('section[data-turn="assistant"], [data-turn="assistant"]')];
+          };
+          const extractTurnText = (node) => {
+            if (!node) return '';
+            const mds = [...node.querySelectorAll('.markdown')];
+            if (mds.length > 0) {
+              return mds.map((m) => (m.innerText || '').trim()).filter(Boolean).join('\\n\\n').trim();
+            }
+            return (node.innerText || '').trim();
           };
           const findInput = () => {
             for (const sel of [
@@ -2311,20 +2382,41 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             }
             return null;
           };
+          const detectBlocker = () => {
+            const href = String(location.href || '');
+            const title = String(document.title || '');
+            if (/\\/auth\\/login|auth0\\.openai\\.com/i.test(href)) {
+              return 'ChatGPT sign-in required. Sign in inside the app first.';
+            }
+            if (/just a moment|attention required|verify you are human/i.test(title)) {
+              return 'ChatGPT security verification is required in the web view.';
+            }
+            const bodyHead = (document.body?.innerText || '').slice(0, 1200);
+            if (/unable to load conversation|conversation not found|a temporary limit is preventing this chat from loading/i.test(bodyHead)) {
+              return 'ChatGPT could not load this imported conversation. Open Web View to inspect or start a new chat.';
+            }
+            return '';
+          };
+          const initialBlocker = detectBlocker();
+          if (initialBlocker) return { ok: false, error: initialBlocker, url: location.href };
           // If the previous turn just finished SSE [DONE], briefly wait for React to swap Stop -> idle composer
           for (let i = 0; i < 20; i++) {
-            const stopVis = [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')].some(isVisible);
+            const stopVis = [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')]
+              .some((b) => isVisible(b) && !isInsideTurn(b));
             if (!stopVis) break;
             await sleep(150);
           }
           let el = findInput();
           for (let i = 0; !el && i < 40; i++) {
+            const blocker = detectBlocker();
+            if (blocker) return { ok: false, error: blocker, url: location.href };
             await sleep(150);
             el = findInput();
           }
           if (!el) return { ok: false, error: 'ChatGPT input is not ready. Check sign-in status in the web view.' };
 
           // Best-effort apply model / effort / tools when live view is ready
+          let menuMayBeOpen = false;
           try {
             const tempBtn = document.querySelector('button[aria-label*="Temporary" i], button[aria-label*="临时" i]');
             if (isVisible(tempBtn)) {
@@ -2336,16 +2428,17 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
               }
             }
             if (wantModel && wantModel.toLowerCase() !== 'auto' && wantModel !== '自动') {
-              const switcher = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i], header button[aria-haspopup="menu"]');
-              if (isVisible(switcher) && !(switcher.innerText || '').toLowerCase().includes(wantModel.toLowerCase())) {
+              const switcher = document.querySelector('button[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
+              if (isVisible(switcher) && !modelMatches(switcher.innerText || switcher.getAttribute('aria-label') || '')) {
                 switcher.click();
                 await sleep(240);
                 const opts = [...document.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [data-testid^="model-switcher-"]')];
-                const match = opts.find(b => isVisible(b) && (b.innerText || '').toLowerCase().includes(wantModel.toLowerCase()));
+                const match = opts.find(b => isVisible(b) && modelMatches(b.innerText || b.getAttribute('aria-label') || ''));
                 if (match) {
                   match.click();
                   await sleep(220);
                 } else {
+                  menuMayBeOpen = true;
                   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
                   await sleep(80);
                 }
@@ -2446,6 +2539,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
               }
             }
             if (document.querySelector('[role="menu"], [role="listbox"]')) {
+              menuMayBeOpen = true;
               document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
               await sleep(80);
             }
@@ -2457,16 +2551,18 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           el = findInput() || el;
           const isExistingConversation = /\\/c\\/[a-f0-9-]{8,}/i.test(location.href);
           if (isExistingConversation && getAssistantTurns().length === 0) {
-            for (let i = 0; i < 10 && getAssistantTurns().length === 0; i++) {
-              await sleep(120);
+            for (let i = 0; i < 25 && getAssistantTurns().length === 0; i++) {
+              const blocker = detectBlocker();
+              if (blocker) return { ok: false, error: blocker, url: location.href };
+              await sleep(160);
             }
           }
           const initialTurns = getAssistantTurns();
           const beforeCount = initialTurns.length;
           const beforeLastTurn = initialTurns[initialTurns.length - 1];
-          const beforeLastText = ((beforeLastTurn?.querySelector('.markdown') || beforeLastTurn)?.innerText || '').trim();
-          const beforeUserCount = document.querySelectorAll('[data-message-author-role="user"]').length;
-          const beforeArticleCount = document.querySelectorAll('article[data-testid^="conversation-turn-"]').length;
+          const beforeLastText = extractTurnText(beforeLastTurn);
+          const beforeUserCount = document.querySelectorAll('[data-message-author-role="user"], section[data-turn="user"]').length;
+          const beforeArticleCount = getTurnContainers().length;
           if (files.length > 0) {
             const dt = new DataTransfer();
             for (const f of files) {
@@ -2497,11 +2593,67 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           } else if (typeof el.select === 'function') {
             el.select();
           }
-          return { ok: true, url: location.href, beforeCount, beforeLastText, beforeUserCount, beforeArticleCount };
-        })()`,
-      )
+          const hasOpenMenu = menuMayBeOpen || Boolean(document.querySelector('[role="menu"], [role="listbox"]'));
+          return { ok: true, url: location.href, beforeCount, beforeLastText, beforeUserCount, beforeArticleCount, hasOpenMenu };
+        })()`
+
+      type PreparedResult = {
+        ok: boolean
+        error?: string
+        url?: string
+        beforeCount?: number
+        beforeLastText?: string
+        beforeUserCount?: number
+        beforeArticleCount?: number
+        hasOpenMenu?: boolean
+      }
+      let prepared: PreparedResult | undefined
+      try {
+        prepared = await host.executeInView<PreparedResult>(viewKey, prepareScript)
+      } catch (prepErr) {
+        if ((prepErr as { code?: string })?.code === 'VIEW_NAVIGATED' && !signal.aborted) {
+          // Imported /c/... views occasionally bounce through an auth/SPA full reload right after dom-ready.
+          // Wait briefly for the new document to settle, re-arm the network tap, and retry once cleanly.
+          await new Promise((r) => setTimeout(r, 1500))
+          if (signal.aborted) throw new Error('Stopped by user')
+          removeTap()
+          removeTap = await host.installNetworkTap(
+            viewKey,
+            { urlPatterns: ['/backend-api/f/conversation', '/backend-api/conversation'], methods: ['POST'] },
+            (ev) => {
+              if (!ev.url || !isMainConversationStreamUrl(ev.url)) return
+              const piece = ev.chunk || ev.bodySnippet
+              if (ev.kind === 'response' && ev.status) {
+                sink.onStatus?.(ev.status)
+              } else if (ev.kind === 'chunk' && typeof piece === 'string' && piece) {
+                if (ev.requestId) activeChunkReqId = ev.requestId
+                if (streamFinished && !sawExplicitDone) {
+                  streamFinished = false
+                  streamFinishedAt = 0
+                }
+                tapSseParser.push(piece)
+              } else if (ev.kind === 'finished' || ev.kind === 'failed' || ev.kind === 'error') {
+                if (activeChunkReqId) {
+                  if (ev.requestId && ev.requestId !== activeChunkReqId) return
+                } else if (ev.requestId && !ev.requestId.startsWith('ft_') && !ev.requestId.startsWith('xhr_')) {
+                  return
+                }
+                tapSseParser.end()
+                markStreamFinished(false)
+              }
+            },
+          )
+          prepared = await host.executeInView<PreparedResult>(viewKey, prepareScript)
+        } else {
+          throw prepErr
+        }
+      }
       if (!prepared?.ok) {
         throw new Error(prepared?.error || 'Failed to prepare ChatGPT in-app session.')
+      }
+      if (prepared.hasOpenMenu && typeof host.pressKeyInView === 'function') {
+        await host.pressKeyInView(viewKey, 'Escape').catch(() => {})
+        await new Promise((r) => setTimeout(r, 120))
       }
 
       // Use Electron's native Blink IME + emulated focus + trusted click path so hidden detached views
@@ -2630,10 +2782,20 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             const st = getComputedStyle(node);
             return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
           };
+          const isInsideTurn = (node) => Boolean(
+            node && node.closest('article[data-testid^="conversation-turn-"], section[data-turn], [data-message-author-role], [data-turn]')
+          );
+          const getTurnContainers = () => {
+            const articles = document.querySelectorAll('article[data-testid^="conversation-turn-"]');
+            if (articles.length > 0) return [...articles];
+            return [...document.querySelectorAll('section[data-turn]')];
+          };
           const getAssistantTurns = () => {
-            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]');
+            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"], section[data-turn="assistant"] [data-message-author-role="assistant"]');
             if (primary.length > 0) return [...primary];
-            return [...document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"]')];
+            const byRole = document.querySelectorAll('[data-message-author-role="assistant"]');
+            if (byRole.length > 0) return [...byRole];
+            return [...document.querySelectorAll('section[data-turn="assistant"], [data-turn="assistant"]')];
           };
           const findInput = () => {
             for (const sel of [
@@ -2765,20 +2927,21 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           const findSendButton = () => {
             const formScope = el.closest('form');
             const scoped = formScope ? [...formScope.querySelectorAll(sendSelector)] : [];
-            const inForm = scoped.find(b => isVisible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !isExcludedButton(b));
+            const inForm = scoped.find(b => isVisible(b) && !isInsideTurn(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !isExcludedButton(b));
             if (inForm) return inForm;
             const candidates = [...document.querySelectorAll(sendSelector)];
-            return candidates.find(b => isVisible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !isExcludedButton(b)) || null;
+            return candidates.find(b => isVisible(b) && !isInsideTurn(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !isExcludedButton(b)) || null;
           };
           const hasVisibleStop = () =>
-            [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')].some(isVisible);
+            [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')]
+              .some((b) => isVisible(b) && !isInsideTurn(b));
 
           const hasTurnStarted = () => {
             if (norm(prompt).length > 0 && getComposerText().length === 0) return true;
             if (hasVisibleStop()) return true;
             if (getAssistantTurns().length > beforeCount) return true;
-            if (document.querySelectorAll('[data-message-author-role="user"]').length > beforeUserCount) return true;
-            if (document.querySelectorAll('article[data-testid^="conversation-turn-"]').length > beforeArticleCount) return true;
+            if (document.querySelectorAll('[data-message-author-role="user"], section[data-turn="user"]').length > beforeUserCount) return true;
+            if (getTurnContainers().length > beforeArticleCount) return true;
             return false;
           };
           const waitForTurnStart = async (timeoutMs) => {
@@ -2913,8 +3076,10 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       }
 
       const deadline = Date.now() + 180_000
-      const noActivityDeadline = Date.now() + 30_000
+      const noActivityDeadline = Date.now() + 35_000
+      const noOutputGeneratingDeadline = Date.now() + 120_000
       let quietTicks = 0
+      let consecutivePollErrors = 0
       let lastObserved = ''
       let lastSinkLen = 0
       let hasLiveImage = false
@@ -2924,7 +3089,18 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
       const hasAnyOutput = () => Boolean(lastObserved || sink.hasText() || hasLiveImage || sink.hasImage?.())
       while (!signal.aborted && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 150))
-        const snap = await host.executeInView<{
+        if (signal.aborted) break
+        let snap: {
+          count: number
+          articleCount: number
+          text: string
+          generating: boolean
+          imageGenerating: boolean
+          liveImages: Array<{ key: string; src: string }>
+          url: string
+        } | undefined
+        try {
+          snap = await host.executeInView<{
           count: number
           articleCount: number
           text: string
@@ -2936,25 +3112,34 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           viewKey,
           `(() => {
             const beforeArticleCount = ${JSON.stringify(beforeArticleCount)};
+            const beforeCount = ${JSON.stringify(beforeCount)};
             const isVisible = node => {
               if (!node) return false;
               const r = node.getBoundingClientRect();
               const st = getComputedStyle(node);
               return (r.width > 0 && r.height > 0) && st.visibility !== 'hidden' && st.display !== 'none';
             };
-            const articles = [...document.querySelectorAll('article[data-testid^="conversation-turn-"]')];
-            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"]');
-            const turns = primary.length > 0
-              ? primary
-              : document.querySelectorAll('[data-message-author-role="assistant"], [data-turn="assistant"]');
+            const isInsideTurn = node => Boolean(
+              node && node.closest('article[data-testid^="conversation-turn-"], section[data-turn], [data-message-author-role], [data-turn]')
+            );
+            const rawArticles = document.querySelectorAll('article[data-testid^="conversation-turn-"]');
+            const articles = rawArticles.length > 0 ? [...rawArticles] : [...document.querySelectorAll('section[data-turn]')];
+            const primary = document.querySelectorAll('article[data-testid^="conversation-turn-"] [data-message-author-role="assistant"], section[data-turn="assistant"] [data-message-author-role="assistant"]');
+            const byRole = primary.length > 0 ? primary : document.querySelectorAll('[data-message-author-role="assistant"]');
+            const turns = byRole.length > 0 ? byRole : document.querySelectorAll('section[data-turn="assistant"], [data-turn="assistant"]');
             const last = turns[turns.length - 1];
+            const hasNewTurnContainer = turns.length > beforeCount || articles.length > beforeArticleCount;
             const lastArticle = articles.length > beforeArticleCount ? articles[articles.length - 1] : null;
-            const scope = last?.closest('article') || lastArticle || last;
-            const md = last?.querySelector('.markdown') || last;
-            const stopVisible = [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')].some(isVisible);
-            const scopeText = (scope?.innerText || '').trim();
+            const scope = last?.closest('article, section[data-turn]') || lastArticle || last;
+            const mds = last ? [...last.querySelectorAll('.markdown')] : [];
+            const turnText = mds.length > 0
+              ? mds.map((m) => (m.innerText || '').trim()).filter(Boolean).join('\\n\\n').trim()
+              : (last?.innerText || '').trim();
+            const stopVisible = [...document.querySelectorAll('button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]')]
+              .some((b) => isVisible(b) && !isInsideTurn(b));
+            const scopeText = hasNewTurnContainer ? (scope?.innerText || '').trim() : '';
             const imageGenShimmer = Boolean(
-              scope && (
+              hasNewTurnContainer && scope && (
                 scope.querySelector(
                   '[data-testid*="image-gen" i], [data-testid*="image" i] canvas, [data-testid*="image" i] [class*="shimmer" i], [data-testid*="image-gen" i] [class*="shimmer" i], [class*="image-gen" i], [aria-label*="Creating image" i], [aria-label*="Generating image" i], [aria-label*="正在创建图片"], [aria-label*="正在生成图片"]'
                 ) ||
@@ -2962,7 +3147,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
               )
             );
             const liveImages = [];
-            if (scope && (turns.length > ${JSON.stringify(beforeCount)} || articles.length > beforeArticleCount)) {
+            if (scope && hasNewTurnContainer) {
               const imgNodes = scope.querySelectorAll('[data-testid*="image"] img, img[src*="backend-api/estuary"], img[src^="data:image"], img[src^="blob:"], img');
               const seenSrc = new Set();
               for (const img of imgNodes) {
@@ -3024,7 +3209,7 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             return {
               count: turns.length,
               articleCount: articles.length,
-              text: (md?.innerText || '').trim(),
+              text: turnText,
               generating: stopVisible,
               imageGenerating: imageGenShimmer,
               liveImages: liveImages.slice(0, 4),
@@ -3032,6 +3217,16 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
             };
           })()`,
         )
+          consecutivePollErrors = 0
+        } catch (pollErr) {
+          consecutivePollErrors += 1
+          if (hasAnyOutput() && sawExplicitDone) break
+          if (consecutivePollErrors >= 3) {
+            throw pollErr
+          }
+          await new Promise((r) => setTimeout(r, 400))
+          continue
+        }
         if (snap?.url && snap.url !== targetUrl) sink.onUrl(snap.url)
 
         const curSinkLen = sink.getTextLength()
@@ -3081,9 +3276,12 @@ export class ChatGptNativeDriver implements NativeProviderDriver {
           if ((streamFinished && quietTicks >= 2) || quietTicks >= 4) break
         } else if (
           !hasAnyOutput() &&
-          !snap?.generating &&
-          !snap?.imageGenerating &&
-          ((streamFinishedAt > 0 && Date.now() - streamFinishedAt > 8_000) || Date.now() > noActivityDeadline)
+          (
+            (!snap?.generating &&
+              !snap?.imageGenerating &&
+              ((streamFinishedAt > 0 && Date.now() - streamFinishedAt > 8_000) || Date.now() > noActivityDeadline)) ||
+            Date.now() > noOutputGeneratingDeadline
+          )
         ) {
           throw new Error('ChatGPT did not start generating a reply (timed out). Please try again or check the web view.')
         }

@@ -955,12 +955,118 @@ export class ElectronNativeWebHost implements NativeWebHost {
     this.views.delete(key)
   }
 
+  private async executeJsWithGuard<T = unknown>(
+    wc: Electron.WebContents,
+    script: string,
+    opts?: { timeoutMs?: number; abortOnNavigate?: boolean },
+  ): Promise<T> {
+    if (wc.isDestroyed()) throw new Error('Native view is destroyed')
+    const timeoutMs = Math.max(1000, opts?.timeoutMs ?? 30_000)
+    const abortOnNavigate = opts?.abortOnNavigate !== false
+    return await new Promise<T>((resolve, reject) => {
+      let settled = false
+      const cleanup = () => {
+        clearTimeout(timer)
+        if (!wc.isDestroyed()) {
+          if (abortOnNavigate) wc.removeListener('did-navigate', onNav)
+          wc.removeListener('render-process-gone', onGone)
+          wc.removeListener('destroyed', onDestroyed)
+        }
+      }
+      const finishResolve = (val: T) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(val)
+      }
+      const finishReject = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(err)
+      }
+      const onNav = (_ev: Electron.Event, nextUrl: string) => {
+        finishReject(
+          Object.assign(new Error(`Native view navigated during script execution (${nextUrl})`), {
+            code: 'VIEW_NAVIGATED',
+            url: nextUrl,
+          }),
+        )
+      }
+      const onGone = () => {
+        finishReject(Object.assign(new Error('Native view renderer process exited during script execution'), { code: 'VIEW_CRASHED' }))
+      }
+      const onDestroyed = () => {
+        finishReject(Object.assign(new Error('Native view destroyed during script execution'), { code: 'VIEW_DESTROYED' }))
+      }
+      const timer = setTimeout(() => {
+        finishReject(
+          Object.assign(new Error(`Native view script execution timed out after ${timeoutMs}ms`), {
+            code: 'VIEW_EXEC_TIMEOUT',
+          }),
+        )
+      }, timeoutMs)
+      if (abortOnNavigate) wc.once('did-navigate', onNav)
+      wc.once('render-process-gone', onGone)
+      wc.once('destroyed', onDestroyed)
+      wc.executeJavaScript(script, true).then(
+        (res) => finishResolve(res as T),
+        (err) => finishReject(err instanceof Error ? err : new Error(String(err))),
+      )
+    })
+  }
+
+  private async sendDebuggerCommandWithTimeout<T = unknown>(
+    wc: Electron.WebContents,
+    method: string,
+    params?: Record<string, unknown>,
+    timeoutMs = 10_000,
+  ): Promise<T> {
+    if (wc.isDestroyed()) throw new Error(`WebContents destroyed before CDP ${method}`)
+    return await new Promise<T>((resolve, reject) => {
+      let settled = false
+      const cleanup = () => {
+        clearTimeout(timer)
+        if (!wc.isDestroyed()) {
+          wc.removeListener('render-process-gone', onGone)
+          wc.removeListener('destroyed', onDestroyed)
+          wc.debugger.removeListener('detach', onDetach)
+        }
+      }
+      const finishResolve = (val: T) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(val)
+      }
+      const finishReject = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(err)
+      }
+      const onGone = () => finishReject(new Error(`Renderer exited during CDP ${method}`))
+      const onDestroyed = () => finishReject(new Error(`WebContents destroyed during CDP ${method}`))
+      const onDetach = () => finishReject(new Error(`Debugger detached during CDP ${method}`))
+      const timer = setTimeout(() => {
+        finishReject(Object.assign(new Error(`CDP ${method} timed out after ${timeoutMs}ms`), { code: 'CDP_TIMEOUT' }))
+      }, timeoutMs)
+      wc.once('render-process-gone', onGone)
+      wc.once('destroyed', onDestroyed)
+      wc.debugger.once('detach', onDetach)
+      wc.debugger.sendCommand(method, params).then(
+        (res) => finishResolve(res as T),
+        (err) => finishReject(err instanceof Error ? err : new Error(String(err))),
+      )
+    })
+  }
+
   async executeInView<T = unknown>(key: string, script: string): Promise<T> {
     const entry = this.views.get(key)
     if (!entry || entry.view.webContents.isDestroyed()) {
       throw new Error(`Native view "${key}" is not initialized`)
     }
-    return (await entry.view.webContents.executeJavaScript(script, true)) as T
+    return await this.executeJsWithGuard<T>(entry.view.webContents, script, { timeoutMs: 30_000, abortOnNavigate: true })
   }
 
   async replaceFocusedTextInView(
@@ -979,12 +1085,12 @@ export class ElectronNativeWebHost implements NativeWebHost {
     try {
       // Emulate page focus strictly inside Blink (zero OS window focus/show!) BEFORE focusing/clicking
       // the editor so ProseMirror/TipTap/Quill transition into an active EditorView state on Turn 2+.
-      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+      await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: true }, 6000).catch(() => {})
 
       const appendMode = Boolean(opts?.append)
-      const clickPos = await wc
-        .executeJavaScript(
-          `(() => {
+      const clickPos = await this.executeJsWithGuard<{ x: number; y: number } | null>(
+        wc,
+        `(() => {
             const sel = ${JSON.stringify(selector || '')};
             const append = ${JSON.stringify(appendMode)};
             const isVis = (n) => {
@@ -1011,35 +1117,40 @@ export class ElectronNativeWebHost implements NativeWebHost {
               y: r.height > 0 ? Math.round(r.top + Math.min(r.height / 2, 20)) : -1,
             };
           })()`,
-          true,
-        )
-        .catch(() => null)
+        { timeoutMs: 8000 },
+      ).catch(() => null)
 
       if (clickPos && typeof clickPos.x === 'number' && clickPos.x >= 0 && clickPos.y >= 0) {
-        await wc.debugger
-          .sendCommand('Input.dispatchMouseEvent', {
+        await this.sendDebuggerCommandWithTimeout(
+          wc,
+          'Input.dispatchMouseEvent',
+          {
             type: 'mousePressed',
             x: clickPos.x,
             y: clickPos.y,
             button: 'left',
             clickCount: 1,
-          })
-          .catch(() => {})
-        await wc.debugger
-          .sendCommand('Input.dispatchMouseEvent', {
+          },
+          6000,
+        ).catch(() => {})
+        await this.sendDebuggerCommandWithTimeout(
+          wc,
+          'Input.dispatchMouseEvent',
+          {
             type: 'mouseReleased',
             x: clickPos.x,
             y: clickPos.y,
             button: 'left',
             clickCount: 1,
-          })
-          .catch(() => {})
+          },
+          6000,
+        ).catch(() => {})
       }
 
       // Select all contents (or collapse caret to end of last paragraph when append=true) while Blink focus emulation is active.
-      await wc
-        .executeJavaScript(
-          `(() => {
+      await this.executeJsWithGuard<boolean>(
+        wc,
+        `(() => {
             const sel = ${JSON.stringify(selector || '')};
             const append = ${JSON.stringify(appendMode)};
             const isVis = (n) => {
@@ -1072,32 +1183,41 @@ export class ElectronNativeWebHost implements NativeWebHost {
             }
             return true;
           })()`,
-          true,
-        )
-        .catch(() => false)
+        { timeoutMs: 8000 },
+      ).catch(() => false)
 
       if (!appendMode) {
-        await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'rawKeyDown',
-          key: 'Backspace',
-          code: 'Backspace',
-          windowsVirtualKeyCode: 8,
-          nativeVirtualKeyCode: 8,
-        })
-        await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
-          type: 'keyUp',
-          key: 'Backspace',
-          code: 'Backspace',
-          windowsVirtualKeyCode: 8,
-          nativeVirtualKeyCode: 8,
-        })
+        await this.sendDebuggerCommandWithTimeout(
+          wc,
+          'Input.dispatchKeyEvent',
+          {
+            type: 'rawKeyDown',
+            key: 'Backspace',
+            code: 'Backspace',
+            windowsVirtualKeyCode: 8,
+            nativeVirtualKeyCode: 8,
+          },
+          6000,
+        ).catch(() => {})
+        await this.sendDebuggerCommandWithTimeout(
+          wc,
+          'Input.dispatchKeyEvent',
+          {
+            type: 'keyUp',
+            key: 'Backspace',
+            code: 'Backspace',
+            windowsVirtualKeyCode: 8,
+            nativeVirtualKeyCode: 8,
+          },
+          6000,
+        ).catch(() => {})
       }
       if (text) {
-        await wc.debugger.sendCommand('Input.insertText', { text })
+        await this.sendDebuggerCommandWithTimeout(wc, 'Input.insertText', { text }, 8000).catch(() => {})
       }
     } finally {
       if (!wc.isDestroyed() && entry.debuggerAttached) {
-        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
+        await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
       if (!hadDebugger) {
         this.maybeReleaseDebugger(entry)
@@ -1114,11 +1234,11 @@ export class ElectronNativeWebHost implements NativeWebHost {
     const hadDebugger = entry.debuggerAttached
     this.ensureDebuggerAttached(entry)
     try {
-      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+      await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: true }, 6000).catch(() => {})
       if (selector) {
-        await wc
-          .executeJavaScript(
-            `(() => {
+        await this.executeJsWithGuard(
+          wc,
+          `(() => {
               const all = [...document.querySelectorAll(${JSON.stringify(selector)})];
               const el = all.find(n => {
                 if (!(n instanceof HTMLElement)) return false;
@@ -1144,38 +1264,50 @@ export class ElectronNativeWebHost implements NativeWebHost {
                 }
               }
             })()`,
-            true,
-          )
-          .catch(() => {})
+          { timeoutMs: 8000 },
+        ).catch(() => {})
       }
       const keyCode = keyName === 'Enter' ? 13 : 27
-      await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type: 'rawKeyDown',
-        key: keyName,
-        code: keyName,
-        windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
-        ...(keyName === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}),
-      })
+      await this.sendDebuggerCommandWithTimeout(
+        wc,
+        'Input.dispatchKeyEvent',
+        {
+          type: 'rawKeyDown',
+          key: keyName,
+          code: keyName,
+          windowsVirtualKeyCode: keyCode,
+          nativeVirtualKeyCode: keyCode,
+          ...(keyName === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}),
+        },
+        6000,
+      ).catch(() => {})
       if (keyName === 'Enter') {
-        await wc.debugger
-          .sendCommand('Input.dispatchKeyEvent', {
+        await this.sendDebuggerCommandWithTimeout(
+          wc,
+          'Input.dispatchKeyEvent',
+          {
             type: 'char',
             text: '\r',
             unmodifiedText: '\r',
-          })
-          .catch(() => {})
+          },
+          6000,
+        ).catch(() => {})
       }
-      await wc.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type: 'keyUp',
-        key: keyName,
-        code: keyName,
-        windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
-      })
+      await this.sendDebuggerCommandWithTimeout(
+        wc,
+        'Input.dispatchKeyEvent',
+        {
+          type: 'keyUp',
+          key: keyName,
+          code: keyName,
+          windowsVirtualKeyCode: keyCode,
+          nativeVirtualKeyCode: keyCode,
+        },
+        6000,
+      ).catch(() => {})
     } finally {
       if (!wc.isDestroyed() && entry.debuggerAttached) {
-        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
+        await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
       if (!hadDebugger) {
         this.maybeReleaseDebugger(entry)
@@ -1192,10 +1324,10 @@ export class ElectronNativeWebHost implements NativeWebHost {
     const hadDebugger = entry.debuggerAttached
     this.ensureDebuggerAttached(entry)
     try {
-      await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
-      const clickPos = await wc
-        .executeJavaScript(
-          `(() => {
+      await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: true }, 6000).catch(() => {})
+      const clickPos = await this.executeJsWithGuard<{ x: number; y: number } | null>(
+        wc,
+        `(() => {
             const sel = ${JSON.stringify(selector || '')};
             if (!sel) return null;
             const isVis = (n) => {
@@ -1216,42 +1348,50 @@ export class ElectronNativeWebHost implements NativeWebHost {
               y: Math.round(r.top + r.height / 2),
             };
           })()`,
-          true,
-        )
-        .catch(() => null)
+        { timeoutMs: 8000 },
+      ).catch(() => null)
 
       if (!clickPos || typeof clickPos.x !== 'number' || clickPos.x < 0 || clickPos.y < 0) {
         return false
       }
-      await wc.debugger
-        .sendCommand('Input.dispatchMouseEvent', {
+      await this.sendDebuggerCommandWithTimeout(
+        wc,
+        'Input.dispatchMouseEvent',
+        {
           type: 'mouseMoved',
           x: clickPos.x,
           y: clickPos.y,
-        })
-        .catch(() => {})
-      await wc.debugger
-        .sendCommand('Input.dispatchMouseEvent', {
+        },
+        6000,
+      ).catch(() => {})
+      await this.sendDebuggerCommandWithTimeout(
+        wc,
+        'Input.dispatchMouseEvent',
+        {
           type: 'mousePressed',
           x: clickPos.x,
           y: clickPos.y,
           button: 'left',
           clickCount: 1,
-        })
-        .catch(() => {})
-      await wc.debugger
-        .sendCommand('Input.dispatchMouseEvent', {
+        },
+        6000,
+      ).catch(() => {})
+      await this.sendDebuggerCommandWithTimeout(
+        wc,
+        'Input.dispatchMouseEvent',
+        {
           type: 'mouseReleased',
           x: clickPos.x,
           y: clickPos.y,
           button: 'left',
           clickCount: 1,
-        })
-        .catch(() => {})
+        },
+        6000,
+      ).catch(() => {})
       return true
     } finally {
       if (!wc.isDestroyed() && entry.debuggerAttached) {
-        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {})
+        await this.sendDebuggerCommandWithTimeout(wc, 'Emulation.setFocusEmulationEnabled', { enabled: false }, 4000).catch(() => {})
       }
       if (!hadDebugger) {
         this.maybeReleaseDebugger(entry)
@@ -1380,19 +1520,32 @@ export class ElectronNativeWebHost implements NativeWebHost {
 
       if (body) {
         const reader = body.getReader()
+        let onAbortCancel: (() => void) | null = null
+        const abortPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
+          onAbortCancel = () => {
+            void reader.cancel().catch(() => {})
+            resolve({ done: true, value: undefined })
+          }
+          if (controller.signal.aborted) {
+            onAbortCancel()
+          } else {
+            controller.signal.addEventListener('abort', onAbortCancel, { once: true })
+          }
+        })
         try {
           while (true) {
             if (controller.signal.aborted) {
               await reader.cancel().catch(() => {})
               break
             }
-            const { done, value } = await reader.read()
-            if (done) break
+            const { done, value } = await Promise.race([reader.read(), abortPromise])
+            if (done || controller.signal.aborted) break
             if (value && value.byteLength > 0) {
               onChunk(value)
             }
           }
         } finally {
+          if (onAbortCancel) controller.signal.removeEventListener('abort', onAbortCancel)
           reader.releaseLock()
         }
       }
@@ -1723,7 +1876,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
   private async injectFetchStreamTap(entry: ManagedView): Promise<void> {
     const wc = entry.view.webContents
     if (wc.isDestroyed()) return
-    await wc.executeJavaScript(buildFetchStreamTapScript(), true)
+    await this.executeJsWithGuard(wc, buildFetchStreamTapScript(), { timeoutMs: 8000 })
     entry.streamTapInjected = true
   }
 
@@ -1742,8 +1895,8 @@ export class ElectronNativeWebHost implements NativeWebHost {
     const wc = entry.view.webContents
 
     if (!entry.wsBridgeReady) {
-      await wc.debugger.sendCommand('Runtime.enable')
-      await wc.debugger.sendCommand('Runtime.addBinding', { name: WS_BINDING_NAME })
+      await this.sendDebuggerCommandWithTimeout(wc, 'Runtime.enable', undefined, 8000)
+      await this.sendDebuggerCommandWithTimeout(wc, 'Runtime.addBinding', { name: WS_BINDING_NAME }, 8000)
       entry.wsBridgeReady = true
     }
 
@@ -1788,7 +1941,7 @@ export class ElectronNativeWebHost implements NativeWebHost {
     })()`
 
     try {
-      await wc.executeJavaScript(openScript, true)
+      await this.executeJsWithGuard(wc, openScript, { timeoutMs: 10_000 })
     } catch (err) {
       entry.webSockets.delete(wsId)
       this.maybeReleaseDebugger(entry)
@@ -1800,17 +1953,19 @@ export class ElectronNativeWebHost implements NativeWebHost {
       send: async (data: string | Uint8Array) => {
         if (wc.isDestroyed()) throw new Error('WebSocket view is destroyed')
         if (typeof data === 'string') {
-          await wc.executeJavaScript(
+          await this.executeJsWithGuard(
+            wc,
             `(() => {
               const ws = window.__aexusNativeWsMap?.get(${JSON.stringify(wsId)});
               if (!ws || ws.readyState !== 1) throw new Error('WebSocket is not open');
               ws.send(${JSON.stringify(data)});
             })()`,
-            true,
+            { timeoutMs: 10_000 },
           )
         } else {
           const b64 = Buffer.from(data).toString('base64')
-          await wc.executeJavaScript(
+          await this.executeJsWithGuard(
+            wc,
             `(() => {
               const ws = window.__aexusNativeWsMap?.get(${JSON.stringify(wsId)});
               if (!ws || ws.readyState !== 1) throw new Error('WebSocket is not open');
@@ -1819,26 +1974,25 @@ export class ElectronNativeWebHost implements NativeWebHost {
               for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
               ws.send(bytes);
             })()`,
-            true,
+            { timeoutMs: 10_000 },
           )
         }
       },
       close: async (code?: number, reason?: string) => {
         entry.webSockets.delete(wsId)
         if (!wc.isDestroyed()) {
-          await wc
-            .executeJavaScript(
-              `(() => {
-                const store = window.__aexusNativeWsMap;
-                const ws = store?.get(${JSON.stringify(wsId)});
-                if (ws) {
-                  store.delete(${JSON.stringify(wsId)});
-                  try { ws.close(${code !== undefined ? Number(code) : 1000}, ${JSON.stringify(reason ?? '')}); } catch {}
-                }
-              })()`,
-              true,
-            )
-            .catch(() => {})
+          await this.executeJsWithGuard(
+            wc,
+            `(() => {
+              const store = window.__aexusNativeWsMap;
+              const ws = store?.get(${JSON.stringify(wsId)});
+              if (ws) {
+                store.delete(${JSON.stringify(wsId)});
+                try { ws.close(${code !== undefined ? Number(code) : 1000}, ${JSON.stringify(reason ?? '')}); } catch {}
+              }
+            })()`,
+            { timeoutMs: 5000 },
+          ).catch(() => {})
         }
         this.maybeReleaseDebugger(entry)
       },
@@ -1859,20 +2013,20 @@ export class ElectronNativeWebHost implements NativeWebHost {
     const wc = entry.view.webContents
 
     if (!entry.networkEnabled) {
-      await wc.debugger.sendCommand('Network.enable')
+      await this.sendDebuggerCommandWithTimeout(wc, 'Network.enable', undefined, 8000)
       entry.networkEnabled = true
     }
 
     if (!entry.streamTapBindingReady) {
-      await wc.debugger.sendCommand('Runtime.enable')
-      await wc.debugger.sendCommand('Runtime.addBinding', { name: NET_STREAM_BINDING_NAME })
+      await this.sendDebuggerCommandWithTimeout(wc, 'Runtime.enable', undefined, 8000)
+      await this.sendDebuggerCommandWithTimeout(wc, 'Runtime.addBinding', { name: NET_STREAM_BINDING_NAME }, 8000)
       entry.streamTapBindingReady = true
     }
 
     if (!entry.streamTapInjected) {
       await this.injectFetchStreamTap(entry).catch(() => {})
     } else if (!wc.isDestroyed()) {
-      await wc.executeJavaScript('window.__aexusNetStreamTapActive = true', true).catch(() => {})
+      await this.executeJsWithGuard(wc, 'window.__aexusNetStreamTapActive = true', { timeoutMs: 5000 }).catch(() => {})
     }
 
     const tapId = `tap_${randomUUID()}`
