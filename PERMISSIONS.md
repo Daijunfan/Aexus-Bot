@@ -26,6 +26,8 @@ Reddit 来源与其他平台使用同一用户/Secretary 订阅管理权、频�
 
 `chat.retry` 仅供用户/Secretary 显式补送原接收人中尚未进入原生轮次的失败投递。保留原消息作者、正文、附件和其他成员回执；重试委派记录实际发起人，执行时再次校验其当前职位、凭据、群成员范围和工作控制权限。已有 taskId、送达/阅读证据或匹配原生上下文的任务不重放。群成员身份不授予普通员工重试其他成员工作的权限。
 
+`chat.steer` 及 `chat.send --mode steer` 同样仅供用户/Secretary 显式调用：仅允许将纯文本（无附件）群消息追加到同群同话题原接收人当前正在运行且支持原生 `steer` 能力的活跃工作轮次中，不适用于只读频道。`chat.steer` 会先从原队列原子移除对应待执行项并在追加期间暂停后续队头派发，再调用引擎 `steer`（失败时按原队列顺序放回原位），防止重复执行或队列乱序；未在同群同话题运行、处于阅读确认或附件准备阶段、或引擎不支持 `steer` 的接收人不会被强行注入。Core 记录 `steeredAt`/`steeredBy` 审计字段，并在活跃轮次结束（含追加在途期间结束）时同步收敛该消息回执。普通员工无权向他人正在执行的群轮次追加指令。
+
 `chat.reassign` 同样仅供用户/Secretary 显式调用，用于将群消息中某位原接收人（例如失败、中断或仅旁听项）的工作交付转派给同群另一位就绪成员作为正式 `work` 任务，不复制原群消息正文或更改原消息作者。Core 在执行与入队时复核发起者的应用管理权限、目标成员的当前群成员资格与就绪状态，并记录 `reassignedFrom`/`reassignedTo`/`reassignedAt` 审计回执。普通员工不能替他人转派群任务。群聊实时态势条与右侧实时工具预览抽屉严格复用既有只读 `session.transcript`、实时 `session:*` 事件、`session.enqueue`/`session.send` 和 `session.interrupt` 边界，不绕过权限或代签已读。
 
 大结果续读 `api.result` 仅能读取同一身份、凭据和客户端已经收到的原生工具响应快照；每次仍认证当前凭据，不允许跨员工、跨凭据或跨客户端借用引用。结果不增加资源权限，不会重新执行原操作；15 分钟、容量淘汰或 Core 重启后失效。此快照与新闻收藏、持久缓存和共享工作区文件无关。参数预检、紧凑目录及公开 schema 不改变角色或原生写入批准规则。
@@ -365,7 +367,7 @@ Web AI 会话通过 `chats.access` 逐会话授权，由用户或 Secretary 设�
 Multi-AI Board 通过独立的 `chats.board-access` 逐 Board 授权，由用户或 Secretary 设置，与 1:1 Web AI 会话授权（`chats.access`）、Cloud Bot 授权（`bot.access`）及私有员工会话（`direct.*` / `session.*`）**完全隔离、互不继承**：
 - 即使某员工对 Board 内的每一个网页端会话（或 Cloud Bot）都分别拥有单聊 `read`/`send` 授权，也绝不因此获得该 Board 的可见性、读取或发送权限；必须经 `chats.board-access` 对该 Board 单独授权。
 - 反之，获得某 Board `read`/`send` 授权的员工只能通过 `chats.board-list`、`chats.board-get`、`chats.board-history`、`chats.board-turn` 及 `chats.board-request` / `chats.board-request-status` / `chats.board-request-cancel` 操作该 Board（返回脱敏投影），**绝不获得**该 Board 内任何单个 1:1 网页会话、任何私有员工或未单独授权的 Cloud Bot 的直接访问权。
-- Board 管理操作（`chats.board-save`、`chats.board-delete`、`chats.board-member-add`、`chats.board-member-remove`、`chats.board-access`、`chats.board-send`、`chats.board-quick-send`、`chats.board-stop`、`chats.board-clear-history`、`chats.board-synthesize`）及本地技能增删改（`chats.skill-save`、`chats.skill-delete`）均仅向用户与 Secretary 开放；普通员工可只读查询技能库与平台云原生模式（`chats.skill-list`、`chats.skill-get`、`chats.provider-modes`）并在获权会话或 Board 的 `chats.request` / `chats.board-request` 中通过 `--skill-ids` 挂载本地技能，但绝不能自建会话或绕过授权。移除 Board 成员或删除 Board 不删除底层 1:1 会话或 Cloud Bot，撤销 `chats.board-access` 立即生效并阻断排队请求。完整契约见 [docs/CHATS_API.md](docs/CHATS_API.md)（`api.docs core/chats`）。
+- Board 管理操作（`chats.board-save`、`chats.board-delete`、`chats.board-member-add`、`chats.board-member-remove`、`chats.board-access`、`chats.board-send`、`chats.board-quick-send`、`chats.board-stop`、`chats.board-turn-save`、`chats.board-clear-history`、`chats.board-synthesize`）及本地技能增删改（`chats.skill-save`、`chats.skill-delete`）均仅向用户与 Secretary 开放；普通员工可只读查询技能库与平台云原生模式（`chats.skill-list`、`chats.skill-get`、`chats.provider-modes`）并在获权会话或 Board 的 `chats.request` / `chats.board-request` 中通过 `--skill-ids` 挂载本地技能，但绝不能自建会话或绕过授权。移除 Board 成员或删除 Board 不删除底层 1:1 会话或 Cloud Bot，撤销 `chats.board-access` 立即生效并阻断排队请求。完整契约见 [docs/CHATS_API.md](docs/CHATS_API.md)（`api.docs core/chats`）。
 
 Chats 群组的列表、成员管理和发送限用户与 Secretary。Core 给每个成员建立专属网页会话，每次只向当前成员发送用户的消息及附件，成员之间没有回复转发。群组会话不出现在普通角色目录中。
 

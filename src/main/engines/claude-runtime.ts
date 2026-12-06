@@ -248,7 +248,7 @@ function createClaudeDriver(s:Live,id:string,host:EngineStart['host'],inputTasks
       s.running=true;host.rememberMeta(id,{busy:true});host.emit('session:turn-start',{sessionId:id})
       s.input.push({type:'user',...(uuid?{uuid}:{}),message:{role:'user',content:images.length?[...(text?[{type:'text',text}]:[]),...images.map(image=>({type:'image',source:{type:'base64',media_type:image.mimeType,data:image.data}}))]:text},parent_tool_use_id:null,session_id:s.sessionId??''} as SDKUserMessage)
     },
-    async steer(text){s.input.push({type:'user',message:{role:'user',content:text},parent_tool_use_id:null,session_id:s.sessionId??''} as SDKUserMessage)},
+    async steer(text){if(!s.running)throw Error('当前没有运行中的 Claude 回合');s.input.push({type:'user',message:{role:'user',content:text},parent_tool_use_id:null,session_id:s.sessionId??''} as SDKUserMessage)},
     async interrupt(){await s.q.interrupt()},
     async close(){s.input.close();s.q.close();await s.finished},
     async whenIdle(){if(s.running)await new Promise<void>(resolve=>idleWaiters.add(resolve))},

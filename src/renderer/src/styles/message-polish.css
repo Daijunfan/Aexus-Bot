@@ -581,29 +581,91 @@
  box-shadow:0 8px 24px -6px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.84);
 }
 .message-view .group-composer{
- padding-bottom:10px;
+ container:group-composer / inline-size;
+ padding:4px max(40px,calc((100% - 780px)/2)) 8px;
+}
+.message-view .group-compose-box{
+ min-height:42px;
+ padding:4px 5px 4px 8px;
+ gap:4px;
+ border-radius:21px;
+ background:var(--bg-elev);
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+ border:1px solid color-mix(in srgb,var(--fg) 10%,var(--border-soft));
+ box-shadow:0 4px 16px -4px rgba(15,23,42,.10),0 1px 2px rgba(15,23,42,.05);
+ transition:border-color 150ms ease,box-shadow 150ms ease,background-color 150ms ease;
+}
+.message-view .group-compose-box:focus-within{
+ background:var(--bg-elev);
+ border-color:color-mix(in srgb,var(--message-accent) 52%,var(--border));
+ box-shadow:0 6px 20px -6px color-mix(in srgb,var(--message-accent) 18%,rgba(15,23,42,.10)),0 0 0 2.5px color-mix(in srgb,var(--message-accent) 14%,transparent);
+}
+.message-view .group-compose-box>:is(.message-attach,.voice-record,.message-record-voice){
+ align-self:center;
+ width:30px;
+ min-width:30px;
+ height:30px;
+ min-height:30px;
+ border-radius:50%;
+}
+.message-view .group-compose-box>:is(.message-attach,.voice-record,.message-record-voice)>.codicon{
+ font-size:16px;
+}
+.message-view .group-compose-box>textarea{
+ min-height:32px;
+ padding:4px 4px;
+ font-size:14px;
+ line-height:22px;
+}
+.message-view .group-compose-box>.group-send{
+ width:32px;
+ min-width:32px;
+ height:32px;
+ min-height:32px;
+ border-radius:50%;
+}
+.message-view .group-compose-box>.group-send>.codicon{
+ font-size:16px;
 }
 .message-view .group-composer>footer{
  display:flex;
  align-items:center;
- flex-wrap:wrap;
- gap:4px 6px;
- margin-top:6px;
- padding:4px 10px;
- min-height:32px;
- border-radius:12px;
- border:1px solid rgba(255,255,255,.58);
- background:color-mix(in srgb,var(--bg-elev) 78%,transparent);
- backdrop-filter:blur(16px) saturate(1.22);
- -webkit-backdrop-filter:blur(16px) saturate(1.22);
- box-shadow:0 4px 14px -6px rgba(15,23,42,.10),inset 0 1px 0 rgba(255,255,255,.76);
+ flex-wrap:nowrap;
+ gap:2px 4px;
+ margin-top:4px;
+ padding:2px 8px;
+ min-height:26px;
+ border-radius:999px;
+ border:1px solid color-mix(in srgb,var(--fg) 9%,var(--border-soft));
+ background:color-mix(in srgb,var(--bg-elev) 96%,var(--bg-alt));
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+ box-shadow:0 2px 10px -4px rgba(15,23,42,.08),0 1px 2px rgba(15,23,42,.04);
  overflow:visible;
+}
+.message-view .group-composer>footer .composer-tools{
+ gap:1px;
+ margin-right:2px;
+ padding-right:6px;
+ border-right:1px solid color-mix(in srgb,var(--fg) 10%,transparent);
+}
+.message-view .group-composer>footer .composer-tools>button{
+ width:22px;
+ height:22px;
+ min-width:22px;
+ min-height:22px;
+ padding:0;
+ border-radius:999px;
+}
+.message-view .group-composer>footer .composer-tools .codicon{
+ font-size:13.5px;
 }
 .message-view .group-composer>footer>.group-collaboration-tools{
  margin-left:0;
  display:inline-flex;
  align-items:center;
- gap:3px;
+ gap:2px;
  flex:none;
 }
 .message-view .group-composer>footer>.group-mention-action:first-of-type{
@@ -612,14 +674,67 @@
 .message-view .group-composer>footer button{
  display:inline-flex;
  align-items:center;
- gap:5px;
- min-height:26px;
- padding:3px 8px;
- border-radius:8px;
- font-size:11.5px;
+ gap:4px;
+ min-height:22px;
+ height:22px;
+ padding:0 7px;
+ border-radius:999px;
+ font-size:11px;
  font-weight:550;
+ line-height:1;
  white-space:nowrap;
  flex:none;
+}
+.message-view .group-composer>footer button>.codicon{
+ font-size:13px;
+}
+@container group-composer (max-width: 610px){
+ .message-view .group-composer>footer{
+  gap:2px;
+  padding:2px 6px;
+ }
+ .message-view .group-composer .composer-tools>[data-format-shortcut],
+ .message-view .group-composer .group-mention-action>.group-mention-label,
+ .message-view .group-composer .group-collaboration-tools button>span:not(.codicon){
+  display:none;
+ }
+ .message-view .group-composer .group-mention-action>:is(.codicon,.group-mention-glyph){
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+ }
+ .message-view .group-composer>footer :is(.group-mention-action,.group-collaboration-tools>button,.group-playbook-wrap>button){
+  width:24px;
+  min-width:24px;
+  height:22px;
+  padding:0;
+  justify-content:center;
+ }
+}
+@media(max-width:760px){
+ .message-view .group-composer{
+  padding:4px 12px 6px;
+ }
+ .message-view .group-compose-box{
+  border-radius:21px;
+  padding:4px 5px 4px 7px;
+ }
+ .message-view .group-composer>footer{
+  margin-top:4px;
+  padding:2px 6px;
+  min-height:26px;
+  border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--fg) 9%,var(--border-soft));
+  background:color-mix(in srgb,var(--bg-elev) 96%,var(--bg-alt));
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+ }
+ .message-view .group-composer>footer :is(.group-mention-action,.group-collaboration-tools>button,.group-playbook-wrap>button,.composer-tools>button){
+  min-width:24px;
+  min-height:24px;
+  height:24px;
+  border-radius:999px;
+ }
 }
 .message-view .group-conversation[data-chat-kind="bot"] .group-composer>footer,
 .message-view .group-composer.is-channel-readonly>footer{
@@ -849,8 +964,8 @@ body:has([role="dialog"][aria-modal="true"]:not([hidden]):not([aria-hidden="true
  transform:translateY(-2px);
  box-shadow:0 10px 24px -6px rgba(15,23,42,.12);
 }
-/* Floating Elevated Capsule Composer */
-.message-view :is(.message-conversation .composer-box.task-composer,.group-compose-box){
+/* Floating Elevated Capsule Composer (1:1 DM stays frosted; Group Chat uses crisp slim full-pill rules above) */
+.message-view .message-conversation .composer-box.task-composer{
  background:linear-gradient(180deg,color-mix(in srgb,var(--bg-elev) 78%,transparent),color-mix(in srgb,var(--bg-elev) 72%,transparent));
  backdrop-filter:blur(20px) saturate(1.28) brightness(1.03);
  -webkit-backdrop-filter:blur(20px) saturate(1.28) brightness(1.03);
@@ -858,7 +973,7 @@ body:has([role="dialog"][aria-modal="true"]:not([hidden]):not([aria-hidden="true
  box-shadow:0 8px 26px -6px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.85);
  transition:border-color 160ms cubic-bezier(.2,.9,.24,1),background-color 160ms ease;
 }
-.message-view :is(.composer-box.task-composer,.group-compose-box):focus-within{
+.message-view .message-conversation .composer-box.task-composer:focus-within{
  background:color-mix(in srgb,var(--bg-elev) 88%,transparent);
  border-color:color-mix(in srgb,var(--message-accent) 48%,var(--border));
  box-shadow:0 10px 30px -6px color-mix(in srgb,var(--message-accent) 18%,rgba(15,23,42,.10)),0 0 0 3px color-mix(in srgb,var(--message-accent) 12%,transparent);
@@ -1702,6 +1817,13 @@ html[data-window-hidden="true"] .message-stage>:is(.message-conversation,.group-
   -webkit-mask-composite:source-in;
  }
 }
+/* Keep Bots group chat bottom area razor-crisp with zero wallpaper-smearing gradient blur veil */
+.message-view .group-conversation[data-floating-messages]::after{
+ content:none;
+ display:none;
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+}
 .message-view .floating-scroll-date,
 .chats-view .dot-grok-stage .floating-scroll-date{
  top:var(--message-read-inset,92px);
@@ -2367,8 +2489,9 @@ html[data-window-hidden="true"] .message-view *{
  box-shadow:0 8px 26px -6px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08);
 }
  & .message-view .group-composer>footer{
- background:color-mix(in srgb,var(--bg-elev) 68%,transparent);
- border-color:rgba(255,255,255,.10);
+ background:color-mix(in srgb,var(--bg-elev) 94%,var(--bg));
+ border-color:rgba(255,255,255,.11);
+ box-shadow:0 4px 14px -4px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.05);
 }
  & .message-view .channel-conversation .channel-reader-header{
  background:transparent;
@@ -2398,10 +2521,15 @@ html[data-window-hidden="true"] .message-view *{
  --bubble-edge:color-mix(in srgb,var(--accent) 26%,rgba(255,255,255,.12));
  background:var(--bubble-fill);
 }
- & .message-view :is(.message-conversation .composer-box.task-composer,.group-compose-box){
+ & .message-view .message-conversation .composer-box.task-composer{
  background:linear-gradient(180deg,color-mix(in srgb,var(--bg-elev) 76%,transparent),color-mix(in srgb,var(--bg-elev) 70%,transparent));
  border-color:rgba(255,255,255,.12);
  box-shadow:0 10px 28px -6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);
+}
+ & .message-view .group-compose-box{
+ background:var(--bg-elev);
+ border-color:rgba(255,255,255,.13);
+ box-shadow:0 8px 22px -6px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.06);
 }
  & .app .message-stage>.conversation-layer.message-agent-conversation>.conversation-dialog{
  background:color-mix(in srgb,var(--bg-elev) 94%,transparent);

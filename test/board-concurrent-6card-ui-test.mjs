@@ -652,13 +652,15 @@ async function main() {
 
     // Create a 3-column Board with the exact 6 targets (excluding King so we explicitly verify King never leaks into Archer!)
     await page.locator('[data-board-create]').click()
+    await expect(page.locator('.chats-board-modal')).toHaveCount(0)
+    await page.locator('[data-board-empty-add="true"]').click()
     const modal = page.locator('.chats-board-modal')
     await expect(modal).toBeVisible({ timeout: 5_000 })
     await modal.locator('input[type="text"], input:not([type])').first().fill('6-Card Broadcast Check')
     for (const label of ['cc', '冲冲冲', 'hi', 'gemini!', 'Archer', 'Dot']) {
       await modal.locator('.chats-board-target-row').filter({ has: page.locator('.chats-board-target-name', { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).first().click()
     }
-    await modal.getByRole('button', { name: /Create Board|创建/i }).first().click()
+    await modal.getByRole('button', { name: /Save Changes|Create Board|保存|创建/i }).first().click()
     await expect(modal).toBeHidden({ timeout: 6_000 })
 
     // Switch grid explicitly to 3 columns (`3×`) to test the EXACT narrow 3-column layout from the user's screenshot!

@@ -4,7 +4,7 @@ import { DIRECT_ATTACHMENT_PREFIX,DIRECT_UPLOAD_PREFIX } from '../shared/direct-
 import { directFileEndpoint,directUploadEndpoint } from './direct-messages'
 import type { MessageReply } from '../shared/types'
 import type { MessageQuote } from '../shared/message-quotes'
-import { isEngine,isNativeAcp,assertEngineWorkspace } from '../shared/engines'
+import { ENGINE_DEFINITIONS,isEngine,isNativeAcp,assertEngineWorkspace } from '../shared/engines'
 import { assertEngineExecutable } from './engines/registry'
 import { openEngine } from './engines/runtime'
 import type { EngineDriver } from './engines/contract'
@@ -75,6 +75,10 @@ export type Live = {
   clonedTurnNativeBefore?:string
   cardId: string
   currentTask?:CurrentTask
+  steeredChats?:ChatTaskContext[]
+  lastTurnOutcome?:{taskId:string;status:'completed'|'failed'|'interrupted';error?:string}
+  preparingInput?:boolean
+  steeringInFlight?:number
   kind: EmployeeKind
   nativeOrigin?:NativeOrigin
   engine: Engine
@@ -115,13 +119,14 @@ export type Emitter = (channel: string, payload: unknown) => void
 
 const privateTurns=new Map<string,Emitter>()
 const nativeInputs=new Map<string,{text:string;images?:string[];files?:import('../shared/message-attachments').MessageAttachment[];author?:import('../shared/management').PrincipalRef;reply?:import('../shared/types').MessageReply;taskId?:string;sourceView?:MessageSourceView}>()
-function nativeInputContext(state:Live,prompt:string,directOverride?:string,sourceOverride?:MessageSourceView|null):NativeInputContext{
+function nativeInputContext(state:Live,prompt:string,directOverride?:string,sourceOverride?:MessageSourceView|null,chatOverride?:ChatTaskContext):NativeInputContext{
  const task=state.currentTask,directId=sourceOverride!==undefined?directOverride:task?.directMessageId,source=sourceOverride!==undefined?sourceOverride:task?.sourceView
- const sender=sourceOverride!==undefined?requestContext().principal:task?.delegation.requestedBy,name=sender?.kind==='agent'?readStoreReadOnly().sessions.find(c=>c.id===sender.employeeId)?.title??'Former teammate':'User'
+ const effectiveChat=chatOverride??(sourceOverride===undefined?task?.chat:undefined)
+ const sender=chatOverride?requestContext().principal:sourceOverride!==undefined?requestContext().principal:task?.delegation.requestedBy,name=sender?.kind==='agent'?readStoreReadOnly().sessions.find(c=>c.id===sender.employeeId)?.title??'Former teammate':'User'
  let origin:NativeInputContext['origin']
  if(directId)origin={kind:'direct',name,id:state.cardId,messageId:directId}
- else if(sourceOverride===undefined&&task?.chat&&'groupId' in task.chat)origin={kind:'group',id:task.chat.groupId,messageId:task.chat.messageId,name:chatCatalog().groups.find(g=>g.id===(task.chat as any).groupId)?.name??'Former group'}
- else if(sourceOverride===undefined&&task?.chat&&'channelId' in task.chat)origin={kind:'channel',id:task.chat.channelId,messageId:task.chat.entryId,name:'Channel'}
+ else if(effectiveChat&&'groupId' in effectiveChat)origin={kind:'group',id:effectiveChat.groupId,messageId:effectiveChat.messageId,name:chatCatalog().groups.find(g=>g.id===effectiveChat.groupId)?.name??'Former group'}
+ else if(effectiveChat&&'channelId' in effectiveChat)origin={kind:'channel',id:effectiveChat.channelId,messageId:effectiveChat.entryId,name:'Channel'}
  else origin={kind:source==='news'?'news':'company',name:SOURCE_VIEW_LABELS[source??'messages']}
  return {origin,phase:state.acknowledging?'read':'work',prompt}
 }
@@ -528,7 +533,7 @@ export function privateSendQueued(employeeId:string,queueId:string){return [...l
 export function isSessionQueueing(employeeId:string){return taskOwners.has(employeeId)||[...live.values()].some(state=>state.cardId===employeeId&&(state.running||state.acknowledging||state.queueDispatching||!!state.pendingMessages?.length))}
 function interruptQueuedPrivateSend(id:string,reason:string){const attempt=queuedPrivateSends.get(id);try{attempt?.interrupted(reason)}catch(error){return error}finally{queuedPrivateSends.delete(id)}}
 function dispatchQueued(s:Live,id:string){
-  if(!live.has(id)||taskOwners.has(s.cardId)||s.running||s.acknowledging||s.queueDispatching||!s.pendingMessages?.length)return
+  if(!live.has(id)||taskOwners.has(s.cardId)||s.running||s.acknowledging||s.queueDispatching||(s.steeringInFlight??0)>0||!s.pendingMessages?.length)return
   s.queueDispatching=true
   const next=s.pendingMessages.shift()!,privateSend=queuedPrivateSends.get(next.id);queuedPrivateSends.delete(next.id);rememberMeta(id,{pendingMessages:[...s.pendingMessages]})
   void sendMessage(id,next.text,undefined,next.images,next.delegation,next.chat,next.replyTo,next.replyQuote,next.crossReply,next.files,privateSend,next.sourceView).then(sent=>{if(!sent)privateSend?.interrupted('Private message preparation was interrupted. It was not replayed.')}).catch(error=>{try{privateSend?.failed(error)}catch(saveError){emit('session:error',{sessionId:id,message:String(saveError)})};updateChatDelivery(s.cardId,next.chat,{status:'failed',error:String(error)});if(!next.delegation?.groupNotice&&!next.delegation?.channelNotice)emit('session:error',{sessionId:id,message:String(error)})}).finally(()=>{s.queueDispatching=false;if(!s.running)queueMicrotask(()=>dispatchQueued(s,id))})
@@ -555,6 +560,63 @@ export function enqueueMessage(id:string,text:string,images:string[]=[],delegati
   if(privateSend){privateSend.queued(entry.id);queuedPrivateSends.set(entry.id,privateSend)}
   ;(s.pendingMessages??=[]).push(entry)
   rememberMeta(id,{pendingMessages:[...s.pendingMessages]});dispatchQueued(s,id);return entry
+}
+const sameSharedChat=(a?:ChatTaskContext,b?:ChatTaskContext)=>!!a&&!!b&&('groupId' in a&&'groupId' in b?a.groupId===b.groupId&&a.messageId===b.messageId:'channelId' in a&&'channelId' in b&&a.channelId===b.channelId&&a.entryId===b.entryId)
+export function canSteerGroupMember(employeeId:string,groupId:string,topicId?:string):{ok:true;sessionId:string}|{ok:false;reason:string}{
+  if(taskOwners.has(employeeId))return {ok:false,reason:'Employee is reserved by a scheduled task'}
+  const found=findLiveByCardId(employeeId)
+  if(!found||!found.session.running)return {ok:false,reason:'Recipient is not currently running a turn'}
+  const {id,session:s}=found
+  if(s.privateInitialization)return {ok:false,reason:'Recipient is initializing'}
+  if(s.preparingInput)return {ok:false,reason:'Recipient is preparing attachments'}
+  if(s.acknowledging)return {ok:false,reason:'Wait for group acknowledgment, or keep this message queued instead'}
+  if(!ENGINE_DEFINITIONS[s.engine]?.capabilities.steer)return {ok:false,reason:'This engine does not support steering; keep the message queued instead'}
+  const activeChat=s.currentTask?.chat
+  if(!activeChat||!('groupId' in activeChat)||activeChat.groupId!==groupId||s.currentTask?.delegation?.groupNotice||s.currentTask?.delegation?.channelNotice)return {ok:false,reason:'Recipient is running a turn in another conversation'}
+  if((activeChat.topicId??'general')!==(topicId??'general'))return {ok:false,reason:'Recipient is running a turn in another topic'}
+  return {ok:true,sessionId:id}
+}
+export type SteerChatResult={sessionId:string;taskId?:string;settled?:{status:'completed'|'failed'|'interrupted';error?:string}}
+export async function steerChatMessage(employeeId:string,chat:import('../shared/chat-groups').ChatTaskContext,promptText:string,displayText:string,delegation:Delegation,options?:{queueId?:string;requireQueued?:boolean}):Promise<SteerChatResult>{
+  if(!displayText.trim())throw Error('Provide non-empty text to steer')
+  const check=canSteerGroupMember(employeeId,chat.groupId,chat.topicId)
+  if(!check.ok)throw Error(check.reason)
+  const id=check.sessionId,s=require_(id)
+  assertEmployeeControl(s.cardId)
+  validateDelegation(delegation,s.cardId)
+  if(sameSharedChat(s.currentTask?.chat,chat)||s.steeredChats?.some(item=>sameSharedChat(item,chat)))throw Error('Message is already running in the active turn')
+  const expectedTaskId=s.currentTask?.messageId
+  const pending=s.pendingMessages??[]
+  const queuedIndex=pending.findIndex(item=>(options?.queueId&&item.id===options.queueId)||sameSharedChat(item.chat,chat))
+  if(options?.requireQueued&&queuedIndex<0)throw Error('Queued message is no longer pending')
+  const removedEntry=queuedIndex>=0?pending.splice(queuedIndex,1)[0]:undefined
+  const prepared=employeeContextPrompt(s,promptText,expectedTaskId,{includeClonedContext:false})
+  s.steeringInFlight=(s.steeringInFlight??0)+1
+  try{
+    await s.driver.steer(prepared.text)
+  }catch(error){
+    if(removedEntry){
+      const queue=(s.pendingMessages??=[])
+      queue.splice(Math.min(queuedIndex,queue.length),0,removedEntry)
+      rememberMeta(id,{pendingMessages:[...queue]})
+    }
+    throw error
+  }finally{
+    s.steeringInFlight=Math.max(0,(s.steeringInFlight??1)-1)
+    if(!s.running&&!s.steeringInFlight)queueMicrotask(()=>dispatchQueued(s,id))
+  }
+  if(prepared.pending)confirmEmployeeContext(s,prepared.pending)
+  if(removedEntry)rememberMeta(id,{pendingMessages:[...(s.pendingMessages??[])]})
+  const stillSameTurn=live.get(id)===s&&s.running&&s.currentTask?.messageId===expectedTaskId
+  if(stillSameTurn&&!s.steeredChats?.some(item=>sameSharedChat(item,chat)))(s.steeredChats??=[]).push(chat)
+  emit('session:user',{sessionId:id,text:displayText,author:delegation.requestedBy})
+  broadcast('session:input-context',{sessionId:id,context:nativeInputContext(s,promptText,undefined,undefined,chat)})
+  const settled=!stillSameTurn
+    ?(expectedTaskId&&s.lastTurnOutcome?.taskId===expectedTaskId
+      ?{status:s.lastTurnOutcome.status,...(s.lastTurnOutcome.error?{error:s.lastTurnOutcome.error}:{})}
+      :{status:'completed' as const})
+    :undefined
+  return {sessionId:id,taskId:expectedTaskId,...(settled?{settled}:{})}
 }
 export async function steerMessage(id:string,text:string,sourceView?:MessageSourceView,directMessageId?:string){
   sourceView=messageSourceView(sourceView)
@@ -697,9 +759,9 @@ export async function sendMessage(sessionId: string, text: string, owner?: strin
       }
       return card.remote?await remoteFiles(card.id,card.remote,op,{path:filePath}):workspaceFiles(cwd,op,{path:filePath})
     }
-    const cancel=new AbortController();s.abort=cancel;s.running=true;rememberMeta(sessionId,{busy:true})
+    const cancel=new AbortController();s.abort=cancel;s.preparingInput=true;s.running=true;rememberMeta(sessionId,{busy:true})
     try{for(const image of imagePaths)images.push(await readInputAttachment(image,'read-image') as ImageInput);for(const path of filePaths){const info=await readInputAttachment(path,'copy-info');files.push(attachmentInfo(path,info))}}
-    finally{s.running=false;s.abort=undefined;rememberMeta(sessionId,{busy:false})}
+    finally{s.preparingInput=false;s.running=false;s.abort=undefined;rememberMeta(sessionId,{busy:false})}
     if(cancel.signal.aborted||!live.has(sessionId))return false
   }
   const bootstrap=employeeInstructions(card,store)
@@ -719,7 +781,7 @@ export async function sendMessage(sessionId: string, text: string, owner?: strin
   const acceptedDelegation=delegation
   // Validate before acknowledging, and rebuild this projection again at actual work dispatch.
   const acknowledgmentText=chatTaskPrompt(chat,s.cardId,acceptedDelegation,attachmentText,true)
-  if(!privateTurns.has(sessionId)){s.currentTask={messageId:newSessionId(),delegation,startedAt:Date.now(),runId:owner,...(sourceView?{sourceView}:{}),...(privateSend?.directMessageId?{directMessageId:privateSend.directMessageId}:{}),chat};rememberMeta(sessionId,{currentTask:s.currentTask})}
+  if(!privateTurns.has(sessionId)){s.steeredChats=undefined;s.lastTurnOutcome=undefined;s.currentTask={messageId:newSessionId(),delegation,startedAt:Date.now(),runId:owner,...(sourceView?{sourceView}:{}),...(privateSend?.directMessageId?{directMessageId:privateSend.directMessageId}:{}),chat};rememberMeta(sessionId,{currentTask:s.currentTask})}
   const taskId=privateTurns.has(sessionId)?undefined:s.currentTask?.messageId
   nativeInputs.set(sessionId,{text,images:imagePaths,files,author:delegation.requestedBy,reply,taskId,sourceView})
   privateSend?.dispatching(taskId!)
@@ -857,7 +919,10 @@ export async function closeSession(sessionId: string): Promise<boolean> {
   let receiptError:unknown;try{s.privateSend?.interrupted('The employee session closed before private message dispatch. It was not replayed.')}catch(error){receiptError=error}
   if(s.acknowledging)privateTurns.get(sessionId)?.('session:closed',{sessionId})
   cancelApprovals(sessionId)
+  if(s.currentTask?.messageId)s.lastTurnOutcome={taskId:s.currentTask.messageId,status:'interrupted',error:'Employee session closed'}
   updateChatDelivery(s.cardId,s.currentTask?.chat,{status:'interrupted',error:'Employee session closed'})
+  for(const steeredChat of s.steeredChats??[])updateChatDelivery(s.cardId,steeredChat,{status:'interrupted',error:'Employee session closed'})
+  s.steeredChats=undefined
   for(const message of s.pendingMessages??[]){const error=interruptQueuedPrivateSend(message.id,'The employee session closed with a queued private message. It was not replayed.');receiptError??=error;updateChatDelivery(s.cardId,message.chat,{status:'interrupted',error:'Employee session closed'})}
   forget(sessionId)
   live.delete(sessionId);nativeInputs.delete(sessionId)

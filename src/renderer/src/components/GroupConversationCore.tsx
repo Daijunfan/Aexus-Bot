@@ -20,7 +20,7 @@ import {AgentLivePeekDrawer} from '../chat/AgentLivePeekDrawer'
 import {emitAmbientFeedback} from '../chat/ambientFeedback'
 import {motionAllowed} from '../chat/surfaceMotion'
 import {employeeReady} from '../../../shared/types'
-import {engineDefinition} from '../../../shared/engines'
+import {ENGINE_DEFINITIONS,engineDefinition} from '../../../shared/engines'
 import {isClientMac} from '../utils/clientPlatform'
 import '../styles/group-message-layout.css'
 import '../styles/group-chat.css'
@@ -202,11 +202,12 @@ type GroupMessageRowProps={
  memberName:(id:string)=>string
  onRetryDeliveries:(messageId:string,employeeIds:string[])=>Promise<void>
  onReassignDelivery:(messageId:string,fromEmployeeId:string,toEmployeeId:string)=>Promise<void>
+ onSteerDeliveries?:(messageId:string,employeeIds?:string[])=>Promise<{steeredEmployeeIds:string[];skipped?:{employeeId:string;reason:string}[]}>
  onHandoff?:(message:ChatMessage)=>void
 }
 
 const GroupMessageRow=memo(function GroupMessageRow({
- message,group,store,conversation,botMode,bot,botAuthorName,renderBotAuthorAvatar,renderBotRowNotice,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onHandoff,
+ message,group,store,conversation,botMode,bot,botAuthorName,renderBotAuthorAvatar,renderBotRowNotice,isBotReplyFlag,bubbleGroup,hidden,selecting,selected,isNewest,showDate,isFirstUnread,hasEarlierUnread,older,replyTargetMessage,names,profile,canEdit,canReply,onLoadOlder,onUnhide,onToggleSelection,onNavigateReply,onJumpReply,onOpenThread,onWithdraw,onChooseReply,onStartEdit,onPrivate,onPeekEmployee,deliveryMembers,memberName,onRetryDeliveries,onReassignDelivery,onSteerDeliveries,onHandoff,
 }:GroupMessageRowProps){
  useI18n()
  const imagePaths=useMemo(()=>{
@@ -237,7 +238,7 @@ const GroupMessageRow=memo(function GroupMessageRow({
     <ConversationNoticeBadge notice={message.notice}/>{Boolean(message.skills?.length)&&<ChatSkillBadges skills={message.skills} isZh={interfaceLanguage()==='zh-CN'} theme={typeof document!=='undefined'&&(document.querySelector('.chats-view')?.getAttribute('data-theme')==='dark'||document.documentElement.getAttribute('data-theme')==='midnight'||document.documentElement.getAttribute('data-theme')==='dark')?'dark':'light'}/>}{message.pollId?<GroupPollCard groupId={group.id} id={message.pollId}/>:message.checklistId?<GroupChecklistCard group={group} id={message.checklistId}/>:message.questionId?<ChatQuestionCard id={message.questionId} fallback={message.text}/>:<MessageRichBody group={group.id} text={message.text} paths={imagePaths} layout={message.layout} dimensions={imageDimensions} messageId={message.id}/>}{!message.deletedAt&&!!message.visualCards?.length&&<MessageVisualCards cards={message.visualCards} group={group.id} messageId={message.id}/>}{!message.deletedAt&&(message.pollId||message.checklistId||message.questionId)&&<MessageImages group={group.id} paths={allImagePaths} messageId={message.id} caption={message.text}/>}{!message.deletedAt&&fileAttachments.map(file=><MessageFile messageId={message.id} key={file.path} conversation={conversation} file={file}/>)}
     {botMode&&message.bot?.delivery==='uncertain'&&<p className="bot-delivery-uncertain" role="status">{uiText('Delivery unconfirmed. Check history before resending.')}</p>}
     {botMode&&renderBotRowNotice?.(message)}
-    <div className="message-time message-time-with-receipt">{message.editedAt&&<time className="message-edited" dateTime={new Date(message.editedAt).toISOString()} title={formatMessageDateTime(message.editedAt,true)}>{uiText('Edited')}</time>}<time dateTime={new Date(message.createdAt).toISOString()} title={formatMessageDateTime(message.createdAt,true)}>{formatMessageClock(message.createdAt)}</time><MessageReceipt deliveries={message.deliveries} members={deliveryMembers} onRetry={employeeIds=>onRetryDeliveries(message.id,employeeIds)} onReassign={!botMode?(fromId,toId)=>onReassignDelivery(message.id,fromId,toId):undefined} onPeekRecipient={!botMode?onPeekEmployee:undefined} memberName={memberName} onOpenRecipient={onPrivate} canOpenRecipient={id=>store.sessions.some(card=>card.id===id&&!card.deleting)}/></div>
+    <div className="message-time message-time-with-receipt">{message.editedAt&&<time className="message-edited" dateTime={new Date(message.editedAt).toISOString()} title={formatMessageDateTime(message.editedAt,true)}>{uiText('Edited')}</time>}<time dateTime={new Date(message.createdAt).toISOString()} title={formatMessageDateTime(message.createdAt,true)}>{formatMessageClock(message.createdAt)}</time><MessageReceipt deliveries={message.deliveries} members={deliveryMembers} messageTopicId={message.topicId??'general'} onRetry={employeeIds=>onRetryDeliveries(message.id,employeeIds)} onReassign={!botMode?(fromId,toId)=>onReassignDelivery(message.id,fromId,toId):undefined} onSteer={!botMode&&onSteerDeliveries?(employeeIds)=>onSteerDeliveries(message.id,employeeIds):undefined} canSteerMessage={!message.attachments?.length&&Boolean(message.text.trim())} onPeekRecipient={!botMode?onPeekEmployee:undefined} memberName={memberName} onOpenRecipient={onPrivate} canOpenRecipient={id=>store.sessions.some(card=>card.id===id&&!card.deleting)}/></div>
     {!botMode&&!message.deletedAt&&!!message.replyCount&&<button className="group-thread-link" aria-label={uiText('Open thread')} onClick={()=>onOpenThread(message.id)}><Icon name="comment-discussion"/>{uiText((message.replyCount??0)===1?'{0} reply':'{0} replies',[message.replyCount??0])}<Icon name="chevron-right"/></button>}
     {!message.deletedAt&&<MessageActions sharedGroup={!botMode?group.id:undefined} reactions={message.reactions} sharedPinned={!!message.pinnedAt} protectedContent={group.details?.protectedContent} onThread={!botMode?()=>onOpenThread(message.id):undefined} onRemove={!botMode?()=>onWithdraw(message):undefined} onHandoff={!botMode&&onHandoff?()=>onHandoff(message):undefined} conversation={conversation} id={message.id} images={message.attachments?.length??0} text={message.text} onReply={canReply?()=>onChooseReply(message):undefined} onEdit={canEdit&&!botMode&&!message.pollId&&!message.checklistId&&!message.questionId&&message.author.kind==='operator'?()=>onStartEdit(message):undefined} onPrivate={canOpenAgent?()=>onPrivate((message.author as {employeeId:string}).employeeId):undefined}/>}
     {isNewest&&<span className="reply-seen-marker" data-group-read={message.id}/>}
@@ -256,6 +257,7 @@ type GroupComposerHandle={
 const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  group:ChatGroupView
  store:Store
+ sessions:Session[]
  conversation:string
  draftKey:string
  draftSlot:string
@@ -289,7 +291,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  onOptimisticResult?:(clientMessageId:string,message?:ChatMessage)=>void
  floatingRail:ReactNode
 }>(function GroupComposer({
- group,store,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,botProviderLabel,botGroupMembers,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,onOptimisticSend,onOptimisticResult,floatingRail,
+ group,store,sessions,conversation,draftKey,draftSlot,topicId,topicUnavailable,botMode,botProviderLabel,botGroupMembers,drafts,names,messageToEdit,loadError,bottomReadErrorText,surfaceVisible,blockedFocus,composerElRef,historyRef,historyByIdRef,sendingRef,prepareMessageSend,onAcknowledgeBottom,onOpenStickers,onOpenCardComposer,onStartEdit,onClearEdit,onCancelEdit,onSavedEdit,onSendStart,onSendingChange,onOptimisticSend,onOptimisticResult,floatingRail,
 },ref){
  useI18n()
  const actions=useMessengerActions()!,meta=useMessengerMeta()!,ui=useMessengerUI()!
@@ -317,7 +319,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
  const [replyTo,setReplyTo]=useState<string|undefined>(initialAttachments?.replyTo)
  const [replyQuote,setReplyQuote]=useState<MessageQuote|undefined>(initialAttachments?.replyQuote)
  const [replyOrigin,setReplyOrigin]=useState<{conversation?:string;textOnly?:boolean}>({conversation:initialAttachments?.replyConversation,textOnly:initialAttachments?.replyTextOnly})
- const [sending,setSending]=useState(false),[preparing,setPreparing]=useState(false),[error,setError]=useState(''),[playbooksOpen,setPlaybooksOpen]=useState(false)
+ const [sending,setSending]=useState(false),[sendingMode,setSendingMode]=useState<'send'|'steer'|null>(null),[preparing,setPreparing]=useState(false),[error,setError]=useState(''),[playbooksOpen,setPlaybooksOpen]=useState(false)
  const pendingSend=useRef<GroupSend|null>(null),editLookup=useRef<symbol|null>(null),editReady=useRef(false),restoreComposer=useRef(false)
  const prevScopeRef=useRef(scopeKey)
  if(prevScopeRef.current!==scopeKey){
@@ -332,7 +334,7 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   setSelectedSkills(saved?.selectedSkills??[])
   setReplyTo(saved?.replyTo);setReplyQuote(saved?.replyQuote)
   setReplyOrigin({conversation:saved?.replyConversation,textOnly:saved?.replyTextOnly})
-  setSending(false);setPreparing(false);setError('');setPlaybooksOpen(false)
+  setSending(false);setSendingMode(null);setPreparing(false);setError('');setPlaybooksOpen(false)
   sendingRef.current=false;pendingSend.current=null;editLookup.current=null;restoreComposer.current=false
  }
  const crossReference=useReplyReference(replyOrigin.conversation,replyTo,replyQuote,replyOrigin.textOnly)
@@ -488,15 +490,35 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
   }
   syncDraft()
   void clearing.then(ok=>{if(pendingSend.current!==attempt)return;if(ok)syncDraft();else setError('Message was sent, but its draft could not be cleared.')})
-  if(pendingSend.current===attempt){sendingRef.current=false;onSendingChange(false);restoreComposer.current=true;setSending(false);setPreparing(false);setError('')}
+  if(pendingSend.current===attempt){sendingRef.current=false;onSendingChange(false);restoreComposer.current=true;setSending(false);setSendingMode(null);setPreparing(false);setError('')}
  }
  useEffect(()=>{
   const attempt=pendingSend.current
   if(attempt&&!attempt.accepted&&historyRef.current.some(message=>message.author.kind==='operator'&&message.clientMessageId===attempt.draft.clientMessageId&&(!botMode||message.bot?.delivery==='accepted')))acceptSend(attempt)
  },[historyRef.current,botMode])
- const send=async()=>{
+ const busyTargetState=useMemo(()=>{
+  if(botMode||isBotChannel(group))return {busyCount:0,steerableCount:0}
+  const mentionedOnly=groupMessagePolicy(group.details?.messagePolicy).userMessages==='mentioned'
+  const replySource=replyTo&&!replyOrigin.conversation?historyByIdRef.current.get(replyTo):undefined
+  const replyTarget=!mentionedOnly&&replySource?.author.kind==='agent'&&group.memberIds.includes(replySource.author.employeeId)?replySource.author.employeeId:undefined
+  const explicit=mentions==='all'?group.memberIds:mentions
+  const targetIds=mentions==='all'?group.memberIds:explicit.length>0?[...new Set([...explicit,...(replyTarget?[replyTarget]:[])])]:replyTarget?[replyTarget]:mentionedOnly?[]:group.memberIds
+  const activeScopeTopic=topicId==='all'?(replySource?.topicId??'general'):topicId
+  let busyCount=0,steerableCount=0
+  for(const id of targetIds){
+   const live=sessions.find(item=>(item.cardId??item.id)===id)
+   const ctx=live?.currentTask?.chat
+   if(live?.busy&&!live.acknowledging&&!live.currentTask?.runId&&ctx&&'groupId' in ctx&&ctx.groupId===group.id&&(ctx.topicId??'general')===activeScopeTopic&&!live.currentTask?.delegation?.groupNotice&&!live.currentTask?.delegation?.channelNotice){
+    busyCount++
+    if(ENGINE_DEFINITIONS[live.engine]?.capabilities.steer)steerableCount++
+   }
+  }
+  return {busyCount,steerableCount}
+ },[botMode,group,topicId,mentions,replyTo,replyOrigin.conversation,sessions])
+ const send=async(mode:'enqueue'|'steer'='enqueue')=>{
   if(nativePicker.open&&(nativePicker.selectedSkill||nativePicker.selected)){if(nativePicker.selectedSkill)nativePicker.pickSkill(nativePicker.selectedSkill);else if(nativePicker.selected)nativePicker.pick(nativePicker.selected);return}
   if(topicUnavailable||!text.trim()&&!images.length&&!files.length||uploads.pending||(!botMode&&sendingRef.current)||crossReference.loading)return
+  if(mode==='steer'&&(images.length||files.length||!text.trim()))return
   if(localQuoteChanged){setError(uiText('Selected text changed. Choose a new quote.'));return}
   if(replyOrigin.conversation&&!crossReference.reply){setError(uiText('Original message unavailable'));return}
   if(!botMode&&picker.active){setError('Choose a member from the mention menu before sending.');return}
@@ -531,16 +553,16 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
    }
    return
   }
-  sendingRef.current=true;onSendingChange(true);setSending(true);setPreparing(true);setError('');onSendStart()
+  sendingRef.current=true;onSendingChange(true);setSending(true);setSendingMode(mode==='steer'?'steer':'send');setPreparing(true);setError('');onSendStart()
   const attempt:GroupSend={draft,accepted:false};pendingSend.current=attempt
   let cancelMotion:(()=>void)|undefined
   try{
    await actions.prepareSend(draftKey,draft)
    if(pendingSend.current===attempt)setPreparing(false)
    cancelMotion=prepareMessageSend(draft.text)
-   const message=await api.call<ChatMessage>('chat.send',{id:group.id,...topicQuery,...draft,text:draft.text.trim()})
+   const message=await api.call<ChatMessage>('chat.send',{id:group.id,...topicQuery,...draft,text:draft.text.trim(),...(mode==='steer'?{mode:'steer'}:{})})
    cancelMotion=undefined;acceptSend(attempt)
-  }catch(cause){if(!attempt.accepted){cancelMotion?.();setError((cause as Error).message)}}finally{if(pendingSend.current===attempt&&sendingRef.current){sendingRef.current=false;onSendingChange(false);restoreComposer.current=true;setSending(false);setPreparing(false)}}
+  }catch(cause){if(!attempt.accepted){cancelMotion?.();setError((cause as Error).message)}}finally{if(pendingSend.current===attempt&&sendingRef.current){sendingRef.current=false;onSendingChange(false);restoreComposer.current=true;setSending(false);setSendingMode(null);setPreparing(false)}}
  }
  const term=picker.query
  const choices=[{id:'all',title:'All members'},...group.members].filter(member=>member.id==='all'?!term||'all'.includes(term)||uiText('All members').toLowerCase().includes(term):member.title.toLowerCase().includes(term))
@@ -576,9 +598,10 @@ const GroupComposer=memo(forwardRef<GroupComposerHandle,{
    <NativeComposerOptions picker={nativePicker} isZh={nativePickerZh} providerLabel={botProviderLabel} groupMembers={botGroupMembers} hasDraftToSave={botMode&&Boolean(text.replace(/(?:^|\s)@[^\s]*$/,'').trim())} onSaveDraftAsSkill={botMode?()=>{const clean=text.replace(/(?:^|\s)@[^\s]*$/,'').trim();setSkillModal({mode:'create',initialDraft:clean?{instructions:clean}:null})}:undefined} onOpenSkillModal={botMode?(mode=>setSkillModal({mode})):undefined}/>
    <input ref={attachmentInput} type="file" multiple hidden aria-label={uiText('Choose attachments')} onChange={event=>{const selected=[...event.target.files??[]];event.target.value='';attachFiles(selected)}}/><button className="message-attach" aria-label={uiText('Attach files')} title={uiText('Attach files')} disabled={sending||topicUnavailable} onClick={()=>attachmentInput.current?.click()}><Icon name="attach"/></button><VoiceRecorder conversation={conversation} disabled={sending||topicUnavailable} onRecorded={file=>uploads.add([file])}/>{(nativeTarget||botMode)&&<><button type="button" className="native-composer-trigger" data-open={nativePicker.open?'true':undefined} aria-label={nativePickerZh?'选择本地技能与应用':'Choose local skills and apps'} title={nativePickerZh?'选择本地 @Skill 与应用 (@)':'Choose local @Skills & apps (@)'} onClick={()=>nativePicker.openWith('@')}>@</button><span className="native-composer-divider" aria-hidden="true"/></>}
    {!botMode&&mentionMenu&&<div className="group-mention-menu" role="listbox" aria-label={uiText("Mention group members")}><div className="group-mention-options">{choices.map((member,index)=>{const card=member.id==='all'?undefined:store.sessions.find(item=>item.id===member.id);return <button role="option" aria-selected={index===mentionIndex} key={member.id} onMouseEnter={()=>setMentionIndex(index)} onMouseDown={event=>event.preventDefault()} onClick={()=>selectMention(member.id)}><span className={`group-mention-avatar${member.id==='all'?' is-all':''}`} aria-hidden="true">{card?<MessageListAvatar avatar={card.avatar??(card.engine==='codex'?'robot':'cat')} color={card.color} state="idle"/>:<Icon name={member.id==='all'?'organization':'person'}/>}</span><span className="group-mention-copy"><strong>{member.id==='all'?uiText('All members'):member.title}</strong><small>{member.id==='all'?uiText("{0} employees",[group.members.length]):card?(card.role||engineDefinition(card.engine).label):''}</small></span></button>})}{!choices.length&&<p>{uiText("No matching members.")}</p>}</div>{choices.length>0&&<div className="group-mention-footer" aria-hidden="true"><kbd>↑↓</kbd><kbd>↵</kbd><kbd>Esc</kbd></div>}</div>}
-   <textarea ref={setComposerRef} {...picker.inputProps} onPaste={event=>{const selected=[...event.clipboardData.items].filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(selected.length){event.preventDefault();attachFiles(selected)}}} aria-label={uiText(isBotChannel(group)?"Channel message":"Group message")} placeholder={botMode?uiText("Message {0}…",[group.name]):isBotChannel(group)?uiText('Message the channel…'):uiText('Message the group…')} value={text} rows={1} disabled={preparing} readOnly={topicUnavailable} onChange={event=>{changeText(event.currentTarget.value);if(botMode)nativePicker.sync(event.currentTarget);else picker.sync(event.currentTarget)}} onSelect={botMode?event=>nativePicker.sync(event.currentTarget):picker.inputProps.onSelect} onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(nativePicker.onKeyDown(event))return;if(!botMode&&mentionMenu&&['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();event.stopPropagation();if(event.key==='Escape')picker.close();else if((event.key==='Enter'||event.key==='Tab')&&choices[mentionIndex])selectMention(choices[mentionIndex].id);else setMentionIndex(index=>(index+(event.key==='ArrowUp'?-1:1)+choices.length)%Math.max(1,choices.length));return}if(event.key==='Escape'&&replyTo){event.preventDefault();event.stopPropagation();cancelGroupReply();return}if(!botMode&&event.key==='ArrowUp'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&editReady.current){event.preventDefault();void editLatest();return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send()}}}/>
+   <textarea ref={setComposerRef} {...picker.inputProps} onPaste={event=>{const selected=[...event.clipboardData.items].filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(selected.length){event.preventDefault();attachFiles(selected)}}} aria-label={uiText(isBotChannel(group)?"Channel message":"Group message")} placeholder={botMode?uiText("Message {0}…",[group.name]):isBotChannel(group)?uiText('Message the channel…'):uiText('Message the group…')} value={text} rows={1} disabled={preparing} readOnly={topicUnavailable} onChange={event=>{changeText(event.currentTarget.value);if(botMode)nativePicker.sync(event.currentTarget);else picker.sync(event.currentTarget)}} onSelect={botMode?event=>nativePicker.sync(event.currentTarget):picker.inputProps.onSelect} onKeyDown={event=>{if(event.nativeEvent.isComposing||event.keyCode===229)return;if(nativePicker.onKeyDown(event))return;if(!botMode&&mentionMenu&&['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(event.key)){event.preventDefault();event.stopPropagation();if(event.key==='Escape')picker.close();else if((event.key==='Enter'||event.key==='Tab')&&choices[mentionIndex])selectMention(choices[mentionIndex].id);else setMentionIndex(index=>(index+(event.key==='ArrowUp'?-1:1)+choices.length)%Math.max(1,choices.length));return}if(event.key==='Escape'&&replyTo){event.preventDefault();event.stopPropagation();cancelGroupReply();return}if(!botMode&&event.key==='ArrowUp'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&editReady.current){event.preventDefault();void editLatest();return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();const steerShortcut=(event.metaKey||event.ctrlKey)&&!botMode&&busyTargetState.steerableCount>0&&Boolean(text.trim())&&!images.length&&!files.length;void send(steerShortcut?'steer':'enqueue')}}}/>
    {text.length>=240&&<span className="composer-char-counter" aria-hidden="true">{text.length.toLocaleString()}</span>}
-   <button className="group-send" aria-busy={sending} aria-label={uiText("Send group message")} disabled={sending||topicUnavailable||uploads.pending||crossReference.loading||localQuoteChanged||!!(replyOrigin.conversation&&!crossReference.reply)||!text.trim()&&!images.length&&!files.length} onClick={()=>void send()}>{sending?<span className="spinner"/>:<Icon name="arrow-up"/>}</button>
+   {!botMode&&busyTargetState.steerableCount>0&&<button type="button" className="group-steer-btn" data-group-steer-send="true" aria-busy={sendingMode==='steer'} aria-label={uiText('Steer now')} title={images.length||files.length?uiText('Queue attachments as a separate task'):!text.trim()?uiText('Write instructions to add to the running task'):uiText('Append instructions directly into {0} active turn(s)',[busyTargetState.steerableCount])} disabled={sending||topicUnavailable||uploads.pending||crossReference.loading||localQuoteChanged||!!(replyOrigin.conversation&&!crossReference.reply)||!text.trim()||images.length>0||files.length>0} onClick={()=>void send('steer')}>{sendingMode==='steer'?<span className="spinner"/>:<Icon name="arrow-up-right"/>}<span>{uiText('Steer now')}</span></button>}
+   <button className="group-send" aria-busy={sendingMode==='send'} aria-label={uiText(busyTargetState.busyCount>0?"Queue message":"Send group message")} title={uiText(busyTargetState.busyCount>0?"Queue after current turn · Enter to queue":"Send group message")} disabled={sending||topicUnavailable||uploads.pending||crossReference.loading||localQuoteChanged||!!(replyOrigin.conversation&&!crossReference.reply)||!text.trim()&&!images.length&&!files.length} onClick={()=>void send('enqueue')}>{sendingMode==='send'?<span className="spinner"/>:<Icon name="arrow-up"/>}</button>
   </div>
   <footer><ComposerTools input={composer} value={text} onChange={changeText} disabled={sending||topicUnavailable}/>{!botMode&&<span className="group-collaboration-tools"><span ref={playbookWrapRef} className="group-playbook-wrap"><button type="button" data-group-playbooks-trigger="true" aria-expanded={playbooksOpen} aria-label={uiText('Multi-Agent playbooks')} title={uiText('Multi-Agent playbooks')} disabled={sending||topicUnavailable} onClick={()=>setPlaybooksOpen(v=>!v)}><Icon name="book"/><span>{uiText('Templates')}</span></button>{playbooksOpen&&playbookPos&&createPortal(<div ref={playbookMenuRef} className="group-playbook-menu" data-group-playbooks-menu="true" role="menu" style={{position:'fixed',left:playbookPos.left,bottom:playbookPos.bottom,zIndex:220}}><div className="group-playbook-head">{uiText('Multi-Agent playbooks')}</div>{playbooks.map(pb=><button key={pb.id} type="button" role="menuitem" className="group-playbook-item" data-group-playbook={pb.id} onClick={()=>applyPlaybook(pb.prompt,pb.mentionAll)}><strong>{pb.title}</strong><small>{pb.desc}</small></button>)}</div>,document.body)}</span><button aria-label={uiText('Stickers')} title={uiText('Local stickers')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenStickers()}}><Icon name="sticker"/><span>{uiText('Stickers')}</span></button><button aria-label={uiText('New poll')} title={uiText('New poll')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('poll')}}><Icon name="graph"/><span>{uiText('Poll')}</span></button><button aria-label={uiText('New checklist')} title={uiText('New checklist')} disabled={sending||topicUnavailable} onClick={()=>{setPlaybooksOpen(false);onOpenCardComposer('checklist')}}><Icon name="checklist"/><span>{uiText('Checklist')}</span></button></span>}{!botMode&&<><button ref={mentionTriggerRef} className="group-mention-action" aria-label={uiText("Mention a member")} title={uiText("Mention a member")} onClick={()=>{setPlaybooksOpen(false);picker.toggle()}}><span className="group-mention-glyph" aria-hidden="true">@</span><span className="group-mention-label">{uiText("@ Mention")}</span></button><button className="group-mention-action" aria-label={uiText("@ All")} title={uiText("@ All")} onClick={()=>{setPlaybooksOpen(false);selectMention('all')}}><Icon name="organization"/><span className="group-mention-label">{uiText("@ All")}</span></button></>}</footer>
   {botMode&&skillModal&&<ChatsSkillModal theme={typeof document!=='undefined'&&(document.querySelector('.chats-view')?.getAttribute('data-theme')==='dark'||document.documentElement.getAttribute('data-theme')==='midnight'||document.documentElement.getAttribute('data-theme')==='dark')?'dark':'light'} isZh={nativePickerZh} skills={localSkills} initialMode={skillModal.mode} initialSkillId={skillModal.skillId} initialDraft={skillModal.initialDraft} onSave={saveSkill} onDelete={deleteSkill} onPickSkill={skill=>{attachLocalSkill(skill);requestAnimationFrame(()=>composer.current?.focus({preventScroll:true}))}} onClose={()=>setSkillModal(null)}/>}
@@ -1012,12 +1035,13 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
  const handleChooseReply=useCallback((message:ChatMessage)=>{composerHandle.current?.setReply(message)},[])
  const handleRetryDeliveries=useCallback(async(messageId:string,employeeIds:string[])=>{const result=await api.call<{message:ChatMessage;retriedEmployeeIds:string[];skippedEmployeeIds:string[]}>('chat.retry',{id:group.id,messageId,employeeIds});mergeHistory([result.message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current);if(!result.retriedEmployeeIds.length&&result.skippedEmployeeIds.length)throw Error(uiText('Some deliveries may have already started. Open their private conversations before sending again.'))},[group.id,scopeKey,mergeHistory])
  const handleReassignDelivery=useCallback(async(messageId:string,fromEmployeeId:string,toEmployeeId:string)=>{const result=await api.call<{message:ChatMessage;fromEmployeeId:string;toEmployeeId:string}>('chat.reassign',{id:group.id,messageId,fromEmployeeId,toEmployeeId});mergeHistory([result.message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current)},[group.id,scopeKey,mergeHistory])
+ const handleSteerDeliveries=useCallback(async(messageId:string,employeeIds?:string[])=>{const result=await api.call<{message:ChatMessage;steeredEmployeeIds:string[];skippedEmployeeIds:string[];skipped:{employeeId:string;reason:string}[]}>('chat.steer',{id:group.id,messageId,...(employeeIds?.length?{employeeIds}:{})});mergeHistory([result.message],++readOrder.current,scopeKey,beforeRef.current,unreadAfterRef.current);return result},[group.id,scopeKey,mergeHistory])
  const handleInterruptAll=useCallback(async()=>{const targets=thinkingMembers.map(entry=>entry.session);if(!targets.length)return;await Promise.allSettled(targets.map(session=>api.call('session.interrupt',{id:session.id,expectedMessageId:session.currentTask?.messageId})));emitAmbientFeedback({icon:'primitive-square',tone:'info',label:uiText('Interrupted {0} active turn(s)',[targets.length])})},[thinkingMembers])
  const resolveGroupMessageAuthor=useCallback((message:ChatMessage)=>message.author.kind==='operator'?uiText('You'):botMode?(botAdapter?.resolveAuthorName?.(bot!,{authorAgentId:message.bot?.authorAgentId,authorName:message.authorName})??(bot!.kind==='private'?group.name:message.authorName)):memberName(message.author.employeeId),[botMode,bot,botAdapter,group.name,memberName])
  const quoteMessages=useMemo(()=>history.map(message=>({id:message.id,source:message.text,authorName:resolveGroupMessageAuthor(message)})),[history,resolveGroupMessageAuthor])
  const handleHandoff=useCallback((message:ChatMessage)=>{composerHandle.current?.handoff(message)},[])
  const deliveryMembersRef=useRef<DeliveryMemberInfo[]>([])
- const deliveryMembers=useMemo<DeliveryMemberInfo[]>(()=>{const next=group.members.map(member=>{const card=store.sessions.find(item=>item.id===member.id&&!item.deleting);const live=sessions.find(item=>(item.cardId??item.id)===member.id);return {id:member.id,title:card?.title??member.title,color:card?.color,ready:card?employeeReady(card):false,busy:!!(live?.busy||live?.acknowledging)}});const retained=retainEqual(deliveryMembersRef.current,next);deliveryMembersRef.current=retained;return retained},[group.members,store.sessions,sessions])
+ const deliveryMembers=useMemo<DeliveryMemberInfo[]>(()=>{const next=group.members.map(member=>{const card=store.sessions.find(item=>item.id===member.id&&!item.deleting);const live=sessions.find(item=>(item.cardId??item.id)===member.id);const ctx=live?.currentTask?.chat;const canSteer=Boolean(live?.busy&&!live.acknowledging&&!live.currentTask?.runId&&ENGINE_DEFINITIONS[live.engine]?.capabilities.steer&&ctx&&'groupId' in ctx&&ctx.groupId===group.id&&!live.currentTask?.delegation?.groupNotice&&!live.currentTask?.delegation?.channelNotice);const steerTopicId=canSteer&&ctx&&'groupId' in ctx?(ctx.topicId??'general'):undefined;return {id:member.id,title:card?.title??member.title,color:card?.color,ready:card?employeeReady(card):false,busy:!!(live?.busy||live?.acknowledging),canSteer,steerTopicId}});const retained=retainEqual(deliveryMembersRef.current,next);deliveryMembersRef.current=retained;return retained},[group.id,group.members,store.sessions,sessions])
  const handlePeekRowEmployee=useCallback((id:string)=>setPeekEmployeeId(id),[])
  const handleQuote=useCallback((id:string,quote:MessageQuote)=>{const message=historyByIdRef.current.get(id);if(!message)return;if(channelMode){actions.setReplyTarget({conversation,id,quote,text:quote.text||message.text,images:message.attachments?.length??0});return}composerHandle.current?.setReply(message,quote)},[actions,channelMode,conversation])
  const handleSendStart=useCallback(()=>{follow.current=true;viewport.current?.scrollToEnd()},[])
@@ -1165,6 +1189,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
      memberName={memberName}
      onRetryDeliveries={handleRetryDeliveries}
      onReassignDelivery={handleReassignDelivery}
+     onSteerDeliveries={!botMode?handleSteerDeliveries:undefined}
      onHandoff={botMode||channelMode?undefined:handleHandoff}
     />
    }}/>
@@ -1191,6 +1216,7 @@ function GroupConversationBody({group,store,sessions,drafts,onBack,onPrivate,top
    ref={composerHandle}
    group={group}
    store={store}
+   sessions={sessions}
    conversation={conversation}
    draftKey={draftKey}
    draftSlot={draftSlot}

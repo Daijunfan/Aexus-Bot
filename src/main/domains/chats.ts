@@ -1067,12 +1067,37 @@ export const chatsDomain: DomainModule = {
       const turn = syncBoardTurnLive(rt, boardId, rt.boards.getTurn(boardId, String(a.turnId)))
       return admin ? turn : projectBoardTurnForEmployee(turn)
     },
+    'chats.board-turn-save': async ({ args: a, publishEvent }) => {
+      requireAppAdministrator()
+      const rt = await ensureChatsRuntime()
+      const boardId = String(a.id)
+      const saved = rt.boards.upsertTurn(boardId, {
+        turnId: String(a.turnId),
+        prompt: typeof a.prompt === 'string' ? a.prompt : undefined,
+        wirePrompt: typeof a.wirePrompt === 'string' ? a.wirePrompt : undefined,
+        turnKind: a.turnKind,
+        quotedRef: a.quotedRef === null ? null : a.quotedRef,
+        winnerKey: a.winnerKey === null ? null : typeof a.winnerKey === 'string' ? a.winnerKey : undefined,
+        appliedPrefix: typeof a.appliedPrefix === 'string' ? a.appliedPrefix : undefined,
+        skills: Array.isArray(a.skills) ? a.skills : undefined,
+        targetKeys: Array.isArray(a.targetKeys) ? (a.targetKeys as string[]) : undefined,
+        results: a.results && typeof a.results === 'object' ? a.results : undefined,
+        createdAt: typeof a.createdAt === 'number' ? a.createdAt : undefined,
+      })
+      publishEvent('chats:changed', { kind: 'board-turn', boardId, turnId: saved.id })
+      return saved
+    },
     'chats.board-clear-history': async ({ args: a, publishEvent }) => {
       requireAppAdministrator()
       const rt = await ensureChatsRuntime()
       const boardId = String(a.id)
       const res = rt.boards.clearHistory(boardId, a.turnId)
-      publishEvent('chats:changed', { kind: 'board-turn', boardId })
+      publishEvent('chats:changed', {
+        kind: 'board-turn',
+        boardId,
+        cleared: true,
+        ...(a.turnId ? { turnId: String(a.turnId) } : {}),
+      })
       return res
     },
     'chats.board-synthesize': async ({ args: a }) => {

@@ -11,10 +11,12 @@ import {
   type ChatBoardGridCols,
   type ChatBoardIconId,
   type ChatBoardQuickSlot,
+  type ChatBoardQuotedRef,
   type ChatBoardSynthesisMode,
   type ChatBoardTargetResult,
   type ChatBoardTargetSummary,
   type ChatBoardTurn,
+  type ChatBoardTurnKind,
   type ChatBoardView,
   type ChatCharacter,
   type ChatSkillRef,
@@ -410,6 +412,162 @@ export class ChatBoardStore {
     return updated
   }
 
+  upsertTurn(
+    boardId: string,
+    input: {
+      turnId: string
+      prompt?: string
+      wirePrompt?: string
+      turnKind?: ChatBoardTurnKind
+      quotedRef?: ChatBoardQuotedRef | null
+      winnerKey?: string | null
+      appliedPrefix?: string
+      skills?: ChatSkillRef[]
+      targetKeys?: string[]
+      results?: Record<string, ChatBoardTargetResult>
+      createdAt?: number
+    },
+  ): ChatBoardTurn {
+    this.get(boardId)
+    const turnId = input.turnId.trim()
+    if (!turnId) {
+      throw Object.assign(Error('Invalid Board turn id.'), { code: 'INVALID_ARGS', status: 400 })
+    }
+    const now = Date.now()
+    const data = this.readHistoryFile(boardId)
+    const idx = data.turns.findIndex((t) => t.id === turnId)
+    const existing = idx >= 0 ? data.turns[idx] : undefined
+
+    const sanitizeQuotedRef = (raw: unknown): ChatBoardQuotedRef | undefined => {
+      if (!raw || typeof raw !== 'object') return undefined
+      const q = raw as Partial<ChatBoardQuotedRef>
+      if (typeof q.sourceKey !== 'string' || !q.sourceKey || typeof q.sourceName !== 'string' || typeof q.turnId !== 'string') {
+        return undefined
+      }
+      return {
+        sourceKey: q.sourceKey,
+        sourceName: q.sourceName,
+        ...(typeof q.sourceVendor === 'string' && q.sourceVendor ? { sourceVendor: q.sourceVendor } : {}),
+        turnId: q.turnId,
+        turnNum: typeof q.turnNum === 'number' && Number.isFinite(q.turnNum) ? q.turnNum : 1,
+        excerpt: typeof q.excerpt === 'string' ? q.excerpt.slice(0, 400) : '',
+        fullText: typeof q.fullText === 'string' ? q.fullText.slice(0, 40000) : '',
+        ...(q.intent === 'build' || q.intent === 'critique' || q.intent === 'verify' ? { intent: q.intent } : {}),
+      }
+    }
+
+    const validStatus = (s: unknown): ChatBoardTargetResult['status'] =>
+      s === 'idle' || s === 'sending' || s === 'streaming' || s === 'done' || s === 'error' || s === 'stopped' ? s : 'idle'
+
+    const mergedResults: Record<string, ChatBoardTargetResult> = { ...(existing?.results ?? {}) }
+    if (input.results && typeof input.results === 'object') {
+      for (const [key, rawRes] of Object.entries(input.results)) {
+        if (!/^(web|bot):\S+$/.test(key) || !rawRes || typeof rawRes !== 'object') continue
+        const r = rawRes as Partial<ChatBoardTargetResult>
+        const incoming: ChatBoardTargetResult = {
+          status: validStatus(r.status),
+          text: typeof r.text === 'string' ? r.text : '',
+          ...(typeof r.thinkingText === 'string' && r.thinkingText ? { thinkingText: r.thinkingText } : {}),
+          ...(Array.isArray(r.toolCalls) && r.toolCalls.length ? { toolCalls: r.toolCalls } : {}),
+          ...(Array.isArray(r.citations) && r.citations.length ? { citations: r.citations } : {}),
+          ...(Array.isArray(r.interactiveActions) && r.interactiveActions.length ? { interactiveActions: r.interactiveActions } : {}),
+          ...(Array.isArray(r.nativeSelections) && r.nativeSelections.length ? { nativeSelections: r.nativeSelections } : {}),
+          ...(typeof r.statusText === 'string' && r.statusText ? { statusText: r.statusText } : {}),
+          ...(typeof r.error === 'string' && r.error ? { error: r.error } : {}),
+          ...(typeof r.roundId === 'string' && r.roundId ? { roundId: r.roundId } : {}),
+          ...(typeof r.runId === 'string' && r.runId ? { runId: r.runId } : {}),
+          ...(typeof r.latencyMs === 'number' && Number.isFinite(r.latencyMs) ? { latencyMs: r.latencyMs } : {}),
+          ...(typeof r.sentAfterSequence === 'number' && Number.isFinite(r.sentAfterSequence) ? { sentAfterSequence: r.sentAfterSequence } : {}),
+          ...(typeof r.sentMessageId === 'string' && r.sentMessageId ? { sentMessageId: r.sentMessageId } : {}),
+          ...(typeof r.replyMessageId === 'string' && r.replyMessageId ? { replyMessageId: r.replyMessageId } : {}),
+          ...(Array.isArray(r.replyDocuments) && r.replyDocuments.length ? { replyDocuments: r.replyDocuments } : {}),
+          ...(r.researchState && typeof r.researchState === 'object' ? { researchState: r.researchState } : {}),
+          ...(r.imageGen && typeof r.imageGen === 'object' ? { imageGen: r.imageGen } : {}),
+          ...(typeof r.targetName === 'string' && r.targetName ? { targetName: r.targetName } : {}),
+          ...(typeof r.vendorId === 'string' && r.vendorId ? { vendorId: r.vendorId } : {}),
+          updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : now,
+        }
+        const prev = mergedResults[key]
+        const prevBusy = prev ? isBusy(prev.status) : false
+        const incBusy = isBusy(incoming.status)
+        const shouldAdopt =
+          !prev ||
+          (!incBusy && prevBusy) ||
+          incoming.updatedAt > prev.updatedAt ||
+          (incoming.updatedAt === prev.updatedAt && incoming.text.length >= prev.text.length)
+        if (shouldAdopt) {
+          mergedResults[key] = incoming
+        }
+      }
+    }
+
+    const nextTargetKeys = Array.isArray(input.targetKeys) && input.targetKeys.length > 0
+      ? Array.from(new Set(input.targetKeys.filter((k): k is string => typeof k === 'string' && /^(web|bot):\S+$/.test(k))))
+      : existing?.targetKeys ?? Object.keys(mergedResults)
+
+    const nextWinnerKey =
+      input.winnerKey === null
+        ? undefined
+        : typeof input.winnerKey === 'string' && /^(web|bot):\S+$/.test(input.winnerKey)
+          ? input.winnerKey
+          : existing?.winnerKey
+
+    const nextQuotedRef =
+      input.quotedRef === null
+        ? undefined
+        : input.quotedRef !== undefined
+          ? sanitizeQuotedRef(input.quotedRef)
+          : existing?.quotedRef
+
+    const nextTurnKind =
+      input.turnKind === 'broadcast' || input.turnKind === 'critique' || input.turnKind === 'peer-review'
+        ? input.turnKind
+        : existing?.turnKind
+
+    const nextWirePrompt =
+      typeof input.wirePrompt === 'string' && input.wirePrompt.length > 0
+        ? input.wirePrompt
+        : existing?.wirePrompt
+
+    const nextAppliedPrefix =
+      typeof input.appliedPrefix === 'string' && input.appliedPrefix.length > 0
+        ? input.appliedPrefix
+        : existing?.appliedPrefix
+
+    const nextSkills =
+      Array.isArray(input.skills) && input.skills.length > 0
+        ? input.skills
+        : existing?.skills
+
+    const saved: ChatBoardTurn = {
+      id: turnId,
+      boardId,
+      prompt: typeof input.prompt === 'string' ? input.prompt : (existing?.prompt ?? ''),
+      ...(nextWirePrompt ? { wirePrompt: nextWirePrompt } : {}),
+      ...(nextTurnKind ? { turnKind: nextTurnKind } : {}),
+      ...(nextQuotedRef ? { quotedRef: nextQuotedRef } : {}),
+      ...(nextWinnerKey ? { winnerKey: nextWinnerKey } : {}),
+      ...(nextAppliedPrefix ? { appliedPrefix: nextAppliedPrefix } : {}),
+      ...(nextSkills?.length ? { skills: nextSkills } : {}),
+      targetKeys: nextTargetKeys,
+      results: mergedResults,
+      ...(existing?.request ? { request: existing.request } : {}),
+      createdAt:
+        existing?.createdAt ??
+        (typeof input.createdAt === 'number' && Number.isFinite(input.createdAt) ? input.createdAt : now),
+      updatedAt: now,
+    }
+
+    if (idx >= 0) {
+      data.turns[idx] = saved
+    } else {
+      data.turns.push(saved)
+      data.turns.sort((a, b) => a.createdAt - b.createdAt)
+    }
+    this.writeHistoryFile(boardId, data)
+    return saved
+  }
+
   clearHistory(boardId: string, turnId?: string): { cleared: number; boardId: string } {
     this.get(boardId)
     const data = this.readHistoryFile(boardId)
@@ -620,6 +778,8 @@ export function projectBoardTurnForEmployee(turn: ChatBoardTurn) {
     id: turn.id,
     boardId: turn.boardId,
     prompt: turn.prompt,
+    ...(turn.turnKind ? { turnKind: turn.turnKind } : {}),
+    ...(turn.winnerKey ? { winnerKey: turn.winnerKey } : {}),
     ...(turn.appliedPrefix ? { appliedPrefix: turn.appliedPrefix } : {}),
     ...(turn.skills?.length
       ? {

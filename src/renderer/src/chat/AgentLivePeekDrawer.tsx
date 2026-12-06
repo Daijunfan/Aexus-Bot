@@ -1,7 +1,7 @@
 import '../styles/bots-command-craft.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Block, Item, Session, StoredSession } from '../../../shared/types'
-import { engineDefinition } from '../../../shared/engines'
+import { ENGINE_DEFINITIONS, engineDefinition } from '../../../shared/engines'
 import { api } from '../api'
 import { Icon } from '../components/Icon'
 import { MessageListAvatar } from '../components/MessageListAvatar'
@@ -259,16 +259,47 @@ export function AgentLivePeekDrawer({
     setSteering(true)
     setError('')
     try {
-      await api.call(liveSession?.busy ? 'session.enqueue' : 'session.send', {
-        employee: employeeId,
-        text: trimmed,
-      })
+      const canDirectSteer = Boolean(
+        liveSession?.busy &&
+        !liveSession.acknowledging &&
+        !liveSession.currentTask?.runId &&
+        ENGINE_DEFINITIONS[liveSession.engine]?.capabilities.steer,
+      )
+      let deliveredMode: 'steered' | 'queued' | 'sent' = liveSession?.busy ? 'queued' : 'sent'
+      if (canDirectSteer) {
+        try {
+          await api.call('session.steer', {
+            id: liveSession!.id,
+            text: trimmed,
+            sourceView: 'messages',
+          })
+          deliveredMode = 'steered'
+        } catch {
+          await api.call('session.enqueue', {
+            employee: employeeId,
+            text: trimmed,
+          })
+          deliveredMode = 'queued'
+        }
+      } else {
+        await api.call(liveSession?.busy ? 'session.enqueue' : 'session.send', {
+          employee: employeeId,
+          text: trimmed,
+        })
+      }
       setSteerText('')
       stickToBottomRef.current = true
       emitAmbientFeedback({
-        icon: 'send',
+        icon: deliveredMode === 'steered' ? 'arrow-up-right' : 'send',
         tone: 'success',
-        label: uiText('Steer sent to {0}', [employee?.title || employeeId]),
+        label: uiText(
+          deliveredMode === 'steered'
+            ? 'Steer sent to {0}'
+            : deliveredMode === 'queued'
+              ? 'Queued for {0}'
+              : 'Sent to {0}',
+          [employee?.title || employeeId],
+        ),
       })
       void refreshTranscript()
     } catch (cause) {

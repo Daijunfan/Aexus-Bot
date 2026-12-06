@@ -3,7 +3,7 @@ import { formatMessageClock, formatMessageDateTime } from '../message-time'
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { OutboundReceipt } from '../../../shared/types'
 import type { ChatDelivery } from '../../../shared/chat-groups'
-import { retryableChatDelivery } from '../../../shared/chat-groups'
+import { retryableChatDelivery, steerableChatDelivery } from '../../../shared/chat-groups'
 import { translate as uiText, useI18n } from '../i18n'
 import { Icon } from '../components/Icon'
 import { MessageMenu } from '../components/MessageMenu'
@@ -16,6 +16,8 @@ export type DeliveryMemberInfo = {
   color?: string
   ready?: boolean
   busy?: boolean
+  canSteer?: boolean
+  steerTopicId?: string
 }
 
 type Milestones = { deliveredAt?: number; readAt?: number }
@@ -79,6 +81,9 @@ export function MessageReceipt({
   canOpenRecipient,
   onRetry,
   onReassign,
+  onSteer,
+  canSteerMessage = true,
+  messageTopicId = 'general',
 }: {
   outbound?: OutboundReceipt
   deliveries?: ChatDelivery[]
@@ -89,6 +94,11 @@ export function MessageReceipt({
   canOpenRecipient?: (id: string) => boolean
   onRetry?: (employeeIds: string[]) => Promise<void>
   onReassign?: (fromEmployeeId: string, toEmployeeId: string) => Promise<void>
+  onSteer?: (
+    employeeIds?: string[],
+  ) => Promise<{ steeredEmployeeIds: string[]; skipped?: { employeeId: string; reason: string }[] } | void>
+  canSteerMessage?: boolean
+  messageTopicId?: string
 }) {
   useI18n()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -98,13 +108,23 @@ export function MessageReceipt({
     anchor: { x: number; y: number; originX: number; originY: number }
   } | null>(null)
   const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [steeringId, setSteeringId] = useState<string | null>(null)
   const [reassigningTo, setReassigningTo] = useState<string | null>(null)
   const [retrying, setRetrying] = useState(false)
+  const [steering, setSteering] = useState(false)
   const [error, setError] = useState('')
   const isCurrentMember = (id: string) =>
     members !== undefined ? members.some((m) => m.id === id) : (canOpenRecipient?.(id) ?? true)
   const activeDeliveries = deliveries?.filter((item) => isCurrentMember(item.employeeId)) ?? []
   const retryable = activeDeliveries.filter(retryableChatDelivery)
+  const memberCanSteer = (id: string) => {
+    const member = members?.find((m) => m.id === id)
+    return Boolean(member?.canSteer && (member.steerTopicId === undefined || member.steerTopicId === messageTopicId))
+  }
+  const steerable =
+    onSteer && canSteerMessage
+      ? activeDeliveries.filter((item) => steerableChatDelivery(item) && memberCanSteer(item.employeeId))
+      : []
   const total = deliveries?.length ?? 0
   const delivered = deliveries?.filter((item) => item.deliveredAt !== undefined).length ?? 0
   const read = deliveries?.filter((item) => item.readAt !== undefined).length ?? 0
@@ -131,12 +151,18 @@ export function MessageReceipt({
           ? 'delivered'
           : 'sent'
     : receiptState(outbound ?? {})
+  const activeWorkDeliveries = activeDeliveries.filter((item) => item.mode !== 'awareness')
+  const allActiveWorkSteered =
+    activeWorkDeliveries.length > 0 &&
+    activeWorkDeliveries.every((item) => item.steeredAt !== undefined && item.readAt !== undefined)
   const label =
-    total && read > 0 && read < total
-      ? uiText('Read {0} of {1}', [read, total])
-      : total && read === 0 && delivered > 0 && delivered < total
-        ? uiText('Delivered {0} of {1}', [delivered, total])
-        : uiText(stateLabel[stage])
+    total && allActiveWorkSteered && stage === 'read'
+      ? uiText('Steered')
+      : total && read > 0 && read < total
+        ? uiText('Read {0} of {1}', [read, total])
+        : total && read === 0 && delivered > 0 && delivered < total
+          ? uiText('Delivered {0} of {1}', [delivered, total])
+          : uiText(stateLabel[stage])
   const attention = activeDeliveries.filter(needsAttention).length
   const attentionLabel = attention
     ? uiText(attention === 1 ? '{0} delivery needs attention' : '{0} deliveries need attention', [attention])
@@ -154,7 +180,9 @@ export function MessageReceipt({
         ? 'clock'
         : stage === 'sent'
           ? 'check'
-          : 'check-all'
+          : allActiveWorkSteered
+            ? 'arrow-up-right'
+            : 'check-all'
   const signature = present ? total + ':' + delivered + ':' + read + ':' + stage : ''
   const previous = useRef(signature)
   useLayoutEffect(() => {
@@ -200,6 +228,41 @@ export function MessageReceipt({
     } finally {
       setRetrying(false)
       setRetryingId(null)
+    }
+  }
+
+  const steer = async (targetIds?: string[]) => {
+    if (steering || !onSteer) return
+    const ids = targetIds ?? steerable.map((item) => item.employeeId)
+    if (!ids.length) return
+    setSteering(true)
+    if (ids.length === 1) setSteeringId(ids[0])
+    setError('')
+    try {
+      const result = await onSteer(targetIds)
+      const count = result?.steeredEmployeeIds?.length ?? ids.length
+      if (count > 0) {
+        emitAmbientFeedback({
+          icon: 'arrow-up-right',
+          tone: 'success',
+          label: uiText('Steered {0} active turn(s)', [count]),
+        })
+      } else {
+        const message = result?.skipped?.[0]?.reason || uiText('No active steerable turns remained for this message.')
+        setError(message)
+        if (!point) {
+          emitAmbientFeedback({ icon: 'warning', tone: 'warning', label: uiText(message) })
+        }
+      }
+    } catch (cause) {
+      const message = (cause as Error).message
+      setError(message)
+      if (!point) {
+        emitAmbientFeedback({ icon: 'warning', tone: 'error', label: uiText(message) })
+      }
+    } finally {
+      setSteering(false)
+      setSteeringId(null)
     }
   }
 
@@ -255,8 +318,25 @@ export function MessageReceipt({
         <span>{displayLabel}</span>
       </button>
 
-      {(visibleCapsules.length > 0 || hiddenAwarenessCount > 0) && (
+      {(visibleCapsules.length > 0 || hiddenAwarenessCount > 0 || steerable.length > 0) && (
         <div className="receipt-capsule-strip" data-receipt-capsules="true">
+          {steerable.length > 0 && (
+            <button
+              type="button"
+              className="receipt-capsule-steer-all"
+              data-receipt-steer-all="true"
+              disabled={steering}
+              aria-busy={steering}
+              title={uiText('Inject this queued message into active turns now')}
+              onClick={(event) => {
+                event.stopPropagation()
+                void steer()
+              }}
+            >
+              <Icon name={steering ? 'loading' : 'arrow-up-right'} />
+              <span>{uiText(steering ? 'Steering…' : 'Steer now')}</span>
+            </button>
+          )}
           {visibleCapsules.map((delivery) => {
             const info = memberInfo(delivery.employeeId)
             const isWork = delivery.mode !== 'awareness'
@@ -268,6 +348,7 @@ export function MessageReceipt({
               info.title,
               isWork ? uiText('Work') : uiText('Awareness'),
               uiText(delivery.status),
+              delivery.steeredAt !== undefined ? uiText('Steered into active turn') : '',
               delivery.reassignedFrom ? uiText('Reassigned from {0}', [memberInfo(delivery.reassignedFrom).title]) : '',
               delivery.reassignedTo ? uiText('Reassigned to {0}', [memberInfo(delivery.reassignedTo).title]) : '',
               delivery.error ? uiText(deliveryError(delivery.error)) : '',
@@ -277,10 +358,11 @@ export function MessageReceipt({
             return (
               <span
                 key={delivery.employeeId}
-                className={`receipt-capsule ${isWork ? 'is-work' : 'is-awareness'}`}
+                className={`receipt-capsule ${isWork ? 'is-work' : 'is-awareness'}${delivery.steeredAt !== undefined ? ' is-steered' : ''}`}
                 data-receipt-capsule={delivery.employeeId}
                 data-delivery-mode={isWork ? 'work' : 'awareness'}
                 data-delivery-status={delivery.status}
+                data-delivery-steered={delivery.steeredAt !== undefined ? 'true' : undefined}
                 style={info.color ? ({ '--capsule-accent': info.color } as CSSProperties) : undefined}
                 title={tooltip}
               >
@@ -463,6 +545,12 @@ export function MessageReceipt({
                 const name = memberName?.(delivery.employeeId) ?? uiText('Former member')
                 const available = !!onOpenRecipient && (canOpenRecipient?.(delivery.employeeId) ?? true)
                 const canRetryOne = currentMember && !!onRetry && retryableChatDelivery(delivery)
+                const canSteerOne =
+                  currentMember &&
+                  !!onSteer &&
+                  canSteerMessage &&
+                  steerableChatDelivery(delivery) &&
+                  memberCanSteer(delivery.employeeId)
                 const canPeekOne = currentMember && !!onPeekRecipient
                 const candidates = reassignCandidates(delivery.employeeId)
                 return (
@@ -494,6 +582,9 @@ export function MessageReceipt({
                         <strong>{uiText(delivery.status)}</strong>
                       )}
                     </div>
+                    {delivery.steeredAt !== undefined && (
+                      <small>{uiText('Steered into active turn')} · {formatMessageClock(delivery.steeredAt, true)}</small>
+                    )}
                     {delivery.reassignedFrom && (
                       <small>{uiText('Reassigned from {0}', [memberInfo(delivery.reassignedFrom).title])}</small>
                     )}
@@ -503,8 +594,20 @@ export function MessageReceipt({
                     {delivery.error && needsAttention(delivery) && (
                       <p className="message-receipt-error">{uiText(deliveryError(delivery.error))}</p>
                     )}
-                    {(canPeekOne || canRetryOne || (onReassign && candidates.length > 0)) && (
+                    {(canSteerOne || canPeekOne || canRetryOne || (onReassign && candidates.length > 0)) && (
                       <div className="receipt-row-actions">
+                        {canSteerOne && (
+                          <button
+                            type="button"
+                            className="receipt-row-btn is-steer"
+                            data-receipt-steer-one={delivery.employeeId}
+                            disabled={steering}
+                            onClick={() => void steer([delivery.employeeId])}
+                          >
+                            <Icon name={steeringId === delivery.employeeId ? 'loading' : 'arrow-up-right'} />
+                            <span>{uiText('Steer now')}</span>
+                          </button>
+                        )}
                         {canPeekOne && (
                           <button
                             type="button"
@@ -558,6 +661,22 @@ export function MessageReceipt({
                 <ReceiptTimes deliveredAt={outbound.deliveredAt} readAt={outbound.readAt} />
               </div>
             )
+          )}
+          {onSteer && steerable.length > 0 && (
+            <footer className="message-receipt-recovery">
+              <p>
+                {uiText('Promote queued recipients into their currently running turns in this group without duplicating execution.')}
+              </p>
+              {error && !retryable.length && (
+                <p role="alert" className="message-receipt-error">
+                  {uiText(error)}
+                </p>
+              )}
+              <button type="button" data-receipt-steer-footer="true" disabled={steering} onClick={() => void steer()}>
+                <Icon name={steering ? 'loading' : 'arrow-up-right'} />
+                {uiText(steering ? 'Steering…' : 'Steer queued')}
+              </button>
+            </footer>
           )}
           {onRetry && retryable.length > 0 && (
             <footer className="message-receipt-recovery">

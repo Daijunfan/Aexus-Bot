@@ -3318,6 +3318,94 @@
       ]
     ]
   },
+  "chats.board-turn-save": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        true,
+        false
+      ],
+      [
+        "turnId",
+        "turn-id",
+        "text",
+        true,
+        false
+      ],
+      [
+        "prompt",
+        "prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "wirePrompt",
+        "wire-prompt",
+        "text",
+        false,
+        false
+      ],
+      [
+        "turnKind",
+        "turn-kind",
+        "text",
+        false,
+        false
+      ],
+      [
+        "quotedRef",
+        "quoted-ref",
+        "json",
+        false,
+        false
+      ],
+      [
+        "winnerKey",
+        "winner-key",
+        "nullable-text",
+        false,
+        false
+      ],
+      [
+        "appliedPrefix",
+        "applied-prefix",
+        "text",
+        false,
+        false
+      ],
+      [
+        "skills",
+        "skills",
+        "json",
+        false,
+        false
+      ],
+      [
+        "targetKeys",
+        "target-keys",
+        "json",
+        false,
+        false
+      ],
+      [
+        "results",
+        "results",
+        "json",
+        false,
+        false
+      ],
+      [
+        "createdAt",
+        "created-at",
+        "number",
+        false,
+        false
+      ]
+    ]
+  },
   "chats.board-clear-history": {
     "fields": [
       [
@@ -9757,6 +9845,31 @@
     ]
   },
   "chat.retry": {
+    "fields": [
+      [
+        "id",
+        0,
+        "text",
+        false,
+        false
+      ],
+      [
+        "messageId",
+        "message",
+        "text",
+        false,
+        false
+      ],
+      [
+        "employeeIds",
+        "members",
+        "json",
+        false,
+        false
+      ]
+    ]
+  },
+  "chat.steer": {
     "fields": [
       [
         "id",

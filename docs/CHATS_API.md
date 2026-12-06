@@ -212,9 +212,10 @@ agents chats board-send "$BOARD_ID" --prompt "仅由这两位补充基准数据"
 # 停止 Board 正在进行的生成（可指定 --turn-id 或 --target-key）
 agents chats board-stop "$BOARD_ID" --json
 
-# 读取 Board 历史与单轮详情
+# 读取 Board 历史与单轮详情，或更新单轮最佳回答标记（跨桌面端与 Web 端实时同步）
 agents chats board-history "$BOARD_ID" --limit 20 --json
 agents chats board-turn "$BOARD_ID" --turn-id "$TURN_ID" --json
+agents chats board-turn-save "$BOARD_ID" --turn-id "$TURN_ID" --winner-key "web:cc_claude" --json
 
 # 清空 Board 全部历史或删除单轮记录
 agents chats board-clear-history "$BOARD_ID" --turn-id "$TURN_ID" --json

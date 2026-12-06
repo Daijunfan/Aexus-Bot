@@ -248,9 +248,28 @@ try {
     synthIcon: !!el.querySelector('[data-board-synthesize] .codicon')?.getBoundingClientRect().width,
     quickIcon: !!el.querySelector('[data-board-quick-launch-btn] .codicon')?.getBoundingClientRect().width,
     minCardNameWidth: Math.min(...[...document.querySelectorAll('.chats-board-card-name')].map((n) => Math.round(n.getBoundingClientRect().width))),
+    modelButtons: [...document.querySelectorAll('.chats-board-card-model-btn')].map((btn) => {
+      const r = btn.getBoundingClientRect()
+      const label = btn.querySelector('.chats-board-card-model-label')
+      const svg = btn.querySelector('svg')
+      return {
+        key: btn.getAttribute('data-board-card-model-btn'),
+        isDefault: btn.getAttribute('data-model-default') === 'true',
+        width: Math.round(r.width),
+        svgWidth: Math.round(svg?.getBoundingClientRect().width ?? 0),
+        labelText: label?.textContent?.trim() ?? '',
+        labelTruncated: Boolean(label && label.scrollWidth > label.clientWidth + 1),
+      }
+    }),
   }))
   assert.ok(iconCheck.synthIcon && iconCheck.quickIcon, 'Compact Synthesize & Quick Spawn icons must remain visible at 1024px')
   assert.ok(iconCheck.minCardNameWidth >= 24, `Card names must remain readable in 3x at 1024px, got min ${iconCheck.minCardNameWidth}px`)
+  for (const mb of iconCheck.modelButtons) {
+    assert.ok(mb.width >= 20 && mb.svgWidth >= 8, `Narrow 3x model pill crushed into sliver: ${JSON.stringify(mb)}`)
+    if (mb.isDefault) {
+      assert.equal(mb.labelTruncated, false, `Default "Model" pill must not truncate to "Mo..." at 1024px 3x: ${JSON.stringify(mb)}`)
+    }
+  }
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-02-board-light-1024-3col.png`) })
 
   // 3) 1220×860 Light

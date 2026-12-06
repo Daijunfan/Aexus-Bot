@@ -7,7 +7,16 @@ type RecordValue = { boardId: string; turn: BoardTurn }
 // Keep completed replies out of the small localStorage quota. The Core can replay
 // in-progress chunks by round ID, so only lifecycle changes need a durable write.
 function needsWrite(previous: BoardTurn | undefined, turn: BoardTurn) {
-  return !previous || turn.targetKeys.some(key => {
+  if (!previous) return true
+  if (
+    previous.winnerKey !== turn.winnerKey ||
+    previous.wirePrompt !== turn.wirePrompt ||
+    previous.turnKind !== turn.turnKind ||
+    previous.quotedRef !== turn.quotedRef
+  ) {
+    return true
+  }
+  return turn.targetKeys.some(key => {
     const a = previous.results[key], b = turn.results[key]
     return !a || a.status !== b.status || a.runId !== b.runId || a.roundId !== b.roundId ||
       a.sentMessageId !== b.sentMessageId || a.replyMessageId !== b.replyMessageId ||
@@ -41,7 +50,33 @@ export function useBoardHistory() {
         for (const { boardId, turn } of request.result as RecordValue[]) (data[boardId] ??= []).push(turn)
         for (const turns of Object.values(data)) turns.sort((a, b) => a.createdAt - b.createdAt)
         saved.current = data
-        setHistory(data)
+        setHistory((prev) => {
+          const prevBoardIds = Object.keys(prev)
+          if (prevBoardIds.length === 0) return data
+          const merged: History = { ...data }
+          for (const boardId of prevBoardIds) {
+            const incoming = prev[boardId] ?? []
+            if (!incoming.length) continue
+            const byId = new Map<string, BoardTurn>((merged[boardId] ?? []).map((t) => [t.id, t]))
+            for (const turn of incoming) {
+              const existing = byId.get(turn.id)
+              if (!existing) {
+                byId.set(turn.id, turn)
+              } else {
+                byId.set(turn.id, {
+                  ...existing,
+                  ...turn,
+                  winnerKey: turn.winnerKey ?? existing.winnerKey,
+                  wirePrompt: turn.wirePrompt ?? existing.wirePrompt,
+                  turnKind: turn.turnKind ?? existing.turnKind,
+                  quotedRef: turn.quotedRef ?? existing.quotedRef,
+                })
+              }
+            }
+            merged[boardId] = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+          }
+          return merged
+        })
         setLoaded(true)
       }
     }

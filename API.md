@@ -74,6 +74,20 @@ is not replayed. The result reports `message`, `retriedEmployeeIds` and
 Closing/Stop/restart preserves truthful interruption states; it does not silently
 rerun old messages. The receipt details provide an explicit recovery control.
 
+`chat.send` also accepts optional User/Secretary `mode:"enqueue"|"steer"` (default
+`"enqueue"`, CLI `--mode steer`) and `chat.steer {id,messageId,employeeIds?}`
+(CLI `agents chat steer GROUP_ID --message MESSAGE_ID [--members JSON]`) promotes
+an already-queued text group message directly into currently running steer-capable
+work turns in the same group and topic (removing the queued entry before steering so
+it never runs twice, deferring queued dispatch while steering is in flight, and
+restoring it to its original queue position if the engine rejects the steer).
+Attachments and read-only channels require `enqueue`/reject steering; idle or
+non-steering recipients remain cleanly queued or start immediately without error.
+The result of `chat.steer` reports `message`, `steeredEmployeeIds`,
+`skippedEmployeeIds` and per-recipient `skipped` reasons. Delivery receipts record
+`steeredAt`/`steeredBy` and settle alongside the active turn when it completes,
+fails, or is interrupted (including if the turn finishes while `steer` is in flight).
+
 ## Native tool discovery and large results
 
 Use `api.list {compact:true,prefix:"channel.",offset:0,limit:40}` for paged summaries,
@@ -310,7 +324,7 @@ Selecting an already active primary view is idempotent and uses the ordinary exi
 Multi-AI Board 定义、历史轮次与员工授权统一持久化在 Core（`APP_HOME/chats-web/boards.json` 与 `boards/<id>.json`），界面操作与 CLI 完全对齐。用户与 Secretary 可通过完整 `chats.board-*` 接口全权管理与发送：
 
 - **管理与成员**：`chats.board-list`、`chats.board-get ID`、`chats.board-save --name NAME [--id ID --expected-revision N --targets JSON --muted JSON --columns auto|1|2|3 --system-prefix TEXT --pinned true|false]`、`chats.board-member-add ID --targets JSON`、`chats.board-member-remove ID --targets JSON`（仅移出 Board，不删除原 1:1 会话或 Bot）、`chats.board-delete ID`（仅删 Board 定义/历史/授权，不删底层会话）。
-- **广播发送、一键自动建会话群发与综合裁决**：`chats.board-send ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--targets JSON] [--use-prefix true|false] [--async]`、`chats.board-quick-send --slots JSON [--board-id ID | --board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--include-existing true|false] [--async]`（无需提前新建会话，按厂商 × 云原生模式 × 数量自动建会话并群发，Node Core 全局兜底同一 LLM 厂商任意两会话间隔 `>= 500ms` ±10ms）、`chats.board-stop ID [--turn-id T --target-key KEY]`、`chats.board-history ID [--limit N --before-turn-id T]`、`chats.board-turn ID --turn-id T`、`chats.board-clear-history ID [--turn-id T]`、`chats.board-synthesize ID --turn-id T --synthesizer-id CHAR_ID [--mode compare|best|code_review|custom]`。
+- **广播发送、一键自动建会话群发与综合裁决**：`chats.board-send ID [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--targets JSON] [--use-prefix true|false] [--async]`、`chats.board-quick-send --slots JSON [--board-id ID | --board-name NAME] [--prompt TEXT] [--attachments JSON] [--skill-ids JSON] [--include-existing true|false] [--async]`（无需提前新建会话，按厂商 × 云原生模式 × 数量自动建会话并群发，Node Core 全局兜底同一 LLM 厂商任意两会话间隔 `>= 500ms` ±10ms）、`chats.board-stop ID [--turn-id T --target-key KEY]`、`chats.board-history ID [--limit N --before-turn-id T]`、`chats.board-turn ID --turn-id T`、`chats.board-turn-save ID --turn-id T [--prompt TEXT --wire-prompt TEXT --turn-kind broadcast|critique|peer-review --quoted-ref JSON --winner-key KEY|null --results JSON]`（跨桌面端与 Web 端实时同步轮次与最佳回答标记）、`chats.board-clear-history ID [--turn-id T]`、`chats.board-synthesize ID --turn-id T --synthesizer-id CHAR_ID [--mode compare|best|code_review|custom]`。
 - **Board 独立员工授权（与 1:1 单聊与私有员工严格隔离）**：`chats.board-access ID [--grants JSON|@file --expected-revision N]` 单独授予或撤销员工对指定 Board 的 `read` / `send` 权限。即使员工拥有该 Board 内全部网页会话的个人 `chats.access` 授权，未获 `chats.board-access` 仍无法发现、读取或操作该 Board；反之，获 `chats.board-access` 的员工可通过 `chats.board-list`、`chats.board-get`、`chats.board-history`、`chats.board-turn` 及（具备 `send` 时）`chats.board-request` / `chats.board-request-status` / `chats.board-request-cancel` 操作该 Board，但绝不会获得其中任何单个 1:1 网页会话、私有员工或未单独授权 Cloud Bot 的访问权。详阅 [docs/CHATS_API.md](docs/CHATS_API.md)（`api.docs core/chats`）。
 
 ```sh
@@ -3281,7 +3295,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 <!-- BEGIN GENERATED CLI COMMAND INDEX -->
 ## 全部 CLI 命令索引
 
-下面 546 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
+下面 548 项来自共享协议 `src/shared/api-registry.ts`。命令名中的句点在终端中写成空格；每项都可附加 `--json`。参数、返回值和限制见上文对应章节。
 
 | 命令 | 参数 | 作用 | 对应界面 | 授权策略 |
 | --- | --- | --- | --- | --- |
@@ -3388,6 +3402,7 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chats board-stop</code> | <code>ID [--turn-id TURN_ID] [--target-key KEY]</code> | User or Secretary: stop active generations across a Multi-AI Board (or one specific turn/target) | 停止 Board 生成 | operator |
 | <code>agents chats board-history</code> | <code>ID [--limit N] [--before-turn-id TURN_ID]</code> | Read saved Multi-AI Board turns with cursor pagination. Employees require an explicit board-access grant on this Board. | 读取 Board 历史 | chat |
 | <code>agents chats board-turn</code> | <code>ID --turn-id TURN_ID</code> | Read one saved Multi-AI Board turn and its per-target replies. Employees require an explicit board-access grant. | 读取 Board 单轮记录 | chat |
+| <code>agents chats board-turn-save</code> | <code>ID --turn-id TURN_ID [--prompt TEXT] [--wire-prompt TEXT] [--turn-kind broadcast&#124;critique&#124;peer-review] [--quoted-ref JSON] [--winner-key KEY&#124;null] [--applied-prefix TEXT] [--target-keys JSON] [--results JSON] [--created-at MS]</code> | User or Secretary: upsert a Multi-AI Board turn snapshot or winner pick into Core history and broadcast live sync to all connected clients | 保存并同步 Board 单轮状态 | operator |
 | <code>agents chats board-clear-history</code> | <code>ID [--turn-id TURN_ID]</code> | User or Secretary: clear all turns or remove one turn from a Multi-AI Board history | 清空 Board 历史 | operator |
 | <code>agents chats board-synthesize</code> | <code>ID --turn-id TURN_ID --synthesizer-id CHARACTER_ID [--mode compare&#124;best&#124;code_review&#124;custom] [--custom-prompt TEXT] [--async]</code> | User or Secretary: synthesize all completed replies of a Multi-AI Board turn using a chosen Web AI character | Board 综合对比裁决 | operator |
 | <code>agents chats board-request</code> | <code>ID --prompt TEXT --client-request-id KEY [--targets JSON] [--skill-ids JSON]</code> | Submit one text broadcast (with optional reusable @skills) to a Multi-AI Board with an explicit board-access send grant (does not grant access to individual 1:1 sessions or private employees). | 员工委派 Board 发送 | chat |
@@ -3636,10 +3651,11 @@ Worker Web sends and native commands with `clientMessageId` use the Core durable
 | <code>agents chat get</code> | <code>ID</code> | Read group metadata and member identities | Shared views / group conversations | chat |
 | <code>agents chat history</code> | <code>ID [--before SEQUENCE &#124; --around MESSAGE_ID] [--topic-id ID --limit 50]</code> | Read published group messages with pagination | Shared views / group conversations | chat |
 | <code>agents chat retry</code> | <code>ID --message MESSAGE_ID [--members JSON]</code> | User/Secretary: retry only failed undelivered original recipients; no republishing, no completed/started task replay. Original content and sender remain; retry actor is reauthorized at dispatch | Message delivery recovery | operator |
+| <code>agents chat steer</code> | <code>ID --message MESSAGE_ID [--members JSON]</code> | User/Secretary: promote a queued group message into active steer-capable recipient turns in the same group without republishing or duplicating queued execution | Message delivery steering | operator |
 | <code>agents chat reassign</code> | <code>ID --message MESSAGE_ID --from EMPLOYEE_ID --to TARGET_EMPLOYEE_ID [--note TEXT]</code> | User/Secretary: hand off a group message task from one recipient to another ready group member as an audited Work delivery without republishing duplicate group messages | Message delivery reassignment | operator |
 | <code>agents chat file</code> | <code>ID --path PATH [--operation info&#124;image&#124;read&#124;chunk] [--offset N]</code> | Read a published group attachment as an authenticated member | Group attachments | chat |
 | <code>agents chat context</code> | <code>ID [--message ID]</code> | Read published group context and concise reporting policy | Shared views / group conversations | chat |
-| <code>agents chat send</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON&#124;all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON] [--skill-ids JSON]</code> | Deliver to current members; mentions and user replies select work, other recipients receive context. Supports structured single-message text/image layout via --layout. | Shared views / group conversations | chat |
+| <code>agents chat send</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON&#124;all] [--mode enqueue&#124;steer] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON] [--skill-ids JSON]</code> | Deliver to current members; mentions and user replies select work, other recipients receive context. Supports structured single-message text/image layout via --layout, and User/Secretary --mode steer to append text into active steer-capable group turns. | Shared views / group conversations | chat |
 | <code>agents chat edit</code> | <code>ID --message MESSAGE_ID --text TEXT [--file PATH] --expected-revision N</code> | User or Secretary: correct user-authored published group text or caption without changing accepted tasks or receipts | Group message editing | operator |
 | <code>agents chat post</code> | <code>ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON] [--kind summary&#124;decision&#124;blocker&#124;question&#124;result&#124;message] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--client-message-id ID]</code> | Explicitly publish a group or Bot channel message; supports rich single-message text+image layout via layout (before/after placement, interleaved blocks, row/grid-2x2/grid-3x3/hero/compare/masonry/strip presets, size/maxWidth/maxHeight/aspect/fit) and inline ![caption](attachment:1?size=sm) / ![caption](attachment:1,2,3?preset=row&columns=3). Ordinary native output stays in the Agent conversation; private replies require direct.post | Shared views / group conversations | chat |
 | <code>agents chat acknowledge</code> | <code>ID [--message ID &#124; --message-ids JSON] [--topic-id ID --exact]</code> | User or Secretary: explicitly mark a topic or exact message set read; private and employee work receipts remain separate | Shared views / group conversations | operator |

@@ -43,6 +43,7 @@ try {
   const secDocs = await f.call(secToken, 'api', 'docs', 'core/chats')
   assert.match(secDocs.markdown, /chats\.remote-open-batch/)
   assert.match(secDocs.markdown, /chats[.\s]board-send/)
+  assert.match(secDocs.markdown, /chats[.\s]board-turn-save/)
   assert.match(secDocs.markdown, /chats\.board-access/)
   const secIndex = await f.call(secToken, 'api', 'docs', 'index')
   assert.match(secIndex.markdown, /core\/chats/)
@@ -63,6 +64,7 @@ try {
     'chats.board-stop',
     'chats.board-history',
     'chats.board-turn',
+    'chats.board-turn-save',
     'chats.board-clear-history',
     'chats.board-synthesize',
     'chats.board-request',
@@ -95,6 +97,7 @@ try {
     'chats.board-access',
     'chats.board-send',
     'chats.board-stop',
+    'chats.board-turn-save',
     'chats.board-clear-history',
     'chats.board-synthesize',
   ]) {
@@ -170,6 +173,7 @@ try {
   await denyChats(chatOnlyToken, 'board-send', { id: board.id, prompt: 'Admin send' }, /Secretary/i)
   await denyChats(chatOnlyToken, 'board-access', { id: board.id }, /Secretary/i)
   await denyChats(chatOnlyToken, 'board-save', { name: 'Rogue Board' }, /Secretary/i)
+  await denyChats(chatOnlyToken, 'board-turn-save', { id: board.id, turnId: secSend.turnId, winnerKey: `web:${charA.id}` }, /Secretary/i)
   await denyChats(chatOnlyToken, 'board-delete', { id: board.id }, /Secretary/i)
 
   // =========================================================================
@@ -205,6 +209,90 @@ try {
   assert.equal(readerHist.turns[0].results[`web:${charA.id}`].runId, undefined)
   assert.equal(readerHist.turns[0].results[`web:${charA.id}`].roundId, undefined)
   await denyChats(boardReaderToken, 'board-request', { id: board.id, prompt: 'Read-only attempt', clientRequestId: 'ro-1' }, /Board send authorization required/)
+  await denyChats(boardReaderToken, 'board-turn-save', { id: board.id, turnId: secSend.turnId, winnerKey: `web:${charA.id}` }, /Secretary/i)
+  await denyChats(boardSenderToken, 'board-turn-save', { id: board.id, turnId: secSend.turnId, winnerKey: `web:${charA.id}` }, /Secretary/i)
+
+  // Verify `chats.board-turn-save` CLI roundtrip persistence, winner/quotedRef clear, edge validation & employee projection!
+  const savedTurnId = 'turn-save-roundtrip-01'
+  const quotedRef = {
+    sourceKey: `web:${charA.id}`,
+    sourceName: 'Alpha AI',
+    sourceVendor: 'fixture',
+    turnId: secSend.turnId,
+    turnNum: 1,
+    excerpt: 'Raft favors leader clarity.',
+    fullText: 'Raft favors leader clarity over Multi-Paxos generality.',
+    intent: 'verify',
+  }
+  const savedResults = {
+    [`web:${charA.id}`]: { status: 'done', text: 'Alpha verified Raft clarity.', runId: 'secret-run-a', roundId: 'secret-round-a', latencyMs: 120, updatedAt: Date.now() },
+    [`web:${charB.id}`]: { status: 'done', text: 'Beta added Pre-Vote recommendation.', runId: 'secret-run-b', roundId: 'secret-round-b', latencyMs: 180, updatedAt: Date.now() },
+  }
+  const upsertedTurn = await cli(
+    secToken,
+    'board-turn-save',
+    board.id,
+    '--turn-id',
+    savedTurnId,
+    '--prompt',
+    'Verify Raft vs Paxos tradeoffs',
+    '--wire-prompt',
+    'FULL_WIRE_PROMPT_WITH_QUOTED_CONTEXT',
+    '--turn-kind',
+    'critique',
+    '--quoted-ref',
+    JSON.stringify(quotedRef),
+    '--winner-key',
+    `web:${charA.id}`,
+    '--target-keys',
+    JSON.stringify([`web:${charA.id}`, `web:${charB.id}`]),
+    '--results',
+    JSON.stringify(savedResults),
+  )
+  assert.equal(upsertedTurn.id, savedTurnId)
+  assert.equal(upsertedTurn.turnKind, 'critique')
+  assert.equal(upsertedTurn.winnerKey, `web:${charA.id}`)
+  assert.equal(upsertedTurn.wirePrompt, 'FULL_WIRE_PROMPT_WITH_QUOTED_CONTEXT')
+  assert.equal(upsertedTurn.quotedRef?.sourceKey, `web:${charA.id}`)
+  assert.equal(upsertedTurn.quotedRef?.intent, 'verify')
+
+  const secTurnRead = await cli(secToken, 'board-turn', board.id, '--turn-id', savedTurnId)
+  assert.equal(secTurnRead.winnerKey, `web:${charA.id}`)
+  assert.equal(secTurnRead.wirePrompt, 'FULL_WIRE_PROMPT_WITH_QUOTED_CONTEXT')
+  assert.equal(secTurnRead.quotedRef?.excerpt, 'Raft favors leader clarity.')
+
+  // Employee with Board read grant sees sanitized projection (winnerKey + turnKind visible; wirePrompt/runId/roundId stripped!)
+  const readerTurnRead = await cli(boardReaderToken, 'board-turn', board.id, '--turn-id', savedTurnId)
+  assert.equal(readerTurnRead.turnKind, 'critique')
+  assert.equal(readerTurnRead.winnerKey, `web:${charA.id}`)
+  assert.equal(readerTurnRead.wirePrompt, undefined)
+  assert.equal(readerTurnRead.results[`web:${charA.id}`].runId, undefined)
+  assert.equal(readerTurnRead.results[`web:${charA.id}`].roundId, undefined)
+
+  // Switch winnerKey -> charB, then clear winnerKey & quotedRef with null, and verify persistence across Core restart!
+  const switchedWinner = await cli(secToken, 'board-turn-save', board.id, '--turn-id', savedTurnId, '--winner-key', `web:${charB.id}`)
+  assert.equal(switchedWinner.winnerKey, `web:${charB.id}`)
+  assert.equal(switchedWinner.wirePrompt, 'FULL_WIRE_PROMPT_WITH_QUOTED_CONTEXT')
+  const clearedWinner = await cli(secToken, 'board-turn-save', board.id, '--turn-id', savedTurnId, '--winner-key', 'null', '--quoted-ref', 'null')
+  assert.equal(clearedWinner.winnerKey, undefined)
+  assert.equal(clearedWinner.quotedRef, undefined)
+  assert.equal(clearedWinner.results[`web:${charA.id}`].text, 'Alpha verified Raft clarity.')
+
+  // Validation boundaries: whitespace turnId & nonexistent boardId must reject
+  await denyChats(secToken, 'board-turn-save', { id: board.id, turnId: '   ' }, /Invalid Board turn id/)
+  await denyChats(secToken, 'board-turn-save', { id: 'nonexistent-board-id', turnId: savedTurnId }, /Unknown Multi-AI Board/i)
+
+  // Restart Core and verify upserted turn survived on disk!
+  await f.stop()
+  await f.start()
+  const persistedTurn = await cli(secToken, 'board-turn', board.id, '--turn-id', savedTurnId)
+  assert.equal(persistedTurn.id, savedTurnId)
+  assert.equal(persistedTurn.prompt, 'Verify Raft vs Paxos tradeoffs')
+  assert.equal(persistedTurn.wirePrompt, 'FULL_WIRE_PROMPT_WITH_QUOTED_CONTEXT')
+  assert.equal(persistedTurn.turnKind, 'critique')
+  assert.equal(persistedTurn.winnerKey, undefined)
+  assert.equal(persistedTurn.quotedRef, undefined)
+  assert.equal(persistedTurn.results[`web:${charB.id}`].text, 'Beta added Pre-Vote recommendation.')
 
   // BoardSender: CAN send to Board B via `chats.board-request` and read results!
   const [req1, req1Retry] = await Promise.all([

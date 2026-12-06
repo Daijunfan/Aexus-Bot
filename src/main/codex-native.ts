@@ -28,12 +28,26 @@ export const nativeExecutionConfig=()=>['-c','mcp_servers={}','-c','skills.inclu
 type Args={nativeWorker?:boolean;onProcess?:(child:ChildProcess)=>void;employeeId?:string;connectionId?:string;prompt:string;images?:ImageInput[];cwd:string;workRoot?:string;permissionRoot?:string;remote?:RemoteTarget|null;nativeRemote?:RemoteTarget;remoteAdmin?:boolean;model?:string;effort?:string;serviceTier?:string;planMode?:boolean;resumeId?:string;sandbox:SandboxMode;signal:AbortSignal;onEvent:(event:CodexEvent)=>void;onRequest?:(method:string,params:any,signal:AbortSignal)=>Promise<unknown>;approvalPolicy?:string;acknowledging?:boolean;initializing?:boolean;discussionUrl?:string}
 class RemoteStartupError extends Error {}
 const sessions=new Map<string,NativeConnection>()
+const startingTurns=new Map<string,{promise:Promise<void>;ready:()=>void}>()
 type NativeConnection=Awaited<ReturnType<typeof connect>>
 export const hasNativeCodexSession=(id:string)=>sessions.get(id)?.alive()??false
 export const nativeCodexBusy=(id:string)=>sessions.get(id)?.busy()??false
-export async function closeNativeCodexSession(id:string){const session=sessions.get(id);sessions.delete(id);await session?.close()}
+export async function closeNativeCodexSession(id:string){const session=sessions.get(id);sessions.delete(id);startingTurns.get(id)?.ready();startingTurns.delete(id);await session?.close()}
 export async function nativeCodexRequest(id:string,method:string,params:Record<string,unknown>={}){
+  if(method==='turn/steer'){
+    const gate=startingTurns.get(id)
+    if(gate){
+      let timer:NodeJS.Timeout|undefined
+      try{
+        await Promise.race([
+          gate.promise,
+          new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('等待 Codex 回合启动超时')),15000);timer.unref?.()})
+        ])
+      }finally{if(timer)clearTimeout(timer)}
+    }
+  }
   const session=sessions.get(id);if(!session?.alive())throw new Error('当前没有已连接的 Codex 会话')
+  if(method==='turn/steer'&&(!session.busy()||!session.turnId()))throw new Error('当前没有运行中的 Codex 回合')
   if(method.startsWith('thread/')||method.startsWith('turn/'))params={...params,threadId:session.threadId(),...(method==='turn/steer'?{expectedTurnId:session.turnId()}:method==='turn/interrupt'?{turnId:session.turnId()}:{})}
   return session.call(method,params)
 }
@@ -50,21 +64,31 @@ export async function forkNativeCodexWorker(id:string,title:string,cwd:string){
 /** One native connection per employee keeps tools and background terminals alive between turns. */
 export async function runNativeCodexTurn(binary:string,args:Args){
   if(args.employeeId&&readStore().sessions.find(card=>card.id===args.employeeId)?.accessMode==='isolated')args={...args,workRoot:undefined,sandbox:'danger-full-access'}
+  let readyTurn:(()=>void)|undefined
+  let gateEntry:{promise:Promise<void>;ready:()=>void}|undefined
+  if(args.connectionId&&!args.acknowledging&&!args.initializing){
+    let resolveReady!:()=>void
+    const promise=new Promise<void>(resolve=>{resolveReady=resolve})
+    const connectionId=args.connectionId
+    gateEntry={promise,ready:()=>{resolveReady();if(startingTurns.get(connectionId)===gateEntry)startingTurns.delete(connectionId)}}
+    readyTurn=gateEntry.ready
+    startingTurns.set(connectionId,gateEntry)
+  }
   let session=args.connectionId?sessions.get(args.connectionId):undefined
   try{
     if(session&&!session.alive()){await session.close();session=undefined}
     if(!session){session=await connect(binary,args);if(args.connectionId)sessions.set(args.connectionId,session)}
-    try{await session.run(args)}catch(error){
+    try{await session.run(args,readyTurn)}catch(error){
       if(!(error instanceof RemoteStartupError)||args.signal.aborted)throw error
       // The remote executable may start after Codex's fixed 10-second handshake
       // limit. No turn has begun, so rebuilding the transport cannot repeat work.
       if(args.connectionId)sessions.delete(args.connectionId)
       await session.close();session=await connect(binary,args)
       if(args.connectionId)sessions.set(args.connectionId,session)
-      await session.run(args)
+      await session.run(args,readyTurn)
     }
   }catch(error){if(!args.signal.aborted)args.onEvent({kind:'notice',level:'error',text:error instanceof Error?error.message:String(error)})}
-  finally{if(session&&(!args.connectionId||!session.alive())){if(args.connectionId)sessions.delete(args.connectionId);await session.close()}}
+  finally{readyTurn?.();if(args.connectionId&&startingTurns.get(args.connectionId)===gateEntry)startingTurns.delete(args.connectionId);if(session&&(!args.connectionId||!session.alive())){if(args.connectionId)sessions.delete(args.connectionId);await session.close()}}
 }
 /** Start the native structured protocol without dispatching a model turn. */
 export async function startNativeCodexSession(binary:string,args:Args){
@@ -78,7 +102,7 @@ async function connect(binary:string,initial:Args){
   let args=initial,threadId=initial.resumeId??'',turnId='',loaded=false,working=false,sequence=0,stderr='',dead=false,compact=false
   let loadedInstructions='',loadedPolicy='',loadedPhase='work',configuredModel=initial.nativeWorker?undefined:initial.model
   let restoreEnvironments:Array<{environmentId:string;cwd:string;runtimeWorkspaceRoots:string[]}>|undefined
-  let waiting:{turnId?:string;acceptedTurnId?:string;processing:Set<string>;delivered?:boolean;read?:boolean;resolve:()=>void;reject:(error:Error)=>void}|undefined,closing:Promise<void>|undefined
+  let waiting:{turnId?:string;acceptedTurnId?:string;processing:Set<string>;delivered?:boolean;read?:boolean;onTurnReady?:()=>void;resolve:()=>void;reject:(error:Error)=>void}|undefined,closing:Promise<void>|undefined
   const receipt=()=>{
     if(!waiting?.acceptedTurnId)return
     const turnId=waiting.acceptedTurnId
@@ -103,7 +127,7 @@ async function connect(binary:string,initial:Args){
     pending.set(id,{resolve,reject,timer});child.stdin.write(protocolJson({id,method,params})+'\n')
   })
   child.stderr.on('data',data=>{stderr=(stderr+data).slice(-4000);console.error('[codex]',String(data).trim())});child.on('error',fail);child.stdin.on('error',fail)
-  child.on('close',()=>{const background=working&&!waiting&&!closing;dead=true;working=false;if(background)args.onEvent({kind:'background-turn',busy:false});fail(new Error(executor?.error()||stderr.trim()||'Working process stopped'));if(!closing)void close()})
+  child.on('close',()=>{const background=working&&!waiting&&!closing;dead=true;working=false;turnId='';if(background)args.onEvent({kind:'background-turn',busy:false});fail(new Error(executor?.error()||stderr.trim()||'Working process stopped'));if(!closing)void close()})
   lines.on('line',line=>{
     let event:any;try{event=JSON.parse(line)}catch{return}
     if(event.id!==undefined&&event.method){
@@ -121,7 +145,7 @@ async function connect(binary:string,initial:Args){
     if(event.method==='serverRequest/resolved'){const controller=incoming.get(p.requestId);incoming.delete(p.requestId);controller?.abort()}
     if(event.method==='thread/started'&&(!threadId||p.thread?.id===threadId)){threadId=p.thread.id;args.onEvent({kind:'thread',threadId})}
     if(p.threadId&&threadId&&p.threadId!==threadId)return
-    if(event.method==='thread/closed'){loaded=false;working=false;waiting?.reject(new Error('原生会话已关闭，请重试连接'))}
+    if(event.method==='thread/closed'){loaded=false;working=false;turnId='';waiting?.reject(new Error('原生会话已关闭，请重试连接'))}
     const processing=typeof p.delta==='string'&&p.delta.length>0&&['item/agentMessage/delta','item/plan/delta','item/reasoning/summaryTextDelta'].includes(event.method)
       ||event.method==='item/started'&&item&&['commandExecution','fileChange','mcpToolCall','webSearch','collabAgentToolCall','dynamicToolCall','imageGeneration','imageView','subAgentActivity'].includes(item.type)
       ||event.method==='item/completed'&&item&&(['agentMessage','plan'].includes(item.type)&&!!item.text||item.type==='reasoning'&&!![...(item.summary??[]),...(item.content??[])].join(''))
@@ -137,7 +161,7 @@ async function connect(binary:string,initial:Args){
       if(item.type==='collabAgentToolCall'&&item.tool==='spawnAgent')for(const childId of item.receiverThreadIds??[])args.onEvent({kind:'child-thread',threadId:childId})
     }
     if(event.method==='thread/tokenUsage/updated')args.onEvent({kind:'usage',usage:p.tokenUsage})
-    if(event.method==='turn/started'){turnId=p.turn.id;working=true;if(waiting)waiting.turnId??=turnId;else args.onEvent({kind:'background-turn',busy:true});args.onEvent({kind:'turn-start'})}
+    if(event.method==='turn/started'){turnId=p.turn.id;working=true;if(waiting){waiting.turnId??=turnId;waiting.onTurnReady?.()}else args.onEvent({kind:'background-turn',busy:true});args.onEvent({kind:'turn-start'})}
     if(event.method==='item/started'&&['commandExecution','fileChange'].includes(item?.type))args.onEvent({kind:'tool-start',id:id(item.id)!,name:item.type==='fileChange'?'file_change':undefined,command:item.command||'apply_patch'})
     if(event.method==='item/completed'){
       if(['agentMessage','plan'].includes(item.type)&&item.text)args.onEvent({kind:'text',id:id(item.id),text:item.text})
@@ -149,8 +173,8 @@ async function connect(binary:string,initial:Args){
     if(compact&&(event.method==='thread/compacted'||event.method==='item/completed'&&item?.type==='contextCompaction')){working=false;args.onEvent({kind:'notice',level:'info',text:'上下文压缩完成'});waiting?.resolve()}
     if(event.method==='turn/completed'){
       working=false
-      if(waiting&&(!p.turn.id||!waiting.turnId||waiting.turnId===p.turn.id)){p.turn.status==='failed'?waiting.reject(new Error(p.turn.error?.message||'Turn failed')):waiting.resolve()}
-      else args.onEvent({kind:'background-turn',busy:false})
+      if(waiting&&(!p.turn.id||!waiting.turnId||waiting.turnId===p.turn.id)){turnId='';p.turn.status==='failed'?waiting.reject(new Error(p.turn.error?.message||'Turn failed')):waiting.resolve()}
+      else{turnId='';args.onEvent({kind:'background-turn',busy:false})}
     }
     if(event.method==='error'){
       if(p.willRetry)args.onEvent({kind:'notice',level:'info',text:p.error?.message||'Codex 连接中断，正在重试…'})
@@ -178,8 +202,8 @@ async function connect(binary:string,initial:Args){
   if(!configuredModel)throw Error('Codex 未返回可用默认模型；请在引擎设置中选择账户可用的模型')
   }catch(error){await close();throw error}finally{initial.signal.removeEventListener('abort',abortStartup)}
   return {close,call,threadId:()=>threadId,turnId:()=>turnId,alive:()=>!dead&&child.exitCode==null&&child.signalCode==null&&(!executor||executor.connected()),busy:()=>working,
-    async run(next:Args){
-      args=next;let killTimer:NodeJS.Timeout|undefined,effectivePrompt=args.prompt,clearFallback:(()=>void)|undefined
+    async run(next:Args,onTurnReady?:()=>void){
+      args=next;turnId='';let killTimer:NodeJS.Timeout|undefined,effectivePrompt=args.prompt,clearFallback:(()=>void)|undefined
       const abort=()=>{if(threadId&&turnId)void call('turn/interrupt',{threadId,turnId}).catch(()=>{});else child.kill('SIGTERM');killTimer=setTimeout(()=>{if(args.signal.aborted&&working)void close()},1500)}
       args.signal.addEventListener('abort',abort,{once:true})
       try{
@@ -256,11 +280,11 @@ async function connect(binary:string,initial:Args){
         if(restoreEnvironments&&!reading&&action)throw Error('Send a regular message to restore the workspace before using /review or /compact after an acknowledgment.')
         const target=action?.[2]?.startsWith('--base ')?{type:'baseBranch',branch:action[2].slice(7).trim()}:action?.[2]?.startsWith('--commit ')?{type:'commit',sha:action[2].slice(9).trim(),title:null}:action?.[2]?{type:'custom',instructions:action[2]}:{type:'uncommittedChanges'}
         await new Promise<void>((resolve,reject)=>{
-          const current={resolve,reject,processing:new Set<string>()} as NonNullable<typeof waiting>;waiting=current;working=true
+          const current={resolve,reject,processing:new Set<string>(),onTurnReady:!reading&&!compact?onTurnReady:undefined} as NonNullable<typeof waiting>;waiting=current;working=true
           const operation=compact?call('thread/compact/start',{threadId}):action?.[1]==='review'?call('review/start',{threadId,delivery:'inline',target}):call('turn/start',{...settings,environments:turnEnvironments,input:[...(effectivePrompt?[{type:'text',text:effectivePrompt}]:[]),...(args.images??[]).map(image=>({type:'image',url:`data:${image.mimeType};base64,${image.data}`}))]})
-          void operation.then(result=>{if(result.turn){turnId=result.turn.id;if(waiting===current){current.turnId=turnId;current.acceptedTurnId=turnId;if(!reading&&!action)restoreEnvironments=undefined;receipt()}}if(args.signal.aborted)abort()},reject)
+          void operation.then(result=>{if(result.turn){turnId=result.turn.id;if(waiting===current){current.turnId=turnId;current.acceptedTurnId=turnId;if(!reading&&!action)restoreEnvironments=undefined;receipt();current.onTurnReady?.()}}if(args.signal.aborted)abort()},reject)
         })
-      }catch(error){clearFallback?.();working=false;throw error}finally{clearTimeout(killTimer);waiting=undefined;args.signal.removeEventListener('abort',abort)}
+      }catch(error){clearFallback?.();working=false;throw error}finally{clearTimeout(killTimer);turnId='';working=false;waiting=undefined;args.signal.removeEventListener('abort',abort)}
     }
   }
   }finally{releaseStartup()}

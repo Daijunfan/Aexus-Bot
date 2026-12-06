@@ -244,8 +244,10 @@ export class E2EChatsHarness {
     }
   }
 
-  async launchWeb({ width = 1440, height = 960, login = true } = {}) {
+  async launchWeb({ width = 1440, height = 960, viewport, login = true } = {}) {
     assert.ok(this.webPort > 0, 'Harness must be started with web: true')
+    const vpWidth = viewport?.width ?? width
+    const vpHeight = viewport?.height ?? height
     const rawBrowserPromise = chromium.launch({
       headless: true,
       ...(process.env.AGENTS_BROWSER_CHANNEL
@@ -267,7 +269,7 @@ export class E2EChatsHarness {
     )
     this.browser = await rawBrowserPromise
     const openPage = async () => {
-      const page = await this.browser.newPage({ viewport: { width, height } })
+      const page = await this.browser.newPage({ viewport: { width: vpWidth, height: vpHeight } })
       page.setDefaultTimeout(5_000)
       page.on('pageerror', (err) => this.pageErrors.push(err.message))
       let signedIn = false
@@ -341,6 +343,14 @@ export class E2EChatsHarness {
       app: this.electronApp,
       page: this.electronPage,
       assertHidden: () => assertHiddenElectron(this.electronApp),
+    }
+  }
+
+  async stopElectron() {
+    if (this.electronApp) {
+      await forceCloseElectron(this.electronApp, 8_000)
+      this.electronApp = null
+      this.electronPage = null
     }
   }
 

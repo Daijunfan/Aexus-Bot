@@ -712,6 +712,120 @@
   background: color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
+.receipt-capsule-steer-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--message-accent, var(--accent)) 45%, transparent);
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 14%, var(--bg-elev));
+  color: var(--message-accent, var(--accent));
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.receipt-capsule-steer-all:hover:not(:disabled) {
+  border-color: var(--message-accent, var(--accent));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 22%, var(--bg-elev));
+  transform: translateY(-0.5px);
+}
+
+.receipt-capsule-steer-all:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.receipt-capsule-steer-all:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.receipt-capsule-steer-all > .codicon {
+  font-size: 12px;
+}
+
+.receipt-row-btn.is-steer {
+  border-color: color-mix(in srgb, var(--message-accent, var(--accent)) 42%, transparent);
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 12%, var(--bg-elev));
+  color: var(--message-accent, var(--accent));
+}
+
+.receipt-row-btn.is-steer:hover:not(:disabled) {
+  border-color: var(--message-accent, var(--accent));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 20%, var(--bg-elev));
+}
+
+.group-steer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin-bottom: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--message-accent, var(--accent)) 36%, transparent);
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 12%, var(--bg-elev));
+  color: var(--message-accent, var(--accent));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease, opacity 0.14s ease;
+}
+
+.group-steer-btn:hover:not(:disabled) {
+  border-color: var(--message-accent, var(--accent));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 20%, var(--bg-elev));
+}
+
+.group-steer-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.group-steer-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.group-steer-btn > .codicon {
+  font-size: 15px;
+  flex: none;
+}
+
+.receipt-capsule-steer-all:focus-visible,
+.receipt-row-btn.is-steer:focus-visible,
+.group-steer-btn:focus-visible {
+  outline: 2px solid var(--message-accent, var(--accent));
+  outline-offset: 2px;
+}
+
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .receipt-capsule-steer-all,
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .receipt-row-btn.is-steer,
+:root:is([data-shell-theme="dark"],[data-theme=dark],[data-theme=default],[data-theme=black],[data-theme=space],[data-theme=midnight],[data-theme=sage]) .group-steer-btn {
+  border-color: color-mix(in srgb, var(--message-accent, var(--accent)) 52%, rgba(255, 255, 255, 0.16));
+  background: color-mix(in srgb, var(--message-accent, var(--accent)) 20%, var(--bg-elev));
+  color: color-mix(in srgb, var(--message-accent, var(--accent)) 76%, #ffffff);
+}
+
+@media (max-width: 600px) {
+  .group-steer-btn {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+}
+
 .receipt-capsule-overflow {
   display: inline-flex;
   align-items: center;
@@ -857,11 +971,8 @@
 }
 
 .group-composer > footer {
-  padding: 4px 10px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
-  
-  
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .group-filter-bar::-webkit-scrollbar {

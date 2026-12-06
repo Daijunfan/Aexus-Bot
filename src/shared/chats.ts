@@ -451,10 +451,27 @@ export type ChatBoardTargetResult = {
   updatedAt: number
 }
 
+export type ChatBoardTurnKind = 'broadcast' | 'critique' | 'peer-review'
+
+export type ChatBoardQuotedRef = {
+  sourceKey: string
+  sourceName: string
+  sourceVendor?: string
+  turnId: string
+  turnNum: number
+  excerpt: string
+  fullText: string
+  intent?: 'build' | 'critique' | 'verify'
+}
+
 export type ChatBoardTurn = {
   id: string
   boardId: string
   prompt: string
+  wirePrompt?: string
+  turnKind?: ChatBoardTurnKind
+  quotedRef?: ChatBoardQuotedRef
+  winnerKey?: string
   appliedPrefix?: string
   skills?: ChatSkillRef[]
   targetKeys: string[]
@@ -1545,6 +1562,30 @@ export const CHATS_COMMANDS: {
     gui: '读取 Board 单轮记录',
     cli: { positionals: ['id'], required: ['id', 'turnId'] },
     inputSchema: objectSchema({ id: nonemptySchema, turnId: nonemptySchema }, ['id', 'turnId']),
+  },
+  {
+    name: 'chats.board-turn-save',
+    args: 'ID --turn-id TURN_ID [--prompt TEXT] [--wire-prompt TEXT] [--turn-kind broadcast|critique|peer-review] [--quoted-ref JSON] [--winner-key KEY|null] [--applied-prefix TEXT] [--target-keys JSON] [--results JSON] [--created-at MS]',
+    summary: 'User or Secretary: upsert a Multi-AI Board turn snapshot or winner pick into Core history and broadcast live sync to all connected clients',
+    gui: '保存并同步 Board 单轮状态',
+    cli: { positionals: ['id'], required: ['id', 'turnId'] },
+    inputSchema: objectSchema(
+      {
+        id: nonemptySchema,
+        turnId: nonemptySchema,
+        prompt: { type: 'string', maxLength: 100000 },
+        wirePrompt: { type: 'string', maxLength: 200000 },
+        turnKind: { enum: ['broadcast', 'critique', 'peer-review'] },
+        quotedRef: { type: ['object', 'null'] },
+        winnerKey: { anyOf: [boardTargetKeySchema, { type: 'null' }] },
+        appliedPrefix: { type: 'string', maxLength: 20000 },
+        skills: { type: 'array', items: { type: 'object' }, maxItems: 20 },
+        targetKeys: { ...boardTargetKeysSchema, maxItems: 32 },
+        results: { type: 'object' },
+        createdAt: { type: 'number' },
+      },
+      ['id', 'turnId'],
+    ),
   },
   {
     name: 'chats.board-clear-history',

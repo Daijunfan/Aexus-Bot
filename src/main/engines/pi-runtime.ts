@@ -91,7 +91,7 @@ export async function openPi(context:EngineStart){
           finally{approved.clear();finish=undefined;state.running=false;state.abort=undefined;cancelApprovals(sessionId);if(failure)emit('session:error',{sessionId,message:failure});rememberMeta(sessionId,{busy:false});emit('session:result',{sessionId,success:!failure,error:failure});emit('session:turn-end',{sessionId});if(isOpen(sessionId))dispatchQueued(state,sessionId)}
         })()
       },
-      async steer(text){await client.call('steer',{message:text})},
+      async steer(text){if(!state.running)throw Error('当前没有运行中的 Pi 回合');await client.call('steer',{message:text})},
       async interrupt(){if(state.running){failure='Interrupted';state.abort?.abort();await client.call('abort');await state.finished}},
       async close(){state.abort?.abort();tunnel?.close();finish?.();await client.close();await state.finished},
       async whenIdle(){await state.finished},

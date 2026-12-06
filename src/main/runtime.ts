@@ -309,7 +309,15 @@ export function startRuntime(notify: (channel: string, payload: any) => void = (
       if (payload && cardId && payload.cardId === undefined) payload.cardId = cardId
       if(cardId&&channel==='session:turn-start'&&state?.currentTask&&!state.privateInitialization&&!state.acknowledging)beginReplyTurn(cardId,state.currentTask.messageId)
       if(cardId&&channel==='session:turn-start'&&!state?.privateInitialization){setManagementTask(cardId,state?.currentTask);updateChatDelivery(cardId,state?.currentTask?.chat,{status:'running',sessionId:id,taskId:state?.currentTask?.messageId})}
-      if(cardId&&state?.currentTask?.chat&&['session:turn-end','session:error','session:interrupted','session:closed'].includes(channel))updateChatDelivery(cardId,state.currentTask.chat,{status:channel==='session:turn-end'?'completed':channel==='session:error'?'failed':'interrupted',...(channel==='session:error'?{error:String(payload.message)}:{})})
+      if(cardId&&['session:turn-end','session:error','session:interrupted','session:closed'].includes(channel)){
+        const deliveryPatch={status:(channel==='session:turn-end'?'completed':channel==='session:error'?'failed':'interrupted') as 'completed'|'failed'|'interrupted',...(channel==='session:error'?{error:String(payload.message)}:{})}
+        const taskId=state?.currentTask?.messageId
+        if(state&&taskId&&(state.lastTurnOutcome?.taskId!==taskId||state.lastTurnOutcome.status==='completed')){
+          state.lastTurnOutcome={taskId,status:deliveryPatch.status,...(deliveryPatch.error?{error:deliveryPatch.error}:{})}
+        }
+        if(state?.currentTask?.chat)updateChatDelivery(cardId,state.currentTask.chat,deliveryPatch)
+        if(state?.steeredChats?.length){for(const steeredChat of state.steeredChats)updateChatDelivery(cardId,steeredChat,deliveryPatch);state.steeredChats=undefined}
+      }
       if(cardId&&channel==='session:turn-end'&&!state?.privateInitialization&&!state?.acknowledging&&state?.currentTask)notifySessionSchedule(cardId,state.currentTask.messageId,id)
       if(cardId&&['session:turn-end','session:interrupted','session:error','session:closed','session:end'].includes(channel))setManagementTask(cardId)
       if(['session:interrupted','session:error','session:closed','session:end'].includes(channel)){const cid=payload.cardId??getLive(id)?.cardId;if(cid)clearManagementInteraction(cid)}

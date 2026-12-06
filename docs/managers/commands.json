@@ -4749,6 +4749,95 @@
     "target": "request"
   },
   {
+    "name": "chats.board-turn-save",
+    "args": "ID --turn-id TURN_ID [--prompt TEXT] [--wire-prompt TEXT] [--turn-kind broadcast|critique|peer-review] [--quoted-ref JSON] [--winner-key KEY|null] [--applied-prefix TEXT] [--target-keys JSON] [--results JSON] [--created-at MS]",
+    "summary": "User or Secretary: upsert a Multi-AI Board turn snapshot or winner pick into Core history and broadcast live sync to all connected clients",
+    "gui": "保存并同步 Board 单轮状态",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "wirePrompt": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "turnKind": {
+          "enum": [
+            "broadcast",
+            "critique",
+            "peer-review"
+          ]
+        },
+        "quotedRef": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "winnerKey": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 160,
+              "pattern": "^(web|bot):\\S+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "appliedPrefix": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 20
+        },
+        "targetKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 160,
+            "pattern": "^(web|bot):\\S+$"
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "results": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "turnId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "chats.board-clear-history",
     "args": "ID [--turn-id TURN_ID]",
     "summary": "User or Secretary: clear all turns or remove one turn from a Multi-AI Board history",
@@ -16233,6 +16322,43 @@
     "target": "request"
   },
   {
+    "name": "chat.steer",
+    "args": "ID --message MESSAGE_ID [--members JSON]",
+    "summary": "User/Secretary: promote a queued group message into active steer-capable recipient turns in the same group without republishing or duplicating queued execution",
+    "gui": "Message delivery steering",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "employeeIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "messageId"
+      ]
+    },
+    "readOnly": false,
+    "permission": "operator",
+    "target": "request"
+  },
+  {
     "name": "chat.reassign",
     "args": "ID --message MESSAGE_ID --from EMPLOYEE_ID --to TARGET_EMPLOYEE_ID [--note TEXT]",
     "summary": "User/Secretary: hand off a group message task from one recipient to another ready group member as an audited Work delivery without republishing duplicate group messages",
@@ -16310,8 +16436,8 @@
   },
   {
     "name": "chat.send",
-    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON|all] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON] [--skill-ids JSON]",
-    "summary": "Deliver to current members; mentions and user replies select work, other recipients receive context. Supports structured single-message text/image layout via --layout.",
+    "args": "ID [--text TEXT] [--images JSON] [--files JSON] [--layout JSON] [--mentions JSON|all] [--mode enqueue|steer] [--client-message-id ID] [--reply-to ID] [--reply-quote JSON] [--reply-conversation REF] [--reply-text-only] [--composer-selections JSON] [--skill-ids JSON]",
+    "summary": "Deliver to current members; mentions and user replies select work, other recipients receive context. Supports structured single-message text/image layout via --layout, and User/Secretary --mode steer to append text into active steer-capable group turns.",
     "gui": "Shared views / group conversations",
     "inputSchema": {
       "type": "object",
@@ -16764,6 +16890,14 @@
             }
           ],
           "description": "All current members receive the message. Mentions select work targets; user replies also address a current same-group Agent author. Employee work targets still require existing control authority."
+        },
+        "mode": {
+          "enum": [
+            "enqueue",
+            "steer"
+          ],
+          "default": "enqueue",
+          "description": "Optional delivery mode (User/Secretary). Use steer to append follow-up text directly into currently running steer-capable turns in this group; idle or non-steering recipients fall back to enqueue. Attachments require enqueue."
         },
         "clientMessageId": {
           "type": "string",

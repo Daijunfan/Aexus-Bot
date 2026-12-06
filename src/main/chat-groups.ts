@@ -28,7 +28,7 @@ import {readStoreReadOnly,type Store} from './store'
 import {authorize,canControl,callerEmployee,requestContext,delegationFor,validateDelegation,isAppAdministrator,requireAppAdministrator} from './authorization'
 import {employeeReady} from '../shared/types'
 import type {Delegation,PrincipalRef} from '../shared/management'
-import {GROUP_PUBLISH_POLICY,MAX_AGENT_RELAY_DEPTH,groupHasUnread,isBotChannel,retryableChatDelivery,effectiveChatMute,emptyAgentPost,type ChatGroup,type ChatGroupView,type ChatMessage,type ChatDelivery,type ChatTaskContext,type ChatAcknowledgment,type ChatAcknowledgmentPolicy} from '../shared/chat-groups'
+import {GROUP_PUBLISH_POLICY,MAX_AGENT_RELAY_DEPTH,groupHasUnread,isBotChannel,retryableChatDelivery,steerableChatDelivery,effectiveChatMute,emptyAgentPost,type ChatGroup,type ChatGroupView,type ChatMessage,type ChatDelivery,type ChatTaskContext,type ChatAcknowledgment,type ChatAcknowledgmentPolicy} from '../shared/chat-groups'
 export {effectiveChatMute} from '../shared/chat-groups'
 import {directory,indexFile,catalog,catalogReadOnly,groupId,chatHistoryVersion,messagesReadOnly,saveChatMessages,saveChatMessagesAsync,flushGroupIfNotInFlight,cancelGroupPersist,reviveGroupCache,chatMessageIndex,effectiveAgentRelayDepth,advanceGroupRead,emitChatChange as emit,type Catalog,type StoredChatGroup} from './chat-group-store'
 import {recordGroupReply,acknowledgeGroupReplies} from './reply-receipts'
@@ -212,9 +212,9 @@ function messageText(value:unknown,hasAttachments:boolean,max:number){
  return value
 }
 const append=(...args:Parameters<typeof appendMessage>)=>args[1].images?.length||args[1].files?.length?withGroupFileMutation('group:'+args[0].id,()=>appendMessage(...args)):appendMessage(...args)
-async function appendMessage(group:ChatGroup,args:Record<string,any>,targets:string[],kind:ChatMessage['kind'],broadcast=false,workTargets:string[]=[],acknowledgment=false,card?:{pollId?:string;checklistId?:string}){
+async function appendMessage(group:ChatGroup,args:Record<string,any>,targets:string[],kind:ChatMessage['kind'],broadcast=false,workTargets:string[]=[],acknowledgment=false,card?:{pollId?:string;checklistId?:string},mode:'enqueue'|'steer'='enqueue'){
  const principal=requestContext().principal,clientMessageId=messageKey(args.clientMessageId),quote=args.replyQuote===undefined?undefined:quoteShape(args.replyQuote)
- const fingerprintFor=(text:string,attachments:Pick<MessageAttachment,'path'|'bytes'|'kind'>[],layout?:import('../shared/message-layout').MessageLayout)=>createHash('sha256').update(JSON.stringify([text,broadcast?[]:[...targets].sort(),kind,args.replyTo??null,...(quote?[quote]:[]),...(args.replyConversation?[args.replyConversation,!!args.replyTextOnly]:[]),...(attachments.length?[attachments.map(file=>[file.path,file.bytes,file.kind])]:[]),...(layout?[layout]:[]),...(args.topicId&&args.topicId!=='general'?[args.topicId]:[]),...(card?[card]:[])])).digest('hex')
+ const fingerprintFor=(text:string,attachments:Pick<MessageAttachment,'path'|'bytes'|'kind'>[],layout?:import('../shared/message-layout').MessageLayout)=>createHash('sha256').update(JSON.stringify([text,broadcast?[]:[...targets].sort(),kind,args.replyTo??null,...(quote?[quote]:[]),...(args.replyConversation?[args.replyConversation,!!args.replyTextOnly]:[]),...(attachments.length?[attachments.map(file=>[file.path,file.bytes,file.kind])]:[]),...(layout?[layout]:[]),...(args.topicId&&args.topicId!=='general'?[args.topicId]:[]),...(card?[card]:[]),...(mode==='steer'?['steer']:[])])).digest('hex')
  const previous=messagesReadOnly(group.id).find(message=>message.clientMessageId===clientMessageId&&authorEquals(message.author,principal))
  if(previous){
   const paths=[...attachmentPaths(args.images).map(path=>({path,kind:'image' as const})),...attachmentPaths(args.files).map(path=>({path,kind:'file' as const}))]
@@ -521,7 +521,7 @@ export function updateChatDelivery(employeeId:string,context:ChatTaskContext|und
  emit(context.groupId,undefined,context.messageId,'receipt')
 }
 /** Group context reaches only a frozen recipient's existing session, with the original sender. */
-export function chatTaskPrompt(context:ChatTaskContext|undefined,employeeId:string,delegation:Delegation|undefined,text:string,reading=false){
+export function chatTaskPrompt(context:ChatTaskContext|undefined,employeeId:string,delegation:Delegation|undefined,text:string,reading=false,options?:{steered?:boolean}){
  if(!context)return text
  const group=catalogReadOnly().groups.find(group=>group.id===context.groupId),idx=chatMessageIndex(context.groupId),stored=idx.byId.get(context.messageId)
  const recipient={kind:'agent' as const,employeeId}
@@ -535,28 +535,46 @@ export function chatTaskPrompt(context:ChatTaskContext|undefined,employeeId:stri
  const addressedTo=[...new Set([...message.mentions,...(original?.author.kind==='agent'?[original.author.employeeId]:[]),...(delivery?.mode==='work'?[employeeId]:[])])].filter(id=>group.memberIds.includes(id))
  const reply=message.reply??(original?{id:original.id,author:original.author,authorName:original.authorName,text:message.replyQuote?.text??original.text,...(message.replyQuote?{quote:message.replyQuote}:{})}:undefined)
  const reassignMeta=delivery?.reassignedFrom?{reassignedFrom:delivery.reassignedFrom,...(delivery.reassignNote?{reassignNote:delivery.reassignNote}:{})}:undefined
- const base='from [group: '+group.name+']\n[Group request]\n'+JSON.stringify({conversationType:'group',conversationId:group.id,groupId:group.id,groupName:group.name,messageId:message.id,sequence:message.sequence,sender:message.authorName,author:message.author,createdAt:message.createdAt,broadcast:!!message.broadcast,topicId:message.topicId??'general',...(message.pollId?{interactive:{command:'chat.poll-get',args:{id:group.id,pollId:message.pollId},voteCommand:'chat.poll-vote'}}:{}),...(message.checklistId?{interactive:{command:'chat.checklist-get',args:{id:group.id,checklistId:message.checklistId},updateCommand:'chat.checklist-check'}}:{}),addressedTo,directlyAddressed:addressedTo.includes(employeeId),acknowledgment:chatAcknowledgmentPolicy(context,employeeId),...(reassignMeta?{reassignment:reassignMeta}:{}),...(reply?{replyTo:message.replyTo,reply}:{})})+'\n'+text+(delivery?.reassignNote?`\n[Handoff note]: ${delivery.reassignNote}`:'')
+ const rawAck=chatAcknowledgmentPolicy(context,employeeId)
+ const acknowledgment=options?.steered&&!rawAck.acknowledged?{...rawAck,acknowledged:true}:rawAck
+ const base='from [group: '+group.name+']\n[Group request]\n'+JSON.stringify({conversationType:'group',conversationId:group.id,groupId:group.id,groupName:group.name,messageId:message.id,sequence:message.sequence,sender:message.authorName,author:message.author,createdAt:message.createdAt,broadcast:!!message.broadcast,topicId:message.topicId??'general',...(options?.steered?{steered:true}:{}),...(message.pollId?{interactive:{command:'chat.poll-get',args:{id:group.id,pollId:message.pollId},voteCommand:'chat.poll-vote'}}:{}),...(message.checklistId?{interactive:{command:'chat.checklist-get',args:{id:group.id,checklistId:message.checklistId},updateCommand:'chat.checklist-check'}}:{}),addressedTo,directlyAddressed:addressedTo.includes(employeeId),acknowledgment,...(reassignMeta?{reassignment:reassignMeta}:{}),...(reply?{replyTo:message.replyTo,reply}:{})})+'\n'+text+(delivery?.reassignNote?`\n[Handoff note]: ${delivery.reassignNote}`:'')
  if(reading)return base
  return base
 }
 type PrepareGroupAttachments=(employee:string,groupId:string,message:ChatMessage)=>Promise<{images:string[];files:string[]}>
 const sending=new SingleFlight<ChatMessage>()
+const chatContextFor=(groupId:string,message:Pick<ChatMessage,'id'|'topicId'>):ChatTaskContext=>({groupId,messageId:message.id,...(message.topicId&&message.topicId!=='general'?{topicId:message.topicId}:{})})
 /** The shared lifecycle retains this source's membership, attachments and work policy. */
-function routeChatMessage(group:ChatGroup,message:ChatMessage,delegations:Map<string,Delegation>,prepare?:PrepareGroupAttachments,recipientIds?:string[]):Promise<ChatMessage>{
- const caller=requestContext(),context={groupId:group.id,messageId:message.id}
+function routeChatMessage(group:ChatGroup,message:ChatMessage,delegations:Map<string,Delegation>,prepare?:PrepareGroupAttachments,recipientIds?:string[],mode:'enqueue'|'steer'='enqueue'):Promise<ChatMessage>{
+ const caller=requestContext(),context=chatContextFor(group.id,message)
  return sending.run(message.id,async()=>{
   await routeRecipients({context,recipients:message.deliveries.filter(delivery=>!recipientIds||recipientIds.includes(delivery.employeeId)),concurrency:3,
    scope:target=>({delegation:delegations.get(target.employeeId)??{requestedBy:message.author,requestId:caller.requestId,credentialHash:caller.credentialHash,groupNotice:{...context,employeeId:target.employeeId}}}),
    validate:(id,delegation)=>{validateDelegation(delegation,id);chatTaskPrompt(context,id,delegation,message.text)},
    input:()=>({text:sharedUploadNotice(message.text,message.attachments)}),
-
+   ...(mode==='steer'?{
+    steer:async(id,delegation,input)=>{
+     const {canSteerGroupMember,steerChatMessage}=await import('./sessions')
+     if(!canSteerGroupMember(id,group.id,context.topicId).ok)return null
+     validateDelegation(delegation,id)
+     const prompt=chatTaskPrompt(context,id,delegation,input.text,false,{steered:true})
+     try{return await steerChatMessage(id,context,prompt,input.text,delegation)}
+     catch{return null}
+    }
+   }:{}),
    update:(id,patch,onlyPending)=>updateChatDelivery(id,context,patch,onlyPending)
   })
   return chatMessageIndex(group.id).byId.get(message.id)!
  })
 }
 export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGroupAttachments,recipientIds?:string[],card?:{pollId?:string;checklistId?:string}):Promise<ChatMessage>{
- authorize('chat.send');fields(args,['id','text','mentions','clientMessageId','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','layout','topicId'])
+ authorize('chat.send');fields(args,['id','text','mentions','mode','clientMessageId','replyTo','replyQuote','replyConversation','replyTextOnly','crossReply','images','files','layout','topicId'])
+ const mode:'enqueue'|'steer'=args.mode===undefined?'enqueue':args.mode==='enqueue'||args.mode==='steer'?args.mode:(()=>{throw Error('Use enqueue or steer for group delivery mode')})()
+ if(mode==='steer'){
+  requireAppAdministrator()
+  if(attachmentPaths(args.images).length||attachmentPaths(args.files).length)throw Error('Queue attachments instead of steering them')
+  if(typeof args.text!=='string'||!args.text.trim())throw Error('Provide non-empty text to steer')
+ }
  const store=readStoreReadOnly(),group=project(requireGroupReadOnly(args.id),undefined,store),mention=args.mentions??[]
  if(isBotChannel(group))throw Error('Channels are read-only for users; employees publish here, and you can message them in a group or private chat')
  if(mention!=='all'&&(!Array.isArray(mention)||mention.some(id=>typeof id!=='string')))throw Error('Mentions must be employee IDs or all')
@@ -568,7 +586,7 @@ export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGr
  const broadcast=inputBroadcast&&!replyTarget&&!mentionedOnly
  if(previous){
   if(previous.broadcast&&!inputBroadcast)throw Error('Client message ID already used with different content')
-  const retried=(await append(group,args,mention==='all'?previous.mentions:[...new Set<string>(mention)],'message',!!previous.broadcast,[],false,card)).message
+  const retried=(await append(group,args,mention==='all'?previous.mentions:[...new Set<string>(mention)],'message',!!previous.broadcast,[],false,card,mode)).message
   return sending.get(retried.id)??retried
  }
  const explicit=mention==='all'?group.memberIds:[...new Set<string>(mention)]
@@ -580,9 +598,53 @@ export async function sendChatMessage(args:Record<string,any>,prepare?:PrepareGr
   if(!card||!employeeReady(card))throw Error('Mentioned employee is not ready: '+id)
   delegations.set(id,delegationFor(id))
  }
- const appended=await append(group,args,explicit,'message',broadcast,targets,false,card)
+ const appended=await append(group,args,explicit,'message',broadcast,targets,false,card,mode)
  if(!appended.created)return appended.message
- return routeChatMessage(group,appended.message,delegations,prepare)
+ return routeChatMessage(group,appended.message,delegations,prepare,recipientIds,mode)
+}
+/** User/Secretary: promote a queued group message into active steer-capable recipient turns without republishing or duplicating queued work. */
+export async function steerChatGroupMessage(args:Record<string,any>){
+ authorize('chat.steer');requireAppAdministrator();validateApiArguments('chat.steer',args);fields(args,['id','messageId','employeeIds'])
+ const pending=sending.get(String(args.messageId));if(pending)await pending
+ requestContext().signal?.throwIfAborted();authorize('chat.steer');requireAppAdministrator()
+ const group=requireGroupReadOnly(args.id),idx=chatMessageIndex(group.id),all=idx.messages,at=idx.indexById.get(String(args.messageId))
+ const message=at!==undefined?all[at]:undefined
+ if(group.bot)throw Error('External Worker delivery does not support steering')
+ if(isBotChannel(group))throw Error('Channels are read-only for users and do not support steering')
+ if(!message||message.deletedAt||at===undefined||!canReadGroupMessage(message))throw Error('Restore the message before steering deliveries')
+ if(message.attachments?.length)throw Error('Queue attachments instead of steering them')
+ if(!message.text.trim())throw Error('Provide non-empty text to steer')
+ if(args.employeeIds!==undefined&&(!Array.isArray(args.employeeIds)||!args.employeeIds.length||args.employeeIds.some(id=>typeof id!=='string'||!message.deliveries.some(delivery=>delivery.employeeId===id))))throw Error('Choose original message recipients')
+ const requested=message.deliveries.filter(delivery=>!args.employeeIds||args.employeeIds.includes(delivery.employeeId))
+ const {canSteerGroupMember,steerChatMessage}=await import('./sessions')
+ const steeredEmployeeIds:string[]=[],skippedEmployeeIds:string[]=[],skipped:{employeeId:string;reason:string}[]=[]
+ const caller=requestContext(),context=chatContextFor(group.id,message)
+ for(const delivery of requested){
+  const id=delivery.employeeId
+  if(!steerableChatDelivery(delivery)){
+   if(args.employeeIds){
+    skippedEmployeeIds.push(id)
+    skipped.push({employeeId:id,reason:delivery.mode==='awareness'?'Awareness recipients cannot be steered':'Delivery is '+delivery.status+', not queued'})
+   }
+   continue
+  }
+  if(!group.memberIds.includes(id)){skippedEmployeeIds.push(id);skipped.push({employeeId:id,reason:'No longer a group member'});continue}
+  const check=canSteerGroupMember(id,group.id,context.topicId)
+  if(!check.ok){skippedEmployeeIds.push(id);skipped.push({employeeId:id,reason:check.reason});continue}
+  try{
+   const delegation:Delegation={...delegationFor(id),groupRetry:context}
+   validateDelegation(delegation,id)
+   const prompt=chatTaskPrompt(context,id,delegation,message.text,false,{steered:true})
+   const steered=await steerChatMessage(id,context,prompt,message.text,delegation,{queueId:delivery.queueId,requireQueued:true})
+   const now=Date.now()
+   updateChatDelivery(id,context,{status:steered.settled?.status??'running',...(steered.settled?.error?{error:steered.settled.error}:{}),sessionId:steered.sessionId,taskId:steered.taskId,deliveredAt:now,readAt:now,steeredAt:now,steeredBy:caller.principal})
+   steeredEmployeeIds.push(id)
+  }catch(error){
+   skippedEmployeeIds.push(id)
+   skipped.push({employeeId:id,reason:(error as Error).message})
+  }
+ }
+ return {message:chatMessageIndex(group.id).byId.get(message.id)??message,steeredEmployeeIds,skippedEmployeeIds,skipped}
 }
 /** Explicit recovery never republishes text/files or replays a recipient that already began a native turn. */
 export async function retryChatMessage(args:Record<string,any>){
@@ -595,7 +657,7 @@ export async function retryChatMessage(args:Record<string,any>){
  if(!message||message.deletedAt||at===undefined||!canReadGroupMessage(message))throw Error('Restore the message before retrying deliveries')
  if(args.employeeIds!==undefined&&(!Array.isArray(args.employeeIds)||!args.employeeIds.length||args.employeeIds.some(id=>typeof id!=='string'||!message.deliveries.some(delivery=>delivery.employeeId===id))))throw Error('Choose original message recipients')
  const selected=message.deliveries.filter(delivery=>(!args.employeeIds||args.employeeIds.includes(delivery.employeeId))&&retryableChatDelivery(delivery))
- const retried:string[]=[],skipped:string[]=[],delegations=new Map<string,Delegation>(),caller=requestContext(),context={groupId:group.id,messageId:message.id}
+ const retried:string[]=[],skipped:string[]=[],delegations=new Map<string,Delegation>(),caller=requestContext(),context=chatContextFor(group.id,message)
  for(const delivery of selected){
   const id=delivery.employeeId,seen=delivery.status!=='interrupted'&&transcriptItemsReadOnly(id).some(item=>item.role==='user'&&item.context?.origin?.kind==='group'&&item.context.origin.id===group.id&&item.context.origin.messageId===message.id)
   if(!group.memberIds.includes(id)||seen){skipped.push(id);continue}
@@ -628,7 +690,7 @@ export async function reassignChatMessage(args:Record<string,any>){
  const targetCard=readStoreReadOnly().sessions.find(card=>card.id===toId&&!card.deleting)
  if(!targetCard||!employeeReady(targetCard))throw Error('Target employee is not ready: '+toId)
  const note=typeof args.note==='string'&&args.note.trim()?args.note.trim().slice(0,500):undefined
- const caller=requestContext(),now=Date.now(),context={groupId:group.id,messageId:message.id}
+ const caller=requestContext(),now=Date.now(),context=chatContextFor(group.id,message)
  const delegation:Delegation={...delegationFor(toId),groupRetry:context}
  validateDelegation(delegation,toId)
  const existingTarget=message.deliveries.find(delivery=>delivery.employeeId===toId)

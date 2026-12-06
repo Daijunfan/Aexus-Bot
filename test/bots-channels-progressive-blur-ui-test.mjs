@@ -233,7 +233,7 @@ try {
   })
   await page.waitForTimeout(260)
 
-  const checkBotsFloating = async (pane, areaSel, label) => {
+  const checkBotsFloating = async (pane, areaSel, label, { expectBottomBlur = true } = {}) => {
     const m = await pane.evaluate((el, sel) => {
       const area = el.querySelector(sel)
       const header = el.querySelector('.message-thread-header')
@@ -251,6 +251,8 @@ try {
         beforeBlur: before.backdropFilter || before.webkitBackdropFilter,
         beforeHeight: parseFloat(before.height),
         beforeMask: before.maskImage || before.webkitMaskImage,
+        afterContent: after.content,
+        afterDisplay: after.display,
         afterBlur: after.backdropFilter || after.webkitBackdropFilter,
         afterHeight: parseFloat(after.height),
         afterMask: after.maskImage || after.webkitMaskImage,
@@ -264,15 +266,24 @@ try {
     assert.ok(m.topDelta <= 1.5, `${label}: transcript must start at top=0 (inset:0), got delta=${m.topDelta}`)
     assert.ok(m.bottomDelta <= 1.5, `${label}: transcript must reach bottom=0 (inset:0), got delta=${m.bottomDelta}`)
     assert.match(m.beforeBlur, /blur/, `${label}: ::before top blur veil missing`)
-    assert.match(m.afterBlur, /blur/, `${label}: ::after bottom blur veil missing`)
     assert.ok(m.beforeHeight > m.headerBottom, `${label}: ::before height (${m.beforeHeight}) must exceed header bottom (${m.headerBottom})`)
-    assert.ok(m.afterHeight > m.composerTopFromBottom, `${label}: ::after height (${m.afterHeight}) must exceed composer top (${m.composerTopFromBottom})`)
     assert.match(m.headerBlur, /blur/, `${label}: header must be frosted glass`)
-    assert.match(m.composerBlur, /blur/, `${label}: composer must be frosted glass`)
+    if (expectBottomBlur) {
+      assert.match(m.afterBlur, /blur/, `${label}: ::after bottom blur veil missing`)
+      assert.ok(m.afterHeight > m.composerTopFromBottom, `${label}: ::after height (${m.afterHeight}) must exceed composer top (${m.composerTopFromBottom})`)
+      assert.match(m.composerBlur, /blur/, `${label}: composer must be frosted glass`)
+    } else {
+      assert.ok(
+        m.afterDisplay === 'none' || m.afterContent === 'none',
+        `${label}: group chat bottom ::after muddy blur veil must remain disabled (display=${m.afterDisplay}, content=${m.afterContent})`,
+      )
+      assert.ok(!/blur/.test(m.afterBlur), `${label}: group chat bottom ::after must not blur, got ${m.afterBlur}`)
+      assert.ok(!/blur/.test(m.composerBlur), `${label}: group compose box must stay razor-crisp without backdrop blur, got ${m.composerBlur}`)
+    }
     return m
   }
 
-  const mGrpLight = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-light')
+  const mGrpLight = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-light', { expectBottomBlur: false })
   await page.mouse.move(10, 10)
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-03-bots-group-light.png`) })
   await page.screenshot({
@@ -318,7 +329,7 @@ try {
     el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.48)
   })
   await page.waitForTimeout(240)
-  const mGrpDark = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-dark')
+  const mGrpDark = await checkBotsFloating(grpConv, '.group-transcript', 'bots-group-dark', { expectBottomBlur: false })
   await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-07-bots-group-dark.png`) })
 
   await h.openNavView(page, 'news')

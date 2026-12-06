@@ -13,7 +13,12 @@ import {
   type ReactNode,
 } from 'react'
 import type { ChatGroupView } from '../../../../shared/chat-groups'
-import type { ChatBoardQuickSlot, ChatInteractiveAction, ChatSkill, ChatSkillRef, ChatStatusSnapshot } from '../../../../shared/chats'
+import type { ChatBoardQuickSlot, ChatInteractiveAction, ChatProviderId, ChatSkill, ChatSkillRef, ChatStatusSnapshot } from '../../../../shared/chats'
+import {
+  QUICK_DISPATCH_PROVIDER_IDS,
+  getProviderProfile,
+  getProviderShortLabel,
+} from '../../../../shared/chats-capabilities'
 import { skillAccentHex, skillMatchesQuery } from '../../../../shared/chats-skills'
 import { translate as uiText, useI18n } from '../../i18n'
 import { isImeComposing } from '../../utils/clientPlatform'
@@ -37,6 +42,7 @@ import {
   BoardSynthesisPanel,
 } from './BoardOverlays'
 import { BoardTargetAvatar } from './BoardTargetAvatar'
+import { WebAiProviderAvatar } from './WebAiProviderAvatar'
 import { WebAiMarkdown } from './WebAiMarkdown'
 import {
   formatLocalizedChatError,
@@ -56,11 +62,13 @@ import {
   boardAccentHex,
   displayBoardName,
   formatBoardLatency,
+  formatBoardLength,
   formatBoardMarkdown,
   useChatsBoard,
   type BoardDefinition,
   type BoardGridCols,
   type BoardPatch,
+  type BoardQuotedRef,
   type BoardTarget,
   type BoardTargetStatus,
   type BoardTurn,
@@ -74,11 +82,67 @@ export interface BoardSubpageProps {
   status: ChatStatusSnapshot | null
   groups: ChatGroupView[]
   theme?: 'light' | 'dark'
+  sidebarCollapsed?: boolean
+  onToggleSidebar?: (next?: boolean) => void
   onRefreshStatus: () => Promise<void>
   onOpenWebChat: (id: string) => void
   onOpenBotChat?: (groupId: string) => void
   themeToggle?: ReactNode
 }
+
+const LAUNCHPAD_SQUADS: ReadonlyArray<{
+  id: string
+  icon: string
+  labelZh: string
+  labelEn: string
+  descZh: string
+  descEn: string
+  providers: readonly ChatProviderId[]
+  slots: readonly ChatBoardQuickSlot[]
+}> = [
+  {
+    id: 'frontier-trio',
+    icon: 'layers',
+    labelZh: '旗舰三强对比',
+    labelEn: 'Frontier Trio',
+    descZh: 'ChatGPT + Claude + Gemini',
+    descEn: 'ChatGPT + Claude + Gemini',
+    providers: ['chatgpt', 'claude', 'gemini'],
+    slots: [
+      { providerId: 'chatgpt', mode: 'chat', count: 1 },
+      { providerId: 'claude', mode: 'chat', count: 1 },
+      { providerId: 'gemini', mode: 'chat', count: 1 },
+    ],
+  },
+  {
+    id: 'reasoning-arena',
+    icon: 'code',
+    labelZh: '深度推理与编程',
+    labelEn: 'Reasoning & Code',
+    descZh: 'ChatGPT + DeepSeek + Gemini',
+    descEn: 'ChatGPT + DeepSeek + Gemini',
+    providers: ['chatgpt', 'deepseek', 'gemini'],
+    slots: [
+      { providerId: 'chatgpt', mode: 'chat', count: 1 },
+      { providerId: 'deepseek', mode: 'chat', count: 1 },
+      { providerId: 'gemini', mode: 'chat', count: 1 },
+    ],
+  },
+  {
+    id: 'multimode-lab',
+    icon: 'zap',
+    labelZh: '云原生多模式实验室',
+    labelEn: 'Multi-Mode Lab',
+    descZh: 'Gemini Chat/Work + Grok Builder',
+    descEn: 'Gemini Chat/Work + Grok Builder',
+    providers: [],
+    slots: [
+      { providerId: 'gemini', mode: 'chat', count: 1 },
+      { providerId: 'gemini', mode: 'task', count: 1 },
+      { providerId: 'grok', mode: 'builder', count: 1 },
+    ],
+  },
+]
 
 const BOARD_PROMPT_PRESETS: ReadonlyArray<{ id: string; labelZh: string; labelEn: string; textZh: string; textEn: string }> = [
   {
@@ -227,9 +291,13 @@ const BoardCard = memo(function BoardCard({
   turns,
   totalTargetsCount,
   turnNumberById,
+  fastestKeyByTurn,
   latestSharedTurnId,
   isZh,
   muted,
+  boardStreaming = false,
+  isTurnIsolated = false,
+  modelsLoading = false,
   connected = true,
   providerReady = false,
   dismissedErrors,
@@ -241,6 +309,11 @@ const BoardCard = memo(function BoardCard({
   onRetry,
   onStop,
   onToggleMute,
+  onToggleWinner,
+  onQuoteReply,
+  onCritiqueReply,
+  onLoadModels,
+  onSwitchModel,
   onRemove,
   onExpand,
   onImageClick,
@@ -254,10 +327,14 @@ const BoardCard = memo(function BoardCard({
   turns: BoardTurn[]
   totalTargetsCount: number
   turnNumberById: Map<string, number>
+  fastestKeyByTurn?: Map<string, string>
   latestSharedTurnId?: string
   isZh: boolean
   theme?: 'light' | 'dark'
   muted: boolean
+  boardStreaming?: boolean
+  isTurnIsolated?: boolean
+  modelsLoading?: boolean
   connected?: boolean
   providerReady?: boolean
   dismissedErrors?: Set<string>
@@ -270,6 +347,11 @@ const BoardCard = memo(function BoardCard({
   onRetry: (targetKey: string, prompt: string, turnId: string) => void
   onStop: (targetKey: string, turnId?: string) => void
   onToggleMute: (targetKey: string) => void
+  onToggleWinner?: (turnId: string, targetKey: string) => void
+  onQuoteReply?: (target: BoardTarget, turn: BoardTurn, turnNum: number, text: string) => void
+  onCritiqueReply?: (turnId: string, sourceKey: string) => void
+  onLoadModels?: (characterId: string, providerId: string, refresh?: boolean) => Promise<unknown>
+  onSwitchModel?: (characterId: string, modelId: string, modelLabel: string) => void
   onRemove?: (targetKey: string) => void
   onExpand: (targetKey: string) => void
   onOpenChat: (target: BoardTarget) => void
@@ -280,30 +362,75 @@ const BoardCard = memo(function BoardCard({
   const bodyRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const followBottom = useRef(true)
-  const [showJumpBottom, setShowJumpBottom] = useState(false)
+  const modelBtnRef = useRef<HTMLButtonElement>(null)
+  const modelMenuRef = useRef<HTMLDivElement>(null)
+  const lastTurnScrollSig = useRef<string>('')
+  const pendingAutoFrameTurnRef = useRef<string | null>(null)
+  const userScrolledRef = useRef(false)
+  const [hasOverflowBelow, setHasOverflowBelow] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null)
   const [expandedPrompts, setExpandedPrompts] = useState<Record<string, boolean>>({})
   const [menuOpen, setMenuOpen] = useState(false)
+  const [confirmDeleteTurnId, setConfirmDeleteTurnId] = useState<string | null>(null)
+  const [modelMenuPos, setModelMenuPos] = useState<{ x: number; y: number } | null>(null)
+  const [modelMenuError, setModelMenuError] = useState('')
 
   useEffect(() => {
-    if (!menuOpen) return
+    if (!menuOpen) {
+      setConfirmDeleteTurnId(null)
+      return
+    }
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false)
       }
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setMenuOpen(false)
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [menuOpen])
+
+  useEffect(() => {
+    if (!modelMenuPos) return
+    const onPointerDown = (e: MouseEvent) => {
+      const node = e.target as Node
+      if (modelMenuRef.current?.contains(node) || modelBtnRef.current?.contains(node)) return
+      setModelMenuPos(null)
+    }
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setModelMenuPos(null)
+      }
+    }
+    const onScroll = (e: Event) => {
+      if (modelMenuRef.current && e.target instanceof Node && modelMenuRef.current.contains(e.target)) return
+      setModelMenuPos(null)
+    }
+    const onDismiss = () => setModelMenuPos(null)
+    document.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onDismiss)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onDismiss)
+    }
+  }, [modelMenuPos])
 
   const relevantTurns = useMemo(
     () =>
@@ -322,6 +449,7 @@ const BoardCard = memo(function BoardCard({
   }, [relevantTurns])
 
   const latest = relevantTurns.length > 0 ? relevantTurns[relevantTurns.length - 1] : undefined
+  const isLatestWinner = Boolean(latest && latest.turn.winnerKey === target.key)
   const latestDismissKey = latest ? `board:${latest.turn.id}:${target.key}` : ''
   const latestErrorSuppressed = Boolean(
     latest &&
@@ -344,26 +472,79 @@ const BoardCard = memo(function BoardCard({
     : (latest?.result.status ?? 'idle')
   const isBusy = currentStatus === 'sending' || currentStatus === 'streaming'
   const showVendorPill = target.name.trim().toLowerCase() !== target.vendorLabel.trim().toLowerCase()
-  const hasSubRow = showVendorPill || Boolean(target.model) || Boolean(target.modeLabel)
+  const canSwitchModel = Boolean(
+    target.kind === 'web' && target.supportsModelSwitch && onSwitchModel,
+  )
 
+  const syncOverflow = useCallback(() => {
+    const el = bodyRef.current
+    if (!el) return
+    const overflowBelow = el.scrollHeight - el.clientHeight - el.scrollTop > 18
+    setHasOverflowBelow((prev) => (prev === overflowBelow ? prev : overflowBelow))
+  }, [])
+
+  const markManualScroll = useCallback(() => {
+    userScrolledRef.current = true
+    pendingAutoFrameTurnRef.current = null
+  }, [])
+
+  // Smart Top-of-Turn Scroll:
+  // - Single-turn: always stays at scrollTop=0 (line 1 never clipped, manual scroll never hijacked).
+  // - Multi-turn: accurately frames the start of a newly added turn relative to bodyRef via
+  //   getBoundingClientRect(), tracks it while growing from empty skeleton until its top reaches the
+  //   top of the viewport (then locks so line 1 never scrolls away), and yields IMMEDIATELY on manual scroll!
   useEffect(() => {
     const el = bodyRef.current
-    if (!el || !followBottom.current) return
-    el.scrollTop = el.scrollHeight
-  }, [relevantTurns.length, latest?.result.text, latest?.result.thinkingText, latest?.result.status])
+    if (!el) return
+    const sig = `${relevantTurns.length}:${latest?.turn.id ?? ''}`
+    if (sig !== lastTurnScrollSig.current) {
+      lastTurnScrollSig.current = sig
+      userScrolledRef.current = false
+      if (relevantTurns.length <= 1) {
+        pendingAutoFrameTurnRef.current = null
+        el.scrollTop = 0
+      } else if (latest) {
+        pendingAutoFrameTurnRef.current = latest.turn.id
+      }
+    }
+
+    const frameTurnId = pendingAutoFrameTurnRef.current
+    if (!frameTurnId || userScrolledRef.current || relevantTurns.length <= 1) {
+      syncOverflow()
+      return
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      const scroller = bodyRef.current
+      if (!scroller || userScrolledRef.current || pendingAutoFrameTurnRef.current !== frameTurnId) return
+      const turnEl = scroller.querySelector<HTMLElement>(`[data-board-turn="${frameTurnId}"]`)
+      if (!turnEl) {
+        syncOverflow()
+        return
+      }
+      const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+      const idealTop = Math.max(0, turnTop - 8)
+      scroller.scrollTop = idealTop
+      const reachedTop = scroller.scrollTop >= idealTop - 2
+      if (reachedTop || !isBusy) {
+        pendingAutoFrameTurnRef.current = null
+      }
+      syncOverflow()
+    })
+    return () => window.cancelAnimationFrame(rafId)
+  }, [relevantTurns.length, latest?.turn.id, latest?.result.text, latest?.result.thinkingText, latest?.result.status, isBusy, syncOverflow])
 
   useEffect(() => {
     const inner = innerRef.current
     const scroller = bodyRef.current
     if (!inner || !scroller || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
-      if (followBottom.current) {
-        scroller.scrollTop = scroller.scrollHeight
-      }
+      syncOverflow()
     })
     ro.observe(inner)
+    ro.observe(scroller)
     return () => ro.disconnect()
-  }, [])
+  }, [syncOverflow])
 
   const handleCopy = useCallback(async () => {
     const text = latest?.result.text?.trim()
@@ -393,20 +574,153 @@ const BoardCard = memo(function BoardCard({
     onRetry(target.key, latest.turn.prompt, latest.turn.id)
   }, [latest, onRetry, target.key])
 
+  const requestCardModels = useCallback(
+    (refresh = false) => {
+      if (!onLoadModels) return
+      setModelMenuError('')
+      void onLoadModels(target.id, target.vendorId, refresh).catch((cause) => {
+        setModelMenuError(cause instanceof Error ? cause.message : String(cause))
+      })
+    },
+    [onLoadModels, target.id, target.vendorId],
+  )
+
   const scrollToBottom = useCallback(() => {
     const el = bodyRef.current
     if (!el) return
-    followBottom.current = true
-    setShowJumpBottom(false)
+    markManualScroll()
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-  }, [])
+  }, [markManualScroll])
+
+  const singleTurnEntry = relevantTurns.length === 1 ? relevantTurns[0] : undefined
+  const singleTurnBusy = Boolean(
+    singleTurnEntry && (singleTurnEntry.result.status === 'sending' || singleTurnEntry.result.status === 'streaming'),
+  )
+  const singleTurnErrorOnly = Boolean(
+    singleTurnEntry &&
+      !singleTurnEntry.result.text?.trim() &&
+      (singleTurnEntry.result.status === 'error' || singleTurnEntry.result.status === 'stopped') &&
+      Boolean(singleTurnEntry.result.error) &&
+      !latestErrorSuppressed,
+  )
+  const showDockedSingleFooter = Boolean(singleTurnEntry && !singleTurnErrorOnly)
+
+  const renderTurnFooter = (
+    turn: BoardTurn,
+    result: BoardTurn['results'][string],
+    turnNum: number,
+    turnBusy: boolean,
+    docked: boolean,
+  ) => {
+    const latencyLabel = formatBoardLatency(result.latencyMs)
+    const lengthLabel = formatBoardLength(result.text, isZh)
+    const isWinner = turn.winnerKey === target.key
+    const isFastest = Boolean(result.status === 'done' && fastestKeyByTurn?.get(turn.id) === target.key)
+    return (
+      <div className={`chats-board-turn-footer ${docked ? 'chats-board-card-dock' : ''}`}>
+        <div className="chats-board-turn-mini-actions">
+          {result.text && (
+            <button
+              type="button"
+              className="chats-board-mini-icon-btn"
+              title={isZh ? '复制此轮回复' : 'Copy this turn'}
+              aria-label={isZh ? '复制此轮回复' : 'Copy this turn'}
+              onClick={() => void handleCopyTurn(turn.id, result.text)}
+            >
+              <Icon name={copiedTurnId === turn.id ? 'check' : 'copy'} />
+            </button>
+          )}
+          {result.text && onToggleWinner && (
+            <button
+              type="button"
+              className={`chats-board-mini-icon-btn ${isWinner ? 'is-winner-btn' : ''}`}
+              data-board-card-star={`${target.key}:${turn.id}`}
+              aria-pressed={isWinner}
+              title={isWinner ? (isZh ? '已选为最佳 — 点击取消' : 'Best pick — click to unstar') : (isZh ? '标为本轮最佳回答' : 'Star as best answer')}
+              aria-label={isZh ? '标为最佳回答' : 'Star as best answer'}
+              onClick={() => onToggleWinner(turn.id, target.key)}
+            >
+              <Icon name={isWinner ? 'star-full' : 'star'} />
+            </button>
+          )}
+          {result.text && onQuoteReply && (
+            <button
+              type="button"
+              className="chats-board-mini-icon-btn"
+              data-board-card-quote={`${target.key}:${turn.id}`}
+              title={isZh ? '引用此回答到输入框继续追问' : 'Quote this reply into composer for follow-up'}
+              aria-label={isZh ? '引用追问' : 'Quote for follow-up'}
+              onClick={() => onQuoteReply(target, turn, turnNum, result.text)}
+            >
+              <Icon name="reply" />
+            </button>
+          )}
+          {result.text && totalTargetsCount >= 2 && onCritiqueReply && !turnBusy && (
+            <button
+              type="button"
+              className="chats-board-mini-icon-btn"
+              data-board-card-critique={`${target.key}:${turn.id}`}
+              disabled={boardStreaming}
+              title={
+                boardStreaming
+                  ? isZh ? '等待当前生成完成后可发起评审' : 'Wait for active replies to finish'
+                  : isZh ? '让本讨论板其他 AI 评审并挑刺此回答' : 'Have peer AIs fact-check & critique this answer'
+              }
+              aria-label={isZh ? '让其他 AI 评审挑刺' : 'Peer critique this answer'}
+              onClick={() => onCritiqueReply(turn.id, target.key)}
+            >
+              <Icon name="git-compare" />
+            </button>
+          )}
+          {!turnBusy && (
+            <button
+              type="button"
+              className="chats-board-mini-icon-btn"
+              title={isZh ? '重试此轮' : 'Retry this turn'}
+              aria-label={isZh ? '重试此轮' : 'Retry this turn'}
+              onClick={() => onRetry(target.key, turn.prompt, turn.id)}
+            >
+              <Icon name="refresh" />
+            </button>
+          )}
+        </div>
+        {docked && hasOverflowBelow && (
+          <button
+            type="button"
+            className="chats-board-dock-more-btn"
+            data-board-card-more={target.key}
+            title={isZh ? '向下滚动查看更多内容' : 'Scroll down to read more'}
+            aria-label={isZh ? '向下滚动查看更多内容' : 'Scroll down to read more'}
+            onClick={scrollToBottom}
+          >
+            <Icon name="chevron-down" />
+            <span>{isZh ? '更多' : 'More'}</span>
+          </button>
+        )}
+        <div className="chats-board-telemetry">
+          {isFastest && (
+            <span className="chats-board-fastest-tag" title={isZh ? '本轮最快响应' : 'Fastest reply in this turn'}>
+              <Icon name="zap" />
+            </span>
+          )}
+          {result.status === 'done' && lengthLabel && (
+            <span className="chats-board-metric">{lengthLabel}</span>
+          )}
+          {result.status === 'done' && latencyLabel && (
+            <div className="chats-board-latency">{latencyLabel}</div>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <article
-      className={`chats-board-card ${muted ? 'is-muted' : ''}`}
+      className={`chats-board-card ${muted ? 'is-muted' : ''} ${isLatestWinner ? 'is-winner' : ''}`}
       data-board-card={target.key}
       data-status={currentStatus}
       data-muted={muted ? 'true' : undefined}
+      data-winner={isLatestWinner ? 'true' : undefined}
       style={{ '--board-vendor-color': target.accentColor } as React.CSSProperties}
     >
       <header className="chats-board-card-header is-compact-stack">
@@ -414,9 +728,16 @@ const BoardCard = memo(function BoardCard({
           <div className="chats-board-card-identity">
             <BoardTargetAvatar target={target} status={currentStatus} />
             <div className="chats-board-card-copy">
-              <strong className="chats-board-card-name" title={target.name}>
-                {target.name}
-              </strong>
+              <div className="chats-board-card-name-row">
+                <strong className="chats-board-card-name" title={target.name}>
+                  {target.name}
+                </strong>
+                {isLatestWinner && (
+                  <span className="chats-board-card-crown" title={isZh ? '本轮最佳回答' : 'Best pick for latest turn'}>
+                    <Icon name="star-full" />
+                  </span>
+                )}
+              </div>
               <div className="chats-board-card-meta-line">
                 {showVendorPill && <span className="chats-board-vendor-text">{target.vendorLabel}</span>}
                 {target.modeLabel && (
@@ -424,11 +745,54 @@ const BoardCard = memo(function BoardCard({
                     {target.modeLabel}
                   </span>
                 )}
-                {target.model && (
+                {canSwitchModel ? (() => {
+                  const explicitModelLabel =
+                    target.vendorId === 'claude' ? target.rawModel || target.model : target.model || target.rawModel
+                  return (
+                    <button
+                      ref={modelBtnRef}
+                      type="button"
+                      className={`chats-board-card-model-btn ${modelMenuPos ? 'is-open' : ''}`}
+                      data-board-card-model-btn={target.key}
+                      data-model-default={!explicitModelLabel ? 'true' : undefined}
+                      aria-haspopup="menu"
+                      aria-expanded={Boolean(modelMenuPos)}
+                      title={
+                        explicitModelLabel
+                          ? isZh
+                            ? `当前模型：${explicitModelLabel}（点击切换）`
+                            : `Model: ${explicitModelLabel} (click to switch)`
+                          : isZh
+                            ? '点击切换此 AI 的模型'
+                            : 'Click to switch model for this AI'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (modelMenuPos) {
+                          setModelMenuPos(null)
+                          return
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect()
+                        const menuW = 224
+                        const x = Math.min(rect.left, Math.max(8, window.innerWidth - menuW - 8))
+                        const y = Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 260))
+                        setModelMenuPos({ x, y })
+                        if ((target.availableModels?.length ?? 0) === 0) {
+                          requestCardModels(false)
+                        }
+                      }}
+                    >
+                      <span className="chats-board-card-model-label">
+                        {explicitModelLabel || (isZh ? '模型' : 'Model')}
+                      </span>
+                      <Icon name="chevron-down" />
+                    </button>
+                  )
+                })() : target.model ? (
                   <span className="chats-board-card-model" title={target.model}>
                     {target.model}
                   </span>
-                )}
+                ) : null}
                 <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
                   <span className="chats-board-status-dot" aria-hidden="true" />
                   <span>{statusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
@@ -466,14 +830,14 @@ const BoardCard = memo(function BoardCard({
               aria-label={muted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
               onClick={() => onToggleMute(target.key)}
             >
-              <Icon name={muted ? 'bell-slash' : 'check'} />
+              <Icon name={muted ? 'bell-slash' : 'bell'} />
               {muted && <span>{isZh ? '已暂停' : 'Paused'}</span>}
             </button>
             <button
               type="button"
               className="chats-board-icon-btn"
               data-board-card-expand={target.key}
-              title={isZh ? '全屏专注阅读' : 'Expand card'}
+              title={isZh ? '全屏精读 / 双栏对比' : 'Focus reader & split compare'}
               aria-label={isZh ? '全屏专注阅读' : 'Expand card'}
               onClick={() => onExpand(target.key)}
             >
@@ -535,22 +899,53 @@ const BoardCard = memo(function BoardCard({
                       <span>{isZh ? '重试此 AI' : 'Retry'}</span>
                     </button>
                   )}
-                  {onRemove && (
+                  {(onRemove || (latest && !isBusy)) && (
                     <>
                       <div className="chats-board-dropdown-sep" role="separator" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="chats-board-dropdown-item is-danger"
-                        data-board-card-remove={target.key}
-                        onClick={() => {
-                          setMenuOpen(false)
-                          onRemove(target.key)
-                        }}
-                      >
-                        <Icon name="trash" />
-                        <span>{isZh ? '从此讨论板移除' : 'Remove from board'}</span>
-                      </button>
+                      {latest && !isBusy && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`chats-board-dropdown-item is-danger ${confirmDeleteTurnId === latest.turn.id ? 'is-confirming' : ''}`}
+                          data-board-card-delete-turn={latest.turn.id}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (confirmDeleteTurnId !== latest.turn.id) {
+                              setConfirmDeleteTurnId(latest.turn.id)
+                              return
+                            }
+                            setConfirmDeleteTurnId(null)
+                            setMenuOpen(false)
+                            onDeleteTurn(latest.turn.id)
+                          }}
+                        >
+                          <Icon name={confirmDeleteTurnId === latest.turn.id ? 'check' : 'trash'} />
+                          <span>
+                            {confirmDeleteTurnId === latest.turn.id
+                              ? isZh
+                                ? '再次点击确认删除此轮'
+                                : 'Click again to delete turn'
+                              : isZh
+                                ? '删除最新一轮记录'
+                                : 'Delete latest turn'}
+                          </span>
+                        </button>
+                      )}
+                      {onRemove && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="chats-board-dropdown-item is-danger"
+                          data-board-card-remove={target.key}
+                          onClick={() => {
+                            setMenuOpen(false)
+                            onRemove(target.key)
+                          }}
+                        >
+                          <Icon name="close" />
+                          <span>{isZh ? '从此讨论板移除' : 'Remove from board'}</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -560,23 +955,95 @@ const BoardCard = memo(function BoardCard({
         </div>
       </header>
 
+      {modelMenuPos &&
+        canSwitchModel &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={modelMenuRef}
+            className="chats-board-context-portal"
+            data-theme={theme}
+            style={{ left: modelMenuPos.x, top: modelMenuPos.y }}
+          >
+            <div className="chats-board-dropdown-menu is-context-menu is-model-menu" role="menu" data-board-model-menu={target.key}>
+              <div className="chats-board-model-menu-head">
+                <span>{isZh ? `${target.vendorLabel} 模型` : `${target.vendorLabel} Model`}</span>
+                {onLoadModels && (
+                  <button
+                    type="button"
+                    className="chats-board-mini-icon-btn"
+                    disabled={modelsLoading}
+                    title={isZh ? '刷新可用模型' : 'Refresh models'}
+                    aria-label={isZh ? '刷新可用模型' : 'Refresh models'}
+                    onClick={() => requestCardModels(true)}
+                  >
+                    <Icon name="refresh" />
+                  </button>
+                )}
+              </div>
+              {modelsLoading && !(target.availableModels?.length) ? (
+                <div className="chats-board-model-menu-state">
+                  <span>{isZh ? '正在读取模型列表…' : 'Loading models…'}</span>
+                </div>
+              ) : modelMenuError && !(target.availableModels?.length) ? (
+                <div className="chats-board-model-menu-state is-error">
+                  <span>{modelMenuError}</span>
+                  <button type="button" className="chats-board-link-btn" onClick={() => requestCardModels(true)}>
+                    {isZh ? '重试' : 'Retry'}
+                  </button>
+                </div>
+              ) : !(target.availableModels?.length) ? (
+                <div className="chats-board-model-menu-state">
+                  <span>{isZh ? '暂无可切换模型' : 'No models available'}</span>
+                </div>
+              ) : (
+                target.availableModels.map((opt) => {
+                  const isSelected =
+                    Boolean(target.rawModel && (opt.id === target.rawModel || opt.name === target.rawModel)) ||
+                    Boolean(opt.selected && !target.rawModel)
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className={`chats-board-dropdown-item ${isSelected ? 'is-selected-model' : ''}`}
+                      onClick={() => {
+                        setModelMenuPos(null)
+                        onSwitchModel?.(target.id, opt.id, opt.name)
+                      }}
+                    >
+                      <Icon name={isSelected ? 'check' : 'cpu'} />
+                      <span className="chats-board-model-opt-name">{opt.name}</span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+
       <div
         ref={bodyRef}
-        className="chats-board-card-body"
-        onScroll={(e) => {
-          const node = e.currentTarget
-          const nearBottom = node.scrollHeight - node.clientHeight - node.scrollTop < 48
-          followBottom.current = nearBottom
-          setShowJumpBottom(!nearBottom && node.scrollHeight - node.clientHeight > 120)
+        className={`chats-board-card-body ${hasOverflowBelow ? 'has-overflow-below' : ''}`}
+        onScroll={syncOverflow}
+        onWheel={markManualScroll}
+        onTouchStart={markManualScroll}
+        onPointerDown={(e) => {
+          const el = bodyRef.current
+          if (el && e.clientX >= el.getBoundingClientRect().right - 16) markManualScroll()
         }}
       >
         <div ref={innerRef} className="chats-board-card-body-inner">
           {relevantTurns.length === 0 ? (
             <div className="chats-board-card-idle">
               <span>
-                {muted
-                  ? isZh ? '已临时静音（点击右上角取消静音或用 @ 单独点名）' : 'Muted (unmute above or @mention to target)'
-                  : isZh ? '等待广播提问…' : 'Ready for broadcast…'}
+                {isTurnIsolated
+                  ? isZh ? '此轮未发给该 AI' : 'Not included in this turn'
+                  : muted
+                    ? isZh ? '已临时静音（点击右上角取消静音或用 @ 单独点名）' : 'Muted (unmute above or @mention to target)'
+                    : isZh ? '等待广播提问…' : 'Ready for broadcast…'}
               </span>
             </div>
           ) : (
@@ -586,6 +1053,15 @@ const BoardCard = memo(function BoardCard({
               const isSharedBroadcast = totalTargetsCount >= 2 && turn.targetKeys.length >= 2
               const collapseBroadcastPrompt =
                 isSharedBroadcast && !turn.images?.length && !expandedPrompts[turn.id] && Boolean(turn.prompt)
+              const hideRedundantSingleDivider =
+                collapseBroadcastPrompt &&
+                relevantTurns.length === 1 &&
+                turn.id === latestSharedTurnId &&
+                !isTargetedTurn &&
+                !turn.appliedPrefix &&
+                !turn.skills?.length &&
+                !turn.quotedRef &&
+                !turn.turnKind
               const turnBusy = result.status === 'sending' || result.status === 'streaming'
               const hasLaterDone = idx < lastDoneTurnIdx
               const dismissKey = `board:${turn.id}:${target.key}`
@@ -637,10 +1113,10 @@ const BoardCard = memo(function BoardCard({
               const showLiveImageGen = Boolean(
                 liveImageGen && !(liveImageGen.status === 'done' && /!\[[^\]]*\]\(/.test(result.text || '')),
               )
-              const latencyLabel = formatBoardLatency(result.latencyMs)
+              const isWinner = turn.winnerKey === target.key
               return (
-                <div key={turn.id} className="chats-board-turn" data-board-turn={turn.id}>
-                  {collapseBroadcastPrompt ? (
+                <div key={turn.id} className={`chats-board-turn ${isWinner ? 'is-winner-turn' : ''}`} data-board-turn={turn.id}>
+                  {hideRedundantSingleDivider ? null : collapseBroadcastPrompt ? (
                     <button
                       type="button"
                       className="chats-board-turn-divider"
@@ -648,9 +1124,27 @@ const BoardCard = memo(function BoardCard({
                       title={`${turn.prompt} (${isZh ? '点击展开此轮完整提问' : 'Click to expand prompt'})`}
                     >
                       <span className="chats-board-turn-num">#{turnNum}</span>
+                      {turn.turnKind === 'peer-review' && (
+                        <span className="chats-board-kind-pill">
+                          <Icon name="git-compare" />
+                          <span>{isZh ? '互审' : 'Peer Review'}</span>
+                        </span>
+                      )}
+                      {turn.turnKind === 'critique' && (
+                        <span className="chats-board-kind-pill">
+                          <Icon name="git-compare" />
+                          <span>{isZh ? '挑刺' : 'Critique'}</span>
+                        </span>
+                      )}
                       {isTargetedTurn && (
                         <span className="chats-board-targeted-badge">
                           {isZh ? '@点名' : '@Targeted'}
+                        </span>
+                      )}
+                      {turn.quotedRef && (
+                        <span className="chats-board-quote-ref-pill">
+                          <Icon name="reply" />
+                          <span>{turn.quotedRef.sourceName} #{turn.quotedRef.turnNum}</span>
                         </span>
                       )}
                       {turn.appliedPrefix && (
@@ -690,9 +1184,27 @@ const BoardCard = memo(function BoardCard({
                       }
                     >
                       <span className="chats-board-turn-num">#{turnNum}</span>
+                      {turn.turnKind === 'peer-review' && (
+                        <span className="chats-board-kind-pill">
+                          <Icon name="git-compare" />
+                          <span>{isZh ? '互审' : 'Peer Review'}</span>
+                        </span>
+                      )}
+                      {turn.turnKind === 'critique' && (
+                        <span className="chats-board-kind-pill">
+                          <Icon name="git-compare" />
+                          <span>{isZh ? '挑刺' : 'Critique'}</span>
+                        </span>
+                      )}
                       {isTargetedTurn && (
                         <span className="chats-board-targeted-badge">
                           {isZh ? '@点名' : '@Targeted'}
+                        </span>
+                      )}
+                      {turn.quotedRef && (
+                        <span className="chats-board-quote-ref-pill">
+                          <Icon name="reply" />
+                          <span>{turn.quotedRef.sourceName} #{turn.quotedRef.turnNum}</span>
                         </span>
                       )}
                       {turn.appliedPrefix && (
@@ -865,64 +1377,34 @@ const BoardCard = memo(function BoardCard({
                         </div>
                       </div>
                     )}
-                    <div className="chats-board-turn-footer">
-                      <div className="chats-board-turn-mini-actions">
-                        {result.text && (
-                          <button
-                            type="button"
-                            className="chats-board-mini-icon-btn"
-                            title={isZh ? '复制此轮回复' : 'Copy this turn'}
-                            aria-label={isZh ? '复制此轮回复' : 'Copy this turn'}
-                            onClick={() => void handleCopyTurn(turn.id, result.text)}
-                          >
-                            <Icon name={copiedTurnId === turn.id ? 'check' : 'copy'} />
-                          </button>
-                        )}
-                        {!turnBusy && (
-                          <button
-                            type="button"
-                            className="chats-board-mini-icon-btn"
-                            title={isZh ? '重试此轮' : 'Retry this turn'}
-                            aria-label={isZh ? '重试此轮' : 'Retry this turn'}
-                            onClick={() => onRetry(target.key, turn.prompt, turn.id)}
-                          >
-                            <Icon name="refresh" />
-                          </button>
-                        )}
-                        {!turnBusy && (
-                          <button
-                            type="button"
-                            className="chats-board-mini-icon-btn is-danger"
-                            title={isZh ? '删除此轮记录' : 'Delete this turn'}
-                            aria-label={isZh ? '删除此轮记录' : 'Delete this turn'}
-                            onClick={() => onDeleteTurn(turn.id)}
-                          >
-                            <Icon name="trash" />
-                          </button>
-                        )}
-                      </div>
-                      {result.status === 'done' && latencyLabel && (
-                        <div className="chats-board-latency">{latencyLabel}</div>
-                      )}
-                    </div>
+                    {!showDockedSingleFooter && !(showTurnError && !result.text?.trim()) && renderTurnFooter(turn, result, turnNum, turnBusy, false)}
                   </div>
                 </div>
               )
             })
           )}
         </div>
-        {showJumpBottom && (
-          <button
-            type="button"
-            className="chats-board-jump-bottom"
-            title={isZh ? '回到底部' : 'Jump to bottom'}
-            aria-label={isZh ? '回到底部' : 'Jump to bottom'}
-            onClick={scrollToBottom}
-          >
-            <Icon name="arrow-down" />
-          </button>
-        )}
       </div>
+      {showDockedSingleFooter && singleTurnEntry &&
+        renderTurnFooter(
+          singleTurnEntry.turn,
+          singleTurnEntry.result,
+          turnNumberById.get(singleTurnEntry.turn.id) ?? 1,
+          singleTurnBusy,
+          true,
+        )}
+      {!showDockedSingleFooter && hasOverflowBelow && (
+        <button
+          type="button"
+          className="chats-board-scroll-more-bar"
+          title={isZh ? '滚动查看更多内容' : 'Scroll to read more'}
+          aria-label={isZh ? '滚动查看更多内容' : 'Scroll to read more'}
+          onClick={scrollToBottom}
+        >
+          <Icon name="chevron-down" />
+          <span>{isZh ? '向下滚动查看更多' : 'More below'}</span>
+        </button>
+      )}
     </article>
   )
 })
@@ -932,6 +1414,8 @@ export const BoardSubpage = memo(function BoardSubpage({
   status,
   groups,
   theme = 'light',
+  sidebarCollapsed = false,
+  onToggleSidebar,
   onRefreshStatus,
   onOpenWebChat,
   onOpenBotChat,
@@ -972,6 +1456,9 @@ export const BoardSubpage = memo(function BoardSubpage({
     selectBoard,
     sendPrompt,
     quickLaunchSend,
+    toggleTurnWinner,
+    critiqueTarget,
+    peerReviewTurn,
     retryTarget,
     retryFailed,
     stopTarget,
@@ -979,6 +1466,9 @@ export const BoardSubpage = memo(function BoardSubpage({
     clearTurns,
     deleteTurn,
     newChatAll,
+    loadingModelsForId,
+    fetchTargetModels,
+    setTargetModel,
     confirmTargetResearch,
     triggerTargetAction,
     synthesizeTurn,
@@ -1067,10 +1557,14 @@ export const BoardSubpage = memo(function BoardSubpage({
   useEffect(() => {
     if (!photo) return
     const dismiss = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setPhoto(null)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setPhoto(null)
+      }
     }
-    window.addEventListener('keydown', dismiss)
-    return () => window.removeEventListener('keydown', dismiss)
+    window.addEventListener('keydown', dismiss, true)
+    return () => window.removeEventListener('keydown', dismiss, true)
   }, [photo])
 
   const [boardSearch, setBoardSearch] = useState('')
@@ -1083,7 +1577,9 @@ export const BoardSubpage = memo(function BoardSubpage({
   const [mentionQuery, setMentionQuery] = useState('')
   const [presetsOpen, setPresetsOpen] = useState(false)
   const [synthModalOpen, setSynthModalOpen] = useState(false)
-  const [focusTargetKey, setFocusTargetKey] = useState<string | null>(null)
+  const [focusState, setFocusState] = useState<{ targetKey: string; split?: boolean; compareKey?: string | null } | null>(null)
+  const [quotedRef, setQuotedRef] = useState<BoardQuotedRef | null>(null)
+  const [focusedTurnId, setFocusedTurnId] = useState<string | null>(null)
   const [toast, setToast] = useState<string>('')
   const [editorState, setEditorState] = useState<{ mode: 'create' } | { mode: 'edit'; boardId: string } | null>(null)
   const [accessModalBoard, setAccessModalBoard] = useState<{ id: string; name: string } | null>(null)
@@ -1107,6 +1603,7 @@ export const BoardSubpage = memo(function BoardSubpage({
   const [boardMenuOpen, setBoardMenuOpen] = useState(false)
   const [confirmToolbarAction, setConfirmToolbarAction] = useState<'clear' | 'new-chat' | null>(null)
   const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null)
+  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false)
   const [dirContextMenu, setDirContextMenu] = useState<{ boardId: string; x: number; y: number } | null>(null)
   const [sharedPromptExpanded, setSharedPromptExpanded] = useState(false)
   const [dismissedErrorKeys, setDismissedErrorKeys] = useState<Set<string>>(() => loadDismissedErrorKeys())
@@ -1160,6 +1657,8 @@ export const BoardSubpage = memo(function BoardSubpage({
     setConfirmDeleteBoardId(null)
     setDirContextMenu(null)
     setSharedPromptExpanded(false)
+    setQuotedRef(null)
+    setFocusedTurnId(null)
   }, [activeBoard.id])
 
   useEffect(() => {
@@ -1170,15 +1669,25 @@ export const BoardSubpage = memo(function BoardSubpage({
       }
     }
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setDirContextMenu(null)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setDirContextMenu(null)
+      }
+    }
+    const onScroll = (e: Event) => {
+      if (dirContextMenuRef.current && e.target instanceof Node && dirContextMenuRef.current.contains(e.target)) return
+      setDirContextMenu(null)
     }
     const onDismiss = () => setDirContextMenu(null)
     document.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('blur', onDismiss)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('blur', onDismiss)
     }
   }, [dirContextMenu])
@@ -1339,14 +1848,60 @@ export const BoardSubpage = memo(function BoardSubpage({
     return map
   }, [activeTurns])
 
+  const fastestKeyByTurn = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const turn of activeTurns) {
+      let bestKey = ''
+      let bestMs = Number.POSITIVE_INFINITY
+      let doneCount = 0
+      for (const key of turn.targetKeys) {
+        const res = turn.results[key]
+        if (res?.status === 'done' && typeof res.latencyMs === 'number' && res.latencyMs > 0) {
+          doneCount += 1
+          if (res.latencyMs < bestMs) {
+            bestMs = res.latencyMs
+            bestKey = key
+          }
+        }
+      }
+      if (doneCount >= 2 && bestKey) map.set(turn.id, bestKey)
+    }
+    return map
+  }, [activeTurns])
+
+  const displayedTurns = useMemo(() => {
+    if (!focusedTurnId || turnSearch.trim()) return filteredTurns
+    const match = filteredTurns.find((t) => t.id === focusedTurnId)
+    return match ? [match] : filteredTurns
+  }, [filteredTurns, focusedTurnId, turnSearch])
+
   const latestTurn = activeTurns.length > 0 ? activeTurns[activeTurns.length - 1] : undefined
   const latestSharedTurn = useMemo(() => {
     if (selectedTargets.length < 2) return undefined
+    if (focusedTurnId && !turnSearch.trim()) {
+      const exact = filteredTurns.find((t) => t.id === focusedTurnId)
+      if (exact) return exact
+    }
     for (let i = filteredTurns.length - 1; i >= 0; i -= 1) {
       if (filteredTurns[i].targetKeys.length >= 2) return filteredTurns[i]
     }
     return undefined
-  }, [filteredTurns, selectedTargets.length])
+  }, [filteredTurns, focusedTurnId, selectedTargets.length, turnSearch])
+
+  const sharedTurnReadyKeys = useMemo(() => {
+    if (!latestSharedTurn) return []
+    return latestSharedTurn.targetKeys.filter((k) => Boolean(latestSharedTurn.results[k]?.text?.trim()))
+  }, [latestSharedTurn])
+
+  const sharedTurnWinnerTarget = useMemo(
+    () => (latestSharedTurn?.winnerKey ? targetsByKey.get(latestSharedTurn.winnerKey) : undefined),
+    [latestSharedTurn?.winnerKey, targetsByKey],
+  )
+
+  const sharedTurnIndexInFiltered = useMemo(
+    () => (latestSharedTurn ? filteredTurns.findIndex((t) => t.id === latestSharedTurn.id) : -1),
+    [filteredTurns, latestSharedTurn],
+  )
 
   useEffect(() => {
     setSharedPromptExpanded(false)
@@ -1389,9 +1944,148 @@ export const BoardSubpage = memo(function BoardSubpage({
   }, [boards, editorState])
 
   const focusedTarget = useMemo(
-    () => (focusTargetKey ? targetsByKey.get(focusTargetKey) : undefined),
-    [focusTargetKey, targetsByKey],
+    () => (focusState?.targetKey ? targetsByKey.get(focusState.targetKey) : undefined),
+    [focusState?.targetKey, targetsByKey],
   )
+
+  const handleOpenSplitCompare = useCallback(() => {
+    if (selectedTargets.length < 2) return
+    const fallbackWinnerKey = [...activeTurns].reverse().find((t) => t.winnerKey && targetsByKey.has(t.winnerKey))?.winnerKey ?? null
+    const primaryKey =
+      (latestSharedTurn?.winnerKey && targetsByKey.has(latestSharedTurn.winnerKey) ? latestSharedTurn.winnerKey : null) ??
+      fallbackWinnerKey ??
+      sharedTurnReadyKeys[0] ??
+      selectedTargets[0]?.key
+    const secondaryKey =
+      sharedTurnReadyKeys.find((k) => k !== primaryKey) ??
+      selectedTargets.find((t) => t.key !== primaryKey)?.key ??
+      null
+    if (primaryKey) {
+      setFocusState({ targetKey: primaryKey, split: true, compareKey: secondaryKey })
+    }
+  }, [activeTurns, latestSharedTurn?.winnerKey, selectedTargets, sharedTurnReadyKeys, targetsByKey])
+
+  const handleQuoteReply = useCallback(
+    (target: BoardTarget, turn: BoardTurn, turnNum: number, text: string) => {
+      const clean = text.trim()
+      if (!clean) return
+      const plainExcerpt = clean
+        .replace(/[`*_~#>]+/g, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 96)
+      setQuotedRef({
+        sourceKey: target.key,
+        sourceName: target.name,
+        sourceVendor: target.vendorLabel,
+        turnId: turn.id,
+        turnNum,
+        excerpt: plainExcerpt,
+        fullText: clean,
+        intent: 'build',
+      })
+      requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+    },
+    [],
+  )
+
+  const handleCritiqueReply = useCallback(
+    (turnId: string, sourceKey: string) => {
+      if (isStreaming) {
+        showToast(isZh ? '请先等待当前回答生成完成' : 'Wait for active replies to finish first')
+        return
+      }
+      const source = targetsByKey.get(sourceKey)
+      setFocusedTurnId(null)
+      void critiqueTarget(turnId, sourceKey, isZh).then((res) => {
+        if (res.ok && source) {
+          showToast(
+            isZh
+              ? `已派发其他 AI 评审并挑刺「${source.name}」的回答`
+              : `Dispatched peer AIs to critique ${source.name}'s answer`,
+          )
+        } else if (!res.ok && res.reason === 'peers_muted') {
+          showToast(
+            isZh
+              ? '其他成员均已暂停，请先取消静音至少一位其他 AI 再发起评审'
+              : 'All peer AIs are paused — unmute at least one peer to run critique',
+          )
+        } else if (!res.ok && res.reason === 'no_peers') {
+          showToast(isZh ? '至少需要 2 位 AI 成员才能互相评审' : 'Add at least 2 AI members to run peer critique')
+        }
+      })
+    },
+    [critiqueTarget, isStreaming, isZh, showToast, targetsByKey],
+  )
+
+  const handlePeerReview = useCallback(
+    (turnId: string) => {
+      if (isStreaming) {
+        showToast(isZh ? '请先等待当前回答生成完成' : 'Wait for active replies to finish first')
+        return
+      }
+      setFocusedTurnId(null)
+      void peerReviewTurn(turnId, isZh).then((res) => {
+        if (res.ok) {
+          showToast(
+            isZh
+              ? '已发起多模型互审：各 AI 将交叉挑刺并给出升级结论'
+              : 'Started cross-AI peer review round',
+          )
+        } else if (res.reason === 'all_muted') {
+          showToast(isZh ? '当前所有成员均已暂停，请先取消静音再互审' : 'All members are paused — unmute at least one AI first')
+        } else {
+          showToast(isZh ? '至少需要 2 份有效回答才能发起多模型互审' : 'Need at least 2 completed answers to run peer review')
+        }
+      })
+    },
+    [isStreaming, isZh, peerReviewTurn, showToast],
+  )
+
+  const handleSwitchTargetModel = useCallback(
+    (characterId: string, modelId: string, modelLabel: string) => {
+      void setTargetModel(characterId, modelId)
+        .then(() => {
+          showToast(isZh ? `已切换模型为 ${modelLabel}` : `Switched model to ${modelLabel}`)
+        })
+        .catch((cause) => {
+          showToast((cause as Error).message || (isZh ? '切换模型失败' : 'Model switch failed'))
+        })
+    },
+    [isZh, setTargetModel, showToast],
+  )
+
+  const handleLaunchpadSquad = useCallback(
+    (squad: (typeof LAUNCHPAD_SQUADS)[number]) => {
+      if (squad.providers.length > 0) {
+        const picked: string[] = []
+        for (const pid of squad.providers) {
+          const existing = webTargets.find((t) => t.vendorId === pid && !picked.includes(t.key))
+          if (existing) picked.push(existing.key)
+        }
+        if (picked.length === squad.providers.length) {
+          updateBoard(activeBoard.id, { targetKeys: picked })
+          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+          return
+        }
+      }
+      setQuickLaunchSlots(squad.slots.map((s) => ({ ...s })))
+      requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+    },
+    [activeBoard.id, updateBoard, webTargets],
+  )
+
+  const toggleLaunchpadProviderSlot = useCallback((providerId: ChatProviderId) => {
+    setQuickLaunchSlots((prev) => {
+      const idx = prev.findIndex((s) => s.providerId === providerId && (s.mode || 'chat') === 'chat')
+      if (idx >= 0) {
+        return prev.filter((_, i) => i !== idx)
+      }
+      return [...prev, { providerId, mode: 'chat', count: 1 }]
+    })
+    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+  }, [])
 
   const handleOpenChat = useCallback(
     (target: BoardTarget) => {
@@ -1428,9 +2122,12 @@ export const BoardSubpage = memo(function BoardSubpage({
     const outgoingSkills = selectedSkills.slice()
     const outgoingQuickSlots = quickLaunchSlots.slice()
     const outgoingIncludeExisting = quickIncludeExisting
+    const outgoingQuote = quotedRef
     setPrompt('')
     setMentionedKeys([])
     setSelectedSkills([])
+    setQuotedRef(null)
+    setFocusedTurnId(null)
     setMentionPickerOpen(false)
     setPresetsOpen(false)
     updateAttachments(activeBoard.id, () => [])
@@ -1469,6 +2166,7 @@ export const BoardSubpage = memo(function BoardSubpage({
       images: files,
       targetKeysOverride: override,
       skills: outgoingSkills,
+      quotedRef: outgoingQuote ?? undefined,
     })
   }, [
     activeBoard.id,
@@ -1482,6 +2180,7 @@ export const BoardSubpage = memo(function BoardSubpage({
     quickLaunchSend,
     quickLaunchSlots,
     quickLaunching,
+    quotedRef,
     selectedSkills,
     sendPrompt,
     setPrompt,
@@ -1715,10 +2414,63 @@ export const BoardSubpage = memo(function BoardSubpage({
     <div
       className="chats-board-layout"
       data-board-id={activeBoard.id}
+      data-narrow-drawer={narrowDrawerOpen ? 'open' : 'closed'}
       style={{ '--board-accent': activeAccentHex } as React.CSSProperties}
     >
-      {/* Left Sidebar: User-Created Boards Directory */}
+      {/* Left Sidebar: User-Created Boards Directory (collapses into compact single-row bar at <=760px) */}
       <aside className="chats-board-sidebar" aria-label={isZh ? '自定义讨论板列表' : 'Custom boards sidebar'}>
+        <div className="chats-board-narrow-bar" data-board-narrow-bar="true">
+          <div className="chats-board-narrow-pills" role="tablist" aria-label={isZh ? '快速切换讨论板' : 'Quick switch boards'}>
+            {boards.map((board) => {
+              const isCurrent = board.id === activeBoard.id
+              const memberCount = board.targetKeys.filter((k) => targetsByKey.has(k)).length
+              return (
+                <button
+                  key={board.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isCurrent}
+                  className={`chats-board-narrow-pill ${isCurrent ? 'is-active' : ''}`}
+                  data-board-narrow-item={board.id}
+                  style={{ '--board-item-accent': boardAccentHex(board.accent) } as React.CSSProperties}
+                  onClick={() => {
+                    selectBoard(board.id)
+                    setNarrowDrawerOpen(false)
+                  }}
+                >
+                  <Icon name={board.icon} />
+                  <span className="chats-board-narrow-pill-name">{displayBoardName(board, isZh)}</span>
+                  <span className="chats-board-narrow-pill-count">{memberCount}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="chats-board-narrow-ops">
+            <button
+              type="button"
+              className="chats-board-row-btn"
+              title={isZh ? '立即新建讨论板' : 'Create new board'}
+              aria-label={isZh ? '立即新建讨论板' : 'Create new board'}
+              onClick={() => {
+                setNarrowDrawerOpen(false)
+                handleInstantCreateBoard()
+              }}
+            >
+              <Icon name="add" />
+            </button>
+            <button
+              type="button"
+              className={`chats-board-row-btn ${narrowDrawerOpen ? 'is-active' : ''}`}
+              data-board-narrow-drawer-toggle="true"
+              aria-expanded={narrowDrawerOpen}
+              title={narrowDrawerOpen ? (isZh ? '收起讨论板管理' : 'Close board manager') : (isZh ? '展开讨论板搜索与管理' : 'Expand board search & manage')}
+              aria-label={narrowDrawerOpen ? (isZh ? '收起讨论板管理' : 'Close board manager') : (isZh ? '展开讨论板搜索与管理' : 'Expand board search & manage')}
+              onClick={() => setNarrowDrawerOpen((v) => !v)}
+            >
+              <Icon name={narrowDrawerOpen ? 'chevron-up' : 'list-selection'} />
+            </button>
+          </div>
+        </div>
         <div className="chats-board-dir-header">
           <div className="chats-board-dir-heading">
             <span className="chats-board-dir-icon" aria-hidden="true">
@@ -1729,6 +2481,18 @@ export const BoardSubpage = memo(function BoardSubpage({
           </div>
           <div className="chats-board-dir-tools">
             {themeToggle}
+            {onToggleSidebar && !sidebarCollapsed && (
+              <button
+                type="button"
+                className="chats-board-row-btn"
+                data-board-collapse-sidebar="true"
+                title={isZh ? '收起侧栏进入宽屏对比 (⌘\\)' : 'Collapse sidebar for wide comparison (⌘\\)'}
+                aria-label={isZh ? '收起侧栏' : 'Collapse sidebar'}
+                onClick={() => onToggleSidebar(true)}
+              >
+                <Icon name="layout-sidebar-left-off" />
+              </button>
+            )}
             <button
               type="button"
               className="chats-board-row-btn"
@@ -1806,7 +2570,10 @@ export const BoardSubpage = memo(function BoardSubpage({
                   role="option"
                   aria-selected={isCurrent}
                   data-board-item={board.id}
-                  onClick={() => selectBoard(board.id)}
+                  onClick={() => {
+                    selectBoard(board.id)
+                    setNarrowDrawerOpen(false)
+                  }}
                   onDoubleClick={() => openEditModal(board.id)}
                   onContextMenu={(e) => {
                     e.preventDefault()
@@ -2278,13 +3045,6 @@ export const BoardSubpage = memo(function BoardSubpage({
           </div>
         )}
 
-        {toast && (
-          <div className="chats-board-toast" role="status">
-            <Icon name="check" />
-            <span>{toast}</span>
-          </div>
-        )}
-
         <div className="chats-board-grid-scroll">
           {activeSynthesis && (
             <BoardSynthesisPanel
@@ -2299,22 +3059,123 @@ export const BoardSubpage = memo(function BoardSubpage({
 
           {selectedTargets.length === 0 ? (
             <div className="chats-board-empty-stage">
-              <div className="chats-thread-empty chats-board-empty-card">
-                <div className="chats-board-empty-icon">
-                  <Icon name={activeBoard.icon} />
+              <div className="chats-thread-empty chats-board-empty-card chats-board-launchpad" data-board-launchpad="true">
+                <div className="chats-board-launchpad-hero">
+                  <div className="chats-board-empty-icon">
+                    <Icon name={activeBoard.icon} />
+                  </div>
+                  <div className="chats-board-launchpad-copy">
+                    <h3>{activeBoardDisplayName}</h3>
+                    <p>
+                      {activeBoard.description ||
+                        (isZh
+                          ? '一问多答、互相挑刺、双栏精读、跨厂商 @Skill 复用 — 点选下方任意阵容，直接开聊。'
+                          : 'Ask once, compare live, run peer critiques, and reuse @Skills across every AI — pick a squad below and start immediately.')}
+                    </p>
+                  </div>
                 </div>
-                <h3>{activeBoardDisplayName}</h3>
-                <p>
-                  {activeBoard.description
-                    ? activeBoard.description
-                    : allTargets.length > 0
-                      ? isZh
-                        ? '这个讨论板还没有 AI 成员。按厂商分类自由多选已有会话，即可一问多答并行对比。'
-                        : 'This board has no AI members yet. Pick existing sessions grouped by provider to compare replies side by side.'
-                      : isZh
-                        ? '还没有可用会话。请先在 Web AI 或 Cloud Bots 标签页中添加会话，再回到这里挑选成员。'
-                        : 'No sessions available yet. Add sessions in Web AI or Cloud Bots first, then pick members here.'}
-                </p>
+
+                <div className="chats-board-launchpad-section">
+                  <div className="chats-board-launchpad-label">
+                    <span>{isZh ? '一键开聊阵容' : 'Instant Squads'}</span>
+                  </div>
+                  <div className="chats-board-squad-grid">
+                    {allTargets.length >= 2 && (
+                      <button
+                        type="button"
+                        className="chats-board-squad-card is-highlight"
+                        data-board-launchpad-all-existing="true"
+                        onClick={() => {
+                          updateBoard(activeBoard.id, { targetKeys: allTargets.map((t) => t.key) })
+                          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+                        }}
+                      >
+                        <div className="chats-board-squad-head">
+                          <Icon name="broadcast" />
+                          <strong>{isZh ? `全员上阵 (${allTargets.length})` : `All Existing (${allTargets.length})`}</strong>
+                        </div>
+                        <span>
+                          {allTargets
+                            .slice(0, 3)
+                            .map((t) => t.name)
+                            .join(' · ') + (allTargets.length > 3 ? ` +${allTargets.length - 3}` : '')}
+                        </span>
+                      </button>
+                    )}
+                    {LAUNCHPAD_SQUADS.map((squad) => (
+                      <button
+                        key={squad.id}
+                        type="button"
+                        className="chats-board-squad-card"
+                        data-board-launchpad-squad={squad.id}
+                        onClick={() => handleLaunchpadSquad(squad)}
+                      >
+                        <div className="chats-board-squad-head">
+                          <Icon name={squad.icon} />
+                          <strong>{isZh ? squad.labelZh : squad.labelEn}</strong>
+                        </div>
+                        <span>{isZh ? squad.descZh : squad.descEn}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {allTargets.length > 0 && (
+                  <div className="chats-board-launchpad-section">
+                    <div className="chats-board-launchpad-label">
+                      <span>{isZh ? '点选已有会话加入' : 'Quick-Add Existing Sessions'}</span>
+                    </div>
+                    <div className="chats-board-launchpad-pills">
+                      {allTargets.slice(0, 8).map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          className="chats-board-launchpad-pill"
+                          data-board-launchpad-existing={t.key}
+                          style={{ '--board-vendor-color': t.accentColor } as React.CSSProperties}
+                          onClick={() => {
+                            updateBoard(activeBoard.id, {
+                              targetKeys: Array.from(new Set([...activeBoard.targetKeys, t.key])),
+                            })
+                            requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+                          }}
+                        >
+                          <BoardTargetAvatar target={t} />
+                          <span>{t.name}</span>
+                          <Icon name="add" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="chats-board-launchpad-section">
+                  <div className="chats-board-launchpad-label">
+                    <span>{isZh ? '或直接勾选厂商（发送时自动新建会话）' : 'Or toggle providers (auto-spawn on send)'}</span>
+                  </div>
+                  <div className="chats-board-launchpad-pills">
+                    {QUICK_DISPATCH_PROVIDER_IDS.slice(0, 8).map((pid) => {
+                      const profile = getProviderProfile(pid)
+                      const label = getProviderShortLabel(profile, isZh)
+                      const armed = quickLaunchSlots.some((s) => s.providerId === pid)
+                      return (
+                        <button
+                          key={pid}
+                          type="button"
+                          className={`chats-board-launchpad-pill is-provider ${armed ? 'is-armed' : ''}`}
+                          data-board-launchpad-provider={pid}
+                          aria-pressed={armed}
+                          onClick={() => toggleLaunchpadProviderSlot(pid)}
+                        >
+                          <WebAiProviderAvatar providerId={pid} size={16} />
+                          <span>{label}</span>
+                          {armed && <Icon name="check" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
                 <div className="chats-board-empty-actions">
                   <button
                     type="button"
@@ -2323,7 +3184,7 @@ export const BoardSubpage = memo(function BoardSubpage({
                     onClick={() => setQuickLaunchOpen(true)}
                   >
                     <Icon name="zap" />
-                    <span>{isZh ? '一键选择厂商与数量自动群发' : 'Quick Auto-Spawn Dispatch'}</span>
+                    <span>{isZh ? '高级模式与并发数配置' : 'Quick Auto-Spawn Dispatch'}</span>
                   </button>
                   <button
                     type="button"
@@ -2339,7 +3200,7 @@ export const BoardSubpage = memo(function BoardSubpage({
             </div>
           ) : (
             <>
-              {latestSharedTurn && latestSharedTurn.prompt && (
+              {latestSharedTurn && (latestSharedTurn.prompt || Boolean(latestSharedTurn.images?.length)) && (
                 <div
                   className={`chats-board-shared-prompt-bar${sharedPromptExpanded ? ' is-expanded' : ''}`}
                   data-board-shared-prompt="true"
@@ -2352,11 +3213,74 @@ export const BoardSubpage = memo(function BoardSubpage({
                       setSharedPromptExpanded((v) => !v)
                     }
                   }}
-                  title={latestSharedTurn.prompt}
+                  title={latestSharedTurn.prompt || (isZh ? '（附件提问）' : '(Attachment prompt)')}
                 >
-                  <span className="chats-board-turn-num">
-                    #{turnNumberById.get(latestSharedTurn.id) ?? activeTurns.length}
-                  </span>
+                  {filteredTurns.length > 1 && !turnSearch.trim() ? (
+                    <div className="chats-board-turn-stepper" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="chats-board-step-btn"
+                        disabled={sharedTurnIndexInFiltered <= 0}
+                        title={isZh ? '查看上一轮' : 'Previous turn'}
+                        aria-label={isZh ? '查看上一轮' : 'Previous turn'}
+                        onClick={() => {
+                          if (sharedTurnIndexInFiltered > 0) {
+                            setFocusedTurnId(filteredTurns[sharedTurnIndexInFiltered - 1].id)
+                          }
+                        }}
+                      >
+                        <Icon name="chevron-left" />
+                      </button>
+                      <button
+                        type="button"
+                        className={`chats-board-turn-num is-clickable ${focusedTurnId ? 'is-focused-turn' : ''}`}
+                        data-board-turn-scope-toggle="true"
+                        title={
+                          focusedTurnId
+                            ? isZh
+                              ? '当前仅展示这一轮 — 点击恢复显示全部轮次'
+                              : 'Focused on this turn — click to show all turns'
+                            : isZh
+                              ? '点击仅聚焦当前这一轮对比'
+                              : 'Click to isolate this turn across all cards'
+                        }
+                        onClick={() => setFocusedTurnId((cur) => (cur ? null : latestSharedTurn.id))}
+                      >
+                        #{turnNumberById.get(latestSharedTurn.id) ?? activeTurns.length}/{activeTurns.length}
+                      </button>
+                      <button
+                        type="button"
+                        className="chats-board-step-btn"
+                        disabled={sharedTurnIndexInFiltered < 0 || sharedTurnIndexInFiltered >= filteredTurns.length - 1}
+                        title={isZh ? '查看下一轮' : 'Next turn'}
+                        aria-label={isZh ? '查看下一轮' : 'Next turn'}
+                        onClick={() => {
+                          if (sharedTurnIndexInFiltered >= 0 && sharedTurnIndexInFiltered < filteredTurns.length - 1) {
+                            const nextTurn = filteredTurns[sharedTurnIndexInFiltered + 1]
+                            setFocusedTurnId(nextTurn.id === filteredTurns[filteredTurns.length - 1].id && !focusedTurnId ? null : nextTurn.id)
+                          }
+                        }}
+                      >
+                        <Icon name="chevron-right" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="chats-board-turn-num">
+                      #{turnNumberById.get(latestSharedTurn.id) ?? activeTurns.length}
+                    </span>
+                  )}
+                  {latestSharedTurn.turnKind === 'peer-review' && (
+                    <span className="chats-board-kind-pill">
+                      <Icon name="git-compare" />
+                      <span>{isZh ? '互审' : 'Peer Review'}</span>
+                    </span>
+                  )}
+                  {latestSharedTurn.turnKind === 'critique' && (
+                    <span className="chats-board-kind-pill">
+                      <Icon name="git-compare" />
+                      <span>{isZh ? '挑刺' : 'Critique'}</span>
+                    </span>
+                  )}
                   {latestSharedTurn.targetKeys.length < selectedTargets.length && (
                     <span className="chats-board-targeted-badge">
                       {isZh
@@ -2373,7 +3297,9 @@ export const BoardSubpage = memo(function BoardSubpage({
                     <ChatSkillBadges skills={latestSharedTurn.skills} isZh={isZh} theme={theme} compact />
                   )}
                   <span className="chats-board-shared-prompt-text">
-                    {renderHighlightedText(latestSharedTurn.prompt, turnSearch.trim())}
+                    {latestSharedTurn.prompt
+                      ? renderHighlightedText(latestSharedTurn.prompt, turnSearch.trim())
+                      : isZh ? '（附件提问）' : '(Attachment prompt)'}
                   </span>
                   {!!latestSharedTurn.images?.length && (
                     <span className="chats-board-shared-prompt-att">
@@ -2381,22 +3307,57 @@ export const BoardSubpage = memo(function BoardSubpage({
                       <span>{latestSharedTurn.images.length}</span>
                     </span>
                   )}
-                  <button
-                    type="button"
-                    className="chats-icon-btn chats-board-shared-save-skill"
-                    data-board-save-prompt-skill="true"
-                    title={isZh ? '保存此提问为通用 Skill（全厂商 @ 复用）' : 'Save prompt as Universal @Skill (All LLMs)'}
-                    aria-label={isZh ? '保存此提问为通用 Skill' : 'Save prompt as Universal Skill'}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSkillModalState({
-                        mode: 'create',
-                        initialDraft: { instructions: latestSharedTurn.prompt.trim() },
-                      })
-                    }}
-                  >
-                    <Icon name="sparkle" />
-                  </button>
+                  <div className="chats-board-shared-ops" onClick={(e) => e.stopPropagation()}>
+                    {sharedTurnWinnerTarget && (
+                      <span
+                        className="chats-board-winner-chip"
+                        title={isZh ? `本轮已标为最佳：${sharedTurnWinnerTarget.name}` : `Best pick: ${sharedTurnWinnerTarget.name}`}
+                      >
+                        <Icon name="star-full" />
+                        <span>{sharedTurnWinnerTarget.name}</span>
+                      </span>
+                    )}
+                    {sharedTurnReadyKeys.length >= 2 && (
+                      <>
+                        <button
+                          type="button"
+                          className="chats-board-prompt-action-btn"
+                          data-board-split-compare="true"
+                          title={isZh ? '双栏并排精读对比两个 AI 的完整回答' : 'Open head-to-head 2-up split reader'}
+                          onClick={handleOpenSplitCompare}
+                        >
+                          <Icon name="layout" />
+                          <span>{isZh ? '双栏对比' : 'Split'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="chats-board-prompt-action-btn is-critique"
+                          data-board-peer-critique="true"
+                          disabled={isStreaming}
+                          title={isZh ? '一键发起多模型互审：让各 AI 交叉挑刺并给出升级版结论' : 'Run 1-click cross-AI peer review & debate'}
+                          onClick={() => handlePeerReview(latestSharedTurn.id)}
+                        >
+                          <Icon name="git-compare" />
+                          <span>{isZh ? '互相挑刺' : 'Critique'}</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="chats-icon-btn chats-board-shared-save-skill"
+                      data-board-save-prompt-skill="true"
+                      title={isZh ? '保存此提问为通用 Skill（全厂商 @ 复用）' : 'Save prompt as Universal @Skill (All LLMs)'}
+                      aria-label={isZh ? '保存此提问为通用 Skill' : 'Save prompt as Universal Skill'}
+                      onClick={() => {
+                        setSkillModalState({
+                          mode: 'create',
+                          initialDraft: { instructions: latestSharedTurn.prompt.trim() },
+                        })
+                      }}
+                    >
+                      <Icon name="sparkle" />
+                    </button>
+                  </div>
                 </div>
               )}
               <div ref={gridRef} className="chats-board-grid" data-cols={cols} data-count={selectedTargets.length}>
@@ -2404,13 +3365,17 @@ export const BoardSubpage = memo(function BoardSubpage({
                   <BoardCard
                     key={target.key}
                     target={target}
-                    turns={filteredTurns}
+                    turns={displayedTurns}
                     totalTargetsCount={selectedTargets.length}
                     turnNumberById={turnNumberById}
+                    fastestKeyByTurn={fastestKeyByTurn}
                     latestSharedTurnId={latestSharedTurn?.id}
                     isZh={isZh}
                     theme={theme}
                     muted={mutedKeySet.has(target.key)}
+                    boardStreaming={isStreaming}
+                    isTurnIsolated={Boolean(focusedTurnId && activeTurns.length > 0)}
+                    modelsLoading={loadingModelsForId === target.id}
                     connected={boardConnected}
                     providerReady={isTargetProviderReady(target)}
                     dismissedErrors={dismissedErrorKeys}
@@ -2424,8 +3389,13 @@ export const BoardSubpage = memo(function BoardSubpage({
                     onRetry={(key, p, turnId) => void retryTarget(key, p, turnId)}
                     onStop={(key, turnId) => void stopTarget(key, turnId)}
                     onToggleMute={toggleMuteTarget}
+                    onToggleWinner={toggleTurnWinner}
+                    onQuoteReply={handleQuoteReply}
+                    onCritiqueReply={handleCritiqueReply}
+                    onLoadModels={fetchTargetModels}
+                    onSwitchModel={handleSwitchTargetModel}
                     onRemove={handleRemoveTarget}
-                    onExpand={(key) => setFocusTargetKey(key)}
+                    onExpand={(key) => setFocusState({ targetKey: key, split: false })}
                     onConfirmResearch={(key, turnId) => void confirmTargetResearch(key, turnId)}
                     onTriggerAction={(key, turnId, roundId, action) => void triggerTargetAction(key, turnId, roundId, action)}
                     onDeleteTurn={deleteTurn}
@@ -2437,6 +3407,53 @@ export const BoardSubpage = memo(function BoardSubpage({
         </div>
 
         <div className="chats-board-composer-wrap">
+          {toast && (
+            <div className="chats-board-toast" role="status">
+              <Icon name="check" />
+              <span>{toast}</span>
+            </div>
+          )}
+          {quotedRef && (
+            <div className="chats-board-quote-strip" data-board-quote-strip="true">
+              <div className="chats-board-quote-strip-main">
+                <span className="chats-board-quote-strip-badge">
+                  <Icon name="reply" />
+                  <span>
+                    {isZh ? `引用 ${quotedRef.sourceName} #${quotedRef.turnNum}` : `Quoted ${quotedRef.sourceName} #${quotedRef.turnNum}`}
+                  </span>
+                </span>
+                <span className="chats-board-quote-strip-excerpt" title={quotedRef.fullText}>
+                  {quotedRef.excerpt}
+                </span>
+              </div>
+              <div className="chats-board-quote-strip-ops">
+                {(['build', 'critique', 'verify'] as const).map((intentId) => (
+                  <button
+                    key={intentId}
+                    type="button"
+                    className={`chats-board-quote-intent-btn ${quotedRef.intent === intentId ? 'is-active' : ''}`}
+                    data-board-quote-intent={intentId}
+                    onClick={() => setQuotedRef((prev) => (prev ? { ...prev, intent: intentId } : null))}
+                  >
+                    {intentId === 'build'
+                      ? isZh ? '深化' : 'Build'
+                      : intentId === 'critique'
+                        ? isZh ? '挑刺' : 'Critique'
+                        : isZh ? '核查' : 'Verify'}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="chats-board-mini-icon-btn"
+                  aria-label={isZh ? '取消引用' : 'Clear quote'}
+                  onClick={() => setQuotedRef(null)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {quickLaunchTotal > 0 && (
             <div className="chats-board-quick-armed-strip" data-board-quick-armed-strip="true">
               <span className="chats-board-quick-armed-label">
@@ -2894,23 +3911,35 @@ export const BoardSubpage = memo(function BoardSubpage({
         />
       )}
 
-      {focusedTarget && (
+      {focusedTarget && focusState && (
         <BoardFocusModal
           theme={theme}
           isZh={isZh}
           target={focusedTarget}
           targets={selectedTargets}
-          turns={filteredTurns}
+          turns={displayedTurns}
           turnNumberById={turnNumberById}
+          initialSplit={focusState.split}
+          initialCompareKey={focusState.compareKey}
           muted={mutedKeySet.has(focusedTarget.key)}
+          mutedKeys={mutedKeySet}
           connected={boardConnected}
           providerReady={isTargetProviderReady(focusedTarget)}
+          isTargetProviderReady={isTargetProviderReady}
+          boardStreaming={isStreaming}
           dismissedErrors={dismissedErrorKeys}
           onDismissError={handleDismissBoardError}
           confirmingResearchKey={confirmingResearchKey}
           triggeringActionKey={triggeringActionKey}
-          onSelectTarget={setFocusTargetKey}
+          onSelectTarget={(key) => setFocusState((prev) => (prev ? { ...prev, targetKey: key } : { targetKey: key }))}
           onToggleMute={toggleMuteTarget}
+          onToggleWinner={toggleTurnWinner}
+          onQuoteReply={handleQuoteReply}
+          onCritiqueReply={handleCritiqueReply}
+          onQuickSend={(text, keys) => {
+            setFocusedTurnId(null)
+            void sendPrompt(text, { usePrefix: prefixEnabled, targetKeysOverride: keys })
+          }}
           onImageClick={openPhoto}
           onOpenExternal={openExternalUrl}
           onRetry={(key, p, turnId) => void retryTarget(key, p, turnId)}
@@ -2918,7 +3947,7 @@ export const BoardSubpage = memo(function BoardSubpage({
           onOpenChat={handleOpenChat}
           onConfirmResearch={(key, turnId) => void confirmTargetResearch(key, turnId)}
           onTriggerAction={(key, turnId, roundId, action) => void triggerTargetAction(key, turnId, roundId, action)}
-          onClose={() => setFocusTargetKey(null)}
+          onClose={() => setFocusState(null)}
         />
       )}
 

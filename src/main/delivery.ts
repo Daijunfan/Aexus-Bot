@@ -24,6 +24,7 @@ type Route={
   validate:(id:string,delegation:Delegation)=>void
   input:()=>Input
   prepare?:(id:string)=>Promise<Input>
+  steer?:(id:string,delegation:Delegation,input:Input)=>Promise<{sessionId:string;taskId?:string;settled?:{status:'completed'|'failed'|'interrupted';error?:string}}|null>
   update:(id:string,patch:Partial<ChatDelivery>,onlyPending?:boolean)=>void
 }
 /** One dispatch lifecycle for groups and channels; source policies stay explicit. */
@@ -36,6 +37,14 @@ export async function routeRecipients(route:Route){
       try{
         const {delegation}=route.scope(target),input=route.input()
         route.update(id,{status:'routing'});route.validate(id,delegation)
+        if(route.steer&&target.mode!=='awareness'){
+          const steered=await route.steer(id,delegation,input)
+          if(steered){
+            const now=Date.now()
+            route.update(id,{status:steered.settled?.status??'running',...(steered.settled?.error?{error:steered.settled.error}:{}),sessionId:steered.sessionId,taskId:steered.taskId,deliveredAt:now,readAt:now,steeredAt:now,steeredBy:delegation.requestedBy})
+            continue
+          }
+        }
         const opened=await startSession({cardId:id,delegation})
         route.validate(id,delegation)
         const prepared=route.prepare?await route.prepare(id):input

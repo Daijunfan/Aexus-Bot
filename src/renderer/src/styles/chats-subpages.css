@@ -698,7 +698,8 @@
 }
 
 @container chats-app (max-width: 760px) {
-  .chats-view[data-chats-subpage-active='dot-grok'] .chats-sidebar-navigation {
+  .chats-view[data-chats-subpage-active='dot-grok'] .chats-sidebar-navigation,
+  .chats-view[data-chats-subpage-active='board'] .chats-sidebar-navigation {
     width: 100%;
   }
 

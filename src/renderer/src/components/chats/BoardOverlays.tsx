@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatInteractiveAction } from '../../../../shared/chats'
 import { Icon } from '../Icon'
 import { translate as uiText } from '../../i18n'
+import { isImeComposing } from '../../utils/clientPlatform'
 import { MessageImages } from '../../chat/MessageImage'
 import { MessageFile } from '../../chat/MessageAttachments'
 import { BoardTargetAvatar } from './BoardTargetAvatar'
@@ -20,6 +21,7 @@ import {
 } from './WebAiTranscript'
 import {
   formatBoardLatency,
+  formatBoardLength,
   type BoardSynthesisMode,
   type BoardSynthesisState,
   type BoardTarget,
@@ -434,15 +436,24 @@ export const BoardFocusModal = memo(function BoardFocusModal({
   targets,
   turns,
   turnNumberById,
+  initialSplit = false,
+  initialCompareKey = null,
   muted = false,
+  mutedKeys,
   connected = true,
   providerReady = false,
+  isTargetProviderReady,
+  boardStreaming = false,
   dismissedErrors,
   onDismissError,
   confirmingResearchKey,
   triggeringActionKey,
   onSelectTarget,
   onToggleMute,
+  onToggleWinner,
+  onQuoteReply,
+  onCritiqueReply,
+  onQuickSend,
   onImageClick,
   onOpenExternal,
   onRetry,
@@ -458,15 +469,24 @@ export const BoardFocusModal = memo(function BoardFocusModal({
   targets: BoardTarget[]
   turns: BoardTurn[]
   turnNumberById?: Map<string, number>
+  initialSplit?: boolean
+  initialCompareKey?: string | null
   muted?: boolean
+  mutedKeys?: Set<string>
   connected?: boolean
   providerReady?: boolean
+  isTargetProviderReady?: (target: BoardTarget) => boolean
+  boardStreaming?: boolean
   dismissedErrors?: Set<string>
   onDismissError?: (key: string) => void
   confirmingResearchKey: string | null
   triggeringActionKey: string | null
   onSelectTarget: (targetKey: string) => void
   onToggleMute?: (targetKey: string) => void
+  onToggleWinner?: (turnId: string, targetKey: string) => void
+  onQuoteReply?: (target: BoardTarget, turn: BoardTurn, turnNum: number, text: string) => void
+  onCritiqueReply?: (turnId: string, sourceKey: string) => void
+  onQuickSend?: (prompt: string, targetKeys: string[]) => void
   onImageClick: (src: string, alt: string) => void
   onOpenExternal: (url: string) => void
   onRetry: (targetKey: string, prompt: string, turnId: string) => void
@@ -476,173 +496,237 @@ export const BoardFocusModal = memo(function BoardFocusModal({
   onTriggerAction: (targetKey: string, turnId: string, roundId: string, action: ChatInteractiveAction) => void
   onClose: () => void
 }) {
-  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null)
+  const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null)
+  const [splitMode, setSplitMode] = useState<boolean>(() => Boolean(initialSplit && targets.length >= 2))
+  const [compareKey, setCompareKey] = useState<string>(() => {
+    if (initialCompareKey && initialCompareKey !== target.key && targets.some((t) => t.key === initialCompareKey)) {
+      return initialCompareKey
+    }
+    return targets.find((t) => t.key !== target.key)?.key ?? ''
+  })
+  const [followUpDraft, setFollowUpDraft] = useState('')
+  const paneBodyRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const paneUserScrolledRef = useRef<Set<string>>(new Set())
+  const prevTurnCountRef = useRef(turns.length)
+  const pendingFocusScrollTurnIdRef = useRef<string | null>(null)
   const currentIdx = targets.findIndex((t) => t.key === target.key)
-  const relevantTurns = turns
-    .filter((turn) => target.key in turn.results)
-    .map((turn) => ({ turn, result: turn.results[target.key] as BoardTargetResult }))
+
+  const compareTarget = useMemo(() => {
+    if (!splitMode || targets.length < 2) return undefined
+    const found = targets.find((t) => t.key === compareKey && t.key !== target.key)
+    return found ?? targets.find((t) => t.key !== target.key)
+  }, [compareKey, splitMode, target.key, targets])
+
+  useEffect(() => {
+    if (splitMode && compareTarget && compareKey !== compareTarget.key) {
+      setCompareKey(compareTarget.key)
+    }
+  }, [compareKey, compareTarget, splitMode])
+
+  const latestTurnOverall = turns.length > 0 ? turns[turns.length - 1] : undefined
+  const relevantTurns = useMemo(
+    () =>
+      turns
+        .filter((turn) => target.key in turn.results)
+        .map((turn) => ({ turn, result: turn.results[target.key] as BoardTargetResult })),
+    [target.key, turns],
+  )
   const latest = relevantTurns[relevantTurns.length - 1]
   const currentStatus: BoardTargetStatus = latest?.result.status ?? 'idle'
   const isBusy = currentStatus === 'sending' || currentStatus === 'streaming'
+  const compareLatestResult = compareTarget && latestTurnOverall ? latestTurnOverall.results[compareTarget.key] : undefined
+  const anyVisiblePaneBusy =
+    isBusy ||
+    Boolean(compareLatestResult && (compareLatestResult.status === 'sending' || compareLatestResult.status === 'streaming'))
+
+  // When a new turn arrives while Focus/Split studio is open (e.g. from the inline follow-up bar),
+  // smoothly frame the start of the new turn in each active pane until its top lands or user scrolls!
+  useEffect(() => {
+    if (turns.length > prevTurnCountRef.current && latestTurnOverall) {
+      pendingFocusScrollTurnIdRef.current = latestTurnOverall.id
+      paneUserScrolledRef.current.clear()
+    }
+    prevTurnCountRef.current = turns.length
+
+    const scrollTurnId = pendingFocusScrollTurnIdRef.current
+    if (!scrollTurnId) return
+    const rafId = window.requestAnimationFrame(() => {
+      let allFramed = true
+      for (const [paneKey, scroller] of paneBodyRefs.current.entries()) {
+        if (paneUserScrolledRef.current.has(paneKey)) continue
+        const turnEl = scroller.querySelector<HTMLElement>(`[data-board-focus-turn="${scrollTurnId}"]`)
+        if (!turnEl) continue
+        const turnTop = scroller.scrollTop + (turnEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top)
+        const idealTop = Math.max(0, turnTop - 12)
+        scroller.scrollTop = idealTop
+        if (scroller.scrollTop < idealTop - 2) {
+          allFramed = false
+        }
+      }
+      if (allFramed || !anyVisiblePaneBusy) {
+        pendingFocusScrollTurnIdRef.current = null
+      }
+    })
+    return () => window.cancelAnimationFrame(rafId)
+  }, [turns, latestTurnOverall, anyVisiblePaneBusy])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[data-board-photo]')) return
         e.preventDefault()
         onClose()
-      } else if (e.key === 'ArrowLeft' && targets.length > 1 && currentIdx > 0) {
-        onSelectTarget(targets[currentIdx - 1].key)
+        return
+      }
+      const activeEl = document.activeElement as HTMLElement | null
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
+        return
+      }
+      if (e.key === 'ArrowLeft' && targets.length > 1 && currentIdx > 0) {
+        const prevTarget = targets[currentIdx - 1]
+        if (splitMode && prevTarget.key === compareTarget?.key) {
+          setCompareKey(target.key)
+        }
+        onSelectTarget(prevTarget.key)
       } else if (e.key === 'ArrowRight' && targets.length > 1 && currentIdx >= 0 && currentIdx < targets.length - 1) {
-        onSelectTarget(targets[currentIdx + 1].key)
+        const nextTarget = targets[currentIdx + 1]
+        if (splitMode && nextTarget.key === compareTarget?.key) {
+          setCompareKey(target.key)
+        }
+        onSelectTarget(nextTarget.key)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [currentIdx, onClose, onSelectTarget, targets])
+  }, [compareTarget?.key, currentIdx, onClose, onSelectTarget, splitMode, target.key, targets])
 
-  const copyText = async (turnId: string, text: string) => {
+  const copyText = async (copyKey: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      setCopiedTurnId(turnId)
-      setTimeout(() => setCopiedTurnId((cur) => (cur === turnId ? null : cur)), 1400)
+      setCopiedTurnKey(copyKey)
+      setTimeout(() => setCopiedTurnKey((cur) => (cur === copyKey ? null : cur)), 1400)
     } catch {
       // ignore
     }
   }
 
-  return createPortal(
-    <div
-      className="chats-board-modal-backdrop"
-      data-theme={theme}
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
+  const submitQuickFollowUp = () => {
+    const clean = followUpDraft.trim()
+    if (!clean || !onQuickSend) return
+    const keys = splitMode && compareTarget ? [target.key, compareTarget.key] : [target.key]
+    setFollowUpDraft('')
+    onQuickSend(clean, keys)
+  }
+
+  const renderTargetColumn = (colTarget: BoardTarget, isSplitPane: boolean, isSecondaryPane = false) => {
+    const colTurns = turns
+      .filter((turn) => colTarget.key in turn.results)
+      .map((turn) => ({ turn, result: turn.results[colTarget.key] as BoardTargetResult }))
+    const colLatest = colTurns[colTurns.length - 1]
+    const colStatus: BoardTargetStatus = colLatest?.result.status ?? 'idle'
+    const colBusy = colStatus === 'sending' || colStatus === 'streaming'
+    const colMuted = mutedKeys ? mutedKeys.has(colTarget.key) : (!isSecondaryPane && muted)
+
+    let lastDoneIdx = -1
+    for (let i = colTurns.length - 1; i >= 0; i--) {
+      const r = colTurns[i].result
+      if (r.status === 'done' && r.text?.trim()) {
+        lastDoneIdx = i
+        break
+      }
+    }
+
+    return (
       <div
-        className="chats-board-modal chats-board-focus-modal"
-        role="dialog"
-        aria-modal="true"
-        data-board-focus-modal={target.key}
-        style={{ '--board-vendor-color': target.accentColor } as React.CSSProperties}
+        className={`chats-board-focus-pane ${isSplitPane ? 'is-split-pane' : ''}`}
+        data-board-focus-pane={colTarget.key}
+        style={{ '--board-vendor-color': colTarget.accentColor } as React.CSSProperties}
       >
-        <header className="chats-board-modal-header">
-          <div className="chats-board-modal-title-wrap">
-            <BoardTargetAvatar target={target} />
-            <div className="chats-board-modal-title-meta">
-              <div className="chats-board-card-title-row">
-                <h2>{target.name}</h2>
-                {target.name.trim().toLowerCase() !== target.vendorLabel.trim().toLowerCase() && (
-                  <span className="chats-board-vendor-pill">{target.vendorLabel}</span>
-                )}
-                {target.model && <span className="chats-board-card-model">{target.model}</span>}
-                <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
-                  {isBusy && <span className="chats-board-status-dot" aria-hidden="true" />}
-                  <span>{focusStatusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
+        {isSplitPane && (
+          <div className="chats-board-focus-pane-bar">
+            <div className="chats-board-focus-pane-id">
+              <em className={`chats-board-focus-side-tag ${isSecondaryPane ? '' : 'is-a'}`}>{isSecondaryPane ? 'B' : 'A'}</em>
+              <BoardTargetAvatar target={colTarget} status={colStatus} />
+              <strong>{colTarget.name}</strong>
+              {colTarget.name.trim().toLowerCase() !== colTarget.vendorLabel.trim().toLowerCase() && (
+                <span className="chats-board-vendor-pill is-compact">{colTarget.vendorLabel}</span>
+              )}
+              {(colTarget.vendorId === 'claude' ? colTarget.rawModel || colTarget.model : colTarget.model || colTarget.rawModel) && (
+                <span className="chats-board-card-model">
+                  {colTarget.vendorId === 'claude' ? colTarget.rawModel || colTarget.model : colTarget.model || colTarget.rawModel}
                 </span>
-              </div>
-              <p>
-                {isZh
-                  ? `${relevantTurns.length} 轮记录 · 支持左右方向键切换 AI`
-                  : `${relevantTurns.length} turns · Use Left/Right arrows to switch AIs`}
-              </p>
+              )}
+              <span className={`chats-board-status-pill is-${colMuted && colStatus === 'idle' ? 'muted' : colStatus}`} role="status">
+                {colBusy && <span className="chats-board-status-dot" aria-hidden="true" />}
+                <span>{focusStatusLabel(colStatus, isZh, colLatest?.result.statusText, colMuted)}</span>
+              </span>
+            </div>
+            <div className="chats-board-focus-pane-ops">
+              {isSecondaryPane && targets.length > 2 && (
+                <div className="chats-board-focus-pane-switch" role="group" aria-label={isZh ? '切换右侧对比 AI' : 'Switch comparison AI'}>
+                  {targets
+                    .filter((t) => t.key !== target.key)
+                    .map((cand) => (
+                      <button
+                        key={cand.key}
+                        type="button"
+                        className={`chats-board-focus-mini-pill ${cand.key === colTarget.key ? 'is-active' : ''}`}
+                        data-board-focus-compare-pick={cand.key}
+                        onClick={() => setCompareKey(cand.key)}
+                      >
+                        {cand.name}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {colBusy && (
+                <button
+                  type="button"
+                  className="chats-board-mini-icon-btn is-danger"
+                  title={isZh ? `停止 ${colTarget.name}` : `Stop ${colTarget.name}`}
+                  aria-label={isZh ? `停止 ${colTarget.name}` : `Stop ${colTarget.name}`}
+                  onClick={() => onStop(colTarget.key, colLatest?.turn.id)}
+                >
+                  <Icon name="debug-stop" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="chats-board-mini-icon-btn"
+                title={isZh ? `打开 ${colTarget.name} 完整单聊` : `Open full chat with ${colTarget.name}`}
+                aria-label={isZh ? `打开 ${colTarget.name} 完整单聊` : `Open full chat with ${colTarget.name}`}
+                onClick={() => {
+                  onClose()
+                  onOpenChat(colTarget)
+                }}
+              >
+                <Icon name="arrow-up-right" />
+              </button>
             </div>
           </div>
-          <div className="chats-board-focus-header-ops">
-            {onToggleMute && (
-              <button
-                type="button"
-                className={`chats-board-icon-btn ${muted ? 'is-muted-active' : ''}`}
-                aria-pressed={muted}
-                title={muted ? (isZh ? '已暂停群发 — 点击恢复参与' : 'Paused from broadcast — click to include') : (isZh ? '已参与群发 — 点击暂停' : 'Included in broadcast — click to pause')}
-                aria-label={muted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
-                onClick={() => onToggleMute(target.key)}
-              >
-                <Icon name={muted ? 'bell-slash' : 'check'} />
-              </button>
-            )}
-            {targets.length > 1 && (
-              <div className="chats-board-focus-nav">
-                <button
-                  type="button"
-                  className="chats-board-icon-btn"
-                  disabled={currentIdx <= 0}
-                  title={isZh ? '上一个 AI (←)' : 'Previous AI (←)'}
-                  aria-label={isZh ? '上一个 AI' : 'Previous AI'}
-                  onClick={() => currentIdx > 0 && onSelectTarget(targets[currentIdx - 1].key)}
-                >
-                  <Icon name="chevron-left" />
-                </button>
-                <span className="chats-board-focus-idx">
-                  {currentIdx + 1}/{targets.length}
-                </span>
-                <button
-                  type="button"
-                  className="chats-board-icon-btn"
-                  disabled={currentIdx < 0 || currentIdx >= targets.length - 1}
-                  title={isZh ? '下一个 AI (→)' : 'Next AI (→)'}
-                  aria-label={isZh ? '下一个 AI' : 'Next AI'}
-                  onClick={() => currentIdx < targets.length - 1 && onSelectTarget(targets[currentIdx + 1].key)}
-                >
-                  <Icon name="chevron-right" />
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              className="chats-board-secondary-btn"
-              onClick={() => {
-                onClose()
-                onOpenChat(target)
-              }}
-            >
-              <Icon name="arrow-up-right" />
-              <span>{isZh ? '打开完整单聊' : 'Open Chat'}</span>
-            </button>
-            {isBusy && (
-              <button
-                type="button"
-                className="chats-board-toolbar-btn is-stop"
-                onClick={() => onStop(target.key, latest?.turn.id)}
-              >
-                <Icon name="debug-stop" />
-                <span>{isZh ? '停止' : 'Stop'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="chats-board-modal-close"
-              title={isZh ? '关闭' : 'Close'}
-              aria-label={isZh ? '关闭' : 'Close'}
-              onClick={onClose}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        </header>
-
-        <div className="chats-board-modal-body chats-board-focus-body">
-          {relevantTurns.length === 0 ? (
+        )}
+        <div
+          className="chats-board-modal-body chats-board-focus-body"
+          ref={(el) => {
+            if (el) paneBodyRefs.current.set(colTarget.key, el)
+            else paneBodyRefs.current.delete(colTarget.key)
+          }}
+          onWheel={() => paneUserScrolledRef.current.add(colTarget.key)}
+          onTouchStart={() => paneUserScrolledRef.current.add(colTarget.key)}
+        >
+          {colTurns.length === 0 ? (
             <div className="chats-board-card-idle">
               <span>{isZh ? '暂无广播记录' : 'No broadcast turns yet'}</span>
             </div>
           ) : (
-            (() => {
-              let lastDoneIdx = -1
-              for (let i = relevantTurns.length - 1; i >= 0; i--) {
-                const r = relevantTurns[i].result
-                if (r.status === 'done' && r.text?.trim()) {
-                  lastDoneIdx = i
-                  break
-                }
-              }
-              return relevantTurns.map(({ turn, result }, idx) => {
+            colTurns.map(({ turn, result }, idx) => {
               const turnNum = turnNumberById?.get(turn.id) ?? idx + 1
               const isTargeted = targets.length > 1 && turn.targetKeys.length < targets.length
               const turnBusy = result.status === 'sending' || result.status === 'streaming'
               const hasLaterDone = idx < lastDoneIdx
-              const dismissKey = `board:${turn.id}:${target.key}`
+              const dismissKey = `board:${turn.id}:${colTarget.key}`
               const errorDismissed = Boolean(dismissedErrors?.has(dismissKey))
+              const colProviderReady = isTargetProviderReady ? isTargetProviderReady(colTarget) : providerReady
               const errorRecovered = Boolean(
                 result.error &&
                   isErrorAutoRecovered({
@@ -650,7 +734,7 @@ export const BoardFocusModal = memo(function BoardFocusModal({
                     hasBody: Boolean(result.text?.trim()),
                     status: result.status,
                     connected,
-                    providerReady,
+                    providerReady: colProviderReady,
                     hasLaterDone,
                   }),
               )
@@ -685,65 +769,93 @@ export const BoardFocusModal = memo(function BoardFocusModal({
                 liveImageGen && !(liveImageGen.status === 'done' && /!\[[^\]]*\]\(/.test(result.text || '')),
               )
               const latencyLabel = formatBoardLatency(result.latencyMs)
+              const lengthLabel = formatBoardLength(result.text, isZh)
+              const isWinner = turn.winnerKey === colTarget.key
+              const copyKey = `${colTarget.key}:${turn.id}`
+
               return (
-              <div key={turn.id} className="chats-board-turn is-focus">
-                <div className="chats-board-turn-prompt">
-                  <span className="chats-board-turn-num">#{turnNum}</span>
-                  {isTargeted && (
-                    <span className="chats-board-targeted-badge">
-                      {isZh ? '@点名' : '@Targeted'}
-                    </span>
-                  )}
-                  {turn.appliedPrefix && (
-                    <span className="chats-board-turn-prefix-badge" title={turn.appliedPrefix}>
-                      <Icon name="lightbulb" />
-                      <span>{isZh ? '预设指令' : 'Prefix'}</span>
-                    </span>
-                  )}
-                  {Boolean(turn.skills?.length) && (
-                    <ChatSkillBadges skills={turn.skills} isZh={isZh} theme={theme} compact />
-                  )}
-                  <span>{turn.prompt}</span>
-                  {!!turn.images?.length && (
-                    <div className="chats-board-sent-images">
-                      {target.kind === 'bot' && result.sentMessageId && result.uploadedImages ? (
-                        <MessageImages
-                          group={target.id}
-                          messageId={result.sentMessageId}
-                          paths={turn.images.filter((f) => f.isImage).map((f) => result.uploadedImages?.[f.id]).filter((s): s is string => !!s)}
-                        />
-                      ) : (
-                        turn.images.map((file) =>
-                          target.kind === 'web' && result.roundId ? (
-                            <WebAiRoundAttachment key={file.id} id={target.id} roundId={result.roundId} file={file} isZh={isZh} onImageClick={onImageClick} />
-                          ) : (
-                            <span key={file.id} className="attachment-pill">
-                              {file.preview && <img src={file.preview} alt="" />}
-                              {file.name}
-                            </span>
-                          ),
-                        )
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className="chats-board-turn-reply">
-                  {result.thinkingText && (
-                    <ThinkingBlock text={result.thinkingText} streaming={result.status === 'streaming' && !result.text} isZh={isZh} />
-                  )}
-                  {visibleToolCalls.length > 0 && (
-                    <ToolCallCard calls={visibleToolCalls} isZh={isZh} roundStatus={focusRoundStatus} />
-                  )}
-                  {target.kind === 'web' && result.researchState && (
-                    <ResearchStateCard
-                      characterId={target.id}
-                      state={result.researchState}
-                      isZh={isZh}
-                      confirming={confirmingResearchKey === `${turn.id}:${target.key}`}
-                      onConfirm={() => onConfirmResearch(target.key, turn.id)}
-                    />
-                  )}
-                  {showLiveImageGen && liveImageGen && (
+                <div key={turn.id} className={`chats-board-turn is-focus ${isWinner ? 'is-winner-turn' : ''}`} data-board-focus-turn={turn.id}>
+                  <div className="chats-board-turn-prompt">
+                    <span className="chats-board-turn-num">#{turnNum}</span>
+                    {isWinner && (
+                      <span className="chats-board-winner-pill">
+                        <Icon name="star-full" />
+                        <span>{isZh ? '最佳' : 'Best'}</span>
+                      </span>
+                    )}
+                    {turn.turnKind === 'peer-review' && (
+                      <span className="chats-board-kind-pill">
+                        <Icon name="git-compare" />
+                        <span>{isZh ? '互审' : 'Peer Review'}</span>
+                      </span>
+                    )}
+                    {turn.turnKind === 'critique' && (
+                      <span className="chats-board-kind-pill">
+                        <Icon name="git-compare" />
+                        <span>{isZh ? '挑刺' : 'Critique'}</span>
+                      </span>
+                    )}
+                    {isTargeted && (
+                      <span className="chats-board-targeted-badge">
+                        {isZh ? '@点名' : '@Targeted'}
+                      </span>
+                    )}
+                    {turn.quotedRef && (
+                      <span className="chats-board-quote-ref-pill">
+                        <Icon name="reply" />
+                        <span>{turn.quotedRef.sourceName} #{turn.quotedRef.turnNum}</span>
+                      </span>
+                    )}
+                    {turn.appliedPrefix && (
+                      <span className="chats-board-turn-prefix-badge" title={turn.appliedPrefix}>
+                        <Icon name="lightbulb" />
+                        <span>{isZh ? '预设指令' : 'Prefix'}</span>
+                      </span>
+                    )}
+                    {Boolean(turn.skills?.length) && (
+                      <ChatSkillBadges skills={turn.skills} isZh={isZh} theme={theme} compact />
+                    )}
+                    <span>{turn.prompt}</span>
+                    {!!turn.images?.length && (
+                      <div className="chats-board-sent-images">
+                        {colTarget.kind === 'bot' && result.sentMessageId && result.uploadedImages ? (
+                          <MessageImages
+                            group={colTarget.id}
+                            messageId={result.sentMessageId}
+                            paths={turn.images.filter((f) => f.isImage).map((f) => result.uploadedImages?.[f.id]).filter((s): s is string => !!s)}
+                          />
+                        ) : (
+                          turn.images.map((file) =>
+                            colTarget.kind === 'web' && result.roundId ? (
+                              <WebAiRoundAttachment key={file.id} id={colTarget.id} roundId={result.roundId} file={file} isZh={isZh} onImageClick={onImageClick} />
+                            ) : (
+                              <span key={file.id} className="attachment-pill">
+                                {file.preview && <img src={file.preview} alt="" />}
+                                {file.name}
+                              </span>
+                            ),
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="chats-board-turn-reply">
+                    {result.thinkingText && (
+                      <ThinkingBlock text={result.thinkingText} streaming={result.status === 'streaming' && !result.text} isZh={isZh} />
+                    )}
+                    {visibleToolCalls.length > 0 && (
+                      <ToolCallCard calls={visibleToolCalls} isZh={isZh} roundStatus={focusRoundStatus} />
+                    )}
+                    {colTarget.kind === 'web' && result.researchState && (
+                      <ResearchStateCard
+                        characterId={colTarget.id}
+                        state={result.researchState}
+                        isZh={isZh}
+                        confirming={confirmingResearchKey === `${turn.id}:${colTarget.key}`}
+                        onConfirm={() => onConfirmResearch(colTarget.key, turn.id)}
+                      />
+                    )}
+                    {showLiveImageGen && liveImageGen && (
                       <ImageGenLiveCard
                         imageGen={liveImageGen}
                         isZh={isZh}
@@ -751,104 +863,396 @@ export const BoardFocusModal = memo(function BoardFocusModal({
                         onImageClick={onImageClick}
                       />
                     )}
-                  {result.text && (
-                    <WebAiMarkdown text={result.text} onImageClick={onImageClick} streaming={result.status === 'streaming'} />
-                  )}
-                  {target.kind === 'web' && result.roundId && !!result.interactiveActions?.length && (
-                    <InteractiveActionsBar
-                      characterId={target.id}
-                      roundId={result.roundId}
-                      actions={result.interactiveActions}
-                      hasPlanReadyCard={result.researchState?.stage === 'plan_ready'}
-                      busyKey={triggeringActionKey}
-                      isZh={isZh}
-                      onTrigger={(_cid, rid, action) => onTriggerAction(target.key, turn.id, rid, action)}
-                    />
-                  )}
-                  {!!result.citations?.length && (
-                    <CitationsBar citations={result.citations} isZh={isZh} onOpen={onOpenExternal} />
-                  )}
-                  {target.kind === 'web' && result.roundId && !!result.replyDocuments?.length && (
-                    <div className="chats-reply-documents">
-                      {result.replyDocuments.map((file) => (
-                        <WebAiReplyDocument key={file.id} id={target.id} roundId={result.roundId!} file={file} isZh={isZh} />
-                      ))}
-                    </div>
-                  )}
-                  {target.kind === 'bot' && !!result.attachments?.length && (
-                    <>
-                      <MessageImages
-                        group={target.id}
-                        messageId={result.replyMessageId}
-                        paths={result.attachments.filter((file) => file.kind === 'image').map((file) => file.path)}
+                    {result.text && (
+                      <WebAiMarkdown text={result.text} onImageClick={onImageClick} streaming={result.status === 'streaming'} />
+                    )}
+                    {colTarget.kind === 'web' && result.roundId && !!result.interactiveActions?.length && (
+                      <InteractiveActionsBar
+                        characterId={colTarget.id}
+                        roundId={result.roundId}
+                        actions={result.interactiveActions}
+                        hasPlanReadyCard={result.researchState?.stage === 'plan_ready'}
+                        busyKey={triggeringActionKey}
+                        isZh={isZh}
+                        onTrigger={(_cid, rid, action) => onTriggerAction(colTarget.key, turn.id, rid, action)}
                       />
-                      {result.attachments
-                        .filter((file) => file.kind === 'file')
-                        .map((file) => (
-                          <MessageFile key={file.path} conversation={'group:' + target.id} file={file} messageId={result.replyMessageId} />
+                    )}
+                    {!!result.citations?.length && (
+                      <CitationsBar citations={result.citations} isZh={isZh} onOpen={onOpenExternal} />
+                    )}
+                    {colTarget.kind === 'web' && result.roundId && !!result.replyDocuments?.length && (
+                      <div className="chats-reply-documents">
+                        {result.replyDocuments.map((file) => (
+                          <WebAiReplyDocument key={file.id} id={colTarget.id} roundId={result.roundId!} file={file} isZh={isZh} />
                         ))}
-                    </>
-                  )}
-                  {showTurnError && (
-                    <div className="chats-board-error-banner" role="alert">
-                      <div className="chats-board-error-head">
-                        <Icon name="warning" />
-                        <span className="chats-board-error-text">
-                          {formatLocalizedChatError(result.error, isZh, target.vendorLabel || target.name)}
-                        </span>
-                        {onDismissError && (
+                      </div>
+                    )}
+                    {colTarget.kind === 'bot' && !!result.attachments?.length && (
+                      <>
+                        <MessageImages
+                          group={colTarget.id}
+                          messageId={result.replyMessageId}
+                          paths={result.attachments.filter((file) => file.kind === 'image').map((file) => file.path)}
+                        />
+                        {result.attachments
+                          .filter((file) => file.kind === 'file')
+                          .map((file) => (
+                            <MessageFile key={file.path} conversation={'group:' + colTarget.id} file={file} messageId={result.replyMessageId} />
+                          ))}
+                      </>
+                    )}
+                    {showTurnError && (
+                      <div className="chats-board-error-banner" role="alert">
+                        <div className="chats-board-error-head">
+                          <Icon name="warning" />
+                          <span className="chats-board-error-text">
+                            {formatLocalizedChatError(result.error, isZh, colTarget.vendorLabel || colTarget.name)}
+                          </span>
+                          {onDismissError && (
+                            <button
+                              type="button"
+                              className="chats-board-error-dismiss"
+                              title={isZh ? '关闭提示' : 'Dismiss'}
+                              aria-label={isZh ? '关闭提示' : 'Dismiss'}
+                              onClick={() => onDismissError(dismissKey)}
+                            >
+                              <Icon name="close" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="chats-board-error-ops">
+                          <button type="button" className="chats-board-inline-btn" onClick={() => onRetry(colTarget.key, turn.prompt, turn.id)}>
+                            {isZh ? '重试' : 'Retry'}
+                          </button>
                           <button
                             type="button"
-                            className="chats-board-error-dismiss"
-                            title={isZh ? '关闭提示' : 'Dismiss'}
-                            aria-label={isZh ? '关闭提示' : 'Dismiss'}
-                            onClick={() => onDismissError(dismissKey)}
+                            className="chats-board-inline-btn"
+                            onClick={() => {
+                              onClose()
+                              onOpenChat(colTarget)
+                            }}
                           >
-                            <Icon name="close" />
+                            {isZh ? '去单聊' : 'Open chat'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="chats-board-focus-turn-foot">
+                      <div className="chats-board-turn-mini-actions is-visible">
+                        {result.text && (
+                          <button
+                            type="button"
+                            className="chats-board-icon-btn"
+                            title={isZh ? '复制此轮回复' : 'Copy reply'}
+                            aria-label={isZh ? '复制此轮回复' : 'Copy reply'}
+                            onClick={() => void copyText(copyKey, result.text)}
+                          >
+                            <Icon name={copiedTurnKey === copyKey ? 'check' : 'copy'} />
+                          </button>
+                        )}
+                        {result.text && onToggleWinner && (
+                          <button
+                            type="button"
+                            className={`chats-board-icon-btn ${isWinner ? 'is-winner-btn' : ''}`}
+                            title={isWinner ? (isZh ? '取消最佳标记' : 'Remove best pick') : (isZh ? '标记为本轮最佳回答' : 'Mark as best answer')}
+                            aria-label={isZh ? '标记为最佳回答' : 'Mark as best answer'}
+                            onClick={() => onToggleWinner(turn.id, colTarget.key)}
+                          >
+                            <Icon name={isWinner ? 'star-full' : 'star'} />
+                          </button>
+                        )}
+                        {result.text && onQuoteReply && (
+                          <button
+                            type="button"
+                            className="chats-board-icon-btn"
+                            title={isZh ? '引用此回答继续追问' : 'Quote this reply for follow-up'}
+                            aria-label={isZh ? '引用此回答继续追问' : 'Quote this reply for follow-up'}
+                            onClick={() => {
+                              onQuoteReply(colTarget, turn, turnNum, result.text)
+                              onClose()
+                            }}
+                          >
+                            <Icon name="reply" />
+                          </button>
+                        )}
+                        {result.text && targets.length >= 2 && onCritiqueReply && !turnBusy && (
+                          <button
+                            type="button"
+                            className="chats-board-icon-btn"
+                            disabled={boardStreaming}
+                            title={
+                              boardStreaming
+                                ? isZh ? '等待当前生成完成后可发起评审' : 'Wait for active replies to finish'
+                                : isZh ? '让其他 AI 评审并挑刺此回答' : 'Have peer AIs critique this answer'
+                            }
+                            aria-label={isZh ? '让其他 AI 评审挑刺' : 'Critique with peers'}
+                            onClick={() => {
+                              onCritiqueReply(turn.id, colTarget.key)
+                              onClose()
+                            }}
+                          >
+                            <Icon name="git-compare" />
+                          </button>
+                        )}
+                        {!turnBusy && (
+                          <button
+                            type="button"
+                            className="chats-board-icon-btn"
+                            title={isZh ? '重试此轮' : 'Retry turn'}
+                            aria-label={isZh ? '重试此轮' : 'Retry turn'}
+                            onClick={() => onRetry(colTarget.key, turn.prompt, turn.id)}
+                          >
+                            <Icon name="refresh" />
                           </button>
                         )}
                       </div>
-                      <div className="chats-board-error-ops">
-                        <button type="button" className="chats-board-inline-btn" onClick={() => onRetry(target.key, turn.prompt, turn.id)}>
-                          {isZh ? '重试' : 'Retry'}
-                        </button>
-                        <button
-                          type="button"
-                          className="chats-board-inline-btn"
-                          onClick={() => {
-                            onClose()
-                            onOpenChat(target)
-                          }}
-                        >
-                          {isZh ? '去单聊' : 'Open chat'}
-                        </button>
+                      <div className="chats-board-telemetry">
+                        {lengthLabel && <span className="chats-board-metric">{lengthLabel}</span>}
+                        {latencyLabel && <span className="chats-board-latency">{latencyLabel}</span>}
                       </div>
-                    </div>
-                  )}
-                  <div className="chats-board-focus-turn-foot">
-                    {latencyLabel && (
-                      <span className="chats-board-latency">{latencyLabel}</span>
-                    )}
-                    <div className="chats-board-turn-mini-actions is-visible">
-                      {result.text && (
-                        <button type="button" className="chats-board-icon-btn" title={isZh ? '复制此轮回复' : 'Copy reply'} onClick={() => void copyText(turn.id, result.text)}>
-                          <Icon name={copiedTurnId === turn.id ? 'check' : 'copy'} />
-                        </button>
-                      )}
-                      {result.status !== 'sending' && result.status !== 'streaming' && (
-                        <button type="button" className="chats-board-icon-btn" title={isZh ? '重试此轮' : 'Retry turn'} onClick={() => onRetry(target.key, turn.prompt, turn.id)}>
-                          <Icon name="refresh" />
-                        </button>
-                      )}
                     </div>
                   </div>
                 </div>
-              </div>
               )
             })
-            })()
           )}
         </div>
+      </div>
+    )
+  }
+
+  return createPortal(
+    <div
+      className="chats-board-modal-backdrop"
+      data-theme={theme}
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        className={`chats-board-modal chats-board-focus-modal ${splitMode && compareTarget ? 'is-split-mode' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        data-board-focus-modal={target.key}
+        data-board-focus-split={splitMode && compareTarget ? 'true' : undefined}
+        style={{ '--board-vendor-color': target.accentColor } as React.CSSProperties}
+      >
+        <header className="chats-board-modal-header">
+          <div className="chats-board-modal-title-wrap">
+            {splitMode && compareTarget ? (
+              <div className="chats-board-focus-dual-avatars" aria-hidden="true">
+                <BoardTargetAvatar target={target} status={currentStatus} />
+                <BoardTargetAvatar target={compareTarget} status={compareLatestResult?.status ?? 'idle'} />
+              </div>
+            ) : (
+              <BoardTargetAvatar target={target} status={currentStatus} />
+            )}
+            <div className="chats-board-modal-title-meta">
+              <div className="chats-board-card-title-row">
+                <h2>{splitMode && compareTarget ? `${target.name} vs ${compareTarget.name}` : target.name}</h2>
+                {!splitMode && target.name.trim().toLowerCase() !== target.vendorLabel.trim().toLowerCase() && (
+                  <span className="chats-board-vendor-pill">{target.vendorLabel}</span>
+                )}
+                {!splitMode && (target.vendorId === 'claude' ? target.rawModel || target.model : target.model || target.rawModel) && (
+                  <span className="chats-board-card-model">
+                    {target.vendorId === 'claude' ? target.rawModel || target.model : target.model || target.rawModel}
+                  </span>
+                )}
+                {!splitMode && (
+                  <span className={`chats-board-status-pill is-${muted && currentStatus === 'idle' ? 'muted' : currentStatus}`} role="status">
+                    {isBusy && <span className="chats-board-status-dot" aria-hidden="true" />}
+                    <span>{focusStatusLabel(currentStatus, isZh, latest?.result.statusText, muted)}</span>
+                  </span>
+                )}
+              </div>
+              <p>
+                {splitMode && compareTarget
+                  ? isZh
+                    ? '双栏并排精读 · 点击下方 AI 胶囊切换 A 或互换左右，点击右侧小胶囊切换 B'
+                    : 'Head-to-head split reader · Click pills below to pick A or swap A/B; use pane pills for B'
+                  : isZh
+                    ? `${relevantTurns.length} 轮记录 · 支持左右方向键切换 AI`
+                    : `${relevantTurns.length} turns · Use Left/Right arrows to switch AIs`}
+              </p>
+            </div>
+          </div>
+          <div className="chats-board-focus-header-ops">
+            {targets.length >= 2 && (
+              <button
+                type="button"
+                className={`chats-board-toolbar-btn chats-board-split-btn ${splitMode ? 'is-active' : ''}`}
+                data-board-focus-split-toggle="true"
+                aria-pressed={splitMode}
+                title={splitMode ? (isZh ? '切换为单栏精读' : 'Switch to single reader') : (isZh ? '双栏并排对比两个 AI' : 'Compare two AIs side by side')}
+                onClick={() => {
+                  setSplitMode((v) => {
+                    const next = !v
+                    if (next && (!compareKey || compareKey === target.key)) {
+                      const other = targets.find((t) => t.key !== target.key)
+                      if (other) setCompareKey(other.key)
+                    }
+                    return next
+                  })
+                }}
+              >
+                <Icon name="layout" />
+                <span>{splitMode ? (isZh ? '单栏精读' : 'Single') : (isZh ? '双栏对比' : 'Split 2-Up')}</span>
+              </button>
+            )}
+            {onToggleMute && !splitMode && (
+              <button
+                type="button"
+                className={`chats-board-icon-btn ${muted ? 'is-muted-active' : ''}`}
+                aria-pressed={muted}
+                title={muted ? (isZh ? '已暂停群发 — 点击恢复参与' : 'Paused from broadcast — click to include') : (isZh ? '已参与群发 — 点击暂停' : 'Included in broadcast — click to pause')}
+                aria-label={muted ? (isZh ? '恢复参与群发' : 'Include in broadcast') : (isZh ? '暂停参与群发' : 'Pause from broadcast')}
+                onClick={() => onToggleMute(target.key)}
+              >
+                <Icon name={muted ? 'bell-slash' : 'bell'} />
+              </button>
+            )}
+            {targets.length > 1 && !splitMode && (
+              <div className="chats-board-focus-nav">
+                <button
+                  type="button"
+                  className="chats-board-icon-btn"
+                  disabled={currentIdx <= 0}
+                  title={isZh ? '上一个 AI (←)' : 'Previous AI (←)'}
+                  aria-label={isZh ? '上一个 AI' : 'Previous AI'}
+                  onClick={() => currentIdx > 0 && onSelectTarget(targets[currentIdx - 1].key)}
+                >
+                  <Icon name="chevron-left" />
+                </button>
+                <span className="chats-board-focus-idx">
+                  {currentIdx + 1}/{targets.length}
+                </span>
+                <button
+                  type="button"
+                  className="chats-board-icon-btn"
+                  disabled={currentIdx < 0 || currentIdx >= targets.length - 1}
+                  title={isZh ? '下一个 AI (→)' : 'Next AI (→)'}
+                  aria-label={isZh ? '下一个 AI' : 'Next AI'}
+                  onClick={() => currentIdx < targets.length - 1 && onSelectTarget(targets[currentIdx + 1].key)}
+                >
+                  <Icon name="chevron-right" />
+                </button>
+              </div>
+            )}
+            {!splitMode && (
+              <button
+                type="button"
+                className="chats-board-secondary-btn"
+                onClick={() => {
+                  onClose()
+                  onOpenChat(target)
+                }}
+              >
+                <Icon name="arrow-up-right" />
+                <span>{isZh ? '打开完整单聊' : 'Open Chat'}</span>
+              </button>
+            )}
+            {isBusy && !splitMode && (
+              <button
+                type="button"
+                className="chats-board-toolbar-btn is-stop"
+                onClick={() => onStop(target.key, latest?.turn.id)}
+              >
+                <Icon name="debug-stop" />
+                <span>{isZh ? '停止' : 'Stop'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="chats-board-modal-close"
+              title={isZh ? '关闭' : 'Close'}
+              aria-label={isZh ? '关闭' : 'Close'}
+              onClick={onClose}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        </header>
+
+        {targets.length > 1 && (
+          <div className="chats-board-focus-strip" role="tablist" aria-label={isZh ? '快速切换 AI' : 'Switch AI'}>
+            {targets.map((item) => {
+              const itemRes = latestTurnOverall?.results[item.key]
+              const itemStatus: BoardTargetStatus = itemRes?.status ?? 'idle'
+              const isPrimary = item.key === target.key
+              const isCompared = Boolean(splitMode && compareTarget?.key === item.key)
+              const isBest = Boolean(latestTurnOverall?.winnerKey === item.key)
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isPrimary || isCompared}
+                  data-board-focus-tab={item.key}
+                  className={`chats-board-focus-tab ${isPrimary ? 'is-primary' : ''} ${isCompared ? 'is-compared' : ''}`}
+                  style={{ '--board-vendor-color': item.accentColor } as React.CSSProperties}
+                  onClick={() => {
+                    if (splitMode && item.key === compareTarget?.key) {
+                      setCompareKey(target.key)
+                      onSelectTarget(item.key)
+                      return
+                    }
+                    onSelectTarget(item.key)
+                  }}
+                >
+                  <BoardTargetAvatar target={item} status={itemStatus} />
+                  <span>{item.name}</span>
+                  {isBest && <Icon name="star-full" />}
+                  {isCompared && <em className="chats-board-focus-side-tag">B</em>}
+                  {splitMode && isPrimary && <em className="chats-board-focus-side-tag is-a">A</em>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        <div className={`chats-board-focus-columns ${splitMode && compareTarget ? 'is-two-up' : ''}`}>
+          {renderTargetColumn(target, Boolean(splitMode && compareTarget), false)}
+          {splitMode && compareTarget && renderTargetColumn(compareTarget, true, true)}
+        </div>
+
+        {onQuickSend && (
+          <div className="chats-board-focus-composer">
+            <input
+              type="text"
+              className="chats-board-focus-input"
+              data-board-focus-followup="true"
+              value={followUpDraft}
+              onChange={(e) => setFollowUpDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (isImeComposing(e)) return
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  submitQuickFollowUp()
+                }
+              }}
+              placeholder={
+                splitMode && compareTarget
+                  ? isZh
+                    ? `同时向 ${target.name} 与 ${compareTarget.name} 定向追问… (Enter 发送)`
+                    : `Send targeted follow-up to ${target.name} & ${compareTarget.name}… (Enter)`
+                  : isZh
+                    ? `直接向 ${target.name} 定向追问… (Enter 发送)`
+                    : `Send targeted follow-up to ${target.name}… (Enter)`
+              }
+            />
+            <button
+              type="button"
+              className="chats-board-send-btn"
+              disabled={!followUpDraft.trim()}
+              title={isZh ? '发送定向追问' : 'Send targeted follow-up'}
+              aria-label={isZh ? '发送定向追问' : 'Send targeted follow-up'}
+              onClick={submitQuickFollowUp}
+            >
+              <Icon name="arrow-up" />
+            </button>
+          </div>
+        )}
       </div>
     </div>,
     document.body,
