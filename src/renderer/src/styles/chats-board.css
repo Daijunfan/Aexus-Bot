@@ -5619,199 +5619,141 @@
 }
 
 .chats-view .chats-thread-empty.chats-board-empty-card.chats-board-launchpad {
-  width: min(680px, 100%);
-  max-width: 680px;
-  padding: 22px 24px 20px;
+  width: min(512px, 100%);
+  max-width: 512px;
+  padding: 28px 24px 24px;
+  border-radius: 26px;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  justify-items: stretch;
-  text-align: left;
-  gap: 15px;
+  align-items: center;
+  text-align: center;
+  gap: 18px;
   box-sizing: border-box;
 }
 
 .chats-board-launchpad-hero {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 14px;
-}
-
-.chats-board-launchpad-hero .chats-board-empty-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  flex: none;
+  gap: 6px;
 }
 
 .chats-board-launchpad-copy {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 5px;
 }
 
 .chats-board-launchpad-copy h3 {
-  font-size: 16px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
   margin: 0;
 }
 
 .chats-board-launchpad-copy p {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
+  color: var(--fg-dim);
   margin: 0;
-}
-
-.chats-board-launchpad-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.chats-board-launchpad-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-}
-
-.chats-board-squad-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.chats-board-squad-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--fg) 9%, rgba(255, 255, 255, 0.56));
-  background: color-mix(in srgb, var(--bg-elev) 72%, transparent);
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.chats-board-squad-card:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
-  background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev));
-  box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--accent) 26%, rgba(15, 23, 42, 0.14));
-}
-
-.chats-board-squad-card.is-highlight {
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev));
-}
-
-.chats-view[data-theme='dark'] .chats-board-squad-card {
-  border-color: rgba(255, 255, 255, 0.1);
-  background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
-}
-
-.chats-view[data-theme='dark'] .chats-board-squad-card.is-highlight {
-  border-color: color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, 0.12));
-  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
-}
-
-.chats-board-squad-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--fg);
-}
-
-.chats-board-squad-head svg {
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
-}
-
-.chats-board-squad-card > span {
-  font-size: 11px;
-  color: var(--fg-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
 }
 
 .chats-board-launchpad-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  justify-content: center;
+  gap: 7px;
+  max-width: 464px;
 }
 
 .chats-board-launchpad-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px 0 7px;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px 0 9px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--fg) 10%, rgba(255, 255, 255, 0.52));
-  background: color-mix(in srgb, var(--bg-elev) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, rgba(255, 255, 255, 0.56));
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
   color: var(--fg);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 560;
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.chats-board-launchpad-pill.is-more {
+  padding: 0 11px;
+  color: var(--fg-dim);
+  font-weight: 600;
 }
 
 .chats-board-launchpad-pill:hover {
   border-color: color-mix(in srgb, var(--accent) 44%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev));
+  transform: translateY(-0.5px);
 }
 
 .chats-board-launchpad-pill.is-armed {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 15%, var(--bg-elev));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
   color: var(--accent);
   font-weight: 650;
+  box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
 .chats-view[data-theme='dark'] .chats-board-launchpad-pill {
   border-color: rgba(255, 255, 255, 0.11);
-  background: color-mix(in srgb, var(--bg-elev) 74%, transparent);
-}
-
-.chats-board-launchpad-pill .chats-board-portrait,
-.chats-board-launchpad-pill .bot-group-avatar {
-  width: 18px;
-  height: 18px;
-  --chats-portrait-size: 18px;
-  flex: none;
-}
-
-.chats-board-launchpad-pill .bot-group-avatar:has(.bot-avatar[data-provider='grok']):not(:has(.grok-native-avatar.is-photo)) {
-  overflow: visible;
-  border-radius: 0;
+  background: color-mix(in srgb, var(--bg-elev) 76%, transparent);
 }
 
 .chats-board-launchpad-pill > .codicon:last-child {
   width: 12px;
   height: 12px;
-  opacity: 0.72;
+  opacity: 0.78;
 }
 
 .chats-board-launchpad .chats-board-empty-actions {
-  justify-content: flex-start;
-  padding-top: 4px;
+  width: 100%;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 14px;
   border-top: 1px solid color-mix(in srgb, var(--fg) 7%, transparent);
 }
 
-@container chats-board-stage (max-width: 560px) {
-  .chats-board-squad-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.chats-board-launchpad .chats-board-primary-btn,
+.chats-board-launchpad .chats-board-secondary-btn {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.chats-board-launchpad .chats-board-secondary-btn {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-dim);
+  box-shadow: none;
+}
+
+.chats-board-launchpad .chats-board-secondary-btn:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 14%, transparent);
+  color: var(--fg);
+}
+
+.chats-view[data-theme='dark'] .chats-board-launchpad .chats-board-secondary-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.chats-view[data-theme='dark'] .chats-board-launchpad .chats-board-secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 /* Upgraded Focus Reader & Head-to-Head Split 2-Up Compare Studio */
@@ -7036,42 +6978,6 @@ html[data-client-mode='web'] .chats-board-layout {
   border-color: color-mix(in srgb, var(--fg) 9%, transparent);
   color: var(--fg-dim);
   font-weight: 560;
-}
-
-/* 9. Upgraded Empty Launchpad Squad Brand Avatar Stacks */
-.chats-board-squad-avatars {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-
-.chats-board-squad-av {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--bg-elev);
-  border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-  overflow: hidden;
-}
-
-.chats-board-squad-av + .chats-board-squad-av {
-  margin-left: -4px;
-}
-
-.chats-board-squad-av .chats-board-portrait,
-.chats-board-squad-av .bot-group-avatar {
-  width: 16px;
-  height: 16px;
-  --chats-portrait-size: 16px;
-}
-
-.chats-view[data-theme='dark'] .chats-board-squad-av {
-  background: #232836;
-  border-color: rgba(255, 255, 255, 0.12);
 }
 
 /* 10. 1x Single-Column Sticky Quick-Jump Bar */

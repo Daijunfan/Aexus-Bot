@@ -85,11 +85,34 @@ try {
   await expect(page.locator('[data-board-launchpad="true"]')).toBeVisible({ timeout: 6_000 })
   // Empty board sidebar must show Available AIs quick-add deck (zero dead empty void!)
   await expect(page.locator('[data-board-sidebar-available="true"]')).toBeVisible({ timeout: 4_000 })
-  // Launchpad squad cards must render real brand avatar stacks
-  assert.ok(
-    (await page.locator('.chats-board-squad-avatars .chats-board-squad-av').count()) >= 6,
-    'Launchpad squad cards must render real provider avatar stacks',
-  )
+  // Launchpad must stay serene & minimal: 4 core pills on 1 clean row, expandable to 8, zero cluttered squad cards
+  assert.equal(await page.locator('.chats-board-squad-card').count(), 0, 'Launchpad must not render cluttered squad cards')
+  const initialPillMetrics = await page.evaluate(() => {
+    const pills = Array.from(document.querySelectorAll('.chats-board-launchpad-pills .chats-board-launchpad-pill'))
+    const tops = new Set(pills.map((el) => Math.round(el.getBoundingClientRect().top)))
+    return { count: pills.length, rowCount: tops.size }
+  })
+  assert.equal(initialPillMetrics.count, 5, `Launchpad should show 4 providers + "+4" pill initially, got ${JSON.stringify(initialPillMetrics)}`)
+  assert.equal(initialPillMetrics.rowCount, 1, `Launchpad initial provider pills must stay on 1 crisp row, got ${JSON.stringify(initialPillMetrics)}`)
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-web-00-launchpad-light.png`) })
+  // Verify dark theme launchpad too
+  await call('settings.set', {
+    theme: 'midnight',
+    shellTheme: 'dark',
+    viewAppearance: { messages: { theme: 'midnight' }, news: { theme: 'midnight' }, chats: { theme: 'midnight' } },
+  })
+  await page.waitForTimeout(240)
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-web-00b-launchpad-dark.png`) })
+  await call('settings.set', {
+    theme: 'violet',
+    shellTheme: 'light',
+    viewAppearance: { messages: { theme: 'violet' }, news: { theme: 'violet' }, chats: { theme: 'violet' } },
+  })
+  await page.waitForTimeout(240)
+  // Verify "+4" expands cleanly to 8 providers
+  await page.locator('.chats-board-launchpad-pill.is-more').click()
+  await expect(page.locator('[data-board-launchpad-provider]')).toHaveCount(8, { timeout: 3_000 })
+  await page.screenshot({ path: path.join(SHOT_DIR, `${TAG}-web-00c-launchpad-expanded.png`) })
   // Add initial 4 AIs (first via sidebar quick-add, remaining 3 via inline popover)
   await page.locator(`[data-board-sidebar-quick-add="web:${cgptId}"]`).click()
   await expect(page.locator('[data-board-card]')).toHaveCount(1, { timeout: 5_000 })

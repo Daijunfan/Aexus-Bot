@@ -96,60 +96,6 @@ export interface BoardSubpageProps {
   themeToggle?: ReactNode
 }
 
-const LAUNCHPAD_SQUADS: ReadonlyArray<{
-  id: string
-  icon: string
-  labelZh: string
-  labelEn: string
-  descZh: string
-  descEn: string
-  providers: readonly ChatProviderId[]
-  slots: readonly ChatBoardQuickSlot[]
-}> = [
-  {
-    id: 'frontier-trio',
-    icon: 'layers',
-    labelZh: '旗舰三强对比',
-    labelEn: 'Frontier Trio',
-    descZh: 'ChatGPT + Claude + Gemini',
-    descEn: 'ChatGPT + Claude + Gemini',
-    providers: ['chatgpt', 'claude', 'gemini'],
-    slots: [
-      { providerId: 'chatgpt', mode: 'chat', count: 1 },
-      { providerId: 'claude', mode: 'chat', count: 1 },
-      { providerId: 'gemini', mode: 'chat', count: 1 },
-    ],
-  },
-  {
-    id: 'reasoning-arena',
-    icon: 'code',
-    labelZh: '深度推理与编程',
-    labelEn: 'Reasoning & Code',
-    descZh: 'ChatGPT + DeepSeek + Gemini',
-    descEn: 'ChatGPT + DeepSeek + Gemini',
-    providers: ['chatgpt', 'deepseek', 'gemini'],
-    slots: [
-      { providerId: 'chatgpt', mode: 'chat', count: 1 },
-      { providerId: 'deepseek', mode: 'chat', count: 1 },
-      { providerId: 'gemini', mode: 'chat', count: 1 },
-    ],
-  },
-  {
-    id: 'multimode-lab',
-    icon: 'zap',
-    labelZh: '云原生多模式实验室',
-    labelEn: 'Multi-Mode Lab',
-    descZh: 'Gemini Chat/Work + Grok Builder',
-    descEn: 'Gemini Chat/Work + Grok Builder',
-    providers: [],
-    slots: [
-      { providerId: 'gemini', mode: 'chat', count: 1 },
-      { providerId: 'gemini', mode: 'task', count: 1 },
-      { providerId: 'grok', mode: 'builder', count: 1 },
-    ],
-  },
-]
-
 const BOARD_PROMPT_PRESETS: ReadonlyArray<{ id: string; labelZh: string; labelEn: string; textZh: string; textEn: string }> = [
   {
     id: 'compare',
@@ -2120,25 +2066,7 @@ export const BoardSubpage = memo(function BoardSubpage({
     [isZh, setTargetModel, showToast],
   )
 
-  const handleLaunchpadSquad = useCallback(
-    (squad: (typeof LAUNCHPAD_SQUADS)[number]) => {
-      if (squad.providers.length > 0) {
-        const picked: string[] = []
-        for (const pid of squad.providers) {
-          const existing = webTargets.find((t) => t.vendorId === pid && !picked.includes(t.key))
-          if (existing) picked.push(existing.key)
-        }
-        if (picked.length === squad.providers.length) {
-          updateBoard(activeBoard.id, { targetKeys: picked })
-          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
-          return
-        }
-      }
-      setQuickLaunchSlots(squad.slots.map((s) => ({ ...s })))
-      requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
-    },
-    [activeBoard.id, updateBoard, webTargets],
-  )
+  const [launchpadMoreProviders, setLaunchpadMoreProviders] = useState(false)
 
   const toggleLaunchpadProviderSlot = useCallback((providerId: ChatProviderId) => {
     setQuickLaunchSlots((prev) => {
@@ -3330,138 +3258,63 @@ export const BoardSubpage = memo(function BoardSubpage({
                     <p>
                       {activeBoard.description ||
                         (isZh
-                          ? '一问多答、互相挑刺、双栏精读、跨厂商 @Skill 复用 — 点选下方任意阵容，直接开聊。'
-                          : 'Ask once, compare live, run peer critiques, and reuse @Skills across every AI — pick a squad below and start immediately.')}
+                          ? '点选要对比的 AI，直接在下方提问'
+                          : 'Pick AIs to compare, then ask below.')}
                     </p>
                   </div>
                 </div>
 
-                <div className="chats-board-launchpad-section">
-                  <div className="chats-board-launchpad-label">
-                    <span>{isZh ? '一键开聊阵容' : 'Instant Squads'}</span>
-                  </div>
-                  <div className="chats-board-squad-grid">
-                    {allTargets.length >= 2 && (
+                <div className="chats-board-launchpad-pills">
+                  {(launchpadMoreProviders
+                    ? QUICK_DISPATCH_PROVIDER_IDS.slice(0, 8)
+                    : QUICK_DISPATCH_PROVIDER_IDS.slice(0, 4)
+                  ).map((pid) => {
+                    const profile = getProviderProfile(pid)
+                    const label = getProviderShortLabel(profile, isZh)
+                    const armed = quickLaunchSlots.some((s) => s.providerId === pid)
+                    return (
                       <button
+                        key={pid}
                         type="button"
-                        className="chats-board-squad-card is-highlight"
-                        data-board-launchpad-all-existing="true"
-                        onClick={() => {
-                          updateBoard(activeBoard.id, { targetKeys: allTargets.map((t) => t.key) })
-                          requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
-                        }}
+                        className={`chats-board-launchpad-pill is-provider ${armed ? 'is-armed' : ''}`}
+                        data-board-launchpad-provider={pid}
+                        aria-pressed={armed}
+                        onClick={() => toggleLaunchpadProviderSlot(pid)}
                       >
-                        <div className="chats-board-squad-head">
-                          <span className="chats-board-squad-avatars" aria-hidden="true">
-                            {allTargets.slice(0, 4).map((t) => (
-                              <span key={t.key} className="chats-board-squad-av">
-                                <BoardTargetAvatar target={t} />
-                              </span>
-                            ))}
-                          </span>
-                          <strong>{isZh ? `全员上阵 (${allTargets.length})` : `All Existing (${allTargets.length})`}</strong>
-                        </div>
-                        <span>
-                          {allTargets
-                            .slice(0, 3)
-                            .map((t) => t.name)
-                            .join(' · ') + (allTargets.length > 3 ? ` +${allTargets.length - 3}` : '')}
-                        </span>
+                        <WebAiProviderAvatar providerId={pid} size={17} />
+                        <span>{label}</span>
+                        {armed && <Icon name="check" />}
                       </button>
-                    )}
-                    {LAUNCHPAD_SQUADS.map((squad) => {
-                      const squadLogos = Array.from(new Set(squad.slots.map((s) => s.providerId)))
-                      return (
-                        <button
-                          key={squad.id}
-                          type="button"
-                          className="chats-board-squad-card"
-                          data-board-launchpad-squad={squad.id}
-                          onClick={() => handleLaunchpadSquad(squad)}
-                        >
-                          <div className="chats-board-squad-head">
-                            <span className="chats-board-squad-avatars" aria-hidden="true">
-                              {squadLogos.map((pid) => (
-                                <span key={pid} className="chats-board-squad-av">
-                                  <WebAiProviderAvatar providerId={pid} size={16} />
-                                </span>
-                              ))}
-                            </span>
-                            <strong>{isZh ? squad.labelZh : squad.labelEn}</strong>
-                          </div>
-                          <span>{isZh ? squad.descZh : squad.descEn}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {allTargets.length > 0 && (
-                  <div className="chats-board-launchpad-section">
-                    <div className="chats-board-launchpad-label">
-                      <span>{isZh ? '点选已有会话加入' : 'Quick-Add Existing Sessions'}</span>
-                    </div>
-                    <div className="chats-board-launchpad-pills">
-                      {allTargets.slice(0, 8).map((t) => (
-                        <button
-                          key={t.key}
-                          type="button"
-                          className="chats-board-launchpad-pill"
-                          data-board-launchpad-existing={t.key}
-                          style={{ '--board-vendor-color': t.accentColor } as React.CSSProperties}
-                          onClick={() => {
-                            updateBoard(activeBoard.id, {
-                              targetKeys: Array.from(new Set([...activeBoard.targetKeys, t.key])),
-                            })
-                            requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
-                          }}
-                        >
-                          <BoardTargetAvatar target={t} />
-                          <span>{t.name}</span>
-                          <Icon name="add" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="chats-board-launchpad-section">
-                  <div className="chats-board-launchpad-label">
-                    <span>{isZh ? '或直接勾选厂商（发送时自动新建会话）' : 'Or toggle providers (auto-spawn on send)'}</span>
-                  </div>
-                  <div className="chats-board-launchpad-pills">
-                    {QUICK_DISPATCH_PROVIDER_IDS.slice(0, 8).map((pid) => {
-                      const profile = getProviderProfile(pid)
-                      const label = getProviderShortLabel(profile, isZh)
-                      const armed = quickLaunchSlots.some((s) => s.providerId === pid)
-                      return (
-                        <button
-                          key={pid}
-                          type="button"
-                          className={`chats-board-launchpad-pill is-provider ${armed ? 'is-armed' : ''}`}
-                          data-board-launchpad-provider={pid}
-                          aria-pressed={armed}
-                          onClick={() => toggleLaunchpadProviderSlot(pid)}
-                        >
-                          <WebAiProviderAvatar providerId={pid} size={16} />
-                          <span>{label}</span>
-                          {armed && <Icon name="check" />}
-                        </button>
-                      )
-                    })}
-                  </div>
+                    )
+                  })}
+                  {!launchpadMoreProviders && QUICK_DISPATCH_PROVIDER_IDS.length > 4 && (
+                    <button
+                      type="button"
+                      className="chats-board-launchpad-pill is-more"
+                      onClick={() => setLaunchpadMoreProviders(true)}
+                      aria-label={isZh ? '显示更多 AI 厂商' : 'Show more AI providers'}
+                    >
+                      <span>+{QUICK_DISPATCH_PROVIDER_IDS.slice(4, 8).length}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="chats-board-empty-actions">
-                  <button
-                    type="button"
-                    className="chats-board-primary-btn"
-                    data-board-empty-quick="true"
-                    onClick={() => setQuickLaunchOpen(true)}
-                  >
-                    <Icon name="zap" />
-                    <span>{isZh ? '高级模式与并发数配置' : 'Quick Auto-Spawn Dispatch'}</span>
-                  </button>
+                  {allTargets.length >= 2 && (
+                    <button
+                      type="button"
+                      className="chats-board-primary-btn"
+                      data-board-launchpad-all-existing="true"
+                      onClick={() => {
+                        updateBoard(activeBoard.id, { targetKeys: allTargets.map((t) => t.key) })
+                        requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }))
+                      }}
+                    >
+                      <span>
+                        {isZh ? `加入全部 ${allTargets.length} 个会话` : `Use all ${allTargets.length} chats`}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="chats-board-secondary-btn"
@@ -3469,7 +3322,16 @@ export const BoardSubpage = memo(function BoardSubpage({
                     onClick={() => openEditModal(activeBoard.id)}
                   >
                     <Icon name="add" />
-                    <span>{isZh ? '选择已有 AI 成员' : 'Select Existing Members'}</span>
+                    <span>{isZh ? '挑选会话' : 'Select sessions'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="chats-board-secondary-btn"
+                    data-board-empty-quick="true"
+                    onClick={() => setQuickLaunchOpen(true)}
+                  >
+                    <Icon name="zap" />
+                    <span>{isZh ? '模式配置' : 'Quick spawn'}</span>
                   </button>
                 </div>
               </div>
@@ -4132,8 +3994,8 @@ export const BoardSubpage = memo(function BoardSubpage({
                     : `Type prompt to auto-spawn & send to ${quickLaunchTotal} session(s)… (type @ for skills)`
                   : selectedTargets.length === 0
                     ? isZh
-                      ? '点击上方「一键群发」自动新建会话，或点击「选择已有 AI 成员」…'
-                      : 'Click "Quick Spawn" to auto-create sessions on send, or select existing members…'
+                      ? '先在上方点选 AI，再直接输入问题…'
+                      : 'Pick AIs above, then type a prompt…'
                     : effectiveSendTargets.length === 0
                       ? isZh
                         ? '当前全部成员已静音，取消静音或输入 @ 点名提问…'
