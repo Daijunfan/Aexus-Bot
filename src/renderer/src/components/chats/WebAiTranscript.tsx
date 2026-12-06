@@ -17,10 +17,14 @@ import type { AvatarKind } from '../../../../shared/office'
 import { isImeComposing } from '../../utils/clientPlatform'
 import { activeDialog } from '../../office/useDialogFocus'
 import { MessageViewport, useMessageRowState, type MessageViewportHandle } from '../../chat/MessageViewport'
+import { MessageBubbleTail } from '../../chat/MessageBubbleTail'
 import { QuoteSelection } from '../../chat/QuoteSelection'
 import { motionAllowed } from '../../chat/surfaceMotion'
 import { readingPosition, useReadingPosition } from '../../chat/useReadingPosition'
+import { formatMessageClock, formatMessageDateTime } from '../../message-time'
 import { Icon } from '../Icon'
+import { UserMessageAvatar } from '../MessageIdentity'
+import { useMessengerProfile } from '../useMessenger'
 import {
   extractStoredAttachmentName,
   getCachedImageBlobUrl,
@@ -829,6 +833,17 @@ export const InteractiveActionsBar = memo(function InteractiveActionsBar({
   )
 })
 
+function safeBubbleClock(raw?: string): { iso: string; title: string; label: string } | null {
+  if (!raw) return null
+  const ms = new Date(raw).getTime()
+  if (!Number.isFinite(ms)) return null
+  return {
+    iso: new Date(ms).toISOString(),
+    title: formatMessageDateTime(ms, true),
+    label: formatMessageClock(ms),
+  }
+}
+
 const Reply = memo(function Reply({
   id, name, provider, providerId, avatar, index, replies, round, pending, loading, isZh, connected, providerReady, chromeConnected, syncingChromeAuthFor, confirmingResearchFor, triggeringActionKey, highlighted, findQuery, inGroup, inGrid, hidePrompt, hasLaterDone, dismissedError, onDismissError, onExpand, onFork, onRetry, onRegenerate, onEditRound, onSaveAsSkill, onImageClick, onCopy, onOpenOriginal, onConfirmResearch, onTriggerRoundAction, onFocusComposer, onSyncChromeAuth, onOpenAuth, onOpenWebView,
 }: Actions & {
@@ -836,6 +851,8 @@ const Reply = memo(function Reply({
   pending?: WebAiOutgoingMessage; loading?: boolean; highlighted?: boolean; findQuery?: string; inGroup?: boolean; inGrid?: boolean; hidePrompt?: boolean
   hasLaterDone?: boolean; dismissedError?: boolean; onDismissError?: (roundId: string) => void
 }) {
+  const profile = useMessengerProfile()
+  const conversational = !inGrid
   const [editingPrompt, setEditingPrompt] = useState(false)
   const [editDraft, setEditDraft] = useState('')
   const editBubbleRef = useRef<HTMLDivElement>(null)
@@ -916,6 +933,261 @@ const Reply = memo(function Reply({
     return filtered.length ? filtered : undefined
   }, [round?.toolCalls, hasImageGenVisual])
   const thinkingStreaming = Boolean(streaming && round?.thinkingText?.trim() && !body)
+  const promptClock = useMemo(() => safeBubbleClock(round?.createdAt), [round?.createdAt])
+  const replyClock = useMemo(() => {
+    if (!round?.createdAt) return null
+    const baseMs = new Date(round.createdAt).getTime()
+    if (!Number.isFinite(baseMs)) return null
+    const endMs = typeof round.latencyMs === 'number' && round.latencyMs > 0 ? baseMs + round.latencyMs : baseMs
+    return safeBubbleClock(new Date(endMs).toISOString())
+  }, [round?.createdAt, round?.latencyMs])
+  const wideReply = Boolean(
+    body.length > 180 ||
+      body.includes('```') ||
+      body.includes('\n|') ||
+      round?.thinkingText ||
+      (visibleToolCalls && visibleToolCalls.length > 0) ||
+      round?.researchState ||
+      showLiveImageGen ||
+      showErrorBanner ||
+      documents.length > 0,
+  )
+  const assistantBubble = (
+    <div
+      className="chats-assistant-reply"
+      data-chats-bubble-reading={conversational && wideReply ? 'true' : undefined}
+    >
+      {conversational && <MessageBubbleTail />}
+      <header className="reply-card-header">
+        {!conversational && (
+          <WebAiProviderAvatar
+            avatar={avatar}
+            providerId={providerId}
+            state={streaming ? 'working' : 'idle'}
+            className="chats-character-avatar"
+          />
+        )}
+        <div className="reply-card-identity">
+          <strong title={name}>{name}</strong>
+          {replySource && <span className="chats-provider-tag" title={replySource}>{replySource}</span>}
+          {!streaming && typeof round?.latencyMs === 'number' && round.latencyMs > 0 && (
+            <span className="chats-latency-tag" title={isZh ? '本次响应耗时' : 'Response time'}>
+              {round.latencyMs >= 1000 ? `${(round.latencyMs / 1000).toFixed(1)}s` : `${round.latencyMs}ms`}
+            </span>
+          )}
+        </div>
+        <div className="chats-reply-actions">
+          {body && (
+            <button type="button" className="chats-icon-btn"
+              title={isZh ? '复制这条回复' : 'Copy reply'} aria-label={isZh ? '复制这条回复' : 'Copy reply'}
+              onClick={() => onCopy(body)}><Icon name="copy" /></button>
+          )}
+          {!inGroup && onRegenerate && round && !streaming && (
+            <button type="button" className="chats-icon-btn" data-chats-regenerate="true"
+              title={isZh ? '重新生成回复' : 'Regenerate reply'} aria-label={isZh ? '重新生成回复' : 'Regenerate reply'}
+              onClick={() => onRegenerate(id, round.id)}><Icon name="refresh" /></button>
+          )}
+          <button
+            type="button" className="chats-icon-btn" data-chats-expand="true" data-reader-open="true"
+            title={isZh ? '全屏阅读' : 'Expand'} aria-label={isZh ? '全屏阅读' : 'Expand'}
+            disabled={!body}
+            onClick={() => onExpand(name, body, { model: replySource || undefined, timestamp: round?.createdAt, providerId })}
+          ><Icon name="screen-full" /></button>
+          {!inGroup && <button
+            type="button" className="chats-icon-btn" data-chats-fork="true" data-round-fork="true"
+            title={isZh ? '从此处分支' : 'Fork from here'} aria-label={isZh ? '从此处分支' : 'Fork from here'}
+            disabled={!round || streaming}
+            onClick={() => onFork(id, round?.id)}
+          ><Icon name="git-branch" /></button>}
+        </div>
+      </header>
+      <div className="reply-card-body">
+        {round?.requestedEffort && <small className="chats-reply-status" data-quote-ignore="true">{isZh
+          ? `当前模型未提供「${round.requestedEffort}」，本轮使用${round.effort || '默认思考程度'}。`
+          : `“${round.requestedEffort}” is unavailable for this model. This reply uses ${round.effort || 'the default'}.`}</small>}
+        {round?.thinkingText && (
+          <div data-quote-ignore="true">
+            <ThinkingBlock text={round.thinkingText} streaming={streaming && !body} isZh={isZh} />
+          </div>
+        )}
+        {visibleToolCalls && visibleToolCalls.length > 0 && (
+          <div data-quote-ignore="true">
+            <ToolCallCard calls={visibleToolCalls} isZh={isZh} roundStatus={round?.status} />
+          </div>
+        )}
+        {round?.researchState && (
+          <div data-quote-ignore="true">
+            <ResearchStateCard
+              characterId={id}
+              state={round.researchState}
+              isZh={isZh}
+              confirming={confirmingResearchFor === id}
+              onConfirm={onConfirmResearch}
+              onFocusComposer={onFocusComposer}
+            />
+          </div>
+        )}
+        {showLiveImageGen && liveImageGen && (
+          <div data-quote-ignore="true">
+            <ImageGenLiveCard imageGen={liveImageGen} isZh={isZh} compact={inGroup || inGrid} onImageClick={onImageClick} />
+          </div>
+        )}
+        {body && (
+          <div data-quote-text="true">
+            <WebAiMarkdown
+              text={body}
+              streaming={streaming}
+              onImageClick={onImageClick}
+              highlightQuery={findQuery}
+              highlightCurrent={Boolean(highlighted)}
+            />
+          </div>
+        )}
+        {round && !streaming && round.interactiveActions && round.interactiveActions.length > 0 && (
+          <InteractiveActionsBar
+            characterId={id}
+            roundId={round.id}
+            actions={round.interactiveActions}
+            hasPlanReadyCard={round.researchState?.stage === 'plan_ready'}
+            busyKey={triggeringActionKey}
+            isZh={isZh}
+            onTrigger={onTriggerRoundAction}
+          />
+        )}
+        {round?.citations && round.citations.length > 0 && (
+          <CitationsBar citations={round.citations} isZh={isZh} onOpen={onOpenOriginal} />
+        )}
+        {round && documents.length > 0 && <div className="chats-reply-documents">
+          {documents.map(file => <WebAiReplyDocument key={file.id} id={id} roundId={round.id} file={file} isZh={isZh} />)}
+        </div>}
+        {((streaming && !showLiveImageGen && !thinkingStreaming) || loading || !round) && (
+          <div className={`chats-reply-status${streaming ? ' is-streaming' : ''}`} role="status">
+            {streaming && <i className="chats-streaming-dot" aria-hidden="true" />}
+            <span>
+              {loading ? (isZh ? '正在加载会话…' : 'Loading conversation…') :
+                streaming ? streamLabel : (isZh ? '等待发送消息' : 'Ready for a message')}
+            </span>
+          </div>
+        )}
+        {showRecoveredResend && round && (
+          <div className="chats-round-recovered" data-chats-recovered="true" role="status">
+            <span className="chats-round-recovered-text">
+              <Icon name="check" className="chats-round-recovered-icon" />
+              <span>{isZh ? '已恢复就绪，可直接重新发送' : 'Ready again — resend when ready'}</span>
+            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, flex: 'none' }}>
+              {!inGroup && onRegenerate && (
+                <button
+                  type="button"
+                  className="chats-toolbar-btn"
+                  data-chats-retry-round="true"
+                  onClick={() => onRegenerate(id, round.id)}
+                >
+                  <Icon name="refresh" />
+                  <span>{isZh ? '重新发送' : 'Resend'}</span>
+                </button>
+              )}
+              {onDismissError && (
+                <button
+                  type="button"
+                  className="chats-icon-btn chats-round-error-dismiss"
+                  data-chats-dismiss-error="true"
+                  title={isZh ? '隐藏' : 'Dismiss'}
+                  aria-label={isZh ? '隐藏' : 'Dismiss'}
+                  onClick={() => onDismissError(round.id)}
+                >
+                  <Icon name="close" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {showErrorBanner && (
+          <div
+            className="chats-round-error"
+            data-interrupted={interrupted || undefined}
+            data-auth-error={isAuthError || undefined}
+            style={{ flexWrap: 'wrap' }}
+          >
+            <span className="chats-round-error-text" style={{ flex: '1 1 200px' }}>
+              <Icon name="warning" className="chats-round-error-icon" />
+              <span>
+                {interrupted ? (isZh ? '已停止生成' : 'Generation stopped') : localizedError}
+              </span>
+            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, flex: 'none' }}>
+              {!inGroup && onRegenerate && round && (
+                <button
+                  type="button"
+                  className="chats-new-btn"
+                  data-chats-retry-round="true"
+                  onClick={() => onRegenerate(id, round.id)}
+                >
+                  <Icon name="refresh" />
+                  <span>{isZh ? '重试' : 'Retry'}</span>
+                </button>
+              )}
+              {isAuthError && !providerReady && providerId && chromeConnected && onSyncChromeAuth && (
+                <button
+                  type="button"
+                  className="chats-toolbar-btn"
+                  data-chats-sync-chrome-auth="true"
+                  disabled={Boolean(syncingChromeAuthFor)}
+                  onClick={() => onSyncChromeAuth(providerId, round ? { characterId: id, round } : undefined)}
+                >
+                  <Icon name={syncingThisAuth ? 'loading' : 'cloud-download'} />
+                  {syncingThisAuth
+                    ? isZh ? '同步凭据中…' : 'Syncing…'
+                    : isZh ? '同步 Chrome 凭据' : 'Sync Chrome credentials'}
+                </button>
+              )}
+              {isAuthError && !providerReady && providerId && (onOpenWebView || onOpenAuth) && (
+                <button
+                  type="button"
+                  className="chats-new-btn"
+                  data-chats-in-app-login="true"
+                  onClick={() =>
+                    onOpenWebView
+                      ? onOpenWebView(id, providerId, round?.sessionUrl || undefined)
+                      : onOpenAuth?.(providerId, round?.sessionUrl || undefined)
+                  }
+                >
+                  <Icon name="globe" />
+                  <span>{isZh ? '打开应用内网页端完成验证 / 登录' : 'Open In-App WebView to Verify / Sign In'}</span>
+                </button>
+              )}
+              {round?.sessionUrl && !interrupted && <button type="button" className="chats-toolbar-btn"
+                onClick={() => onOpenOriginal(round.sessionUrl!)}>
+                <Icon name="link-external" />{isZh ? '查看原网页对话' : 'Open original chat'}
+              </button>}
+              {round && (round.prompt || round.attachments.length > 0) && (
+                <button type="button" className="chats-toolbar-btn" data-retry-card onClick={() => onRetry(id, round)}>
+                  <Icon name="edit" />{isZh ? '恢复草稿' : 'Restore draft'}
+                </button>
+              )}
+              {round && onDismissError && (
+                <button
+                  type="button"
+                  className="chats-icon-btn chats-round-error-dismiss"
+                  data-chats-dismiss-error="true"
+                  title={isZh ? '关闭提示' : 'Dismiss'}
+                  aria-label={isZh ? '关闭提示' : 'Dismiss'}
+                  onClick={() => onDismissError(round.id)}
+                >
+                  <Icon name="close" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {conversational && replyClock && !streaming && (
+        <time className="chats-bubble-time" dateTime={replyClock.iso} title={replyClock.title}>
+          {replyClock.label}
+        </time>
+      )}
+    </div>
+  )
   return (
     <article
       className={`reply-card round-card${inGrid ? ' is-grid-card' : ''}`}
@@ -945,6 +1217,10 @@ const Reply = memo(function Reply({
               onClick={() => onRetry(id, round)}><Icon name="edit" /></button>}
           </div>}
           <div ref={editBubbleRef} className={`chats-prompt-bubble${editingPrompt ? ' is-editing' : ''}`}>
+            {conversational && <MessageBubbleTail />}
+            {conversational && !editingPrompt && (
+              <div className="chats-bubble-heading is-outgoing">{isZh ? '我' : 'You'}</div>
+            )}
             {editingPrompt && round && onEditRound ? (
               <form className="chats-inline-edit chats-inline-edit-form" onSubmit={(e) => {
                 e.preventDefault()
@@ -1017,238 +1293,70 @@ const Reply = memo(function Reply({
                     </span>
                   })}
                 </div>}
-                {outgoing?.prompt ? renderPromptHighlight(outgoing.prompt, findQuery, Boolean(highlighted)) : null}
+                {outgoing?.prompt ? (
+                  <div className="chats-prompt-text">{renderPromptHighlight(outgoing.prompt, findQuery, Boolean(highlighted))}</div>
+                ) : null}
                 {round && !pending ? round.attachments.map(file=>
                   <WebAiRoundAttachment key={file.id} id={id} roundId={round.id} file={file} isZh={isZh} onImageClick={onImageClick} />
                 ) : outgoing?.attachments.map(file=><span className="attachment-pill" key={file.id}><Icon name="attach" />{file.name}</span>)}
+                {conversational && promptClock && (
+                  <time className="chats-bubble-time" dateTime={promptClock.iso} title={promptClock.title}>
+                    {promptClock.label}
+                  </time>
+                )}
               </>
             )}
           </div>
+          {conversational && (
+            <span
+              className="message-author-avatar chats-message-avatar is-outgoing"
+              data-author-kind="operator"
+              aria-label={isZh ? '我' : 'You'}
+            >
+              <UserMessageAvatar profile={profile} />
+            </span>
+          )}
         </div>
       )}
       {pending ? (
-        <div className="chats-pending-reply" role="status">
-          <WebAiProviderAvatar avatar={avatar} providerId={providerId} state="working" className="chats-character-avatar" />
-          <span>{isZh ? '正在发送…' : 'Sending…'}</span>
-        </div>
-      ) : <div className="chats-assistant-reply">
-        <header className="reply-card-header">
-          <WebAiProviderAvatar avatar={avatar} providerId={providerId} state={streaming ? 'working' : 'idle'} className="chats-character-avatar" />
-          <div className="reply-card-identity">
-            <strong title={name}>{name}</strong>
-            {replySource && <span className="chats-provider-tag" title={replySource}>{replySource}</span>}
-            {!streaming && typeof round?.latencyMs === 'number' && round.latencyMs > 0 && (
-              <span className="chats-latency-tag" title={isZh ? '本次响应耗时' : 'Response time'}>
-                {round.latencyMs >= 1000 ? `${(round.latencyMs / 1000).toFixed(1)}s` : `${round.latencyMs}ms`}
-              </span>
-            )}
-          </div>
-          <div className="chats-reply-actions">
-            {body && (
-              <button type="button" className="chats-icon-btn"
-                title={isZh ? '复制这条回复' : 'Copy reply'} aria-label={isZh ? '复制这条回复' : 'Copy reply'}
-                onClick={() => onCopy(body)}><Icon name="copy" /></button>
-            )}
-            {!inGroup && onRegenerate && round && !streaming && (
-              <button type="button" className="chats-icon-btn" data-chats-regenerate="true"
-                title={isZh ? '重新生成回复' : 'Regenerate reply'} aria-label={isZh ? '重新生成回复' : 'Regenerate reply'}
-                onClick={() => onRegenerate(id, round.id)}><Icon name="refresh" /></button>
-            )}
-            <button
-              type="button" className="chats-icon-btn" data-chats-expand="true" data-reader-open="true"
-              title={isZh ? '全屏阅读' : 'Expand'} aria-label={isZh ? '全屏阅读' : 'Expand'}
-              disabled={!body}
-              onClick={() => onExpand(name, body, { model: replySource || undefined, timestamp: round?.createdAt, providerId })}
-            ><Icon name="screen-full" /></button>
-            {!inGroup && <button
-              type="button" className="chats-icon-btn" data-chats-fork="true" data-round-fork="true"
-              title={isZh ? '从此处分支' : 'Fork from here'} aria-label={isZh ? '从此处分支' : 'Fork from here'}
-              disabled={!round || streaming}
-              onClick={() => onFork(id, round?.id)}
-            ><Icon name="git-branch" /></button>}
-          </div>
-        </header>
-        <div className="reply-card-body">
-          {round?.requestedEffort && <small className="chats-reply-status" data-quote-ignore="true">{isZh
-            ? `当前模型未提供「${round.requestedEffort}」，本轮使用${round.effort || '默认思考程度'}。`
-            : `“${round.requestedEffort}” is unavailable for this model. This reply uses ${round.effort || 'the default'}.`}</small>}
-          {round?.thinkingText && (
-            <div data-quote-ignore="true">
-              <ThinkingBlock text={round.thinkingText} streaming={streaming && !body} isZh={isZh} />
-            </div>
-          )}
-          {visibleToolCalls && visibleToolCalls.length > 0 && (
-            <div data-quote-ignore="true">
-              <ToolCallCard calls={visibleToolCalls} isZh={isZh} roundStatus={round?.status} />
-            </div>
-          )}
-          {round?.researchState && (
-            <div data-quote-ignore="true">
-              <ResearchStateCard
-                characterId={id}
-                state={round.researchState}
-                isZh={isZh}
-                confirming={confirmingResearchFor === id}
-                onConfirm={onConfirmResearch}
-                onFocusComposer={onFocusComposer}
-              />
-            </div>
-          )}
-          {showLiveImageGen && liveImageGen && (
-            <div data-quote-ignore="true">
-              <ImageGenLiveCard imageGen={liveImageGen} isZh={isZh} compact={inGroup || inGrid} onImageClick={onImageClick} />
-            </div>
-          )}
-          {body && (
-            <div data-quote-text="true">
-              <WebAiMarkdown
-                text={body}
-                streaming={streaming}
-                onImageClick={onImageClick}
-                highlightQuery={findQuery}
-                highlightCurrent={Boolean(highlighted)}
-              />
-            </div>
-          )}
-          {round && !streaming && round.interactiveActions && round.interactiveActions.length > 0 && (
-            <InteractiveActionsBar
-              characterId={id}
-              roundId={round.id}
-              actions={round.interactiveActions}
-              hasPlanReadyCard={round.researchState?.stage === 'plan_ready'}
-              busyKey={triggeringActionKey}
-              isZh={isZh}
-              onTrigger={onTriggerRoundAction}
-            />
-          )}
-          {round?.citations && round.citations.length > 0 && (
-            <CitationsBar citations={round.citations} isZh={isZh} onOpen={onOpenOriginal} />
-          )}
-          {round && documents.length > 0 && <div className="chats-reply-documents">
-            {documents.map(file => <WebAiReplyDocument key={file.id} id={id} roundId={round.id} file={file} isZh={isZh} />)}
-          </div>}
-          {((streaming && !showLiveImageGen && !thinkingStreaming) || loading || !round) && (
-            <div className={`chats-reply-status${streaming ? ' is-streaming' : ''}`} role="status">
-              {streaming && <i className="chats-streaming-dot" aria-hidden="true" />}
-              <span>
-                {loading ? (isZh ? '正在加载会话…' : 'Loading conversation…') :
-                  streaming ? streamLabel : (isZh ? '等待发送消息' : 'Ready for a message')}
-              </span>
-            </div>
-          )}
-          {showRecoveredResend && round && (
-            <div className="chats-round-recovered" data-chats-recovered="true" role="status">
-              <span className="chats-round-recovered-text">
-                <Icon name="check" className="chats-round-recovered-icon" />
-                <span>{isZh ? '已恢复就绪，可直接重新发送' : 'Ready again — resend when ready'}</span>
-              </span>
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, flex: 'none' }}>
-                {!inGroup && onRegenerate && (
-                  <button
-                    type="button"
-                    className="chats-toolbar-btn"
-                    data-chats-retry-round="true"
-                    onClick={() => onRegenerate(id, round.id)}
-                  >
-                    <Icon name="refresh" />
-                    <span>{isZh ? '重新发送' : 'Resend'}</span>
-                  </button>
-                )}
-                {onDismissError && (
-                  <button
-                    type="button"
-                    className="chats-icon-btn chats-round-error-dismiss"
-                    data-chats-dismiss-error="true"
-                    title={isZh ? '隐藏' : 'Dismiss'}
-                    aria-label={isZh ? '隐藏' : 'Dismiss'}
-                    onClick={() => onDismissError(round.id)}
-                  >
-                    <Icon name="close" />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          {showErrorBanner && (
-            <div
-              className="chats-round-error"
-              data-interrupted={interrupted || undefined}
-              data-auth-error={isAuthError || undefined}
-              style={{ flexWrap: 'wrap' }}
+        conversational ? (
+          <div className="chats-incoming">
+            <span
+              className="message-author-avatar chats-message-avatar is-incoming"
+              data-author-kind="agent"
+              aria-label={name}
             >
-              <span className="chats-round-error-text" style={{ flex: '1 1 200px' }}>
-                <Icon name="warning" className="chats-round-error-icon" />
-                <span>
-                  {interrupted ? (isZh ? '已停止生成' : 'Generation stopped') : localizedError}
-                </span>
-              </span>
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, flex: 'none' }}>
-                {!inGroup && onRegenerate && round && (
-                  <button
-                    type="button"
-                    className="chats-new-btn"
-                    data-chats-retry-round="true"
-                    onClick={() => onRegenerate(id, round.id)}
-                  >
-                    <Icon name="refresh" />
-                    <span>{isZh ? '重试' : 'Retry'}</span>
-                  </button>
-                )}
-                {isAuthError && !providerReady && providerId && chromeConnected && onSyncChromeAuth && (
-                  <button
-                    type="button"
-                    className="chats-toolbar-btn"
-                    data-chats-sync-chrome-auth="true"
-                    disabled={Boolean(syncingChromeAuthFor)}
-                    onClick={() => onSyncChromeAuth(providerId, round ? { characterId: id, round } : undefined)}
-                  >
-                    <Icon name={syncingThisAuth ? 'loading' : 'cloud-download'} />
-                    {syncingThisAuth
-                      ? isZh ? '同步凭据中…' : 'Syncing…'
-                      : isZh ? '同步 Chrome 凭据' : 'Sync Chrome credentials'}
-                  </button>
-                )}
-                {isAuthError && !providerReady && providerId && (onOpenWebView || onOpenAuth) && (
-                  <button
-                    type="button"
-                    className="chats-new-btn"
-                    data-chats-in-app-login="true"
-                    onClick={() =>
-                      onOpenWebView
-                        ? onOpenWebView(id, providerId, round?.sessionUrl || undefined)
-                        : onOpenAuth?.(providerId, round?.sessionUrl || undefined)
-                    }
-                  >
-                    <Icon name="globe" />
-                    <span>{isZh ? '打开应用内网页端完成验证 / 登录' : 'Open In-App WebView to Verify / Sign In'}</span>
-                  </button>
-                )}
-                {round?.sessionUrl && !interrupted && <button type="button" className="chats-toolbar-btn"
-                  onClick={() => onOpenOriginal(round.sessionUrl!)}>
-                  <Icon name="link-external" />{isZh ? '查看原网页对话' : 'Open original chat'}
-                </button>}
-                {round && (round.prompt || round.attachments.length > 0) && (
-                  <button type="button" className="chats-toolbar-btn" data-retry-card onClick={() => onRetry(id, round)}>
-                    <Icon name="edit" />{isZh ? '恢复草稿' : 'Restore draft'}
-                  </button>
-                )}
-                {round && onDismissError && (
-                  <button
-                    type="button"
-                    className="chats-icon-btn chats-round-error-dismiss"
-                    data-chats-dismiss-error="true"
-                    title={isZh ? '关闭提示' : 'Dismiss'}
-                    aria-label={isZh ? '关闭提示' : 'Dismiss'}
-                    onClick={() => onDismissError(round.id)}
-                  >
-                    <Icon name="close" />
-                  </button>
-                )}
+              <WebAiProviderAvatar avatar={avatar} providerId={providerId} state="working" className="chats-character-avatar" />
+            </span>
+            <div className="chats-assistant-reply chats-pending-reply" role="status">
+              <MessageBubbleTail />
+              <div className="chats-bubble-heading is-incoming"><strong>{name}</strong></div>
+              <div className="chats-typing-row">
+                <span className="group-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{isZh ? '正在发送…' : 'Sending…'}</span>
               </div>
             </div>
-          )}
+          </div>
+        ) : (
+          <div className="chats-pending-reply" role="status">
+            <WebAiProviderAvatar avatar={avatar} providerId={providerId} state="working" className="chats-character-avatar" />
+            <span>{isZh ? '正在发送…' : 'Sending…'}</span>
+          </div>
+        )
+      ) : conversational ? (
+        <div className="chats-incoming">
+          <span
+            className="message-author-avatar chats-message-avatar is-incoming"
+            data-author-kind="agent"
+            aria-label={name}
+          >
+            <WebAiProviderAvatar avatar={avatar} providerId={providerId} state={streaming ? 'working' : 'idle'} className="chats-character-avatar" />
+          </span>
+          {assistantBubble}
         </div>
-      </div>}
+      ) : (
+        assistantBubble
+      )}
     </article>
   )
 })

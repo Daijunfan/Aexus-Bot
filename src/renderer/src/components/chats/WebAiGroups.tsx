@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import type { ChatCharacter, ChatCharacterSummary, ChatProviderId, ChatRound, WebAiChatGroupView } from '../../../../shared/chats'
 import { api } from '../../api'
+import { MessageBubbleTail } from '../../chat/MessageBubbleTail'
+import { formatMessageClock, formatMessageDateTime } from '../../message-time'
 import { GroupMonogram } from '../GroupAvatar'
 import { Icon } from '../Icon'
+import { UserMessageAvatar } from '../MessageIdentity'
+import { useMessengerProfile } from '../useMessenger'
 import { WebAiRoundAttachment } from './WebAiRoundAttachment'
 import { WebAiProviderAvatar } from './WebAiProviderAvatar'
 import { MessageDialog } from './WebAiOutbox'
@@ -222,14 +226,59 @@ type ReplyActions = Pick<
 
 type ActionsImage = ReplyActions['onImageClick']
 
-function Outgoing({ message, saved }: { message: WebAiOutgoingMessage; saved?: {
-  character:ChatCharacterSummary;round:ChatRound;isZh:boolean;onImageClick:ActionsImage
-} }) {
-  return <div className="chats-outgoing"><div className="chats-prompt-bubble" data-chats-group-prompt>
-    {message.prompt}
-    {saved ? saved.round.attachments.map(file=><WebAiRoundAttachment key={file.id} id={saved.character.id}
-      roundId={saved.round.id} file={file} isZh={saved.isZh} onImageClick={saved.onImageClick} />) : message.attachments.map(file => <span className="attachment-pill" key={file.id}><Icon name="attach" />{file.name}</span>)}
-  </div></div>
+function Outgoing({ message, isZh, saved }: {
+  message: WebAiOutgoingMessage
+  isZh: boolean
+  saved?: {
+    character: ChatCharacterSummary; round: ChatRound; isZh: boolean; onImageClick: ActionsImage
+  }
+}) {
+  const profile = useMessengerProfile()
+  const rawCreatedAt = saved?.round.createdAt
+  const clockMs = rawCreatedAt ? new Date(rawCreatedAt).getTime() : NaN
+  const hasClock = Number.isFinite(clockMs)
+  return (
+    <div className="chats-outgoing">
+      <div className="chats-prompt-bubble" data-chats-group-prompt>
+        <MessageBubbleTail />
+        <div className="chats-bubble-heading is-outgoing">{isZh ? '我' : 'You'}</div>
+        {message.prompt && <div className="chats-prompt-text">{message.prompt}</div>}
+        {saved
+          ? saved.round.attachments.map(file => (
+              <WebAiRoundAttachment
+                key={file.id}
+                id={saved.character.id}
+                roundId={saved.round.id}
+                file={file}
+                isZh={saved.isZh}
+                onImageClick={saved.onImageClick}
+              />
+            ))
+          : message.attachments.map(file => (
+              <span className="attachment-pill" key={file.id}>
+                <Icon name="attach" />
+                {file.name}
+              </span>
+            ))}
+        {hasClock && (
+          <time
+            className="chats-bubble-time"
+            dateTime={new Date(clockMs).toISOString()}
+            title={formatMessageDateTime(clockMs, true)}
+          >
+            {formatMessageClock(clockMs)}
+          </time>
+        )}
+      </div>
+      <span
+        className="message-author-avatar chats-message-avatar is-outgoing"
+        data-author-kind="operator"
+        aria-label={isZh ? '我' : 'You'}
+      >
+        <UserMessageAvatar profile={profile} />
+      </span>
+    </div>
+  )
 }
 
 export function WebAiGroupTranscript({ group, details, active, followRequest, pending, ...actions }: ReplyActions & {
@@ -288,11 +337,11 @@ export function WebAiGroupTranscript({ group, details, active, followRequest, pe
             (actions.isZh ? '发送第一条消息，成员将各自回复。' : 'Send a message to get individual replies from the members.')}</p>
         </div>}
         {turns.map(([id, replies], index) => <section className="chats-group-turn" key={id}>
-          <Outgoing message={replies[0].round} saved={{...replies[0],isZh:actions.isZh,onImageClick:actions.onImageClick}} />
+          <Outgoing message={replies[0].round} isZh={actions.isZh} saved={{...replies[0],isZh:actions.isZh,onImageClick:actions.onImageClick}} />
           {replies.map(({ character, round }) => <WebAiGridReply key={round.id} id={character.id} index={index}
             name={character.name} providerId={character.providerId} round={round} inGroup {...actions} />)}
         </section>)}
-        {pending && <div className="chats-group-turn"><Outgoing message={pending} />
+        {pending && <div className="chats-group-turn"><Outgoing message={pending} isZh={actions.isZh} />
           <span className="chats-reply-status" role="status">{actions.isZh ? '正在发送…' : 'Sending…'}</span>
         </div>}
       </div>

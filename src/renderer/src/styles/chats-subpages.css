@@ -975,8 +975,8 @@
 .chats-view .chats-assistant-reply,
 .chats-view .chats-focus-scroll .chats-assistant-reply,
 .chats-view .dot-grok-stage .group-message {
-  --bubble-fill: color-mix(in srgb, var(--bg-elev) 76%, transparent);
-  --bubble-edge: rgba(255, 255, 255, 0.60);
+  --bubble-fill: color-mix(in srgb, var(--bg-elev) 78%, transparent);
+  --bubble-edge: rgba(255, 255, 255, 0.62);
   border-radius: 18px;
   border: 1px solid var(--bubble-edge);
   background: var(--bubble-fill);
@@ -994,7 +994,9 @@
   background: var(--bubble-fill);
 }
 
-.chats-view .dot-grok-stage .message-bubble-tail {
+.chats-view .dot-grok-stage .message-bubble-tail,
+.chats-view .chats-focus-scroll .message-bubble-tail,
+.chats-view .chats-outgoing .message-bubble-tail {
   left: -11.5px;
   bottom: -1px;
   fill: var(--bubble-fill);
@@ -1004,9 +1006,11 @@
   -webkit-backdrop-filter: blur(18px) saturate(1.25) brightness(1.02);
 }
 
-.chats-view .dot-grok-stage .group-message-row.is-outgoing .message-bubble-tail {
+.chats-view .dot-grok-stage .group-message-row.is-outgoing .message-bubble-tail,
+.chats-view .chats-outgoing .message-bubble-tail {
   left: auto;
   right: -11.5px;
+  transform: scaleX(-1);
 }
 
 .chats-view .dot-grok-stage .group-transcript {
@@ -1174,23 +1178,217 @@
   }
 }
 
+/* Bots-parity conversational bubbles: avatars outside + curved Telegram pointing tails + timestamps */
+.chats-view .chats-focus-scroll .chats-transcript-content {
+  width: min(100%, 860px);
+  gap: 16px;
+}
+
+.chats-view .chats-focus-scroll .reply-card {
+  gap: 12px;
+}
+
+.chats-view .chats-focus-scroll .chats-group-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chats-view .chats-outgoing {
+  align-self: stretch;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 13px;
+}
+
+.chats-view .chats-outgoing > .chats-prompt-actions {
+  margin-right: -3px;
+  margin-bottom: 4px;
+}
+
+.chats-view .chats-incoming {
+  display: flex;
+  align-items: flex-end;
+  gap: 13px;
+  width: 100%;
+  min-width: 0;
+}
+
+.chats-view .chats-message-avatar {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  margin-bottom: 1px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.14);
+}
+
+.chats-view .chats-message-avatar.is-outgoing:has([data-user-avatar]:not([data-user-avatar='default']):not([data-user-avatar='image'])) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.chats-view .chats-message-avatar.is-outgoing > .message-user-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.chats-view .chats-message-avatar.is-outgoing > .message-user-avatar:not([data-user-avatar='default']):not([data-user-avatar='image']) {
+  border-radius: 0;
+  overflow: visible;
+}
+
+.chats-view .chats-message-avatar.is-incoming {
+  --chats-portrait-size: 24px;
+}
+
+.chats-view .chats-message-avatar.is-incoming > .chats-character-avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.chats-view .chats-focus-scroll .chats-assistant-reply {
+  position: relative;
+  overflow: visible;
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 164px;
+  max-width: min(740px, calc(100% - 48px));
+  border-radius: 18px 18px 18px 3px;
+}
+
+.chats-view .chats-focus-scroll .chats-assistant-reply[data-chats-bubble-reading='true'] {
+  width: min(740px, calc(100% - 48px));
+}
+
+.chats-view .chats-focus-scroll .chats-pending-reply {
+  padding: 10px 14px 10px;
+  min-width: 136px;
+}
+
+.chats-view .chats-typing-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.chats-view .chats-bubble-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 660;
+  line-height: 1.35;
+  color: var(--accent);
+}
+
+.chats-view .chats-bubble-heading.is-incoming > strong {
+  font-size: 13px;
+  font-weight: 660;
+  color: var(--accent);
+}
+
+.chats-view .chats-prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chats-view .chats-bubble-time {
+  align-self: flex-end;
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: 0.1px;
+  color: color-mix(in srgb, var(--fg-dim) 86%, var(--fg));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.chats-view .chats-focus-scroll .chats-assistant-reply > .chats-bubble-time {
+  display: block;
+  text-align: right;
+  padding: 0 14px 8px;
+  margin-top: -2px;
+}
+
 .chats-view .chats-focus-scroll .reply-card-header {
-  padding: 8px 14px 4px;
+  padding: 10px 14px 3px;
+  border-bottom: 0;
+  gap: 6px;
+}
+
+.chats-view .chats-focus-scroll .reply-card-header .reply-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chats-view .chats-focus-scroll .reply-card-header strong {
+  font-size: 13px;
+  font-weight: 660;
+  color: var(--accent);
 }
 
 .chats-view .chats-focus-scroll .reply-card-body {
-  padding: 6px 14px 14px;
+  padding: 3px 14px 10px;
+}
+
+.chats-view .chats-focus-scroll .chats-assistant-reply:has(> .chats-bubble-time) > .reply-card-body {
+  padding-bottom: 5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chats-view .chats-focus-scroll .chats-reply-actions {
+    opacity: 0.56;
+    transition: opacity 0.15s ease;
+  }
+
+  .chats-view .chats-focus-scroll .chats-assistant-reply:hover .chats-reply-actions,
+  .chats-view .chats-focus-scroll .chats-assistant-reply:focus-within .chats-reply-actions {
+    opacity: 1;
+  }
 }
 
 .chats-view .chats-prompt-bubble {
-  border-radius: 18px 18px 6px 18px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.62));
-  background: color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, var(--bg-elev) 76%, transparent));
+  --bubble-fill: color-mix(in srgb, var(--accent) 11%, color-mix(in srgb, var(--bg-elev) 78%, transparent));
+  --bubble-edge: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.62));
+  position: relative;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: fit-content;
+  min-width: 92px;
+  max-width: min(680px, calc(100% - 48px));
+  padding: 10px 14px 8px;
+  border-radius: 18px 18px 3px 18px;
+  border: 1px solid var(--bubble-edge);
+  background: var(--bubble-fill);
   backdrop-filter: blur(18px) saturate(1.28);
   -webkit-backdrop-filter: blur(18px) saturate(1.28);
   box-shadow:
     0 4px 14px -4px rgba(15, 23, 42, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+.chats-view .chats-prompt-bubble.is-editing {
+  width: min(680px, calc(100% - 48px));
 }
 
 .chats-view .chats-thread-empty {
@@ -1260,12 +1458,28 @@
 
 .chats-view[data-theme='dark'] .chats-assistant-reply,
 .chats-view[data-theme='dark'] .chats-focus-scroll .chats-assistant-reply,
+.chats-view[data-theme='dark'] .dot-grok-stage .group-message,
 .chats-view[data-theme='dark'] .chats-thread-empty {
-  border-color: rgba(255, 255, 255, 0.10);
-  background: color-mix(in srgb, var(--bg-elev) 74%, transparent);
+  --bubble-fill: color-mix(in srgb, var(--bg-elev) 76%, transparent);
+  --bubble-edge: rgba(255, 255, 255, 0.11);
+  border-color: var(--bubble-edge);
+  background: var(--bubble-fill);
   box-shadow:
     0 4px 16px -4px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.chats-view[data-theme='dark'] .chats-message-avatar {
+  background: color-mix(in srgb, var(--bg-elev) 86%, transparent);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.44);
+}
+
+.chats-view[data-theme='dark'] .chats-message-avatar.is-outgoing:has([data-user-avatar]:not([data-user-avatar='default']):not([data-user-avatar='image'])) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .chats-view[data-theme='dark'] .chats-composer {
@@ -1288,9 +1502,12 @@
     0 12px 30px -6px rgba(0, 0, 0, 0.54);
 }
 
-.chats-view[data-theme='dark'] .chats-prompt-bubble {
-  border-color: color-mix(in srgb, var(--accent) 32%, rgba(255, 255, 255, 0.12));
-  background: color-mix(in srgb, var(--accent) 20%, color-mix(in srgb, var(--bg-elev) 84%, transparent));
+.chats-view[data-theme='dark'] .chats-prompt-bubble,
+.chats-view[data-theme='dark'] .dot-grok-stage .group-message.from-user {
+  --bubble-fill: color-mix(in srgb, var(--accent) 16%, color-mix(in srgb, var(--bg-elev) 78%, transparent));
+  --bubble-edge: color-mix(in srgb, var(--accent) 30%, rgba(255, 255, 255, 0.13));
+  border-color: var(--bubble-edge);
+  background: var(--bubble-fill);
   color: #f4f6fb;
   box-shadow:
     0 4px 16px -4px rgba(0, 0, 0, 0.36),
@@ -1360,27 +1577,28 @@
 }
 
 .chats-focus-scroll .message-viewport-row:not([data-message-last]) {
-  padding-block-end: 22px;
+  padding-block-end: 16px;
 }
 
-/* Scrolling cards keep their tint and edge without resampling the wallpaper. */
-.chats-view .chats-focus-scroll :is(.chats-assistant-reply, .chats-prompt-bubble),
-.chats-view[data-theme='dark'] .chats-focus-scroll :is(.chats-assistant-reply, .chats-prompt-bubble) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
+@media (max-width: 600px) {
+  .chats-view .chats-message-avatar {
+    width: 30px;
+    height: 30px;
+  }
 
-.chats-view .chats-focus-scroll .chats-assistant-reply,
-.chats-view[data-theme='dark'] .chats-focus-scroll .chats-assistant-reply {
-  background: color-mix(in srgb, var(--bg-elev) 93%, transparent);
-}
+  .chats-view .chats-message-avatar.is-incoming {
+    --chats-portrait-size: 20px;
+  }
 
-.chats-view .chats-focus-scroll .chats-prompt-bubble {
-  background: color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, var(--bg-elev) 93%, transparent));
-}
+  .chats-view .chats-message-avatar.is-incoming > .chats-character-avatar {
+    width: 20px;
+    height: 20px;
+  }
 
-.chats-view[data-theme='dark'] .chats-focus-scroll .chats-prompt-bubble {
-  background: color-mix(in srgb, var(--accent) 20%, color-mix(in srgb, var(--bg-elev) 93%, transparent));
+  .chats-view .chats-outgoing,
+  .chats-view .chats-incoming {
+    gap: 10px;
+  }
 }
 
 .chats-capability-popover[data-state='closed'] {

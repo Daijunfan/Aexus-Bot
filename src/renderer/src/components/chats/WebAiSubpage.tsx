@@ -35,6 +35,7 @@ import {
 } from '../../../../shared/chats-capabilities'
 import { api } from '../../api'
 import { emitAmbientFeedback } from '../../chat/ambientFeedback'
+import { MessageBubbleTail } from '../../chat/MessageBubbleTail'
 import { useComposerHeight } from '../../chat/useComposerHeight'
 import { VoiceRecorder } from '../../chat/VoiceRecorder'
 import { useI18n } from '../../i18n'
@@ -42,7 +43,9 @@ import { activeDialog, useDialogFocus } from '../../office/useDialogFocus'
 import { isImeComposing } from '../../utils/clientPlatform'
 import '../../styles/chats-web.css'
 import { Icon } from '../Icon'
+import { UserMessageAvatar } from '../MessageIdentity'
 import { MessageMenu, messageContextAnchor } from '../MessageMenu'
+import { useMessengerProfile } from '../useMessenger'
 import type { CategoryCandidate, ChatsCategory } from './ChatsCategories'
 import { ChatsAccessModal } from './ChatsAccessModal'
 import { ChatSkillChips, skillToRef } from './ChatSkillBadges'
@@ -272,6 +275,7 @@ export const WebAiSubpage = memo(function WebAiSubpage({
 }: Props) {
   const { language, t: uiText } = useI18n()
   const isZh = language === 'zh-CN'
+  const userProfile = useMessengerProfile()
   const { skills: localSkills, saveSkill, deleteSkill } = useChatSkills(active)
   const [skillModalState, setSkillModalState] = useState<{ mode: 'browse' | 'create'; skillId?: string | null; initialDraft?: ChatSkillModalDraft | null } | null>(null)
   const openSaveTextAsSkill = useCallback((rawText: string) => {
@@ -3960,7 +3964,9 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                             </button>
                           </div>
                           <div className="chats-prompt-bubble">
-                            {sharedSample.outgoing?.prompt || sharedPromptText}
+                            <MessageBubbleTail />
+                            <div className="chats-bubble-heading is-outgoing">{isZh ? '我' : 'You'}</div>
+                            <div className="chats-prompt-text">{sharedSample.outgoing?.prompt || sharedPromptText}</div>
                             {Boolean(sharedSample.outgoing?.attachments.length) && (
                               <div className="chats-grid-shared-attachments">
                                 {sharedSample.outgoing!.attachments.map((file) => (
@@ -3972,6 +3978,13 @@ export const WebAiSubpage = memo(function WebAiSubpage({
                               </div>
                             )}
                           </div>
+                          <span
+                            className="message-author-avatar chats-message-avatar is-outgoing"
+                            data-author-kind="operator"
+                            aria-label={isZh ? '我' : 'You'}
+                          >
+                            <UserMessageAvatar profile={userProfile} />
+                          </span>
                         </div>
                       </div>
                     )}
